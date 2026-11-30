@@ -113,7 +113,7 @@ Emails de Auth (recuperar contraseña, invitaciones) vía Supabase con SMTP de R
 
 ### E2E
 
-Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–10 completas (30/11/2026); 11–13 pendientes.
+Estado en [e2e/journey/README.md](../e2e/journey/README.md): las 14 fases escritas (30/11/2026). Pendientes (`test.fixme`) por errores de la app: ver abajo.
 
 - [x] Fase 7 — Caja
 - [x] Fase 8 — Ventas (incluye Nota de Débito y de Crédito)
@@ -121,8 +121,13 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–10 comple
 - [x] Fase 6 — Proveedores
 - [x] Fase 9 — Compras
 - [x] Fase 10 — Empleados y Roles
-- [ ] Fase 11 — Sucursales
-- [ ] Fases 12, 13 — Analytics y Viaje completo
+- [x] Fase 11 — Sucursales
+- [x] Fases 12, 13 — Analytics y Viaje completo
+- [ ] **Errores encontrados por las fases 11–13** (detalle en `e2e/journey/README-fase-11.md`, `-12.md` y `-13.md`):
+  - Ventas: al quitar el único pago, el método queda en "Tarjeta" y el siguiente pago se registra como tarjeta.
+  - Analíticas/Dashboard: Ingresos Netos resta dos veces el descuento y no incluye NC/ND; IVA Facturado suma NC y compras; el mix de medios de pago cuenta compras y NC como cobros; "Ventas del día" ignora NC/ND; fechas en UTC; sin filtro por sucursal; modal de inventario crítico inaccesible.
+  - Sucursales: sin acciones en la tabla; una sucursal desactivada no se puede ver ni reactivar y sigue contando para el plan.
+  - Marcas duplicadas permitidas; el perfil del negocio puede guardarse a medias.
 
 - [x] **Código de barras único** (30/11/2026) — no puede repetirse entre productos activos del comercio (alta, edición y reactivación; igual que el código interno). `src/lib/productos/codigos.ts`.
 - [x] **Cierre de caja con monto obligatorio** (30/11/2026) — hay que escribir el efectivo contado (0 si no quedó); antes un campo vacío cerraba como $0.
