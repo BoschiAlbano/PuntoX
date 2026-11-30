@@ -246,26 +246,25 @@ test.describe.serial("Fase 4 — Productos", () => {
     test("4.5 crear producto permanente 'Producto E2E' ($1500) para Fase 8", async ({
       e2ePage: page,
     }) => {
+      test.setTimeout(180_000); // puede tener que desactivar copias viejas
       await page.goto("/productos");
       await page.waitForLoadState("networkidle");
 
-      // Verificar si ya existe (idempotente)
-      await page
-        .getByPlaceholder("Buscar por nombre, código o barras...")
-        .fill("Producto E2E");
-      await page.waitForTimeout(1200);
-
-      const yaExiste = await page
-        .getByRole("row")
-        .filter({ hasText: "Producto E2E" })
-        .first()
-        .isVisible()
-        .catch(() => false);
-
-      if (yaExiste) {
-        // Ya existe de un run anterior — OK
-        return;
+      // Idempotente: tiene que quedar exactamente un "Producto E2E" activo
+      // (su código de barras no se puede repetir)
+      await buscarProducto(page, "Producto E2E");
+      const activos = page.getByRole("button", {
+        name: "Desactivar Producto E2E",
+        exact: true,
+      });
+      for (let i = 0; i < 20 && (await activos.count()) > 1; i++) {
+        const antes = await activos.count();
+        await desactivarProducto(page, "Producto E2E");
+        await expect
+          .poll(() => activos.count(), { timeout: 15000 })
+          .toBeLessThan(antes);
       }
+      if ((await activos.count()) === 1) return;
 
       await page.goto("/productos/new");
       await page.waitForLoadState("networkidle");

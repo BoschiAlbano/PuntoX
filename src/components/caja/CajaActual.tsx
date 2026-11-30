@@ -764,9 +764,9 @@ export default function CajaActual({
   }
 
   const handleCerrarCaja = async () => {
-    // Si el usuario no escribe nada, asumimos el valor del placeholder (0)
-    const valorFinal = montoCierre.trim() === "" ? "0" : montoCierre;
-    const monto = parseFloat(valorFinal.replace(",", "."));
+    // El efectivo contado es obligatorio: si no quedó nada, se escribe 0.
+    // (Antes un campo vacío se tomaba como 0 y cerraba con faltante.)
+    const monto = parseFloat(montoCierre.trim().replace(",", "."));
 
     if (isNaN(monto) || monto < 0) {
       addToast({
@@ -1137,7 +1137,14 @@ export default function CajaActual({
                       </p>
                       <Input
                         autoFocus
-                        placeholder="0,00"
+                        aria-label="Efectivo contado en la caja"
+                        description={
+                          montoCierre.trim() === ""
+                            ? "Escribí el efectivo que contaste. Si no quedó efectivo, poné 0."
+                            : undefined
+                        }
+                        isRequired
+                        placeholder="Efectivo contado"
                         variant="bordered"
                         size="lg"
                         value={montoCierre}
@@ -1212,6 +1219,7 @@ export default function CajaActual({
                   <Button
                     onPress={handleCerrarCaja}
                     isLoading={isClosing}
+                    isDisabled={montoCierre.trim() === ""}
                     className="modal-primary-action flex-1 font-bold px-6 rounded-xl transition-all"
                     startContent={
                       !isClosing && <Lock size={15} strokeWidth={2.5} />

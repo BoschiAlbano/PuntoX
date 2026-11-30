@@ -13,6 +13,7 @@ import {
   createPaginationResponse,
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
+import { assertCodigosLibres } from "@/lib/productos/codigos";
 import { createError } from "@/lib/errors/types";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
 import { fotoDefault } from "@/utilities/fotoDefault";
@@ -327,20 +328,10 @@ export async function POST(req: NextRequest) {
       articuloIds: validarProducto.ComponentesCombo?.map((c) => c.ComponenteId) ?? [],
     });
 
-    const codigoExistente = await prisma.articulo.findFirst({
-      where: {
-        TenantId: BigInt(tenantId),
-        Codigo: validarProducto.Codigo,
-        EstaEliminado: false,
-      },
-      select: { Id: true },
+    await assertCodigosLibres(BigInt(tenantId), {
+      codigo: validarProducto.Codigo,
+      codigoBarra: validarProducto.CodigoBarra,
     });
-    if (codigoExistente) {
-      throw createError.conflict(
-        `El código ${validarProducto.Codigo} ya está en uso por otro producto`,
-        { field: "Codigo" },
-      );
-    }
 
     // 1. Subir Foto a Supabase si existe
     let fotoUrl: string | null = null;
@@ -561,26 +552,26 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    if (
-      validarProducto.Codigo !== undefined &&
-      validarProducto.Codigo !== articulo.Codigo
-    ) {
-      const codigoExistente = await prisma.articulo.findFirst({
-        where: {
-          TenantId: tenantIdBigInt,
-          Codigo: validarProducto.Codigo,
-          EstaEliminado: false,
-          Id: { not: articulo.Id },
-        },
-        select: { Id: true },
-      });
-      if (codigoExistente) {
-        throw createError.conflict(
-          `El código ${validarProducto.Codigo} ya está en uso por otro producto`,
-          { field: "Codigo" },
-        );
-      }
-    }
+    // Se verifican los códigos que cambian; al reactivar, también los actuales
+    // (otro artículo pudo haberlos tomado mientras estaba desactivado).
+    const reactivando =
+      articulo.EstaEliminado && validarProducto.EstaEliminado === false;
+    const codigoNuevo = validarProducto.Codigo ?? articulo.Codigo;
+    const codigoBarraNuevo = validarProducto.CodigoBarra ?? articulo.CodigoBarra;
+    await assertCodigosLibres(
+      tenantIdBigInt,
+      {
+        codigo:
+          reactivando || codigoNuevo !== articulo.Codigo
+            ? codigoNuevo
+            : undefined,
+        codigoBarra:
+          reactivando || codigoBarraNuevo !== articulo.CodigoBarra
+            ? codigoBarraNuevo
+            : undefined,
+      },
+      articulo.Id,
+    );
 
     const producto = await prisma.$transaction(async (tx) => {
       // 1. Update PreciosLista (Only if provided)
@@ -859,7 +850,7 @@ export async function DELETE(req: NextRequest) {
         Id: Number(Id),
         TenantId: BigInt(tenantId),
       },
-      select: { EstaEliminado: true },
+      select: { EstaEliminado: true, Codigo: true, CodigoBarra: true },
     });
 
     if (!articuloActual) {
@@ -897,7 +888,17 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Toggle: invertir el estado
+    // Toggle: invertir el estado. Al reactivar, sus códigos tienen que seguir libres.
+    if (articuloActual.EstaEliminado) {
+      await assertCodigosLibres(
+        BigInt(tenantId),
+        {
+          codigo: articuloActual.Codigo,
+          codigoBarra: articuloActual.CodigoBarra,
+        },
+        BigInt(Number(Id)),
+      );
+    }
     const articulo = await prisma.articulo.update({
       where: {
         Id: Number(Id),

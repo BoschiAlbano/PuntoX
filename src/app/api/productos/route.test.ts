@@ -380,3 +380,54 @@ describe("DELETE /api/productos", () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
+
+describe("Código de barras único entre productos activos", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+  });
+
+  const articulo = {
+    Id: 1n,
+    Codigo: 10,
+    CodigoBarra: "111",
+    EstaEliminado: false,
+  };
+
+  it("PATCH: 409 al cambiar a un código de barras que usa otro producto", async () => {
+    vi.mocked(prisma.articulo.findFirst)
+      .mockResolvedValueOnce(articulo as any)
+      .mockResolvedValueOnce({ Descripcion: "Yerba" } as any);
+    const res = await PATCH(
+      new NextRequest("http://localhost:3000/api/productos", {
+        method: "PATCH",
+        body: JSON.stringify({ Id: 1, CodigoBarra: " 222 " }),
+      }),
+    );
+    expect(res.status).toBe(409);
+    // Se guarda y se compara sin espacios sobrantes
+    expect(prisma.articulo.findFirst).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ CodigoBarra: "222", Id: { not: 1n } }),
+      }),
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("DELETE (reactivar): 409 si otro producto activo tomó su código", async () => {
+    vi.mocked(prisma.articulo.findUnique).mockResolvedValue({
+      ...articulo,
+      EstaEliminado: true,
+    } as any);
+    vi.mocked(prisma.articulo.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ Descripcion: "Yerba" } as any);
+    const res = await DELETE(
+      new NextRequest("http://localhost:3000/api/productos?Id=1", {
+        method: "DELETE",
+      }),
+    );
+    expect(res.status).toBe(409);
+    expect(prisma.articulo.update).not.toHaveBeenCalled();
+  });
+});

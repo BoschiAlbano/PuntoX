@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useUserStore } from "@/store/useUserStore";
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import { staticDataQueryOptions } from "@/lib/react-query/queryDefaults";
 
 export type ConceptoGasto = {
@@ -66,7 +67,7 @@ export function useGastos(options?: { enableConceptos?: boolean }) {
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.error || "Error al registrar el gasto");
+        throw new Error(extractErrorMessage(error, "Error al registrar el gasto"));
       }
       return response.json();
     },
@@ -97,7 +98,7 @@ export function useGastos(options?: { enableConceptos?: boolean }) {
       );
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.error || "Error al actualizar el gasto");
+        throw new Error(extractErrorMessage(error, "Error al actualizar el gasto"));
       }
       return response.json();
     },
@@ -113,7 +114,7 @@ export function useGastos(options?: { enableConceptos?: boolean }) {
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.error || "Error al eliminar el gasto");
+        throw new Error(extractErrorMessage(error, "Error al eliminar el gasto"));
       }
       return response.json();
     },
@@ -131,7 +132,7 @@ export function useGastos(options?: { enableConceptos?: boolean }) {
       });
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.error || "Error al crear concepto");
+        throw new Error(extractErrorMessage(error, "Error al crear concepto"));
       }
       return response.json();
     },

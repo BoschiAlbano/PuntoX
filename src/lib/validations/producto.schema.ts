@@ -51,6 +51,7 @@ export const createProductoSchema = z.object({
   Codigo: z.number().int({ message: "El código debe ser un número entero" }),
   CodigoBarra: z
     .string({ message: "El código de barras debe ser texto" })
+    .trim()
     .min(1, { message: "El código de barras es obligatorio" })
     .max(100, {
       message: "El código de barras no puede superar los 100 caracteres",
@@ -136,6 +137,7 @@ export const updateProductoSchemaBase = z.object({
     .optional(),
   CodigoBarra: z
     .string({ message: "El código de barras debe ser texto" })
+    .trim()
     .min(1, { message: "El código de barras es obligatorio" })
     .max(100, {
       message: "El código de barras no puede superar los 100 caracteres",

@@ -113,13 +113,17 @@ Emails de Auth (recuperar contraseña, invitaciones) vía Supabase con SMTP de R
 
 ### E2E
 
-Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–4 completas, 5–13 pendientes.
+Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–4 y 7 completas (30/11/2026); 5, 6 y 8–13 pendientes.
 
-- [ ] Fase 7 — Caja
+- [x] Fase 7 — Caja
 - [ ] Fase 8 — Ventas
 - [ ] Fases 5, 6 — Clientes, Proveedores
 - [ ] Fases 9, 10, 11 — Compras, Empleados y Roles, Sucursales
 - [ ] Fases 12, 13 — Analytics y Viaje completo
+
+- [x] **Código de barras único** (30/11/2026) — no puede repetirse entre productos activos del comercio (alta, edición y reactivación; igual que el código interno). `src/lib/productos/codigos.ts`.
+- [x] **Cierre de caja con monto obligatorio** (30/11/2026) — hay que escribir el efectivo contado (0 si no quedó); antes un campo vacío cerraba como $0.
+- [x] **Conceptos de gasto sin repetir** (30/11/2026) — sin distinguir mayúsculas, acentos ni espacios. Los errores de gastos muestran el mensaje de la API.
 
 ## 🟡 Prioridad 4 — Funcionalidades nuevas
 

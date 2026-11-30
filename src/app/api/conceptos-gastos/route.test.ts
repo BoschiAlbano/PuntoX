@@ -7,6 +7,7 @@ import { GET, POST } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
+import { handleError } from "@/lib/errors/handler";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
@@ -95,5 +96,44 @@ describe("POST /api/conceptos-gastos", () => {
     expect(res.status).toBe(201);
     expect(data.Id).toBe(1);
     expect(data.Descripcion).toBe("Nuevo concepto");
+  });
+});
+
+describe("POST /api/conceptos-gastos — sin nombres repetidos", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.conceptoGastos.findMany).mockResolvedValue([
+      { Descripcion: "Librería" },
+    ] as any);
+    vi.mocked(prisma.conceptoGastos.create).mockResolvedValue({
+      Id: 2n,
+      Descripcion: "Fletes",
+    } as any);
+  });
+
+  const pedido = (Descripcion: string) =>
+    new NextRequest("http://localhost:3000/api/conceptos-gastos", {
+      method: "POST",
+      body: JSON.stringify({ Descripcion }),
+    });
+
+  it("rechaza el mismo nombre aunque cambien mayúsculas, acentos o espacios", async () => {
+    await POST(pedido("  libreria "));
+    expect(prisma.conceptoGastos.create).not.toHaveBeenCalled();
+    expect(handleError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statusCode: 409,
+        message: 'Ya existe el concepto "Librería"',
+      }),
+    );
+  });
+
+  it("crea un concepto nuevo sin espacios sobrantes", async () => {
+    const res = await POST(pedido("  Fletes "));
+    expect(res.status).toBe(201);
+    expect(prisma.conceptoGastos.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ Descripcion: "Fletes" }),
+    });
   });
 });

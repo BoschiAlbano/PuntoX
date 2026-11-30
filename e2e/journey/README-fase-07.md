@@ -16,34 +16,34 @@ Verificar el ciclo completo de la caja: abrir con monto inicial, registrar gasto
 
 ### Apertura de caja
 
-- [ ] **7.1** Ir a `/caja` → verificar estado inicial (abierta o cerrada)
-- [ ] **7.2** Si la caja está cerrada: click "Abrir Caja" → modal se abre
-- [ ] **7.3** Ingresar monto inicial `$5000` → confirmar → caja queda abierta
-- [ ] **7.4** Verificar que tras abrir: botón "Cerrar Caja" visible y "Abrir Caja" desaparece
-- [ ] **7.5** Intentar abrir caja con monto inicial vacío → validación visible
+- [x] **7.1** Ir a `/caja` → verificar estado inicial (abierta o cerrada)
+- [x] **7.2** Si la caja está cerrada: click "Abrir Caja" → modal se abre
+- [x] **7.3** Ingresar monto inicial `$5000` → confirmar → caja queda abierta
+- [x] **7.4** Verificar que tras abrir: botón "Cerrar Caja" visible y "Abrir Caja" desaparece
+- [x] **7.5** Intentar abrir caja con monto inicial vacío → validación visible
 
 ### Gastos (`/caja/gastos`)
 
-- [ ] **7.6** Ir a tab "Gastos" o `/caja/gastos` → tabla visible
-- [ ] **7.7** Crear gasto: descripción `"Gasto Test E2E"`, monto `$200` → guardar
-- [ ] **7.8** Verificar que el gasto aparece en la lista con monto correcto
-- [ ] **7.9** Intentar crear gasto sin descripción → validación visible
-- [ ] **7.10** Intentar crear gasto con monto 0 o negativo → validación
+- [x] **7.6** Ir a tab "Gastos" o `/caja/gastos` → tabla visible
+- [x] **7.7** Crear gasto: descripción `"Gasto Test E2E"`, monto `$200` → guardar
+- [x] **7.8** Verificar que el gasto aparece en la lista con monto correcto
+- [x] **7.9** Intentar crear gasto sin descripción → validación visible
+- [x] **7.10** Intentar crear gasto con monto 0 o negativo → validación
 
 ### Cobros
 
-- [ ] **7.11** Ir a tab "Cobros" → contenido del día visible (puede estar vacío si no hay ventas aún)
+- [x] **7.11** Ir a tab "Cobros" → contenido del día visible (puede estar vacío si no hay ventas aún)
 
 ### Cierre de caja
 
-- [ ] **7.12** Click "Cerrar Caja" → modal de cierre aparece
-- [ ] **7.13** Completar el cierre → confirmar → caja queda cerrada
-- [ ] **7.14** Verificar que tras cerrar: botón "Abrir Caja" vuelve a aparecer
-- [ ] **7.15** Intentar cerrar caja con monto vacío → validación
+- [x] **7.12** Click "Cerrar Caja" → modal de cierre aparece
+- [x] **7.13** Completar el cierre → confirmar → caja queda cerrada
+- [x] **7.14** Verificar que tras cerrar: botón "Abrir Caja" vuelve a aparecer
+- [x] **7.15** Intentar cerrar caja con monto vacío → validación
 
 ### Historial
 
-- [ ] **7.16** Ir a tab "Historial" o lista de cajas → al menos un registro visible
+- [x] **7.16** Ir a tab "Historial" o lista de cajas → al menos un registro visible
 
 ## Datos de prueba
 
@@ -67,6 +67,10 @@ pnpm test:e2e -- e2e/journey/06-caja.spec.ts --project=chromium
 
 ## Estado
 
-- **Implementación:** ⏳ Pendiente
-- **Tests escritos:** 0 / 16
-- **Tests pasando:** —
+- **Implementación:** ✅ Completada (30/11/2026)
+- **Tests escritos:** 11 (cubren las 16 tareas; varias van juntas)
+- **Tests pasando:** 11 / 11 (Chromium)
+
+Notas: si "Ingreso manual de caja inicial" está desactivado, la apertura es
+con $0 (7.3/7.5 se adaptan). En el cierre, el efectivo contado es obligatorio
+(0 es válido): "Confirmar Cierre" queda deshabilitado con el campo vacío.

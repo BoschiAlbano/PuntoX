@@ -156,10 +156,11 @@ export default function GastosView() {
       onConceptoChange();
       setNuevoConcepto("");
       addToast({ title: "Concepto creado", color: "success" });
-    } catch {
+    } catch (error) {
       addToast({
         title: "Error",
-        description: "No se pudo crear el concepto",
+        description:
+          error instanceof Error ? error.message : "No se pudo crear el concepto",
         color: "danger",
       });
     }
@@ -429,6 +430,7 @@ export default function GastosView() {
                     variant="flat"
                     className="bg-[#67afc3]/10 text-[#67afc3] hover:bg-[#67afc3]/20"
                     onPress={onConceptoOpen}
+                    aria-label="Nuevo concepto"
                   >
                     <Plus size={20} />
                   </Button>

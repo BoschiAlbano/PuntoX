@@ -1,5 +1,6 @@
 "use client";
 
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import GenericCrud from "@/components/shared/GenericCrud";
 import { Producto } from "@/lib/validations/producto.schema";
 import { Chip, Skeleton, Tooltip } from "@heroui/react";
@@ -164,7 +165,7 @@ async function bulkPatchProductos(
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error || err?.message || "Error al actualizar");
+      throw new Error(extractErrorMessage(err, "Error al actualizar"));
     }
   }
 }
