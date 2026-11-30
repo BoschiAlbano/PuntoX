@@ -319,41 +319,50 @@ export async function POST(req: NextRequest) {
     // algo que ARCA no tiene registrado). Si la tienda no usa AFIP, no se
     // hace este chequeo y la NC se crea igual que siempre (solo local).
     let comprobanteAsociadoIdResuelto: number | undefined;
+    // Letra de la factura acreditada: la NC sale en ARCA (y en el ticket)
+    // con esa letra.
+    let letraNotaCredito: "A" | "B" | "C" | null = null;
     if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
-      comprobanteAsociadoIdResuelto = data.comprobanteAsociadoId ?? undefined;
-
-      if (!comprobanteAsociadoIdResuelto && data.numeroComprobanteAsociado) {
-        const facturaAsociada = await prisma.comprobante.findFirst({
-          where: {
-            TenantId: tenantIdBigInt,
-            Numero: data.numeroComprobanteAsociado,
-            TipoComprobante: {
-              in: [
-                TIPO_COMPROBANTE_VENTA.FACTURA_A,
-                TIPO_COMPROBANTE_VENTA.FACTURA_B,
-                TIPO_COMPROBANTE_VENTA.FACTURA_C,
-              ],
-            },
-            EstaEliminado: false,
-          },
-        });
-        if (!facturaAsociada) {
-          return NextResponse.json(
-            {
-              error: `No se encontró una factura con el número ${data.numeroComprobanteAsociado}`,
-            },
-            { status: 400 },
-          );
-        }
-        comprobanteAsociadoIdResuelto = Number(facturaAsociada.Id);
-      }
-
-      if (!comprobanteAsociadoIdResuelto) {
+      if (!data.comprobanteAsociadoId && !data.numeroComprobanteAsociado) {
         return NextResponse.json(
           { error: "Comprobante asociado requerido para Nota de Crédito" },
           { status: 400 },
         );
       }
+
+      // Por Id o por número, siempre una Factura A/B/C de este comercio
+      const facturaAsociada = await prisma.comprobante.findFirst({
+        where: {
+          TenantId: tenantIdBigInt,
+          ...(data.comprobanteAsociadoId
+            ? { Id: BigInt(data.comprobanteAsociadoId) }
+            : { Numero: data.numeroComprobanteAsociado! }),
+          TipoComprobante: {
+            in: [
+              TIPO_COMPROBANTE_VENTA.FACTURA_A,
+              TIPO_COMPROBANTE_VENTA.FACTURA_B,
+              TIPO_COMPROBANTE_VENTA.FACTURA_C,
+            ],
+          },
+          EstaEliminado: false,
+        },
+        select: { Id: true, TipoComprobante: true },
+      });
+      if (!facturaAsociada) {
+        return NextResponse.json(
+          {
+            error: data.comprobanteAsociadoId
+              ? "No se encontró la factura asociada"
+              : `No se encontró una factura con el número ${data.numeroComprobanteAsociado}`,
+          },
+          { status: 400 },
+        );
+      }
+      comprobanteAsociadoIdResuelto = Number(facturaAsociada.Id);
+      letraNotaCredito =
+        ({ 1: "A", 2: "B", 3: "C" } as const)[
+          facturaAsociada.TipoComprobante as 1 | 2 | 3
+        ] ?? null;
 
       const tieneAfipHabilitado =
         await isFacturacionElectronicaHabilitada(tenantIdBigInt);
@@ -605,6 +614,11 @@ export async function POST(req: NextRequest) {
           arcaStatus: arcaResult ? (arcaResult.success ? 'AUTORIZADO' : 'RECHAZADO') : null,
           cae: arcaResult?.cae,
           caeFchVto: arcaResult?.caeFchVto,
+          // Número con el que ARCA autorizó el comprobante (puede no ser el
+          // número interno): va en el ticket y en el QR.
+          cbteNumero: arcaResult?.success ? arcaResult.cbteNumero : undefined,
+          // Solo Nota de Crédito: la letra de la factura que acredita
+          letra: letraNotaCredito,
           arcaErrores: arcaResult?.success === false
             ? [arcaResult.errores, arcaResult.observaciones].filter(Boolean).join(' | ')
             : undefined,

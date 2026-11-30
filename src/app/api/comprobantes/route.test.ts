@@ -245,4 +245,51 @@ describe("POST /api/comprobantes — Nota de Crédito y AFIP", () => {
     expect(res.status).toBe(201);
     expect(prisma.facturaElectronica.findUnique).not.toHaveBeenCalled();
   });
+
+  it("devuelve la letra de la factura acreditada para el ticket", async () => {
+    mockCommonSetup();
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
+      Id: 99n,
+      TipoComprobante: 2, // FACTURA_B
+    } as any);
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+    vi.mocked(prisma.$transaction).mockResolvedValue({
+      Id: 1n,
+      Numero: 1,
+      TipoComprobante: 6,
+      Total: 100,
+      Fecha: new Date(),
+    } as any);
+
+    const req = new NextRequest("http://localhost:3000/api/comprobantes", {
+      method: "POST",
+      body: JSON.stringify(baseNCBody()),
+    });
+    const res = await POST(req);
+    const data = await res.json();
+    expect(res.status).toBe(201);
+    expect(data.comprobante.letra).toBe("B");
+  });
+
+  it("con comprobanteAsociadoId busca la factura dentro del comercio", async () => {
+    mockCommonSetup();
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(null);
+
+    const req = new NextRequest("http://localhost:3000/api/comprobantes", {
+      method: "POST",
+      body: JSON.stringify(
+        baseNCBody({ numeroComprobanteAsociado: null, comprobanteAsociadoId: 77 }),
+      ),
+    });
+    const res = await POST(req);
+    const data = await res.json();
+    expect(res.status).toBe(400);
+    expect(data.error).toBe("No se encontró la factura asociada");
+    expect(prisma.comprobante.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ TenantId: 1n, Id: 77n }),
+      }),
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
 });

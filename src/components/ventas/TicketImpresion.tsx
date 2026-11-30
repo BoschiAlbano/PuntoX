@@ -261,9 +261,15 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
       const pdvStr = datosVenta.puntoVentaNum
         ? `${datosVenta.puntoVentaNum.toString().padStart(4, "0")}-`
         : "";
+      // Con CAE se imprime el número con el que ARCA lo autorizó (el mismo
+      // del QR), que puede no coincidir con el número interno.
+      const nroImpreso =
+        datosVenta.cae && datosVenta.cbteNro
+          ? datosVenta.cbteNro
+          : datosVenta.numeroComprobante;
       push(
         addLine(
-          `Comp: ${datosVenta.tipoComprobante} N° ${pdvStr}${datosVenta.numeroComprobante.toString().padStart(8, "0")}`,
+          `Comp: ${datosVenta.tipoComprobante} N° ${pdvStr}${nroImpreso.toString().padStart(8, "0")}`,
         ),
       );
       const clienteNombre = datosVenta.cliente?.Nombre

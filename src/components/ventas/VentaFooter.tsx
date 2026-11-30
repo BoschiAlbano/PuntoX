@@ -251,7 +251,10 @@ export default function VentaFooter({
         total: total,
         fecha: data.comprobante.fecha,
         numeroComprobante: data.comprobante.numero,
-        tipoComprobante: getTipoComprobanteLabel(tipoComprobante),
+        // Con letra ("Nota de Crédito B"): el QR de ARCA usa el código del tipo
+        tipoComprobante: data.comprobante.letra
+          ? `${getTipoComprobanteLabel(tipoComprobante)} ${data.comprobante.letra}`
+          : getTipoComprobanteLabel(tipoComprobante),
         formasPago: [...pagos],
         pie: configuracion?.observacionPieFactura,
         arcaStatus: data.comprobante.arcaStatus,
@@ -263,7 +266,7 @@ export default function VentaFooter({
           : fiscal?.puntoVenta
             ? Number(fiscal.puntoVenta)
             : 1,
-        cbteNro: data.comprobante.numero,
+        cbteNro: data.comprobante.cbteNumero ?? data.comprobante.numero,
       };
 
       setLastSaleData(ticketData);
