@@ -23,7 +23,8 @@ export default function EditarProveedorPage() {
       const res = await fetch(`/api/proveedores?Id=${id}`);
       if (!res.ok) throw new Error("Error fetching proveedor");
       const data = await res.json();
-      return data.data?.[0] || null;
+      const encontrado = data.data?.[0];
+      return encontrado && String(encontrado.Id) === id ? encontrado : null;
     },
     enabled: !!id,
   });

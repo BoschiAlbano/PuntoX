@@ -6,7 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import ClienteForm from "@/components/clientes/ClienteForm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Cliente } from "@/lib/validations/cliente.schema";
-import { handleError } from "@/lib/auth/errorHandler";
+import { handleError, extractErrorMessage } from "@/lib/auth/errorHandler";
 import { useState } from "react";
 
 export default function NuevoClientePage() {
@@ -23,7 +23,7 @@ export default function NuevoClientePage() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err?.error || err?.message || "Error al crear cliente");
+        throw new Error(extractErrorMessage(err, "Error al crear cliente"));
       }
       return res.json();
     },

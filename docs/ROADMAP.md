@@ -113,11 +113,12 @@ Emails de Auth (recuperar contraseña, invitaciones) vía Supabase con SMTP de R
 
 ### E2E
 
-Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–4, 7 y 8 completas (30/11/2026); 5, 6 y 9–13 pendientes.
+Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–5, 7 y 8 completas (30/11/2026); 6 y 9–13 pendientes.
 
 - [x] Fase 7 — Caja
 - [x] Fase 8 — Ventas (incluye Nota de Débito y de Crédito)
-- [ ] Fases 5, 6 — Clientes, Proveedores
+- [x] Fase 5 — Clientes
+- [ ] Fase 6 — Proveedores
 - [ ] Fases 9, 10, 11 — Compras, Empleados y Roles, Sucursales
 - [ ] Fases 12, 13 — Analytics y Viaje completo
 
@@ -125,6 +126,8 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–4, 7 y 8 
 - [x] **Cierre de caja con monto obligatorio** (30/11/2026) — hay que escribir el efectivo contado (0 si no quedó); antes un campo vacío cerraba como $0.
 - [x] **Nota de Crédito desde la factura** (30/11/2026) — se quitó del punto de venta, donde la factura se indicaba solo por número (cada tipo numera aparte y podía quedar asociada a otra). Botón en el detalle de la factura: productos y cantidades a devolver, con precios, descuento y letra de la factura; no se puede acreditar más de lo facturado (`POST /api/comprobantes/nota-credito`, cálculo en `src/lib/comprobantes/notaCredito.ts`).
 - [x] **Aviso de gasto mayor al efectivo en caja** (30/11/2026) — informa y deja guardar.
+- [x] **Edición de clientes y proveedores** (30/11/2026) — la pantalla de edición mostraba el primer registro de la lista (la API ignoraba `?Id=`); en clientes además no cargaba condición de IVA, ubicación ni cuenta corriente.
+- [ ] **CUIT de clientes** — `Persona.Dni` admite 8 caracteres: no se puede cargar un CUIT, necesario para Factura A (requiere migración).
 - [ ] **ARCA con descuento global (A/B)** — `prepararDatosAfip` calcula neto e IVA desde los renglones sin aplicar el descuento del comprobante, así que no coinciden con el total (revisar antes de producción).
 - [x] **Conceptos de gasto sin repetir** (30/11/2026) — sin distinguir mayúsculas, acentos ni espacios. Los errores de gastos muestran el mensaje de la API.
 

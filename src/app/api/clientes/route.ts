@@ -34,10 +34,18 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const busqueda = searchParams.get("q")?.trim() || "";
     const incluirInactivos = searchParams.get("incluirInactivos") === "true";
+    // Pantalla de edición: un registro puntual (activo o no). Antes se
+    // ignoraba y la pantalla mostraba el primero de la lista.
+    const idParam = searchParams.get("Id");
+    const porId =
+      idParam === null
+        ? null
+        : BigInt(/^\d+$/.test(idParam) ? idParam : 0);
 
     const where: Prisma.PersonaWhereInput = {
       TenantId: BigInt(tenantId),
-      ...(incluirInactivos ? {} : { EstaEliminado: false }),
+      ...(incluirInactivos || porId !== null ? {} : { EstaEliminado: false }),
+      ...(porId !== null && { Id: porId }),
       Persona_Cliente: { isNot: null },
       NOT: {
         AND: [

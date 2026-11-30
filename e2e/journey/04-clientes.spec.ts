@@ -1,396 +1,265 @@
-import { expect, Page } from "@playwright/test";
+/**
+ * Fase 5 — Gestión de Clientes (ver README-fase-05.md).
+ *
+ * El alta y la edición son páginas completas (/clientes/new y /clientes/[id]).
+ * "Cliente Test E2E" queda activo (lo usa la Fase 8); las pruebas de alta,
+ * edición y baja usan un cliente temporal.
+ */
+import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures/auth";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// FASE 5 — Gestión de Clientes
-//
-// Estructura de rutas (páginas completas, NO modales):
-//   /clientes              → lista con buscador y botón "Nuevo Cliente"
-//   /clientes/new          → formulario de creación (full-page)
-//   /clientes/[id]         → formulario de edición (full-page)
-//   /clientes/cuentas-corrientes → gestión de deudas
-//
-// Después de crear: formulario se resetea, permanece en /clientes/new
-// Después de editar: navega de vuelta a /clientes
-//
-// Toast de éxito creación: "Cliente creado correctamente. Puedes cargar el siguiente."
-// Toast de éxito edición:  "Cliente actualizado correctamente."
-// Toast de éxito borrado:  "Registro eliminado correctamente"
-//
-// Campos requeridos: Nombre, Apellido, Direccion, Mail, CondicionIvaId, LocalidadId
-// LocalidadId requiere cascade: Provincia → Departamento → Localidad
-//
-// Botones en columna ACCIONES (aria-label):
-//   CreditCardButton → "Ver cuenta corriente"
-//   EditButton       → "Editar" (sin nombre de item)
-//   DeleteButton     → "Eliminar" (sin nombre de item)
-// ─────────────────────────────────────────────────────────────────────────────
+const BUSCADOR = "Buscar por nombre, email, dni";
+const PERMANENTE = {
+  nombre: "Cliente Test",
+  apellido: "E2E",
+  mail: "cliente.test.e2e@test.com",
+  dni: "12345678",
+};
+const TEMPORAL = {
+  nombre: "Temporal",
+  apellido: `E2E ${Date.now()}`,
+  mail: `temporal.${Date.now()}@test.com`,
+  mailNuevo: `temporal.editado.${Date.now()}@test.com`,
+};
+const nombreTemporal = `${TEMPORAL.nombre} ${TEMPORAL.apellido}`;
 
-// ── Helper: seleccionar primer option de un HeroUI Select por placeholder ────
-async function selectFirstOption(page: Page, placeholderText: string) {
+/** Elige la primera opción de un Select por el texto de su placeholder. */
+async function elegirPrimera(page: Page, placeholder: string) {
   const trigger = page
     .locator("[aria-haspopup='listbox']")
-    .filter({ hasText: placeholderText });
-  await trigger.first().scrollIntoViewIfNeeded();
-  await trigger.first().click();
-
-  // Esperar que aparezca el listbox más reciente
-  const listbox = page.locator('[role="listbox"]').last();
-  await listbox.waitFor({ state: "visible", timeout: 10000 });
-  // Esperar que las animaciones de HeroUI terminen
-  await page.waitForTimeout(500);
-
-  // Seleccionar la primera opción dentro del listbox activo
-  const firstOption = listbox.locator('[role="option"]').first();
-  await firstOption.waitFor({ state: "visible", timeout: 8000 });
-  await firstOption.click({ force: true });
-  // Esperar cierre del dropdown antes del siguiente
-  await listbox.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
-  await page.waitForTimeout(300);
+    .filter({ hasText: placeholder })
+    .first();
+  await trigger.scrollIntoViewIfNeeded();
+  await trigger.click();
+  const lista = page.locator('[role="listbox"]').last();
+  const opcion = lista.locator('[role="option"]').first();
+  await expect(opcion).toBeVisible({ timeout: 15000 });
+  await page.waitForTimeout(400); // animación del desplegable
+  await opcion.click({ force: true });
+  await lista.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
 }
 
-// ── Helper: llenar el formulario de cliente con campos requeridos ─────────────
-async function fillClienteForm(
+async function llenarFormulario(
   page: Page,
-  opts: {
-    nombre: string;
-    apellido: string;
-    mail: string;
-    dni?: string;
-    telefono?: string;
-    direccion?: string;
-  },
+  c: { nombre: string; apellido: string; mail: string; dni?: string },
 ) {
-  // Nombre y Apellido
-  await page.getByPlaceholder("Juan").fill(opts.nombre);
-  await page.getByPlaceholder("Pérez").fill(opts.apellido);
-
-  // DNI (opcional)
-  if (opts.dni) {
-    await page.getByPlaceholder("12345678").fill(opts.dni);
-  }
-
-  // Email
-  await page.getByPlaceholder("cliente@ejemplo.com").fill(opts.mail);
-
-  // Teléfono (opcional)
-  if (opts.telefono) {
-    await page.getByPlaceholder("+54 11 1234-5678").fill(opts.telefono);
-  }
-
-  // Dirección
-  await page
-    .getByPlaceholder("Calle 123")
-    .fill(opts.direccion ?? "Calle Test 123");
-
-  // Condición IVA (Select)
-  await selectFirstOption(page, "Condición frente al IVA");
-
-  // Cascade: Provincia → Departamento → Localidad
-  await selectFirstOption(page, "Selecciona una provincia");
-  await page.waitForTimeout(600); // esperar carga de departamentos
-  await selectFirstOption(page, "Selecciona un departamento");
-  await page.waitForTimeout(600); // esperar carga de localidades
-  await selectFirstOption(page, "Selecciona una localidad");
+  await page.getByPlaceholder("Juan").fill(c.nombre);
+  await page.getByPlaceholder("Pérez").fill(c.apellido);
+  if (c.dni) await page.getByPlaceholder("12345678").fill(c.dni);
+  await page.getByPlaceholder("cliente@ejemplo.com").fill(c.mail);
+  await page.getByPlaceholder("+54 11 1234-5678").fill("11-9999-8888");
+  await page.getByPlaceholder("Calle 123").fill("Calle Test 123");
+  await elegirPrimera(page, "Condición frente al IVA");
+  await elegirPrimera(page, "Selecciona una provincia");
+  await elegirPrimera(page, "Selecciona un departamento");
+  await elegirPrimera(page, "Selecciona una localidad");
 }
 
-// ── Helper: limpiar clientes por nombre (idempotente) ────────────────────────
-async function limpiarClientes(page: Page, nombreCompleto: string) {
+async function irAAlta(page: Page) {
+  await page.goto("/clientes/new");
+  await expect(page.getByPlaceholder("Juan")).toBeVisible({ timeout: 30000 });
+  await page.waitForLoadState("networkidle");
+}
+
+/** Abre /clientes y espera la respuesta de la búsqueda. */
+async function buscar(page: Page, texto: string) {
   await page.goto("/clientes");
   await page.waitForLoadState("networkidle");
-  await page
-    .getByPlaceholder("Buscar por nombre, email, dni")
-    .fill(nombreCompleto);
-  await page.waitForTimeout(1200);
-
-  for (let i = 0; i < 10; i++) {
-    const row = page
-      .getByRole("row")
-      .filter({ hasText: nombreCompleto })
-      .first();
-    const visible = await row.isVisible().catch(() => false);
-    if (!visible) break;
-
-    const deleteBtn = row.getByRole("button", { name: /^eliminar$/i });
-    await deleteBtn.scrollIntoViewIfNeeded();
-    await deleteBtn.click({ force: true });
-    await expect(page.getByText(/Confirmar Eliminaci.n/i).first()).toBeVisible({
-      timeout: 8000,
-    });
-    await page.getByRole("button", { name: "Eliminar" }).click();
-    await page.waitForTimeout(1000);
-    // Refrescar búsqueda
-    await page
-      .getByPlaceholder("Buscar por nombre, email, dni")
-      .fill(nombreCompleto);
-    await page.waitForTimeout(800);
-  }
+  const respuesta = page.waitForResponse(
+    (r) =>
+      r.url().includes("/api/clientes") &&
+      r.request().method() === "GET" &&
+      decodeURIComponent(r.url().replace(/\+/g, " ")).includes(texto),
+    { timeout: 20000 },
+  );
+  await page.getByPlaceholder(BUSCADOR).fill(texto);
+  await respuesta;
+  await page.waitForTimeout(500); // render
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+const fila = (page: Page, texto: string) =>
+  page.getByRole("row").filter({ hasText: texto }).first();
 
 test.describe.serial("Fase 5 — Clientes", () => {
-  test.describe("Lista y navegación", () => {
-    test("5.1 /clientes carga con buscador y botón 'Nuevo Cliente'", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
-
-      await expect(
-        page.getByPlaceholder("Buscar por nombre, email, dni"),
-      ).toBeVisible({ timeout: 10000 });
-      await expect(
-        page.getByRole("button", { name: "Nuevo Cliente" }),
-      ).toBeVisible({ timeout: 5000 });
+  test("5.1 /clientes muestra la tabla con buscador y 'Nuevo Cliente'", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/clientes");
+    await expect(page.getByPlaceholder(BUSCADOR)).toBeVisible({
+      timeout: 30000,
     });
+    await expect(
+      page.getByRole("button", { name: "Nuevo Cliente" }),
+    ).toBeVisible();
+  });
 
-    test("5.2 'Nuevo Cliente' navega a /clientes/new con el formulario", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
+  test("5.2 'Nuevo Cliente' abre el formulario", async ({ e2ePage: page }) => {
+    await page.goto("/clientes");
+    await page
+      .getByRole("button", { name: "Nuevo Cliente" })
+      .click({ timeout: 30000 });
+    await page.waitForURL("**/clientes/new", { timeout: 20000 });
+    for (const p of ["Juan", "Pérez", "cliente@ejemplo.com", "Calle 123"]) {
+      await expect(page.getByPlaceholder(p)).toBeVisible({ timeout: 15000 });
+    }
+  });
 
-      await page.getByRole("button", { name: "Nuevo Cliente" }).click();
-      await page.waitForURL("**/clientes/new", { timeout: 10000 });
+  test("5.6 sin los datos obligatorios no se puede guardar", async ({
+    e2ePage: page,
+  }) => {
+    await irAAlta(page);
+    const guardar = page.getByRole("button", { name: "Guardar" });
+    await expect(guardar).toBeDisabled();
+    await page.getByPlaceholder("Pérez").fill("Sin Nombre");
+    await expect(guardar).toBeDisabled();
+  });
 
-      await expect(page.getByPlaceholder("Juan")).toBeVisible({
-        timeout: 8000,
-      });
-      await expect(page.getByPlaceholder("Pérez")).toBeVisible({
-        timeout: 5000,
-      });
-      await expect(page.getByPlaceholder("Calle 123")).toBeVisible({
-        timeout: 5000,
-      });
+  // Pendiente: el documento admite 8 caracteres (Persona.Dni VarChar(8)), así
+  // que no se puede cargar un CUIT, que es obligatorio para Factura A.
+  test.fixme("5.7 CUIT: acepta 11 dígitos y rechaza letras", async () => {});
+
+  test("asegura el cliente permanente 'Cliente Test E2E' (Fase 8)", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(120_000);
+    await buscar(page, PERMANENTE.nombre);
+    if (
+      await fila(page, PERMANENTE.nombre)
+        .filter({ hasText: PERMANENTE.apellido })
+        .count()
+    ) {
+      return;
+    }
+    await irAAlta(page);
+    await llenarFormulario(page, PERMANENTE);
+    await page.getByRole("button", { name: "Guardar" }).click();
+    await expect(
+      page.getByText(/Cliente creado correctamente/i).first(),
+    ).toBeVisible({ timeout: 20000 });
+  });
+
+  test("5.8 email inválido → error y no se crea", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await irAAlta(page);
+    await llenarFormulario(page, {
+      nombre: "Invalido",
+      apellido: "E2E",
+      mail: "esto-no-es-un-email",
     });
-  }); // Lista y navegación
+    await page.getByRole("button", { name: "Guardar" }).click();
+    await expect(page.getByText(/Datos inválidos|Email inválido/).first()).toBeVisible(
+      { timeout: 15000 },
+    );
+    await expect(page.getByText(/Cliente creado correctamente/i)).toHaveCount(0);
+  });
 
-  test.describe("Crear", () => {
-    test("5.3 crear 'Cliente Test E2E' con datos completos → toast de éxito", async ({
-      e2ePage: page,
-    }) => {
-      test.setTimeout(120_000); // limpieza puede tomar tiempo
+  test("5.3 crear un cliente completo → aparece en la tabla", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await irAAlta(page);
+    await llenarFormulario(page, TEMPORAL);
+    await page.getByRole("button", { name: "Guardar" }).click();
+    await expect(
+      page.getByText(/Cliente creado correctamente/i).first(),
+    ).toBeVisible({ timeout: 20000 });
+    await buscar(page, TEMPORAL.apellido);
+    await expect(fila(page, TEMPORAL.apellido)).toBeVisible();
+  });
 
-      // Limpiar duplicados de runs anteriores
-      await limpiarClientes(page, "Cliente Test E2E");
-
-      await page.goto("/clientes/new");
-      await page.waitForLoadState("networkidle");
-
-      await fillClienteForm(page, {
-        nombre: "Cliente Test",
-        apellido: "E2E",
-        dni: "12345678",
-        mail: "cliente.test.e2e@test.com",
-        telefono: "+54 11 1111-2222",
-        direccion: "Calle Test 123",
-      });
-
-      await page.getByRole("button", { name: "Guardar" }).click();
-
-      await expect(
-        page.getByText(/Cliente creado correctamente/i).first(),
-      ).toBeVisible({ timeout: 15000 });
+  test("un email ya registrado no se puede repetir", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await irAAlta(page);
+    await llenarFormulario(page, {
+      nombre: "Repetido",
+      apellido: "E2E",
+      mail: TEMPORAL.mail,
     });
+    await page.getByRole("button", { name: "Guardar" }).click();
+    await expect(
+      page.getByText("El correo ya está registrado").first(),
+    ).toBeVisible({ timeout: 15000 });
+  });
 
-    test("5.4 crear cliente permanente 'Cliente E2E' para Fase 8", async ({
-      e2ePage: page,
-    }) => {
-      test.setTimeout(120_000);
+  test("5.4 buscar por nombre y por email", async ({ e2ePage: page }) => {
+    await buscar(page, TEMPORAL.apellido);
+    await expect(fila(page, TEMPORAL.apellido)).toBeVisible();
+    await buscar(page, TEMPORAL.mail);
+    await expect(fila(page, TEMPORAL.apellido)).toBeVisible();
+  });
 
-      // Verificar si ya existe (idempotente)
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
-      await page
-        .getByPlaceholder("Buscar por nombre, email, dni")
-        .fill("Cliente E2E");
-      await page.waitForTimeout(1200);
+  test("5.5 editar email y teléfono → se ven en la tabla", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await buscar(page, TEMPORAL.apellido);
+    await fila(page, TEMPORAL.apellido)
+      .getByRole("button", { name: /^editar$/i })
+      .click();
+    await page.waitForURL(/\/clientes\/\d+/, { timeout: 20000 });
+    const mail = page.getByPlaceholder("cliente@ejemplo.com");
+    await expect(mail).toHaveValue(TEMPORAL.mail, { timeout: 20000 });
+    await expect(page.getByPlaceholder("Pérez")).toHaveValue(TEMPORAL.apellido);
+    // Condición de IVA y ubicación cargadas: se puede actualizar sin retocarlas
+    await expect(page.getByRole("button", { name: "Actualizar" })).toBeEnabled();
+    await mail.fill(TEMPORAL.mailNuevo);
+    await page.getByPlaceholder("+54 11 1234-5678").fill("11-2222-3333");
+    await page.getByRole("button", { name: "Actualizar" }).click();
+    await expect(
+      page.getByText(/Cliente actualizado correctamente/i).first(),
+    ).toBeVisible({ timeout: 20000 });
 
-      const yaExiste = await page
-        .getByRole("row")
-        .filter({ hasText: "Cliente E2E" })
-        .first()
-        .isVisible()
-        .catch(() => false);
+    await buscar(page, TEMPORAL.mailNuevo);
+    await expect(fila(page, TEMPORAL.apellido)).toContainText("11-2222-3333");
+  });
 
-      if (yaExiste) return; // Idempotente — ya existe
+  test("5.9 'Más opciones' muestra acciones", async ({ e2ePage: page }) => {
+    await page.goto("/clientes");
+    await page
+      .getByRole("button", { name: /Más opciones/i })
+      .first()
+      .click({ timeout: 30000 });
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
+  });
 
-      await page.goto("/clientes/new");
-      await page.waitForLoadState("networkidle");
+  test("5.10 paginación (si hay más de una página)", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/clientes");
+    await page.waitForLoadState("networkidle");
+    const pagina2 = page.getByRole("button", { name: "pagination item 2" });
+    test.skip(
+      (await pagina2.count()) === 0,
+      "El comercio de prueba tiene una sola página de clientes",
+    );
+    await pagina2.first().click();
+    await expect(page).toHaveURL(/page=2/);
+  });
 
-      await fillClienteForm(page, {
-        nombre: "Cliente",
-        apellido: "E2E",
-        dni: "99999999",
-        mail: "cliente.e2e@test.com",
-        telefono: "+54 11 9999-8888",
-        direccion: "Av. E2E 999",
-      });
+  test("5.11 desactivar el cliente temporal → desaparece de la tabla", async ({
+    e2ePage: page,
+  }) => {
+    await buscar(page, TEMPORAL.apellido);
+    await fila(page, TEMPORAL.apellido)
+      .getByRole("button", { name: "Desactivar" })
+      .click();
+    await expect(
+      page.getByText("Cliente desactivado correctamente").first(),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      page.getByRole("row").filter({ hasText: nombreTemporal }),
+    ).toHaveCount(0, { timeout: 15000 });
+  });
 
-      await page.getByRole("button", { name: "Guardar" }).click();
-
-      await expect(
-        page.getByText(/Cliente creado correctamente/i).first(),
-      ).toBeVisible({ timeout: 15000 });
-    });
-  }); // Crear
-
-  test.describe("Buscar y verificar", () => {
-    test("5.5 buscar 'Cliente Test E2E' → aparece en tabla", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
-
-      await page
-        .getByPlaceholder("Buscar por nombre, email, dni")
-        .fill("Cliente Test");
-      await page.waitForTimeout(1200);
-
-      await expect(
-        page
-          .getByRole("row")
-          .filter({ hasText: "Cliente Test" })
-          .filter({ hasText: "E2E" })
-          .first(),
-      ).toBeVisible({ timeout: 10000 });
-    });
-
-    test("5.6 buscar 'Cliente E2E' → aparece en tabla", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
-
-      await page
-        .getByPlaceholder("Buscar por nombre, email, dni")
-        .fill("cliente.e2e@test.com");
-      await page.waitForTimeout(1200);
-
-      await expect(
-        page
-          .getByRole("row")
-          .filter({ hasText: "Cliente" })
-          .filter({ hasText: "E2E" })
-          .first(),
-      ).toBeVisible({ timeout: 10000 });
-    });
-  }); // Buscar y verificar
-
-  test.describe("Editar", () => {
-    test("5.7 click Editar en 'Cliente Test E2E' → abre /clientes/[id]", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
-
-      await page
-        .getByPlaceholder("Buscar por nombre, email, dni")
-        .fill("Cliente Test");
-      await page.waitForTimeout(1200);
-
-      const row = page
-        .getByRole("row")
-        .filter({ hasText: "Cliente Test" })
-        .filter({ hasText: "E2E" })
-        .first();
-
-      const editBtn = row.getByRole("button", { name: /^editar$/i });
-      await editBtn.scrollIntoViewIfNeeded();
-      await editBtn.click({ force: true });
-
-      await page.waitForURL(/\/clientes\/\d+/, { timeout: 10000 });
-      await expect(page.getByPlaceholder("Juan")).toBeVisible({
-        timeout: 8000,
-      });
-    });
-
-    test("5.8 editar teléfono → guardar → toast → vuelve a /clientes", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
-
-      await page
-        .getByPlaceholder("Buscar por nombre, email, dni")
-        .fill("Cliente Test");
-      await page.waitForTimeout(1200);
-
-      const row = page
-        .getByRole("row")
-        .filter({ hasText: "Cliente Test" })
-        .filter({ hasText: "E2E" })
-        .first();
-
-      const editBtn = row.getByRole("button", { name: /^editar$/i });
-      await editBtn.scrollIntoViewIfNeeded();
-      await editBtn.click({ force: true });
-      await page.waitForURL(/\/clientes\/\d+/, { timeout: 10000 });
-      await page.waitForLoadState("networkidle");
-
-      // Editar el teléfono
-      const telInput = page.getByPlaceholder("+54 11 1234-5678");
-      await telInput.click({ clickCount: 3 });
-      await telInput.fill("+54 11 9999-0000");
-
-      await page.getByRole("button", { name: "Actualizar" }).click();
-
-      await expect(
-        page.getByText(/Cliente actualizado correctamente/i).first(),
-      ).toBeVisible({ timeout: 15000 });
-
-      await page.waitForURL("**/clientes", { timeout: 10000 });
-      expect(page.url()).toContain("/clientes");
-    });
-  }); // Editar
-
-  test.describe("Eliminar", () => {
-    test("5.9 eliminar 'Cliente Test E2E' → confirmación → desaparece de tabla", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes");
-      await page.waitForLoadState("networkidle");
-
-      await page
-        .getByPlaceholder("Buscar por nombre, email, dni")
-        .fill("Cliente Test");
-      await page.waitForTimeout(1200);
-
-      const row = page
-        .getByRole("row")
-        .filter({ hasText: "Cliente Test" })
-        .filter({ hasText: "E2E" })
-        .first();
-
-      const deleteBtn = row.getByRole("button", { name: /^eliminar$/i });
-      await deleteBtn.scrollIntoViewIfNeeded();
-      await deleteBtn.click({ force: true });
-
-      await expect(
-        page.getByText(/Confirmar Eliminaci.n/i).first(),
-      ).toBeVisible({ timeout: 8000 });
-      await page.getByRole("button", { name: "Eliminar" }).click();
-
-      await expect(
-        page.getByText(/Registro eliminado correctamente/i).first(),
-      ).toBeVisible({ timeout: 10000 });
-    });
-  }); // Eliminar
-
-  test.describe("Submódulos", () => {
-    test("5.10 /clientes/cuentas-corrientes carga correctamente", async ({
-      e2ePage: page,
-    }) => {
-      await page.goto("/clientes/cuentas-corrientes");
-      await page.waitForLoadState("networkidle");
-
-      expect(page.url()).not.toContain("/signin");
-      expect(page.url()).not.toContain("/onboarding");
-
-      await expect(
-        page.getByText(/cuenta.* corriente|deuda|saldo/i).first(),
-      ).toBeVisible({ timeout: 10000 });
-    });
-  }); // Submódulos
-}); // Fase 5 — Clientes
+  test("/clientes/cuentas-corrientes carga", async ({ e2ePage: page }) => {
+    await page.goto("/clientes/cuentas-corrientes");
+    await expect(
+      page.getByText(/cuenta.* corriente|deuda|saldo/i).first(),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page).toHaveURL(/cuentas-corrientes/);
+  });
+});

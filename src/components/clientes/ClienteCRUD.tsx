@@ -1,5 +1,6 @@
 "use client";
 
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -31,7 +32,7 @@ async function bulkPatchClientes(
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error || err?.message || "Error al actualizar");
+      throw new Error(extractErrorMessage(err, "Error al actualizar"));
     }
   }
 }

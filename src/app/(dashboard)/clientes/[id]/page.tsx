@@ -6,7 +6,8 @@ import { ArrowLeft } from "lucide-react";
 import ClienteForm from "@/components/clientes/ClienteForm";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { Cliente } from "@/lib/validations/cliente.schema";
-import { handleError } from "@/lib/auth/errorHandler";
+import { clienteAdapter } from "@/lib/adapters/cliente.adapter";
+import { handleError, extractErrorMessage } from "@/lib/auth/errorHandler";
 import { useBreadcrumbStore } from "@/store/useBreadcrumbStore";
 import { useEffect } from "react";
 import { LoadingComponent } from "@/components/loading/loading";
@@ -23,7 +24,12 @@ export default function EditarClientePage() {
       const res = await fetch(`/api/clientes?Id=${id}`);
       if (!res.ok) throw new Error("Error fetching cliente");
       const data = await res.json();
-      return data.data?.[0] || null;
+      const encontrado = data.data?.[0];
+      // El adaptador aplana condición de IVA, provincia y cuenta corriente,
+      // que es lo que espera el formulario
+      return encontrado && String(encontrado.Id) === id
+        ? clienteAdapter(encontrado)
+        : null;
     },
     enabled: !!id,
   });
@@ -50,7 +56,7 @@ export default function EditarClientePage() {
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(
-          err?.error || err?.message || "Error al actualizar cliente",
+          extractErrorMessage(err, "Error al actualizar cliente"),
         );
       }
       return res.json();

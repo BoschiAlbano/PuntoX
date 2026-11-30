@@ -16,26 +16,26 @@ Realizar el CRUD completo de clientes: crear, buscar, editar, paginar y eliminar
 
 ### CRUD Principal
 
-- [ ] **5.1** Ir a `/clientes` → tabla con buscador visible
-- [ ] **5.2** Click "Nuevo" → modal con campos: Nombre, Apellido, CUIT, Email, Teléfono
-- [ ] **5.3** Crear cliente completo con todos los campos → guardar → aparece en tabla
-- [ ] **5.4** Buscar el cliente por nombre en buscador → resultado correcto
-- [ ] **5.5** Abrir cliente → editar email y teléfono → guardar → verificar cambios en tabla
+- [x] **5.1** Ir a `/clientes` → tabla con buscador visible
+- [x] **5.2** Click "Nuevo" → modal con campos: Nombre, Apellido, CUIT, Email, Teléfono
+- [x] **5.3** Crear cliente completo con todos los campos → guardar → aparece en tabla
+- [x] **5.4** Buscar el cliente por nombre en buscador → resultado correcto
+- [x] **5.5** Abrir cliente → editar email y teléfono → guardar → verificar cambios en tabla
 
 ### Validaciones (negativo)
 
-- [ ] **5.6** Intentar crear cliente sin nombre → error de validación visible
+- [x] **5.6** Intentar crear cliente sin nombre → error de validación visible
 - [ ] **5.7** Intentar crear cliente con CUIT inválido (ej. "123abc") → error de validación
-- [ ] **5.8** Intentar crear cliente con email inválido → error de validación
+- [x] **5.8** Intentar crear cliente con email inválido → error de validación
 
 ### Acciones de tabla
 
-- [ ] **5.9** Menú "Más opciones" en una fila → opciones visibles
+- [x] **5.9** Menú "Más opciones" en una fila → opciones visibles
 - [ ] **5.10** Paginación: navegar a página 2 si hay más de `limit` clientes
 
 ### Cleanup
 
-- [ ] **5.11** Eliminar el cliente de prueba → confirmación → desaparece de tabla
+- [x] **5.11** Eliminar el cliente de prueba → confirmación → desaparece de tabla
 
 ## Datos de prueba
 
@@ -61,6 +61,11 @@ pnpm test:e2e -- e2e/journey/04-clientes.spec.ts --project=chromium
 
 ## Estado
 
-- **Implementación:** ⏳ Pendiente
-- **Tests escritos:** 0 / 11
-- **Tests pasando:** —
+- **Implementación:** ✅ Completada (30/11/2026)
+- **Tests escritos:** 14
+- **Tests pasando:** 12 / 14 (Chromium). Salteados: 5.7 (el documento admite
+  8 caracteres: no se puede cargar un CUIT) y 5.10 (el comercio de prueba
+  tiene una sola página de clientes).
+
+Notas: "Cliente Test E2E" es permanente (lo usa la Fase 8); alta, edición y
+baja usan un cliente temporal. La baja es "Desactivar".

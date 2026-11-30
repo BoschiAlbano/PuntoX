@@ -142,3 +142,15 @@ describe("POST /api/clientes", () => {
     expect(Array.isArray(data.details)).toBe(true);
   });
 });
+
+describe("GET /api/clientes?Id= (pantalla de edición)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("filtra por ese registro, aunque esté inactivo", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, user: {} } as any);
+    await GET(new NextRequest("http://localhost:3000/api/clientes?Id=77"));
+    const where = vi.mocked(prisma.persona.findMany).mock.calls[0][0]!.where!;
+    expect(where).toMatchObject({ Id: 77n, TenantId: 1n });
+    expect(where).not.toHaveProperty("EstaEliminado");
+  });
+});
