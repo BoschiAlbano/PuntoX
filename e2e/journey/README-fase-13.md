@@ -21,7 +21,7 @@ Simular en un solo flujo continuo el día laboral completo de un comerciante usa
 
 ### PASO 1: Login y bienvenida
 
-- [ ] **13.1** Login con `admin_e2e` / `E2Etest123!` → redirige a `/ventas`
+- [ ] **13.1** Login con `admin_e2e` / `(ver .env.e2e)` → redirige a `/ventas`
 - [ ] **13.2** Sidebar visible con todos los módulos habilitados
 
 ### PASO 2: Configurar la tienda

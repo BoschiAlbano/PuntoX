@@ -143,7 +143,7 @@ Playwright arranca automáticamente el servidor de desarrollo (`pnpm dev`) si no
 
 **Forma recomendada de ejecutar E2E:** Si los tests fallan en modo headless (timeouts en login, `ERR_ABORTED`, elementos no visibles), usar `pnpm test:e2e:ui` — la UI suele pasar porque reduce paralelismo y da más margen a la carga de la app.
 
-**Tests con login real:** Los archivos `auth/login-*.spec.ts` usan el fixture `e2e/fixtures/auth.ts` que hace login con usuario de Supabase. Credenciales por defecto: `E2E_USER` (default: Agucho), `E2E_PASSWORD` (default: 12345678). Para CI u otro usuario, definir las variables de entorno. Ver `.env.e2e.example`.
+**Tests con login real:** Los archivos `auth/login-*.spec.ts` usan el fixture `e2e/fixtures/auth.ts` que hace login con usuario de Supabase. Las credenciales (`E2E_USER`, `E2E_PASSWORD`, `SA_PASSWORD`, `E2E_ADMIN_PASSWORD`) salen de `.env.e2e`, que no se sube a git: copiar `.env.e2e.example`. Sin valores por defecto.
 
 ---
 

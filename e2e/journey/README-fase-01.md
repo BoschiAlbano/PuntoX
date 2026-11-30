@@ -21,7 +21,7 @@ import { test } from "../fixtures/auth";
 
 ### Tests a implementar en `e2e/auth/login-completo.spec.ts`
 
-- [x] **1.1** Login con credenciales válidas (`admin_e2e` / `E2Etest123!`) → redirige a `/ventas`
+- [x] **1.1** Login con credenciales válidas (`admin_e2e` / `(ver .env.e2e)`) → redirige a `/ventas`
 - [x] **1.2** Login con contraseña incorrecta → mensaje de error visible en pantalla
 - [x] **1.3** Login con usuario inexistente → mensaje de error visible
 - [x] **1.3b** Campos vacíos: botón deshabilitado o validación al enviar
@@ -64,7 +64,7 @@ test.describe("Autenticación — Flujos completos", () => {
   test("1.2 contraseña incorrecta muestra error", async ({ page }) => {
     await page.goto("/signin");
     await page.getByLabel(/nombre de usuario/i).fill("admin_e2e");
-    await page.getByLabel(/contraseña/i).fill("wrongpassword");
+    await page.getByLabel("Contraseña", { exact: true }).fill("wrongpassword");
     await page.getByRole("button", { name: /ingresar/i }).click();
     await expect(page.getByText(/contraseña|credenciales|error/i)).toBeVisible({
       timeout: 8000,

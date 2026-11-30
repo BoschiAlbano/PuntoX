@@ -31,7 +31,7 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | -------------- | --------------------------------------- |
 | Nombre tienda  | `Tienda E2E PuntoX`                     |
 | Username admin | `admin_e2e`                             |
-| Password admin | `E2Etest123!`                           |
+| Password admin | `(ver .env.e2e)`                           |
 | Email          | `admin.e2e@puntox-test.com`             |
 | Plan           | Plan Básico                             |
 | Creado vía     | Panel SuperAdmin → `/admin/tenants/new` |

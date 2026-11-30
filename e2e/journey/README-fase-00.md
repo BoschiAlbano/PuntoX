@@ -9,7 +9,7 @@ Crear la tienda de testing dedicada **"Tienda E2E PuntoX"** usando el panel de S
 | Campo    | Valor                           |
 | -------- | ------------------------------- |
 | Username | `superadmin`                    |
-| Password | `12345678`                      |
+| Password | `(SA_PASSWORD en .env.e2e)`                      |
 | Panel    | `/admin` → `/admin/tenants/new` |
 
 ## Credenciales del Tenant E2E (a crear)
@@ -18,7 +18,7 @@ Crear la tienda de testing dedicada **"Tienda E2E PuntoX"** usando el panel de S
 | -------------- | --------------------------- |
 | Nombre tienda  | `Tienda E2E PuntoX`         |
 | Username admin | `admin_e2e`                 |
-| Password admin | `E2Etest123!`               |
+| Password admin | `(ver .env.e2e)`               |
 | Email admin    | `admin.e2e@puntox-test.com` |
 
 ## Archivos implementados
@@ -54,7 +54,7 @@ Archivo: `e2e/journey/00-admin-panel.spec.ts`
 - [x] Navegar a `/admin/tenants/new`
 - [x] Completar formulario con datos de la tienda E2E
 - [x] Verificar que la tienda "Tienda E2E PuntoX" aparece en `/admin/tenants`
-- [x] Verificar que login con `admin_e2e` / `E2Etest123!` funciona correctamente
+- [x] Verificar que login con `admin_e2e` / `(ver .env.e2e)` funciona correctamente
 
 ## Cómo ejecutar
 

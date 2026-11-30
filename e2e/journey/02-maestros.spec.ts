@@ -80,6 +80,27 @@ async function clickRowAction(
   await btn.click();
 }
 
+/**
+ * Desactiva la fila con el botón "Desactivar <nombre>" (baja lógica, sin
+ * modal de confirmación) y verifica el aviso y que la fila ya no se vea
+ * (la tabla muestra solo activos por defecto).
+ */
+async function desactivarFila(
+  page: Page,
+  nombre: string,
+  avisoDesactivado: RegExp,
+) {
+  await page
+    .getByRole("button", { name: `Desactivar ${nombre}`, exact: true })
+    .click();
+  await expect(page.getByText(avisoDesactivado).first()).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(
+    page.getByRole("row").filter({ hasText: nombre }),
+  ).toHaveCount(0, { timeout: 10000 });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
@@ -164,7 +185,7 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
     ).toBeVisible({ timeout: 10000 });
   });
 
-  test("3.5 eliminar 'Marca Test E2E Editada' → desaparece de tabla", async ({
+  test("3.5 desactivar 'Marca Test E2E Editada' → desaparece de tabla", async ({
     e2ePage: page,
   }) => {
     await page.goto("/productos/marcas");
@@ -175,17 +196,11 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
       .fill("Marca Test E2E Editada");
     await page.waitForTimeout(800);
 
-    await clickRowAction(page, "Marca Test E2E Editada", "last");
-
-    // Confirmar en modal
-    await expect(page.getByText(/Confirmar Eliminaci/i).first()).toBeVisible({
-      timeout: 8000,
-    });
-    await page.getByRole("button", { name: "Eliminar" }).click();
-
-    await expect(
-      page.getByText("Registro eliminado correctamente").first(),
-    ).toBeVisible({ timeout: 10000 });
+    await desactivarFila(
+      page,
+      "Marca Test E2E Editada",
+      /Marca desactivada correctamente/,
+    );
   });
 
   test("3.6 crear marca permanente 'Marca E2E' (necesaria para Fase 4)", async ({
@@ -276,7 +291,7 @@ test.describe.serial("Fase 3 — Rubros (/productos/rubros)", () => {
     ).toBeVisible({ timeout: 10000 });
   });
 
-  test("3.10 eliminar 'Rubro Test E2E Editado' → desaparece de tabla", async ({
+  test("3.10 desactivar 'Rubro Test E2E Editado' → desaparece de tabla", async ({
     e2ePage: page,
   }) => {
     await page.goto("/productos/rubros");
@@ -287,16 +302,11 @@ test.describe.serial("Fase 3 — Rubros (/productos/rubros)", () => {
       .fill("Rubro Test E2E Editado");
     await page.waitForTimeout(800);
 
-    await clickRowAction(page, "Rubro Test E2E Editado", "last");
-
-    await expect(page.getByText(/Confirmar Eliminaci/i).first()).toBeVisible({
-      timeout: 8000,
-    });
-    await page.getByRole("button", { name: "Eliminar" }).click();
-
-    await expect(
-      page.getByText("Registro eliminado correctamente").first(),
-    ).toBeVisible({ timeout: 10000 });
+    await desactivarFila(
+      page,
+      "Rubro Test E2E Editado",
+      /Rubro desactivado correctamente/,
+    );
   });
 
   test("3.11 crear rubro permanente 'Rubro E2E' (necesario para Fase 4)", async ({
@@ -365,7 +375,7 @@ test.describe
     ).toBeVisible({ timeout: 8000 });
   });
 
-  test("3.14 eliminar 'Unidad Temporal' → desaparece de tabla", async ({
+  test("3.14 desactivar 'Unidad Temporal' → desaparece de tabla", async ({
     e2ePage: page,
   }) => {
     await page.goto("/productos/unidades");
@@ -376,16 +386,11 @@ test.describe
       .fill("Unidad Temporal");
     await page.waitForTimeout(800);
 
-    await clickRowAction(page, "Unidad Temporal", "last");
-
-    await expect(page.getByText(/Confirmar Eliminaci/i).first()).toBeVisible({
-      timeout: 8000,
-    });
-    await page.getByRole("button", { name: "Eliminar" }).click();
-
-    await expect(
-      page.getByText("Registro eliminado correctamente").first(),
-    ).toBeVisible({ timeout: 10000 });
+    await desactivarFila(
+      page,
+      "Unidad Temporal",
+      /Unidad de medida desactivada correctamente/,
+    );
   });
 
   test("3.15 crear unidad permanente 'Un' (necesaria para Fase 4)", async ({

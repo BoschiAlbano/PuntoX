@@ -13,7 +13,7 @@
 │                  pnpm test:e2e                      │
 │                                                     │
 │  1. global-setup.ts  (corre UNA VEZ al inicio)      │
-│     ├── Intenta login con admin_e2e / E2Etest123!   │
+│     ├── Intenta login con admin_e2e / <contraseña de .env.e2e>   │
 │     │   ├── OK → tenant ya existe → continúa        │
 │     │   └── Fail → login como superadmin            │
 │     │           → /admin/tenants/new                │
@@ -29,8 +29,8 @@
 
 | Rol            | Username     | Password      | Cuándo se usa                                 |
 | -------------- | ------------ | ------------- | --------------------------------------------- |
-| **SuperAdmin** | `superadmin` | `12345678`    | Solo en `global-setup.ts` y specs de `/admin` |
-| **Admin E2E**  | `admin_e2e`  | `E2Etest123!` | Todos los tests de `journey/`                 |
+| **SuperAdmin** | `superadmin` | `SA_PASSWORD` (.env.e2e)    | Solo en `global-setup.ts` y specs de `/admin` |
+| **Admin E2E**  | `admin_e2e`  | `(ver .env.e2e)` | Todos los tests de `journey/`                 |
 
 Las credenciales E2E están centralizadas en `e2e/fixtures/e2e-tenant.ts`.  
 El `global-setup.ts` las usa para crear el tenant si no existe.
@@ -111,13 +111,13 @@ Los nuevos en `e2e/journey/` usan el fixture `e2ePage` (tenant E2E dedicado).
 
 ```
 1. Abrir navegador headless
-2. Ir a /signin → login como "superadmin" / "12345678"
+2. Ir a /signin → login como "superadmin" (contraseña: SA_PASSWORD de .env.e2e)
    ↳ Si falla el login como admin_e2e (tenant no existe):
        a. Login SuperAdmin → /admin
        b. Ir a /admin/tenants/new
        c. Seleccionar Plan (primero disponible)
        d. Completar datos del comercio: "Tienda E2E PuntoX"
-       e. Completar datos del admin: admin_e2e / E2Etest123!
+       e. Completar datos del admin: admin_e2e / <contraseña de .env.e2e>
        f. Submit → esperar redirección a /admin/tenants
    ↳ Si login admin_e2e OK → el tenant ya existe → skip creación
 3. Cerrar navegador
@@ -599,15 +599,15 @@ pnpm test:e2e -- --list
 # El global-setup las usa internamente desde e2e/fixtures/e2e-tenant.ts.
 # Solo sobreescribir si se quiere usar credenciales diferentes:
 # E2E_TENANT_USER=admin_e2e
-# E2E_TENANT_PASSWORD=E2Etest123!
+# E2E_TENANT_PASSWORD=<contraseña de .env.e2e>
 
 # ── SuperAdmin (para el global-setup) ────────────────────────────────
 SA_USERNAME=superadmin        # default: "superadmin"
-SA_PASSWORD=12345678          # default: "12345678"
+SA_PASSWORD=          # en .env.e2e, sin default
 
 # ── Tests legacy (e2e/{modulo}/*.spec.ts existentes) ─────────────────
 E2E_USER=Agucho               # default: "Agucho"
-E2E_PASSWORD=12345678         # default: "12345678"
+E2E_PASSWORD=         # en .env.e2e, sin default
 
 # ── App URL ───────────────────────────────────────────────────────────
 BASE_URL=http://localhost:3000  # default

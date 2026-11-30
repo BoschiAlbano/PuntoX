@@ -137,35 +137,60 @@ test.describe.serial("Fase 4 — Productos", () => {
     });
   }); // Lista y navegacion
 
-  // ── Helper: eliminar todos los productos con un nombre dado (limpieza idempotente) ──
-  async function limpiarProductos(page: Page, nombre: string) {
-    await page.goto("/productos");
-    await page.waitForLoadState("networkidle");
+  // ── Helpers: desactivar productos (la fila tiene "Desactivar <nombre>", sin
+  // modal de confirmación; la tabla muestra solo activos por defecto) ──
+  async function desactivarProducto(page: Page, nombre: string) {
+    const btn = page
+      .getByRole("button", { name: `Desactivar ${nombre}`, exact: true })
+      .first();
+    await btn.scrollIntoViewIfNeeded();
+    await btn.click();
+    await expect(
+      page.getByText(/Producto desactivado correctamente/i).first(),
+    ).toBeVisible({ timeout: 10000 });
+  }
+
+  /** Escribe en el buscador y espera la respuesta de la API con ese texto. */
+  async function buscarProducto(page: Page, texto: string) {
+    const respuesta = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/productos") &&
+        r.request().method() === "GET" &&
+        decodeURIComponent(r.url().replace(/\+/g, " ")).includes(texto),
+      { timeout: 15000 },
+    );
     await page
       .getByPlaceholder("Buscar por nombre, código o barras...")
-      .fill(nombre);
-    await page.waitForTimeout(1200);
+      .fill(texto);
+    await respuesta;
+    await page.waitForTimeout(300); // render
+  }
 
-    // Intentar eliminar hasta que no quede ninguno
+  /**
+   * Limpieza idempotente: desactiva todos los activos con ese nombre exacto.
+   * Devuelve cuántos desactivó.
+   */
+  async function limpiarProductos(page: Page, nombre: string): Promise<number> {
+    await page.goto("/productos");
+    await page.waitForLoadState("networkidle");
+    await buscarProducto(page, nombre);
+
+    let desactivados = 0;
     for (let i = 0; i < 10; i++) {
-      const row = page.getByRole("row").filter({ hasText: nombre }).first();
-      const visible = await row.isVisible().catch(() => false);
-      if (!visible) break;
-
-      const deleteBtn = row.getByRole("button", { name: /eliminar/i });
-      await deleteBtn.scrollIntoViewIfNeeded();
-      await deleteBtn.click({ force: true });
-      await expect(
-        page.getByText(/Confirmar Eliminaci.n/i).first(),
-      ).toBeVisible({ timeout: 8000 });
-      await page.getByRole("button", { name: "Eliminar" }).click();
-      await page.waitForTimeout(1000);
-      // Refrescar búsqueda
-      await page
-        .getByPlaceholder("Buscar por nombre, código o barras...")
-        .fill(nombre);
-      await page.waitForTimeout(800);
+      const btn = page
+        .getByRole("button", { name: `Desactivar ${nombre}`, exact: true })
+        .first();
+      if (!(await btn.isVisible().catch(() => false))) break;
+      await desactivarProducto(page, nombre);
+      desactivados++;
+      // Esperar a que la tabla se recargue sin la fila desactivada
+      await page.waitForResponse(
+        (r) => r.url().includes("/api/productos") && r.request().method() === "GET",
+        { timeout: 15000 },
+      ).catch(() => undefined);
+      await page.waitForTimeout(300);
     }
+    return desactivados;
   }
 
   test.describe("Crear", () => {
@@ -350,71 +375,32 @@ test.describe.serial("Fase 4 — Productos", () => {
         page.getByText(/Producto actualizado correctamente/i).first(),
       ).toBeVisible({ timeout: 15000 });
 
-      await page.waitForURL("**/productos", { timeout: 10000 });
-      expect(page.url()).toContain("/productos");
+      // Vuelve a la lista con router.back(): puede traer la búsqueda en la URL
+      await page.waitForURL(/\/productos(\?.*)?$/, { timeout: 10000 });
     });
   }); // Editar
 
   test.describe("Eliminar", () => {
-    test("4.10 eliminar 'Producto Test E2E Editado' → confirmacion → desaparece de tabla", async ({
+    test("4.10 desactivar 'Producto Test E2E Editado' → desaparece de tabla", async ({
       e2ePage: page,
     }) => {
-      await page.goto("/productos");
-      await page.waitForLoadState("networkidle");
-
-      await page
-        .getByPlaceholder("Buscar por nombre, código o barras...")
-        .fill("Producto Test E2E Editado");
-      await page.waitForTimeout(1200);
-
-      const row = page
-        .getByRole("row")
-        .filter({ hasText: "Producto Test E2E Editado" })
-        .first();
-
-      // Boton Eliminar (aria-label: "Eliminar Producto Test E2E Editado")
-      const deleteBtn = row.getByRole("button", { name: /eliminar/i });
-      await deleteBtn.scrollIntoViewIfNeeded();
-      await deleteBtn.click({ force: true });
-
+      // Desactiva todos los activos con ese nombre (puede haber de corridas anteriores)
+      const desactivados = await limpiarProductos(page, "Producto Test E2E Editado");
+      expect(desactivados).toBeGreaterThanOrEqual(1);
       await expect(
-        page.getByText(/Confirmar Eliminaci.n/i).first(),
-      ).toBeVisible({ timeout: 8000 });
-      await page.getByRole("button", { name: "Eliminar" }).click();
-
-      await expect(
-        page.getByText(/Registro eliminado correctamente/i).first(),
-      ).toBeVisible({ timeout: 10000 });
+        page.getByRole("row").filter({ hasText: "Producto Test E2E Editado" }),
+      ).toHaveCount(0, { timeout: 10000 });
     });
 
-    test("4.11 eliminar 'Producto Reset Test' → confirmacion → desaparece de tabla", async ({
+    test("4.11 desactivar 'Producto Reset Test' → desaparece de tabla", async ({
       e2ePage: page,
     }) => {
-      await page.goto("/productos");
-      await page.waitForLoadState("networkidle");
-
-      await page
-        .getByPlaceholder("Buscar por nombre, código o barras...")
-        .fill("Producto Reset Test");
-      await page.waitForTimeout(1200);
-
-      const row = page
-        .getByRole("row")
-        .filter({ hasText: "Producto Reset Test" })
-        .first();
-
-      const deleteBtn2 = row.getByRole("button", { name: /eliminar/i });
-      await deleteBtn2.scrollIntoViewIfNeeded();
-      await deleteBtn2.click({ force: true });
-
+      // Desactiva todos los activos con ese nombre (puede haber de corridas anteriores)
+      const desactivados = await limpiarProductos(page, "Producto Reset Test");
+      expect(desactivados).toBeGreaterThanOrEqual(1);
       await expect(
-        page.getByText(/Confirmar Eliminaci.n/i).first(),
-      ).toBeVisible({ timeout: 8000 });
-      await page.getByRole("button", { name: "Eliminar" }).click();
-
-      await expect(
-        page.getByText(/Registro eliminado correctamente/i).first(),
-      ).toBeVisible({ timeout: 10000 });
+        page.getByRole("row").filter({ hasText: "Producto Reset Test" }),
+      ).toHaveCount(0, { timeout: 10000 });
     });
   }); // Eliminar
 

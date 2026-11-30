@@ -11,8 +11,6 @@ export const E2E_TENANT = {
   tenantName: "Tienda E2E PuntoX",
   /** Username para login en el tenant E2E */
   adminUsername: "admin_e2e",
-  /** Contraseña del admin del tenant E2E */
-  adminPassword: "E2Etest123!",
   /** Email del admin del tenant E2E */
   adminEmail: "admin.e2e@puntox-test.com",
   /** Nombre de pila del admin */

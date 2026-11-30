@@ -1,4 +1,8 @@
+import { existsSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
+
+// Credenciales de los E2E (no se suben a git): ver .env.e2e.example
+if (existsSync(".env.e2e")) process.loadEnvFile(".env.e2e");
 
 export default defineConfig({
   testDir: "./e2e",

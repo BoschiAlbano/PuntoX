@@ -8,28 +8,16 @@
  *  2. Si el login falla: entra como SuperAdmin y crea el tenant E2E
  *     en /admin/tenants/new con credenciales fijas.
  *
- * Las credenciales del tenant E2E se exportan desde e2e/fixtures/e2e-tenant.ts
- * para que todas las fixtures y tests puedan importarlas.
+ * Los datos del tenant E2E están en e2e/fixtures/e2e-tenant.ts y las
+ * contraseñas en .env.e2e (e2e/fixtures/credenciales.ts).
  */
 
 import { chromium } from "@playwright/test";
+import { E2E_TENANT } from "./fixtures/e2e-tenant";
+// Las contraseñas salen de .env.e2e (ver fixtures/credenciales.ts)
+import { credenciales } from "./fixtures/credenciales";
 
 const BASE_URL = process.env.BASE_URL || "http://localhost:3000";
-
-// ── Credenciales SuperAdmin (del seed) ──────────────────────────────────────
-const SA_USERNAME = "superadmin";
-const SA_PASSWORD = "12345678";
-
-// ── Credenciales fijas del tenant E2E ───────────────────────────────────────
-// Importadas desde e2e/fixtures/e2e-tenant.ts (mismo objeto)
-export const E2E_TENANT = {
-  tenantName: "Tienda E2E PuntoX",
-  adminUsername: "admin_e2e",
-  adminPassword: "E2Etest123!",
-  adminEmail: "admin.e2e@puntox-test.com",
-  adminNombre: "Admin",
-  adminApellido: "E2E",
-};
 
 async function globalSetup() {
   console.log("\n🔧 [global-setup] Verificando tenant E2E...");
@@ -48,7 +36,7 @@ async function globalSetup() {
       .fill(E2E_TENANT.adminUsername);
     await page
       .locator('input[placeholder="••••••••"]')
-      .fill(E2E_TENANT.adminPassword);
+      .fill(credenciales.e2eAdminPassword);
     await page.locator('button:has-text("Iniciar sesión")').click();
 
     // Wait up to 12s for either a successful redirect or staying on /signin (error)
@@ -91,8 +79,8 @@ async function globalSetup() {
     // ── Paso 2: Login como SuperAdmin ────────────────────────────────────────
     await page.goto("/signin");
     await page.waitForSelector('input[placeholder="juan"]', { timeout: 15000 });
-    await page.locator('input[placeholder="juan"]').fill(SA_USERNAME);
-    await page.locator('input[placeholder="••••••••"]').fill(SA_PASSWORD);
+    await page.locator('input[placeholder="juan"]').fill(credenciales.saUsername);
+    await page.locator('input[placeholder="••••••••"]').fill(credenciales.saPassword);
     await page.locator('button:has-text("Iniciar sesión")').click();
 
     // SuperAdmin puede redirigir a /admin o /dashboard — esperamos cualquiera
@@ -155,7 +143,7 @@ async function globalSetup() {
       .fill(E2E_TENANT.adminUsername);
     await page
       .locator('input[placeholder="Mínimo 6 caracteres"]')
-      .fill(E2E_TENANT.adminPassword);
+      .fill(credenciales.e2eAdminPassword);
 
     // ── Paso 7: Enviar formulario ─────────────────────────────────────────────
     await page.locator('button:has-text("Crear comercio")').click();

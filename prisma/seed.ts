@@ -204,7 +204,8 @@ async function seedSuperAdmin() {
 
   // Datos del SuperAdmin
   const SUPER_ADMIN_EMAIL = "superadmin@puntox.com.ar";
-  const SUPER_ADMIN_PASSWORD = "12345678";
+  // La contraseña sale de .env (SUPER_ADMIN_PASSWORD): el repo es público.
+  const SUPER_ADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD ?? "";
   const SUPER_ADMIN_USERNAME = "superadmin";
   const TENANT_NAME = "PuntoX - Administración";
 
@@ -220,6 +221,12 @@ async function seedSuperAdmin() {
     if (existingSuperAdmin) {
       console.log("⚠️ Ya existe un usuario SuperAdmin, omitiendo creación...");
       return;
+    }
+
+    if (SUPER_ADMIN_PASSWORD.length < 12) {
+      throw new Error(
+        "Falta SUPER_ADMIN_PASSWORD en .env (mínimo 12 caracteres) para crear el SuperAdmin.",
+      );
     }
 
     // Crear usuario en Supabase
@@ -249,31 +256,43 @@ async function seedSuperAdmin() {
         update: {},
         create: {
           Nombre: "Plan Ilimitado",
-          Descripcion: "Plan exclusivo para administración y uso interno con acceso ilimitado.",
+          Descripcion:
+            "Plan exclusivo para administración y uso interno con acceso ilimitado.",
           CostoMensual: new Prisma.Decimal(0),
           Caracteristicas: JSON.stringify({ unlimited: true }),
         },
       });
-      
+
       await tx.planSaaS.upsert({
         where: { Nombre: "Plan Básico" },
         update: {},
         create: {
           Nombre: "Plan Básico",
-          Descripcion: "Ideal para emprendedores y pequeños comercios con 1 sucursal.",
+          Descripcion:
+            "Ideal para emprendedores y pequeños comercios con 1 sucursal.",
           CostoMensual: new Prisma.Decimal(25000), // Precio sugerido
-          Caracteristicas: JSON.stringify({ maxSucursales: 1, maxUsuarios: 3, incluyeAFIP: true }),
+          Caracteristicas: JSON.stringify({
+            maxSucursales: 1,
+            maxUsuarios: 3,
+            incluyeAFIP: true,
+          }),
         },
       });
-      
+
       await tx.planSaaS.upsert({
         where: { Nombre: "Plan Premium" },
         update: {},
         create: {
           Nombre: "Plan Premium",
-          Descripcion: "Para pymes y negocios en crecimiento con múltiples sucursales.",
+          Descripcion:
+            "Para pymes y negocios en crecimiento con múltiples sucursales.",
           CostoMensual: new Prisma.Decimal(45000), // Precio sugerido
-          Caracteristicas: JSON.stringify({ maxSucursales: 3, maxUsuarios: 10, incluyeAFIP: true, soportePrioritario: true }),
+          Caracteristicas: JSON.stringify({
+            maxSucursales: 3,
+            maxUsuarios: 10,
+            incluyeAFIP: true,
+            soportePrioritario: true,
+          }),
         },
       });
 
@@ -502,7 +521,7 @@ async function seedSuperAdmin() {
 
     console.log("✨ Seed de SuperAdmin completado!");
     console.log(`📧 Email: ${SUPER_ADMIN_EMAIL}`);
-    console.log(`🔑 Password: ${SUPER_ADMIN_PASSWORD}`);
+    console.log("🔑 Password: la de SUPER_ADMIN_PASSWORD en .env");
     console.log(`👤 Username: ${SUPER_ADMIN_USERNAME}`);
   } catch (error) {
     console.error("❌ Error creando SuperAdmin:", error);

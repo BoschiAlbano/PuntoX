@@ -1,21 +1,17 @@
 import { test as base } from "@playwright/test";
 import { E2E_TENANT } from "./e2e-tenant";
 
-// ── Credenciales legacy (tests anteriores) ───────────────────────────────────
-const E2E_USER = process.env.E2E_USER || "Agucho";
-const E2E_PASSWORD = process.env.E2E_PASSWORD || "12345678";
+import { credenciales } from "./credenciales";
 
-// ── Credenciales SuperAdmin ──────────────────────────────────────────────────
-const SA_USERNAME = process.env.SA_USERNAME || "superadmin";
-const SA_PASSWORD = process.env.SA_PASSWORD || "12345678";
+// Las contraseñas salen de .env.e2e (ver fixtures/credenciales.ts).
 
 // ── Helpers de login ─────────────────────────────────────────────────────────
 
 /** Login con las credenciales legacy (E2E_USER / E2E_PASSWORD). */
 async function loginAsUser(page: import("@playwright/test").Page) {
   await page.goto("/signin");
-  await page.getByLabel(/nombre de usuario/i).fill(E2E_USER);
-  await page.getByLabel(/contraseña/i).fill(E2E_PASSWORD);
+  await page.getByLabel(/nombre de usuario/i).fill(credenciales.legacyUser);
+  await page.getByLabel("Contraseña", { exact: true }).fill(credenciales.legacyPassword);
   await page
     .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
     .click();
@@ -28,7 +24,7 @@ async function loginAsUser(page: import("@playwright/test").Page) {
 async function loginAsE2ETenant(page: import("@playwright/test").Page) {
   await page.goto("/signin");
   await page.getByLabel(/nombre de usuario/i).fill(E2E_TENANT.adminUsername);
-  await page.getByLabel(/contraseña/i).fill(E2E_TENANT.adminPassword);
+  await page.getByLabel("Contraseña", { exact: true }).fill(credenciales.e2eAdminPassword);
   await page
     .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
     .click();
@@ -40,8 +36,8 @@ async function loginAsE2ETenant(page: import("@playwright/test").Page) {
 /** Login como SuperAdmin (panel /admin). */
 async function loginAsSuperAdmin(page: import("@playwright/test").Page) {
   await page.goto("/signin");
-  await page.getByLabel(/nombre de usuario/i).fill(SA_USERNAME);
-  await page.getByLabel(/contraseña/i).fill(SA_PASSWORD);
+  await page.getByLabel(/nombre de usuario/i).fill(credenciales.saUsername);
+  await page.getByLabel("Contraseña", { exact: true }).fill(credenciales.saPassword);
   await page
     .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
     .click();
@@ -76,12 +72,4 @@ export const test = base.extend<AuthFixtures>({
   },
 });
 
-export {
-  loginAsUser,
-  loginAsE2ETenant,
-  loginAsSuperAdmin,
-  E2E_USER,
-  E2E_PASSWORD,
-  SA_USERNAME,
-  SA_PASSWORD,
-};
+export { loginAsUser, loginAsE2ETenant, loginAsSuperAdmin, credenciales };
