@@ -16,7 +16,7 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 11      | ✅ Completada (11/11) |
 | **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 6       | ✅ Completada (6/6)   |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 2       | ✅ Completada (2/2)   |
-| **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts`  | 16      | ⏳ Pendiente          |
+| **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 11      | ✅ Completada (11/11) |
 | **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ⏳ Pendiente          |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 12      | ⏳ Pendiente          |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 19      | ⏳ Pendiente          |

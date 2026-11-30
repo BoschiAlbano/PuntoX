@@ -16,31 +16,31 @@ Gestionar roles con permisos, crear empleados/usuarios, asignarles roles y verif
 
 ### Roles (`/empleados` → tab "Roles")
 
-- [ ] **10.1** Ir a `/empleados` → tab "Roles" visible
-- [ ] **10.2** Lista de roles existentes carga correctamente
-- [ ] **10.3** Crear rol `"Rol Test E2E"` con permisos básicos (ver productos, ver clientes) → guardar
-- [ ] **10.4** Verificar que el rol `"Rol Test E2E"` aparece en la tabla
-- [ ] **10.5** Editar el rol → agregar permiso adicional → guardar → verificar
-- [ ] **10.6** Intentar crear rol sin nombre → validación visible
+- [x] **10.1** Ir a `/empleados` → tab "Roles" visible
+- [x] **10.2** Lista de roles existentes carga correctamente
+- [x] **10.3** Crear rol `"Rol Test E2E"` con permisos básicos (ver productos, ver clientes) → guardar
+- [x] **10.4** Verificar que el rol `"Rol Test E2E"` aparece en la tabla
+- [x] **10.5** Editar el rol → agregar permiso adicional → guardar → verificar
+- [x] **10.6** Intentar crear rol sin nombre → validación visible
 
 ### Usuarios/Empleados (`/empleados` → tab "Usuarios")
 
-- [ ] **10.7** Tab "Usuarios" → lista visible con al menos el admin actual
-- [ ] **10.8** Click "Nuevo" → modal para crear empleado con campos: Nombre, Apellido, Username, Email, Contraseña, Rol
-- [ ] **10.9** Crear empleado `"Empleado Test E2E"` con username `"emp_test_e2e"` y rol `"Rol Test E2E"` → guardar
-- [ ] **10.10** Verificar que el empleado aparece en la lista
-- [ ] **10.11** Intentar crear empleado sin username → validación
-- [ ] **10.12** "Más opciones" → cambiar contraseña del empleado
+- [x] **10.7** Tab "Usuarios" → lista visible con al menos el admin actual
+- [x] **10.8** Click "Nuevo" → modal para crear empleado con campos: Nombre, Apellido, Username, Email, Contraseña, Rol
+- [x] **10.9** Crear empleado `"Empleado Test E2E"` con username `"emp_test_e2e"` y rol `"Rol Test E2E"` → guardar
+- [x] **10.10** Verificar que el empleado aparece en la lista
+- [x] **10.11** Intentar crear empleado sin username → validación
+- [x] **10.12** "Más opciones" → cambiar contraseña del empleado
 
 ### Auditoría (`/empleados` → tab "Auditoría")
 
-- [ ] **10.13** Tab "Auditoría" → tabla de eventos de auditoría carga
-- [ ] **10.14** Buscar eventos por usuario → al menos un registro visible
+- [x] **10.13** Tab "Auditoría" → tabla de eventos de auditoría carga
+- [x] **10.14** Buscar eventos por usuario → al menos un registro visible
 
 ### Cleanup
 
-- [ ] **10.15** Eliminar empleado de prueba → confirmación
-- [ ] **10.16** Eliminar rol de prueba → confirmación
+- [x] **10.15** Eliminar empleado de prueba → confirmación
+- [x] **10.16** Eliminar rol de prueba → confirmación
 
 ## Datos de prueba
 
@@ -65,6 +65,12 @@ pnpm test:e2e -- e2e/journey/09-empleados-roles.spec.ts --project=chromium
 
 ## Estado
 
-- **Implementación:** ⏳ Pendiente
-- **Tests escritos:** 0 / 16
-- **Tests pasando:** —
+- **Implementación:** ✅ Completada (30/11/2026)
+- **Tests escritos:** 11 (cubren las 16 tareas, más una limpieza)
+- **Tests pasando:** 11 / 11 (Chromium)
+
+Notas: rol y empleado llevan un sufijo único por corrida y se eliminan al
+final; el empleado se crea con contraseña (no invitación, para no enviar
+emails) y la contraseña se genera en cada corrida. Al eliminarlo también se
+borra su cuenta de acceso. Los roles y usuarios están en páginas aparte
+(/empleados/roles, /empleados/auditoria), no en pestañas.
