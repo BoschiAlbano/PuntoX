@@ -1,6 +1,6 @@
 "use client";
 
-import { Select, SelectItem, Input } from "@heroui/react";
+import { Select, SelectItem } from "@heroui/react";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 
 import { useQuery } from "@tanstack/react-query";
@@ -8,10 +8,6 @@ import { useQuery } from "@tanstack/react-query";
 interface ComprobanteSelectorProps {
   tipoComprobante: number;
   setTipoComprobante: (tipoComprobante: number) => void;
-  numeroComprobanteAsociado: number | null;
-  setNumeroComprobanteAsociado: (
-    numeroComprobanteAsociado: number | null,
-  ) => void;
   clienteCondicionIvaId?: number | string | null;
   configuracionCondicionIvaId?: number | string | null;
 }
@@ -19,8 +15,6 @@ interface ComprobanteSelectorProps {
 export default function ComprobanteSelector({
   tipoComprobante,
   setTipoComprobante,
-  numeroComprobanteAsociado,
-  setNumeroComprobanteAsociado,
   clienteCondicionIvaId,
   configuracionCondicionIvaId,
 }: ComprobanteSelectorProps) {
@@ -40,7 +34,6 @@ export default function ComprobanteSelector({
     TIPO_COMPROBANTE_VENTA.FACTURA_C,
     TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
     TIPO_COMPROBANTE_VENTA.REMITO,
-    TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
   ];
 
   if (condicionesIva.length > 0 && configuracionCondicionIvaId) {
@@ -69,14 +62,12 @@ export default function ComprobanteSelector({
             : TIPO_COMPROBANTE_VENTA.FACTURA_B,
           TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
           TIPO_COMPROBANTE_VENTA.REMITO,
-          TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
         ];
       } else {
         allowedTipos = [
           TIPO_COMPROBANTE_VENTA.FACTURA_C,
           TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
           TIPO_COMPROBANTE_VENTA.REMITO,
-          TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
         ];
       }
     }
@@ -87,11 +78,16 @@ export default function ComprobanteSelector({
       <Select
         aria-label="Comprobante"
         placeholder="Comprobante"
+        // Sin esto, cerrar la lista con Escape (o tocar la opción elegida)
+        // dejaba la venta sin tipo de comprobante: "Datos inválidos"
+        disallowEmptySelection
         size="sm"
         className="w-full"
         selectedKeys={[tipoComprobante.toString()]}
         value={tipoComprobante.toString()}
-        onChange={(e) => setTipoComprobante(Number(e.target.value))}
+        onChange={(e) => {
+          if (e.target.value) setTipoComprobante(Number(e.target.value));
+        }}
         classNames={{
           trigger:
             "h-10 min-h-10 rounded-lg shadow-none bg-white border border-[#CBD5E1] hover:border-[#0066ff] focus-visible:ring-2 focus-visible:ring-[#0066ff]/15 hover:bg-slate-50 text-slate-900 transition-colors",
@@ -134,33 +130,7 @@ export default function ComprobanteSelector({
             Remito
           </SelectItem>
         ) : null}
-        {allowedTipos.includes(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) ? (
-          <SelectItem
-            key={TIPO_COMPROBANTE_VENTA.NOTA_CREDITO}
-            textValue={"Nota de Credito"}
-          >
-            Nota de Credito
-          </SelectItem>
-        ) : null}
       </Select>
-
-      {tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO && (
-        <Input
-          placeholder="Nro. Factura"
-          aria-label="Número de Factura"
-          size="sm"
-          className="w-32"
-          type="number"
-          value={numeroComprobanteAsociado?.toString() || ""}
-          onValueChange={(v) =>
-            setNumeroComprobanteAsociado(v ? Number(v) : null)
-          }
-          classNames={{
-            inputWrapper:
-              "h-10 min-h-10 rounded-lg shadow-none border border-slate-200 group-data-[focus=true]:border-blue-400",
-          }}
-        />
-      )}
     </div>
   );
 }

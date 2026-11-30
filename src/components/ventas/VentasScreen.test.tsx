@@ -34,8 +34,6 @@ vi.mock("@/store/ventaStore", () => ({
     setTipoComprobante: vi.fn(),
     setListaPrecios: vi.fn(),
     setDescuentoPorcentaje: vi.fn(),
-    numeroComprobanteAsociado: null,
-    setNumeroComprobanteAsociado: vi.fn(),
     clearVenta: vi.fn(),
   })),
 }));

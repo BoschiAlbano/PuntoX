@@ -153,6 +153,10 @@ test.describe.serial("Fase 7 — Caja", () => {
     await expect(guardar).toBeDisabled(); // 7.10: monto 0
     await monto.fill("200");
     await expect(guardar).toBeEnabled();
+    // La caja abrió en $0: avisa que el efectivo no alcanza, pero deja guardar
+    await expect(
+      modal.getByText(/El pago en efectivo supera lo que hay en la caja/),
+    ).toBeVisible();
 
     await guardar.click();
     await expect(page.getByText("Gasto registrado").first()).toBeVisible({

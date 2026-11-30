@@ -66,7 +66,6 @@ describe("VentaFooter", () => {
       addPago: vi.fn(),
       removePago: vi.fn(),
       setPagos: vi.fn(),
-      numeroComprobanteAsociado: null,
     } as any);
   });
 

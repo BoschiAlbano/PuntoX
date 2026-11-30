@@ -44,8 +44,6 @@ export default function VentasScreen() {
     setTipoComprobante,
     setListaPrecios,
     setDescuentoPorcentaje,
-    numeroComprobanteAsociado,
-    setNumeroComprobanteAsociado,
     clearVenta,
   } = useVentaStore();
 
@@ -361,8 +359,6 @@ export default function VentasScreen() {
             <ComprobanteSelector
               tipoComprobante={tipoComprobante}
               setTipoComprobante={setTipoComprobante}
-              numeroComprobanteAsociado={numeroComprobanteAsociado}
-              setNumeroComprobanteAsociado={setNumeroComprobanteAsociado}
               clienteCondicionIvaId={cliente?.CondicionIvaId}
               configuracionCondicionIvaId={fiscal?.condicionIvaId}
             />

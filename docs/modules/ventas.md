@@ -276,11 +276,13 @@ TIPO_COMPROBANTE_VENTA = {
 }
 ```
 
-Las Notas de Crédito y Débito no tienen letra propia: en ARCA salen con la
+Las Notas de Crédito y Débito se emiten desde el detalle de la factura
+(`POST /api/comprobantes/nota-credito` y `/nota-debito`), nunca desde el
+punto de venta. No tienen letra propia: en ARCA salen con la
 letra de la factura que corrigen (`getCbteTipoNotaCredito` /
-`getCbteTipoNotaDebito` en `src/lib/constants/afip.ts`). La Nota de Débito se
-emite desde el detalle de la factura (`POST /api/comprobantes/nota-debito`)
-con un concepto e importe libre, sin artículos.
+`getCbteTipoNotaDebito` en `src/lib/constants/afip.ts`). La Nota de Crédito
+devuelve productos de la factura (precios y descuento de la factura, sin
+superar lo facturado); la Nota de Débito es un concepto con importe libre.
 
 ### TipoPago
 ```typescript

@@ -28,6 +28,7 @@ import {
   Banknote,
   Receipt,
   FilePlus2,
+  FileMinus2,
 } from "lucide-react";
 import { useReactToPrint } from "react-to-print";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
@@ -35,10 +36,12 @@ import {
   TIPO_PAGO,
   TIPO_COMPROBANTE_VENTA,
 } from "@/lib/constants/comprobantes";
+import { aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
 import { TicketImpresion } from "@/components/ventas/TicketImpresion";
 import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import NotaDebitoModal from "@/components/comprobantes/NotaDebitoModal";
+import NotaCreditoModal from "@/components/comprobantes/NotaCreditoModal";
 
 interface ComprobanteDetalleScreenProps {
   id: number;
@@ -212,6 +215,7 @@ export default function ComprobanteDetalleScreen({
   const pathname = usePathname();
   const { isAdministrador, isSuperAdmin, hasPermission } = useUserStore();
   const [notaDebitoAbierta, setNotaDebitoAbierta] = useState(false);
+  const [notaCreditoAbierta, setNotaCreditoAbierta] = useState(false);
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
   const isAdmin = isAdministrador || isSuperAdmin;
 
@@ -327,6 +331,13 @@ export default function ComprobanteDetalleScreen({
     !facturaPendiente &&
     (!tieneFe || feAutorizado) &&
     (isAdmin || hasPermission("/ventas"));
+  // Nota de Crédito: lo mismo, y que quede algo por acreditar
+  const disponibleNC: Record<string, number> =
+    selectedTicket.disponibleNotaCredito ?? {};
+  const puedeNotaCredito =
+    puedeNotaDebito && Object.values(disponibleNC).some((c) => c > 0);
+  const notasCredito: { id: number; numero: number; total: number }[] =
+    selectedTicket.notasCredito ?? [];
   const notasDebito: { id: number; numero: number; total: number }[] =
     selectedTicket.notasDebito ?? [];
   const clienteNombre = selectedTicket.cliente?.Nombre
@@ -425,15 +436,28 @@ export default function ComprobanteDetalleScreen({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {puedeNotaCredito && letra && (
+            <Button
+              onPress={() => setNotaCreditoAbierta(true)}
+              size="sm"
+              variant="bordered"
+              aria-label="Nota de Crédito"
+              className="bg-white border-slate-300 text-slate-700 font-bold px-3 sm:px-5 h-9 sm:h-11 rounded-xl shadow-sm cursor-pointer"
+              startContent={<FileMinus2 size={16} strokeWidth={2.5} />}
+            >
+              <span className="hidden sm:inline">Nota de </span>Crédito
+            </Button>
+          )}
           {puedeNotaDebito && letra && (
             <Button
               onPress={() => setNotaDebitoAbierta(true)}
               size="sm"
               variant="bordered"
               className="bg-white border-slate-300 text-slate-700 font-bold px-3 sm:px-5 h-9 sm:h-11 rounded-xl shadow-sm cursor-pointer"
+              aria-label="Nota de Débito"
               startContent={<FilePlus2 size={16} strokeWidth={2.5} />}
             >
-              Nota de Débito
+              <span className="hidden sm:inline">Nota de </span>Débito
             </Button>
           )}
           <Button
@@ -595,6 +619,28 @@ export default function ComprobanteDetalleScreen({
               </Card>
             )}
           </div>
+
+          {/* Notas de crédito de esta factura */}
+          {notasCredito.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 sm:px-5 py-3 shadow-sm">
+              <p className="text-[11px] uppercase font-bold tracking-widest text-slate-500 mb-2">
+                Notas de crédito
+              </p>
+              <ul className="flex flex-col gap-1.5">
+                {notasCredito.map((n) => (
+                  <li key={n.id} className="flex items-center justify-between gap-3 text-sm">
+                    <Link
+                      href={`/comprobantes/${n.id}`}
+                      className="font-semibold text-[#0066ff] hover:underline"
+                    >
+                      Nota de Crédito {letra} #{String(n.numero).padStart(8, "0")}
+                    </Link>
+                    <span className="font-bold text-slate-800">-{formatCurrency(n.total)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Notas de débito de esta factura */}
           {notasDebito.length > 0 && (
@@ -996,6 +1042,27 @@ export default function ComprobanteDetalleScreen({
           }}
           clienteNombre={clienteNombre}
           clienteCtaCteHabilitada={!!selectedTicket.clienteCtaCteHabilitada}
+        />
+      )}
+
+      {puedeNotaCredito && letra && (
+        <NotaCreditoModal
+          isOpen={notaCreditoAbierta}
+          onClose={() => setNotaCreditoAbierta(false)}
+          factura={{
+            id: Number(selectedTicket.Id),
+            numero: selectedTicket.Numero,
+            letra,
+            subtotal: Number(selectedTicket.SubTotal),
+            descuento: Number(selectedTicket.Descuento),
+            lineas: (selectedTicket.DetalleComprobante ?? []).map(aLineaFactura),
+          }}
+          disponibles={disponibleNC}
+          clienteNombre={clienteNombre}
+          clienteCtaCteHabilitada={!!selectedTicket.clienteCtaCteHabilitada}
+          cobradaEnCtaCte={(selectedTicket.FormaPago ?? []).some(
+            (f: { TipoPago: number }) => f.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
+          )}
         />
       )}
 

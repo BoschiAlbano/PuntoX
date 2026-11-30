@@ -47,7 +47,6 @@ interface VentaState {
   listaPrecios: number | null;
   descuentoPorcentaje: number;
   pagos: Pago[];
-  numeroComprobanteAsociado: number | null;
 
   // Actions
   addItem: (producto: Producto, cantidad: number, listaPrecios: number | null, precioOverride?: number, origenPrecio?: OrigenPrecio, unificarRenglones?: boolean, ingresadoPorBalanza?: boolean) => void;
@@ -59,7 +58,6 @@ interface VentaState {
   setTipoComprobante: (tipo: number) => void;
   setListaPrecios: (lista: number | null) => void;
   setDescuentoPorcentaje: (descuento: number) => void;
-  setNumeroComprobanteAsociado: (numero: number | null) => void;
   updateItemsListaPrecios: (ids: number[], listaPrecioId: number) => void;
   removeItems: (ids: number[]) => void;
   applyDiscountToItems: (ids: number[], porcentaje: number) => void;
@@ -100,8 +98,6 @@ export const useVentaStore = create<VentaState>()(
       tipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B,
       listaPrecios: null,
       descuentoPorcentaje: 0,
-
-      numeroComprobanteAsociado: null,
 
       pagos: [],
 
@@ -293,19 +289,10 @@ export const useVentaStore = create<VentaState>()(
         cliente,
         listaPrecios: cliente.ListaPrecioId || null
       })),
-      setTipoComprobante: (tipoComprobante) =>
-        set((state) => {
-          if (tipoComprobante !== TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
-            return { tipoComprobante, numeroComprobanteAsociado: null };
-          }
-          return { tipoComprobante };
-        }),
+      setTipoComprobante: (tipoComprobante) => set({ tipoComprobante }),
       setListaPrecios: (listaPrecios) => set({ listaPrecios }),
       setDescuentoPorcentaje: (descuentoPorcentaje) =>
         set({ descuentoPorcentaje }),
-      setNumeroComprobanteAsociado: (numero) =>
-        set({ numeroComprobanteAsociado: numero }),
-
       updateItemsListaPrecios: (ids, listaPrecioId) => {
         set((state) => ({
           items: state.items.map((item) => {
@@ -367,19 +354,26 @@ export const useVentaStore = create<VentaState>()(
           tipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B,
           listaPrecios: null,
           descuentoPorcentaje: 0,
-          numeroComprobanteAsociado: null,
           pagos: [],
         }),
     }),
     {
       name: "venta-storage",
+      // Una venta guardada como Nota de Crédito (ya no se emite acá) vuelve
+      // a Factura B
+      merge: (guardado, actual) => {
+        const estado = { ...actual, ...(guardado as Partial<typeof actual>) };
+        if (estado.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
+          estado.tipoComprobante = TIPO_COMPROBANTE_VENTA.FACTURA_B;
+        }
+        return estado;
+      },
       partialize: (state) => ({
         items: state.items,
         cliente: state.cliente,
         tipoComprobante: state.tipoComprobante,
         listaPrecios: state.listaPrecios,
         descuentoPorcentaje: state.descuentoPorcentaje,
-        numeroComprobanteAsociado: state.numeroComprobanteAsociado,
         pagos: state.pagos,
       }),
     },

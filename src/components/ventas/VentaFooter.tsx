@@ -71,7 +71,7 @@ export default function VentaFooter({
   });
 
   // Global Store
-  const { pagos, addPago, removePago, setPagos, numeroComprobanteAsociado } =
+  const { pagos, addPago, removePago, setPagos } =
     useVentaStore();
   const { currentBranch } = useUserStore();
 
@@ -251,10 +251,7 @@ export default function VentaFooter({
         total: total,
         fecha: data.comprobante.fecha,
         numeroComprobante: data.comprobante.numero,
-        // Con letra ("Nota de Crédito B"): el QR de ARCA usa el código del tipo
-        tipoComprobante: data.comprobante.letra
-          ? `${getTipoComprobanteLabel(tipoComprobante)} ${data.comprobante.letra}`
-          : getTipoComprobanteLabel(tipoComprobante),
+        tipoComprobante: getTipoComprobanteLabel(tipoComprobante),
         formasPago: [...pagos],
         pie: configuracion?.observacionPieFactura,
         arcaStatus: data.comprobante.arcaStatus,
@@ -331,8 +328,6 @@ export default function VentaFooter({
         return "Presupuesto";
       case TIPO_COMPROBANTE_VENTA.REMITO:
         return "Remito";
-      case TIPO_COMPROBANTE_VENTA.NOTA_CREDITO:
-        return "Nota de Crédito";
       default:
         return "Comprobante";
     }
@@ -348,19 +343,6 @@ export default function VentaFooter({
       addToast({
         title: "Error",
         description: "El pago debe ser exacto (cubrir el total sin excedente)",
-        color: "danger",
-      });
-      return;
-    }
-
-    if (
-      tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO &&
-      !numeroComprobanteAsociado
-    ) {
-      addToast({
-        title: "Error",
-        description:
-          "Debe ingresar el número de factura asociada para la Nota de Crédito",
         color: "danger",
       });
       return;
@@ -389,7 +371,6 @@ export default function VentaFooter({
           })),
       descuento: subtotal * (descuento / 100),
       fecha: new Date().toISOString(),
-      numeroComprobanteAsociado,
     };
     createSaleMutation.mutate(payload);
   };

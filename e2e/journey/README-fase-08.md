@@ -16,34 +16,34 @@ Realizar una venta completa desde la búsqueda del producto hasta la confirmaci�
 
 ### Acceso e interfaz
 
-- [ ] **8.1** Ir a `/ventas` → barra de búsqueda/escáner visible
-- [ ] **8.2** Botón "Confirmar Venta" visible (o equivalente)
-- [ ] **8.3** Sección de totales visible (subtotal, total)
+- [x] **8.1** Ir a `/ventas` → barra de búsqueda/escáner visible
+- [x] **8.2** Botón "Confirmar Venta" visible (o equivalente)
+- [x] **8.3** Sección de totales visible (subtotal, total)
 
 ### Carrito — Agregar productos
 
-- [ ] **8.4** Buscar `"Producto Test E2E"` → aparece en sugerencias
-- [ ] **8.5** Seleccionar el producto → aparece en el carrito con precio $1500
-- [ ] **8.6** Aumentar cantidad a 2 → subtotal se actualiza a $3000
-- [ ] **8.7** Agregar un segundo producto diferente → carrito muestra 2 ítems
-- [ ] **8.8** Eliminar el segundo producto → carrito vuelve a 1 ítem
+- [x] **8.4** Buscar `"Producto Test E2E"` → aparece en sugerencias
+- [x] **8.5** Seleccionar el producto → aparece en el carrito con precio $1500
+- [x] **8.6** Aumentar cantidad a 2 → subtotal se actualiza a $3000
+- [x] **8.7** Agregar un segundo producto diferente → carrito muestra 2 ítems
+- [x] **8.8** Eliminar el segundo producto → carrito vuelve a 1 ítem
 
 ### Carrito — Cliente y descuentos
 
-- [ ] **8.9** Asignar cliente `"Cliente Test E2E"` a la venta
-- [ ] **8.10** Aplicar descuento del 10% → total se recalcula correctamente
-- [ ] **8.11** Quitar el descuento → total vuelve al valor original
+- [x] **8.9** Asignar cliente `"Cliente Test E2E"` a la venta
+- [x] **8.10** Aplicar descuento del 10% → total se recalcula correctamente
+- [x] **8.11** Quitar el descuento → total vuelve al valor original
 
 ### Pago y confirmación
 
-- [ ] **8.12** Seleccionar método de pago "Efectivo" → campo de monto aparece
-- [ ] **8.13** Ingresar monto `$5000` (mayor al total para probar vuelto)
-- [ ] **8.14** Confirmar venta → modal de éxito o redirección a comprobante
-- [ ] **8.15** Verificar que se genera un comprobante (número, monto, cliente visible)
+- [x] **8.12** Seleccionar método de pago "Efectivo" → campo de monto aparece
+- [x] **8.13** Ingresar monto `$5000` (mayor al total para probar vuelto)
+- [x] **8.14** Confirmar venta → modal de éxito o redirección a comprobante
+- [x] **8.15** Verificar que se genera un comprobante (número, monto, cliente visible)
 
 ### Validaciones
 
-- [ ] **8.16** Intentar confirmar venta con carrito vacío → validación visible
+- [x] **8.16** Intentar confirmar venta con carrito vacío → validación visible
 
 ## Datos de prueba
 
@@ -71,6 +71,11 @@ pnpm test:e2e -- e2e/journey/07-ventas.spec.ts --project=chromium
 
 ## Estado
 
-- **Implementación:** ⏳ Pendiente
-- **Tests escritos:** 0 / 16
-- **Tests pasando:** —
+- **Implementación:** ✅ Completada (30/11/2026)
+- **Tests escritos:** 5 (cubren las 16 tareas, más Nota de Débito y Nota de Crédito, las dos desde la factura)
+- **Tests pasando:** 5 / 5 (Chromium)
+
+Notas: usa "Producto E2E" ($1500) y crea "Producto E2E Dos" ($500); suma 10
+de stock a cada uno. La venta exige pago exacto: 8.13 verifica que un pago
+mayor al total no deja confirmar. No depende de la Fase 5 salvo porque
+"Cliente Test E2E" ya tiene que existir.

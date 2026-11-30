@@ -10,14 +10,15 @@ import {
   createFacturaC,
   createPresupuesto,
   createRemito,
-  createNotaCredito,
   createCuentaCorrienteCliente,
   ensureConsumerFinal,
 } from "@/lib/services/comprobantes";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
+import { disponiblesPorLinea } from "@/lib/comprobantes/notaCredito";
+import { acreditadoDe, aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
 import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import { isFacturacionElectronicaHabilitada, autorizarComprobante } from "@/lib/services/facturacion.service";
-import { requiereAutorizacionAfip, ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
+import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 
 /** Lo que se muestra de la factura que corrige una nota de crédito o débito. */
 const SELECT_FACTURA_ASOCIADA = {
@@ -76,6 +77,14 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
+    // La Nota de Crédito se emite desde la factura, donde no hay forma de
+    // asociarla a la equivocada ni de acreditar de más.
+    if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
+      return NextResponse.json(
+        { error: "La Nota de Crédito se emite desde el detalle de la factura" },
+        { status: 400 },
+      );
+    }
     const tenantIdBigInt = BigInt(tenantId);
     const usuarioId = usuario.Id;
     const empleadoId = usuario.EmpleadoId;
@@ -213,8 +222,6 @@ export async function POST(req: NextRequest) {
         configuracion?.PresupuestoDescuentaStock) ||
       (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.REMITO &&
         configuracion?.RemitoDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO &&
-        configuracion?.FacturaDescuentaStock) ||
       false;
 
     // Calcular totales
@@ -310,80 +317,6 @@ export async function POST(req: NextRequest) {
         },
         { status: 400 },
       );
-    }
-
-    // Nota de Crédito: resolver y validar la factura asociada ANTES de la
-    // transacción, para poder devolver un 400 limpio sin haber creado nada.
-    // Si la tienda tiene AFIP habilitado, la factura asociada tiene que
-    // estar ya autorizada por AFIP (no se puede acreditar electrónicamente
-    // algo que ARCA no tiene registrado). Si la tienda no usa AFIP, no se
-    // hace este chequeo y la NC se crea igual que siempre (solo local).
-    let comprobanteAsociadoIdResuelto: number | undefined;
-    // Letra de la factura acreditada: la NC sale en ARCA (y en el ticket)
-    // con esa letra.
-    let letraNotaCredito: "A" | "B" | "C" | null = null;
-    if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
-      if (!data.comprobanteAsociadoId && !data.numeroComprobanteAsociado) {
-        return NextResponse.json(
-          { error: "Comprobante asociado requerido para Nota de Crédito" },
-          { status: 400 },
-        );
-      }
-
-      // Por Id o por número, siempre una Factura A/B/C de este comercio
-      const facturaAsociada = await prisma.comprobante.findFirst({
-        where: {
-          TenantId: tenantIdBigInt,
-          ...(data.comprobanteAsociadoId
-            ? { Id: BigInt(data.comprobanteAsociadoId) }
-            : { Numero: data.numeroComprobanteAsociado! }),
-          TipoComprobante: {
-            in: [
-              TIPO_COMPROBANTE_VENTA.FACTURA_A,
-              TIPO_COMPROBANTE_VENTA.FACTURA_B,
-              TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            ],
-          },
-          EstaEliminado: false,
-        },
-        select: { Id: true, TipoComprobante: true },
-      });
-      if (!facturaAsociada) {
-        return NextResponse.json(
-          {
-            error: data.comprobanteAsociadoId
-              ? "No se encontró la factura asociada"
-              : `No se encontró una factura con el número ${data.numeroComprobanteAsociado}`,
-          },
-          { status: 400 },
-        );
-      }
-      comprobanteAsociadoIdResuelto = Number(facturaAsociada.Id);
-      letraNotaCredito =
-        ({ 1: "A", 2: "B", 3: "C" } as const)[
-          facturaAsociada.TipoComprobante as 1 | 2 | 3
-        ] ?? null;
-
-      const tieneAfipHabilitado =
-        await isFacturacionElectronicaHabilitada(tenantIdBigInt);
-      if (tieneAfipHabilitado) {
-        const facturaElectronicaAsociada =
-          await prisma.facturaElectronica.findUnique({
-            where: { ComprobanteId: BigInt(comprobanteAsociadoIdResuelto) },
-          });
-        if (
-          facturaElectronicaAsociada?.Estado !==
-          ESTADO_FACTURA_ELECTRONICA.AUTORIZADO
-        ) {
-          return NextResponse.json(
-            {
-              error:
-                "No se puede crear la Nota de Crédito: la factura asociada no fue autorizada por AFIP.",
-            },
-            { status: 400 },
-          );
-        }
-      }
     }
 
     // Transaction
@@ -508,28 +441,6 @@ export async function POST(req: NextRequest) {
             sucursalId,
             cajaId,
           );
-        case TIPO_COMPROBANTE_VENTA.NOTA_CREDITO:
-          const numeroNC = await getNextNumeroComprobante(
-            tenantIdBigInt,
-            data.tipoComprobante,
-            null,
-            tx,
-          );
-          return createNotaCredito(
-            tx,
-            data,
-            tenantIdBigInt,
-            usuarioId,
-            empleadoId,
-            numeroNC,
-            clienteIdFinal,
-            iva21,
-            iva105,
-            !!descuentaStock,
-            sucursalId,
-            cajaId,
-            comprobanteAsociadoIdResuelto,
-          );
         case TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE:
           if (!cliente) {
             throw new Error("Cliente no encontrado");
@@ -617,8 +528,6 @@ export async function POST(req: NextRequest) {
           // Número con el que ARCA autorizó el comprobante (puede no ser el
           // número interno): va en el ticket y en el QR.
           cbteNumero: arcaResult?.success ? arcaResult.cbteNumero : undefined,
-          // Solo Nota de Crédito: la letra de la factura que acredita
-          letra: letraNotaCredito,
           arcaErrores: arcaResult?.success === false
             ? [arcaResult.errores, arcaResult.observaciones].filter(Boolean).join(' | ')
             : undefined,
@@ -681,7 +590,25 @@ export async function GET(req: NextRequest) {
           Comprobante_NotaDebito: {
             include: { FacturaAsociada: { select: SELECT_FACTURA_ASOCIADA } },
           },
-          // Factura: sus notas de débito
+          // Factura: sus notas de crédito (con cantidades) y de débito
+          Comprobante_NotaCredito_Comprobante_NotaCredito_ComprobanteIdToComprobante: {
+            where: {
+              Comprobante_Comprobante_NotaCredito_IdToComprobante: { EstaEliminado: false },
+            },
+            select: {
+              Comprobante_Comprobante_NotaCredito_IdToComprobante: {
+                select: {
+                  Id: true,
+                  Numero: true,
+                  Total: true,
+                  DetalleComprobante: {
+                    where: { EstaEliminado: false },
+                    select: { ArticuloId: true, Cantidad: true },
+                  },
+                },
+              },
+            },
+          },
           NotasDebito: {
             where: { Comprobante: { EstaEliminado: false } },
             select: {
@@ -738,6 +665,23 @@ export async function GET(req: NextRequest) {
       }),
     );
 
+    const creditos: any[] =
+      (comprobante as any)
+        .Comprobante_NotaCredito_Comprobante_NotaCredito_ComprobanteIdToComprobante ?? [];
+    const notasCredito = creditos.map((n) => {
+      const c = n.Comprobante_Comprobante_NotaCredito_IdToComprobante;
+      return { id: Number(c.Id), numero: c.Numero, total: Number(c.Total) };
+    });
+    // Factura: cuánto queda por acreditar de cada renglón (por Id de renglón)
+    const disponibleNotaCredito = comprobante.Comprobante_Factura
+      ? Object.fromEntries(
+          disponiblesPorLinea(
+            ((comprobante as any).DetalleComprobante ?? []).map(aLineaFactura),
+            acreditadoDe(creditos),
+          ),
+        )
+      : {};
+
     return new NextResponse(
       JSON.stringify({
         ...comprobante,
@@ -745,6 +689,8 @@ export async function GET(req: NextRequest) {
         clienteCtaCteHabilitada,
         facturaAsociada,
         notasDebito,
+        notasCredito,
+        disponibleNotaCredito,
       }),
       {
         headers: { "Content-Type": "application/json" },

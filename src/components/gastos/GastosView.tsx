@@ -148,6 +148,25 @@ export default function GastosView() {
     [filteredGastos.length, gastoPage],
   );
 
+  // Efectivo en el cajón (apertura + entradas - salidas). Al editar un gasto,
+  // lo que ese gasto ya había sacado vuelve a estar disponible.
+  const efectivoDeEsteGasto = editingGastoId
+    ? (gastos.find((g: any) => g.Id === editingGastoId)?.FormaPago ?? [])
+        .filter((f: any) => f.TipoPago === TIPO_PAGO.EFECTIVO)
+        .reduce((s: number, f: any) => s + Number(f.Monto), 0)
+    : 0;
+  const efectivoDisponible = cajaActual
+    ? Number(cajaActual.MontoInicial || 0) +
+      Number(cajaActual.TotalEntradaEfectivo || 0) -
+      Number(cajaActual.TotalSalidaEfectivo || 0) +
+      efectivoDeEsteGasto
+    : 0;
+  const efectivoDelGasto = nuevoGasto.pagos
+    .filter((p) => p.tipoPago === TIPO_PAGO.EFECTIVO)
+    .reduce((s, p) => s + (parseFloat(p.monto.replace(",", ".")) || 0), 0);
+  const superaEfectivo =
+    efectivoDelGasto > 0 && efectivoDelGasto > efectivoDisponible + 0.001;
+
   // ── Handlers ──────────────────────────────────────────────────────────────
   const handleAgregarConcepto = async () => {
     if (!nuevoConcepto) return;
@@ -561,6 +580,22 @@ export default function GastosView() {
                     </span>
                   </div>
                 </div>
+
+                {superaEfectivo && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+                  >
+                    <p className="font-semibold">
+                      El pago en efectivo supera lo que hay en la caja (
+                      {formatMoney(efectivoDisponible)}).
+                    </p>
+                    <p className="text-xs mt-0.5">
+                      Podés guardarlo igual, pero al cerrar el efectivo esperado
+                      va a quedar negativo.
+                    </p>
+                  </div>
+                )}
               </ModalBody>
 
               <ModalFooter className="border-t border-slate-100 gap-2">

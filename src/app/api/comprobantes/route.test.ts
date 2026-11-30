@@ -139,157 +139,30 @@ describe("POST /api/comprobantes", () => {
   });
 });
 
-describe("POST /api/comprobantes — Nota de Crédito y AFIP", () => {
+describe("POST /api/comprobantes — Nota de Crédito", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  function baseNCBody(overrides: Record<string, unknown> = {}) {
-    return {
-      tipoComprobante: 6, // NOTA_CREDITO
-      clienteId: 0,
-      detalles: [
-        {
-          articuloId: 1,
-          codigo: "001",
-          descripcion: "Producto",
-          cantidad: 1,
-          precio: 100,
-          iva: 21,
-          subtotal: 100,
-        },
-      ],
-      formasPago: [{ tipoPago: 1, monto: 100 }],
-      numeroComprobanteAsociado: 55,
-      ...overrides,
-    };
-  }
-
-  function mockCommonSetup() {
+  it("ya no la crea: se emite desde el detalle de la factura", async () => {
     vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
     vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
       Id: 1,
       EmpleadoId: 1,
       Sucursales: [{ EsDefault: true, SucursalId: 1 }],
     } as any);
-    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
-      {
-        Id: 1n,
-        Descripcion: "Producto",
-        DescuentaStock: false,
-        EsCombo: false,
-        ArticulosCombo: [],
-        ArticuloStock: [{ Stock: 100 }],
-        Iva: { Porcentaje: 21 },
-      },
-    ] as any);
-    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
-      PuestoCajaSeparado: false,
-    } as any);
-    vi.mocked(prisma.caja.findFirst).mockResolvedValue({ Id: 10n } as any);
-  }
-
-  it("retorna 400 cuando no existe una factura con el número asociado", async () => {
-    mockCommonSetup();
-    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(null);
-
-    const req = new NextRequest("http://localhost:3000/api/comprobantes", {
-      method: "POST",
-      body: JSON.stringify(baseNCBody()),
-    });
-    const res = await POST(req);
-    const data = await res.json();
-    expect(res.status).toBe(400);
-    expect(data.error).toContain("No se encontró una factura");
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
-
-  it("retorna 400 cuando la tienda tiene AFIP habilitado y la factura asociada NO fue autorizada", async () => {
-    mockCommonSetup();
-    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
-      Id: 99n,
-    } as any);
-    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
-    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue({
-      Estado: "PENDIENTE",
-    } as any);
-
-    const req = new NextRequest("http://localhost:3000/api/comprobantes", {
-      method: "POST",
-      body: JSON.stringify(baseNCBody()),
-    });
-    const res = await POST(req);
-    const data = await res.json();
-    expect(res.status).toBe(400);
-    expect(data.error).toContain("no fue autorizada por AFIP");
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
-
-  it("permite crear la NC cuando la tienda NO tiene AFIP habilitado, sin chequear FacturaElectronica", async () => {
-    mockCommonSetup();
-    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
-      Id: 99n,
-    } as any);
-    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
-    vi.mocked(prisma.$transaction).mockResolvedValue({
-      Id: 1n,
-      Numero: 1,
-      TipoComprobante: 6,
-      Total: 100,
-      Fecha: new Date(),
-    } as any);
-
-    const req = new NextRequest("http://localhost:3000/api/comprobantes", {
-      method: "POST",
-      body: JSON.stringify(baseNCBody()),
-    });
-    const res = await POST(req);
-    expect(res.status).toBe(201);
-    expect(prisma.facturaElectronica.findUnique).not.toHaveBeenCalled();
-  });
-
-  it("devuelve la letra de la factura acreditada para el ticket", async () => {
-    mockCommonSetup();
-    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
-      Id: 99n,
-      TipoComprobante: 2, // FACTURA_B
-    } as any);
-    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
-    vi.mocked(prisma.$transaction).mockResolvedValue({
-      Id: 1n,
-      Numero: 1,
-      TipoComprobante: 6,
-      Total: 100,
-      Fecha: new Date(),
-    } as any);
-
-    const req = new NextRequest("http://localhost:3000/api/comprobantes", {
-      method: "POST",
-      body: JSON.stringify(baseNCBody()),
-    });
-    const res = await POST(req);
-    const data = await res.json();
-    expect(res.status).toBe(201);
-    expect(data.comprobante.letra).toBe("B");
-  });
-
-  it("con comprobanteAsociadoId busca la factura dentro del comercio", async () => {
-    mockCommonSetup();
-    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(null);
-
-    const req = new NextRequest("http://localhost:3000/api/comprobantes", {
-      method: "POST",
-      body: JSON.stringify(
-        baseNCBody({ numeroComprobanteAsociado: null, comprobanteAsociadoId: 77 }),
-      ),
-    });
-    const res = await POST(req);
-    const data = await res.json();
-    expect(res.status).toBe(400);
-    expect(data.error).toBe("No se encontró la factura asociada");
-    expect(prisma.comprobante.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ TenantId: 1n, Id: 77n }),
+    const res = await POST(
+      new NextRequest("http://localhost:3000/api/comprobantes", {
+        method: "POST",
+        body: JSON.stringify({
+          tipoComprobante: 6,
+          detalles: [
+            { articuloId: 1, codigo: "001", descripcion: "P", cantidad: 1, precio: 100, iva: 21, subtotal: 100 },
+          ],
+          formasPago: [{ tipoPago: 1, monto: 100 }],
+        }),
       }),
     );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("detalle de la factura");
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

@@ -43,9 +43,6 @@ export const createComprobanteBaseSchema = z
     descuento: z.number().nonnegative().optional().default(0),
     detalles: z.array(detalleComprobanteSchema).min(1),
     formasPago: z.array(formaPagoSchema).min(0).default([]),
-    // Additional fields for specific types
-    comprobanteAsociadoId: z.number().int().positive().optional().nullable(), // For Nota de Credito
-    numeroComprobanteAsociado: z.number().int().positive().optional().nullable(), // Alternative to ID
   })
   .refine(
     (data) => {
@@ -661,44 +658,10 @@ export async function createNotaCredito(
   iva105: number,
   descuentaStock: boolean,
   sucursalId: bigint,
-  cajaId?: bigint,
-  // Si el caller ya resolvió y validó la factura asociada (ej. para
-  // chequear que esté autorizada por AFIP antes de abrir la transacción),
-  // se pasa acá y se evita resolverla de nuevo.
-  comprobanteAsociadoIdResuelto?: number,
+  cajaId: bigint | undefined,
+  /** Factura que acredita (ver /api/comprobantes/nota-credito). */
+  facturaAsociadaId: bigint,
 ) {
-  let comprobanteAsociadoId =
-    comprobanteAsociadoIdResuelto ?? data.comprobanteAsociadoId;
-
-  if (!comprobanteAsociadoId && data.numeroComprobanteAsociado) {
-    const invoice = await tx.comprobante.findFirst({
-      where: {
-        TenantId: tenantId,
-        Numero: data.numeroComprobanteAsociado,
-        TipoComprobante: {
-          in: [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-          ],
-        },
-        EstaEliminado: false,
-      },
-    });
-
-    if (invoice) {
-      comprobanteAsociadoId = Number(invoice.Id);
-    } else {
-      throw new Error(
-        `No se encontró una factura con el número ${data.numeroComprobanteAsociado}`,
-      );
-    }
-  }
-
-  if (!comprobanteAsociadoId) {
-    throw new Error("Comprobante asociado requerido para Nota de Crédito");
-  }
-
   const { comprobante } = await createBaseComprobante(
     tx,
     data,
@@ -719,7 +682,7 @@ export async function createNotaCredito(
   await tx.comprobante_NotaCredito.create({
     data: {
       Id: comprobante.Id,
-      ComprobanteId: BigInt(comprobanteAsociadoId),
+      ComprobanteId: facturaAsociadaId,
     },
   });
   return comprobante;
