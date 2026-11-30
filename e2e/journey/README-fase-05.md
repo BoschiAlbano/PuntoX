@@ -25,7 +25,7 @@ Realizar el CRUD completo de clientes: crear, buscar, editar, paginar y eliminar
 ### Validaciones (negativo)
 
 - [x] **5.6** Intentar crear cliente sin nombre → error de validación visible
-- [ ] **5.7** Intentar crear cliente con CUIT inválido (ej. "123abc") → error de validación
+- [x] **5.7** Intentar crear cliente con CUIT inválido (ej. "123abc") → error de validación
 - [x] **5.8** Intentar crear cliente con email inválido → error de validación
 
 ### Acciones de tabla
@@ -63,9 +63,8 @@ pnpm test:e2e -- e2e/journey/04-clientes.spec.ts --project=chromium
 
 - **Implementación:** ✅ Completada (30/11/2026)
 - **Tests escritos:** 14
-- **Tests pasando:** 12 / 14 (Chromium). Salteados: 5.7 (el documento admite
-  8 caracteres: no se puede cargar un CUIT) y 5.10 (el comercio de prueba
-  tiene una sola página de clientes).
+- **Tests pasando:** 13 / 14 (Chromium). Salteado: 5.10 (el comercio de
+  prueba tiene una sola página de clientes).
 
 Notas: "Cliente Test E2E" es permanente (lo usa la Fase 8); alta, edición y
 baja usan un cliente temporal. La baja es "Desactivar".

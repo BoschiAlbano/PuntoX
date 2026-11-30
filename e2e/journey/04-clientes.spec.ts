@@ -15,11 +15,13 @@ const PERMANENTE = {
   mail: "cliente.test.e2e@test.com",
   dni: "12345678",
 };
+const CUIT_VALIDO = "20-12345678-6";
 const TEMPORAL = {
   nombre: "Temporal",
   apellido: `E2E ${Date.now()}`,
   mail: `temporal.${Date.now()}@test.com`,
   mailNuevo: `temporal.editado.${Date.now()}@test.com`,
+  dni: CUIT_VALIDO,
 };
 const nombreTemporal = `${TEMPORAL.nombre} ${TEMPORAL.apellido}`;
 
@@ -114,9 +116,18 @@ test.describe.serial("Fase 5 — Clientes", () => {
     await expect(guardar).toBeDisabled();
   });
 
-  // Pendiente: el documento admite 8 caracteres (Persona.Dni VarChar(8)), así
-  // que no se puede cargar un CUIT, que es obligatorio para Factura A.
-  test.fixme("5.7 CUIT: acepta 11 dígitos y rechaza letras", async () => {});
+  test("5.7 DNI / CUIT: rechaza letras y CUIT inválido, acepta uno válido", async ({
+    e2ePage: page,
+  }) => {
+    await irAAlta(page);
+    const doc = page.getByPlaceholder("12345678");
+    await doc.pressSequentially("12abc3");
+    await expect(doc).toHaveValue("123");
+    await doc.fill("20-12345678-9"); // dígito verificador incorrecto
+    await expect(page.getByText(/El CUIT no es válido/)).toBeVisible();
+    await doc.fill("20-12345678-6");
+    await expect(page.getByText(/El CUIT no es válido/)).toHaveCount(0);
+  });
 
   test("asegura el cliente permanente 'Cliente Test E2E' (Fase 8)", async ({
     e2ePage: page,
@@ -166,7 +177,8 @@ test.describe.serial("Fase 5 — Clientes", () => {
       page.getByText(/Cliente creado correctamente/i).first(),
     ).toBeVisible({ timeout: 20000 });
     await buscar(page, TEMPORAL.apellido);
-    await expect(fila(page, TEMPORAL.apellido)).toBeVisible();
+    // El CUIT se guarda solo con números
+    await expect(fila(page, TEMPORAL.apellido)).toContainText("20123456786");
   });
 
   test("un email ya registrado no se puede repetir", async ({

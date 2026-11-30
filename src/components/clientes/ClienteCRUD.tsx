@@ -207,7 +207,7 @@ export default function ClienteCRUD() {
           columns: [
             { key: "Nombre", header: "Nombre" },
             { key: "Apellido", header: "Apellido" },
-            { key: "Dni", header: "DNI" },
+            { key: "Dni", header: "DNI / CUIT" },
             { key: "Mail", header: "Email" },
             { key: "Telefono", header: "Teléfono" },
             { key: "Direccion", header: "Dirección" },

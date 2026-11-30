@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  errorDocumento,
+  normalizarDocumento,
+} from "@/lib/validations/documento";
 import { useEffect, useState } from "react";
 import {
   Button,
@@ -163,11 +167,22 @@ export default function ClienteForm({
     });
   };
 
+  const documento = normalizarDocumento(formData?.Dni ?? "");
+  // Mientras se escribe no se marca el error: recién con 7 dígitos o más
+  const errorDni = documento.length >= 7 ? errorDocumento(documento) : null;
+  const condicionElegida = (condicionesIva as any[]).find(
+    (c) => Number(c.id ?? c.Id) === Number(formData?.CondicionIvaId),
+  );
+  const faltaCuit =
+    /responsable inscripto/i.test(
+      condicionElegida?.descripcion ?? condicionElegida?.Descripcion ?? "",
+    ) && documento.length !== 11;
+
   const handleSubmit = () => {
     const payload: Partial<Cliente> = {
       Nombre: formData?.Nombre?.trim(),
       Apellido: formData?.Apellido?.trim(),
-      Dni: formData?.Dni?.trim() || null,
+      Dni: documento || null,
       Direccion: formData?.Direccion?.trim(),
       Telefono: formData?.Telefono?.trim() || null,
       Mail: formData?.Mail?.trim(),
@@ -219,7 +234,7 @@ export default function ClienteForm({
           <Button
             onPress={handleSubmit}
             isLoading={isSaving}
-            isDisabled={!formData.Nombre || !formData.Apellido || !formData.Direccion || !formData.LocalidadId || !formData.Mail || !formData.CondicionIvaId}
+            isDisabled={!!errorDocumento(documento) || !formData.Nombre || !formData.Apellido || !formData.Direccion || !formData.LocalidadId || !formData.Mail || !formData.CondicionIvaId}
             className="flex-1 sm:flex-none bg-[#0F2233] hover:bg-[#1a364d] text-white font-semibold shadow-md shadow-[#0F2233]/20"
           >
             {isEdit ? "Actualizar" : "Guardar"}
@@ -256,11 +271,21 @@ export default function ClienteForm({
                   classNames={inputClassNames}
                 />
                 <Input
-                  label="DNI"
+                  label="DNI / CUIT"
                   placeholder="12345678"
-                  maxLength={8}
+                  maxLength={13}
+                  inputMode="numeric"
                   value={formData?.Dni || ""}
-                  onChange={(e) => handleChange("Dni", e.target.value)}
+                  onChange={(e) =>
+                    handleChange("Dni", e.target.value.replace(/[^\d.\- ]/g, ""))
+                  }
+                  isInvalid={!!errorDni}
+                  errorMessage={errorDni}
+                  description={
+                    faltaCuit
+                      ? "Para emitir Factura A se necesita el CUIT (11 dígitos)"
+                      : undefined
+                  }
                   classNames={inputClassNames}
                 />
                 <Input

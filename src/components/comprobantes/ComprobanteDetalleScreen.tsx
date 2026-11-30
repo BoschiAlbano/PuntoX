@@ -352,6 +352,8 @@ export default function ComprobanteDetalleScreen({
             descripcion: item.Descripcion,
             precio: Number(item.Precio),
             subtotal: Number(item.SubTotal),
+            // Alícuota del renglón: la usa el ticket A para discriminar IVA
+            Iva: { Porcentaje: Number(item.Iva) },
           })) || [],
         cliente: selectedTicket.cliente,
         subtotal: Number(selectedTicket.SubTotal) || 0,

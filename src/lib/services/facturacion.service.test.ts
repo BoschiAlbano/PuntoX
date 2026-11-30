@@ -259,3 +259,98 @@ describe("autorizarComprobante — Nota de Débito", () => {
     expect(voucher.Iva).toBeUndefined();
   });
 });
+
+describe("autorizarComprobante — descuento del comprobante y CUIT", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getArcaConfig).mockResolvedValue({
+      cuit: 20123456786,
+      cert: "cert",
+      key: "key",
+      production: false,
+    } as any);
+    vi.mocked(getPuntoVentaSucursal).mockResolvedValue(1);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(0);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.create).mockResolvedValue({ Id: 1n } as any);
+    vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({ Id: 1n } as any);
+    vi.mocked(autorizarVoucher).mockResolvedValue({ Resultado: "A", CAE: "1" } as any);
+  });
+
+  const renglon = (subtotal: number, porcentaje: number) => ({
+    Cantidad: 1,
+    Precio: subtotal,
+    SubTotal: subtotal,
+    Iva: porcentaje,
+    Articulo: { Iva: { Porcentaje: porcentaje } },
+  });
+
+  const factura = (
+    tipo: number,
+    total: number,
+    detalles: unknown[],
+    dni: string | null = "20123456786",
+  ) => ({
+    Id: 1n,
+    TenantId: 1n,
+    SucursalId: 1n,
+    TipoComprobante: tipo,
+    Numero: 1,
+    Fecha: new Date("2026-11-30T12:00:00Z"),
+    SubTotal: 0,
+    Descuento: 0,
+    Total: total,
+    Iva21: 0,
+    Iva105: 0,
+    Comprobante_Factura: {
+      ClienteId: 5n,
+      Persona_Cliente: {
+        CondicionIvaId: 1n,
+        CondicionIva: { Descripcion: "Responsable Inscripto" },
+        Persona: { Dni: dni },
+      },
+    },
+    DetalleComprobante: detalles,
+  });
+
+  const enviado = () => vi.mocked(autorizarVoucher).mock.calls[0][1];
+  const centavos = (v: number) => Math.round(v * 100);
+
+  it("aplica el descuento: neto + IVA es igual al total", async () => {
+    // $1210 + $1105 con 10% de descuento
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura(1, 2083.5, [renglon(1210, 21), renglon(1105, 10.5)]) as any,
+    );
+    await autorizarComprobante(1n, 1n, 1n);
+    expect(enviado()).toMatchObject({
+      ImpTotal: 2083.5,
+      ImpNeto: 1800,
+      ImpIVA: 283.5,
+      Iva: [
+        { Id: 5, BaseImp: 900, Importe: 189 },
+        { Id: 4, BaseImp: 900, Importe: 94.5 },
+      ],
+    });
+  });
+
+  it("con importes que redondean, la suma sigue cerrando al centavo", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura(2, 90.01, [renglon(33.33, 21), renglon(33.33, 10.5), renglon(33.35, 21)]) as any,
+    );
+    await autorizarComprobante(1n, 1n, 1n);
+    const v = enviado();
+    expect(centavos(v.ImpNeto) + centavos(v.ImpIVA)).toBe(centavos(90.01));
+  });
+
+  it("un comprobante A sin CUIT no se envía", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura(1, 1210, [renglon(1210, 21)], "12345678") as any,
+    );
+    const r = await autorizarComprobante(1n, 1n, 1n);
+    expect(r.success).toBe(false);
+    expect(r.errores).toContain("requieren el CUIT");
+    expect(autorizarVoucher).not.toHaveBeenCalled();
+    expect(prisma.facturaElectronica.create).not.toHaveBeenCalled();
+  });
+});

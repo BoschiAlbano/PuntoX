@@ -1,9 +1,10 @@
 import z from "zod";
+import { documentoSchema } from "./documento";
 // Schema para crear cliente
 export const createClienteSchema = z.object({
   Nombre: z.string().min(1, "El nombre es requerido"),
   Apellido: z.string().min(1, "El apellido es requerido"),
-  Dni: z.string().max(8).optional().nullable(),
+  Dni: documentoSchema.optional().nullable(),
   Direccion: z.string().min(1, "La dirección es requerida"),
   Telefono: z.string().max(25).optional().nullable(),
   Mail: z.string().email("Email inválido"),
@@ -28,7 +29,7 @@ export const updateClienteSchema = z.object({
   Id: z.union([z.number(), z.string()]),
   Nombre: z.string().min(1).optional(),
   Apellido: z.string().min(1).optional(),
-  Dni: z.string().max(8).optional().nullable(),
+  Dni: documentoSchema.optional().nullable(),
   Direccion: z.string().min(1).optional(),
   Telefono: z.string().max(25).optional().nullable(),
   Mail: z.string().email().optional(),

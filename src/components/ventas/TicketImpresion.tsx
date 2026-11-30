@@ -180,7 +180,10 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
     const calculatedData = useMemo(() => {
       if (!datosVenta) return null;
 
-      const isFacturaA = datosVenta.tipoComprobante === "Factura A";
+      // Factura, Nota de Crédito y Nota de Débito A discriminan el IVA
+      const isFacturaA = /^(Factura|Nota de (Crédito|Débito)) A$/.test(
+        datosVenta.tipoComprobante,
+      );
 
       if (!isFacturaA) {
         return {
@@ -276,8 +279,13 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
         ? `${datosVenta.cliente.Nombre} ${datosVenta.cliente.Apellido || ""}`
         : "Consumidor Final";
       push(addLine(`Cliente: ${clienteNombre}`));
-      if (datosVenta.cliente?.Cuit) {
-        push(addLine(`CUIT/DNI: ${datosVenta.cliente.Cuit}`));
+      const documentoCliente = datosVenta.cliente?.Dni;
+      if (documentoCliente && datosVenta.cliente?.Id !== 0) {
+        push(
+          addLine(
+            `${String(documentoCliente).length === 11 ? "CUIT" : "DNI"}: ${documentoCliente}`,
+          ),
+        );
       }
 
       push(addSeparator());

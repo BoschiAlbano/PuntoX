@@ -428,6 +428,23 @@ export async function autorizarComprobante(
     facturaAsociada,
   );
 
+  // Los comprobantes A identifican al receptor con CUIT: sin él ARCA los
+  // rechaza con un mensaje poco claro
+  const esComprobanteA = (
+    [
+      CBTE_TIPO_AFIP.FACTURA_A,
+      CBTE_TIPO_AFIP.NOTA_DEBITO_A,
+      CBTE_TIPO_AFIP.NOTA_CREDITO_A,
+    ] as number[]
+  ).includes(cbteTipoAfip);
+  if (esComprobanteA && voucherData.DocTipo !== DOC_TIPO_AFIP.CUIT) {
+    return {
+      success: false,
+      errores:
+        "Los comprobantes A requieren el CUIT del cliente. Cargalo en Clientes y reprocesá el comprobante desde Caja.",
+    };
+  }
+
   // 7. GUARDAR COMO PENDIENTE ANTES DE ENVIAR A ARCA (Protección contra cortes)
   if (facturaElectronica) {
     facturaElectronica = await prisma.facturaElectronica.update({
@@ -566,46 +583,61 @@ function prepararDatosAfip(
   const fechaIso = fecha.toISOString().split("T")[0]; // "2026-06-23"
   const cbteFch = fechaIso.replace(/-/g, ""); // "20260623"
 
-  // Calcular IVA por alícuota
-  const ivaMap = new Map<number, { baseImp: number; importe: number }>();
+  // ImpTotal viene del comprobante (precio con IVA incluido y ya con el
+  // descuento aplicado)
+  const total = redondear(Number(comprobante.Total));
+
+  // Importe con IVA de cada alícuota, según los renglones
+  const porAlicuota = new Map<number, { porcentaje: number; bruto: number }>();
+  let sumaRenglones = 0;
+  let todosConAlicuota = true;
 
   for (const detalle of comprobante.DetalleComprobante) {
     // Renglón sin artículo (concepto de una Nota de Débito): la alícuota
     // está guardada en el propio renglón.
     const porcentaje = Number(detalle.Articulo?.Iva.Porcentaje ?? detalle.Iva);
-    const porcentajeStr = porcentaje.toString();
-    const afipIvaId = PORCENTAJE_IVA_A_AFIP[porcentajeStr];
+    const afipIvaId = PORCENTAJE_IVA_A_AFIP[porcentaje.toString()];
+    const subtotal = Number(detalle.SubTotal);
+    sumaRenglones += subtotal;
 
     if (afipIvaId) {
-      const existing = ivaMap.get(afipIvaId) || { baseImp: 0, importe: 0 };
-      const subtotal = Number(detalle.SubTotal);
-      // Base imponible = subtotal sin IVA
-      const baseImp =
-        porcentaje > 0 ? subtotal / (1 + porcentaje / 100) : subtotal;
-      // Importe IVA = base * tasa (NO usar detalle.Iva que puede ser otro campo)
-      const importe = Math.round(baseImp * porcentaje) / 100;
-      existing.baseImp += baseImp;
-      existing.importe += importe;
-      ivaMap.set(afipIvaId, existing);
+      const grupo = porAlicuota.get(afipIvaId) || { porcentaje, bruto: 0 };
+      grupo.bruto += subtotal;
+      porAlicuota.set(afipIvaId, grupo);
+    } else {
+      todosConAlicuota = false;
     }
   }
 
-  const ivaArray = Array.from(ivaMap.entries()).map(([id, entry]) => ({
-    Id: id,
-    BaseImp: Math.round(entry.baseImp * 100) / 100,
-    Importe: Math.round(entry.importe * 100) / 100,
+  // El descuento del comprobante se reparte en proporción entre las
+  // alícuotas: ARCA exige que neto + IVA sea igual al total.
+  const factor = sumaRenglones > 0 ? total / sumaRenglones : 1;
+  const grupos = Array.from(porAlicuota.entries()).map(([id, g]) => ({
+    id,
+    porcentaje: g.porcentaje,
+    bruto: redondear(g.bruto * factor),
   }));
+  if (todosConAlicuota && grupos.length > 0) {
+    // Los centavos de redondeo van a la alícuota de mayor importe
+    const diferencia = redondear(
+      total - grupos.reduce((acc, g) => acc + g.bruto, 0),
+    );
+    const mayor = grupos.reduce((a, b) => (b.bruto > a.bruto ? b : a));
+    mayor.bruto = redondear(mayor.bruto + diferencia);
+  }
 
-  // ImpNeto = suma de BaseImp (no Total - IVA, porque hay diferencias de redondeo)
-  const impNeto =
-    Math.round(ivaArray.reduce((acc, iva) => acc + iva.BaseImp, 0) * 100) / 100;
+  const ivaArray = grupos.map((g) => {
+    const baseImp = redondear(g.bruto / (1 + g.porcentaje / 100));
+    return { Id: g.id, BaseImp: baseImp, Importe: redondear(g.bruto - baseImp) };
+  });
+
+  // ImpNeto = suma de BaseImp
+  const impNeto = redondear(ivaArray.reduce((acc, iva) => acc + iva.BaseImp, 0));
 
   // ImpIVA = suma exacta de Importe (mismo valor que ARCA va a validar)
-  const impIvaTotal =
-    Math.round(ivaArray.reduce((acc, iva) => acc + iva.Importe, 0) * 100) / 100;
-
-  // ImpTotal viene del comprobante (precio con IVA incluido)
-  const total = Math.round(Number(comprobante.Total) * 100) / 100;
+  const impIvaTotal = redondear(
+    ivaArray.reduce((acc, iva) => acc + iva.Importe, 0),
+  );
 
   /**
    * Factura C (CbteTipo 11, 12, 13): el emisor es monotributista.
@@ -664,6 +696,11 @@ function prepararDatosAfip(
   }
 
   return data;
+}
+
+/** Redondea a centavos. */
+function redondear(valor: number): number {
+  return Math.round((valor + Number.EPSILON) * 100) / 100;
 }
 
 /**

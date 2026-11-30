@@ -127,8 +127,8 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): fases 0–5, 7 y 8 
 - [x] **Nota de Crédito desde la factura** (30/11/2026) — se quitó del punto de venta, donde la factura se indicaba solo por número (cada tipo numera aparte y podía quedar asociada a otra). Botón en el detalle de la factura: productos y cantidades a devolver, con precios, descuento y letra de la factura; no se puede acreditar más de lo facturado (`POST /api/comprobantes/nota-credito`, cálculo en `src/lib/comprobantes/notaCredito.ts`).
 - [x] **Aviso de gasto mayor al efectivo en caja** (30/11/2026) — informa y deja guardar.
 - [x] **Edición de clientes y proveedores** (30/11/2026) — la pantalla de edición mostraba el primer registro de la lista (la API ignoraba `?Id=`); en clientes además no cargaba condición de IVA, ubicación ni cuenta corriente.
-- [ ] **CUIT de clientes** — `Persona.Dni` admite 8 caracteres: no se puede cargar un CUIT, necesario para Factura A (requiere migración).
-- [ ] **ARCA con descuento global (A/B)** — `prepararDatosAfip` calcula neto e IVA desde los renglones sin aplicar el descuento del comprobante, así que no coinciden con el total (revisar antes de producción).
+- [x] **CUIT de clientes** (30/11/2026) — el documento admite DNI (7-8) o CUIT (11, con dígito verificador), guardado solo con números (`src/lib/validations/documento.ts`, migración `20261130180000_documento_cuit`). Un comprobante A sin CUIT no se envía a ARCA y avisa. El ticket muestra el documento del cliente.
+- [x] **ARCA con descuento global (A/B)** (30/11/2026) — neto e IVA se calculan con el descuento del comprobante y cierran al centavo con el total (verificado con tests; falta probarlo en homologación).
 - [x] **Conceptos de gasto sin repetir** (30/11/2026) — sin distinguir mayúsculas, acentos ni espacios. Los errores de gastos muestran el mensaje de la API.
 
 ## 🟡 Prioridad 4 — Funcionalidades nuevas
