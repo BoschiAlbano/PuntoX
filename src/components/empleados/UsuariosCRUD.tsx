@@ -520,7 +520,7 @@ export default function UsuariosCRUD() {
         newButtonDisabled={!puedeCrearUsuario}
         newButtonDisabledMessage={
           usuarios.limite !== null
-            ? `Tu plan permite hasta ${usuarios.limite} usuarios`
+            ? `Tu plan permite hasta ${usuarios.limite} ${usuarios.limite === 1 ? "usuario" : "usuarios"}`
             : undefined
         }
       />

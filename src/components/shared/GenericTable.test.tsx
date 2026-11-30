@@ -3,7 +3,8 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { addToast } from "@heroui/react";
 import GenericTable, { Column } from "./GenericTable";
 
 vi.mock("@heroui/react", async () => {
@@ -23,6 +24,7 @@ vi.mock("lucide-react", () => ({
   Download: () => <span data-testid="icon-download" />,
   FileSpreadsheet: () => <span data-testid="icon-file-spreadsheet" />,
   LayoutGrid: () => <span data-testid="icon-layout-grid" />,
+  Lock: () => <span data-testid="icon-lock" />,
   Menu: () => <span data-testid="icon-menu" />,
   Plus: () => <span data-testid="icon-plus" />,
   Printer: () => <span data-testid="icon-printer" />,
@@ -119,6 +121,33 @@ describe("GenericTable", () => {
       backgroundColor: "var(--crud-action)",
       color: "rgb(255, 255, 255)",
     });
+  });
+
+  it("con el límite del plan alcanzado, Nuevo se ve y al tocarlo avisa en vez de abrir el alta", () => {
+    const onNewClick = vi.fn();
+    render(
+      <GenericTable
+        {...defaultProps}
+        onNewClick={onNewClick}
+        newButtonDisabled
+        newButtonDisabledMessage="Tu plan permite hasta 1 sucursales"
+      />,
+    );
+
+    const newButton = screen.getByLabelText("Nuevo");
+    expect(newButton).not.toBeDisabled();
+    expect(newButton).toHaveAttribute("aria-disabled", "true");
+    expect(newButton).toHaveStyle({ backgroundColor: "var(--crud-action)" });
+    expect(within(newButton).getByTestId("icon-lock")).toBeInTheDocument();
+
+    fireEvent.click(newButton);
+    expect(onNewClick).not.toHaveBeenCalled();
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Llegaste al límite de tu plan",
+        description: "Tu plan permite hasta 1 sucursales. Para agregar más, actualizá tu plan.",
+      }),
+    );
   });
 
   it("renderiza datos en la tabla", () => {

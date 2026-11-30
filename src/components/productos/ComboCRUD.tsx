@@ -310,7 +310,7 @@ export default function ComboCRUD() {
         newButtonDisabled={!puedeCrearArticulo}
         newButtonDisabledMessage={
           articulos.limite !== null
-            ? `Tu plan permite hasta ${articulos.limite} artículos`
+            ? `Tu plan permite hasta ${articulos.limite} ${articulos.limite === 1 ? "artículo" : "artículos"}`
             : undefined
         }
         renderRowPreview={(item) => <ProductoPreviewContent item={item} />}

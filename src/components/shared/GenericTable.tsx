@@ -18,6 +18,7 @@ import {
   DropdownTrigger,
   DropdownMenu,
   DropdownItem,
+  addToast,
 } from "@heroui/react";
 import { useState, useRef, Key, useEffect } from "react";
 import {
@@ -27,6 +28,7 @@ import {
   Download,
   FileSpreadsheet,
   LayoutGrid,
+  Lock,
   Menu,
   Plus,
   Printer,
@@ -346,6 +348,23 @@ export default function GenericTable<T extends { Id: number | string }>({
     });
   };
 
+  /**
+   * "Nuevo X" con el límite del plan alcanzado: el botón se ve igual (con un
+   * candado) y al tocarlo explica por qué no se puede, en vez de quedar
+   * apagado sin decir nada.
+   */
+  const handleNewClick = () => {
+    if (!newButtonDisabled) {
+      onNewClick?.();
+      return;
+    }
+    addToast({
+      title: "Llegaste al límite de tu plan",
+      description: `${newButtonDisabledMessage ? `${newButtonDisabledMessage}. ` : ""}Para agregar más, actualizá tu plan.`,
+      color: "warning",
+    });
+  };
+
   const buildMoreOptionsItems = (
     includeToolbarActions: boolean,
   ): MenuItem[] => {
@@ -355,23 +374,16 @@ export default function GenericTable<T extends { Id: number | string }>({
       if (onNewClick) {
         items.push({
           key: "nuevo",
-          label:
-            newButtonDisabled && newButtonDisabledMessage
-              ? `${newButtonText} — ${newButtonDisabledMessage}`
-              : newButtonText,
-          icon: (
-            <Plus
-              size={16}
-              strokeWidth={2.5}
-              className={newButtonDisabled ? "text-slate-400" : "text-white"}
-            />
+          label: newButtonText,
+          icon: newButtonDisabled ? (
+            <Lock size={16} strokeWidth={2.5} className="text-white" />
+          ) : (
+            <Plus size={16} strokeWidth={2.5} className="text-white" />
           ),
-          isPrimaryAction: !newButtonDisabled,
-          isDisabled: newButtonDisabled,
-          className: newButtonDisabled
-            ? "rounded-md px-3 py-2.5 font-medium text-slate-400"
-            : "crud-action-button rounded-md px-3 py-2.5 font-semibold text-white shadow-[0_4px_14px_var(--crud-action-shadow)]",
-          onPress: newButtonDisabled ? undefined : onNewClick,
+          isPrimaryAction: true,
+          className:
+            "crud-action-button rounded-md px-3 py-2.5 font-semibold text-white shadow-[0_4px_14px_var(--crud-action-shadow)]",
+          onPress: handleNewClick,
         });
         items.push({
           key: "sep-toolbar-nuevo",
@@ -792,20 +804,20 @@ export default function GenericTable<T extends { Id: number | string }>({
           <div className="hidden sm:flex items-center gap-2 sm:gap-3 sm:flex-shrink-0 order-2 sm:order-3">
             {onNewClick && (
               <button
-                onClick={newButtonDisabled ? undefined : onNewClick}
-                disabled={newButtonDisabled}
+                type="button"
+                onClick={handleNewClick}
+                aria-disabled={newButtonDisabled || undefined}
                 title={newButtonDisabled ? newButtonDisabledMessage : undefined}
-                style={
-                  newButtonDisabled
-                    ? undefined
-                    : {
-                        backgroundColor: "var(--crud-action)",
-                        color: "#ffffff",
-                      }
-                }
-                className="crud-action-button px-4 h-9 rounded-lg text-white font-semibold text-sm shadow-[0_4px_14px_var(--crud-action-shadow)] transition-all duration-150 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-sm flex items-center justify-center whitespace-nowrap"
+                style={{
+                  backgroundColor: "var(--crud-action)",
+                  color: "#ffffff",
+                }}
+                className="crud-action-button px-4 h-9 rounded-lg text-white font-semibold text-sm shadow-[0_4px_14px_var(--crud-action-shadow)] transition-all duration-150 hover:shadow-md flex items-center justify-center gap-1.5 whitespace-nowrap"
                 aria-label={newButtonText}
               >
+                {newButtonDisabled && (
+                  <Lock size={14} strokeWidth={2.5} aria-hidden="true" />
+                )}
                 {newButtonText}
               </button>
             )}

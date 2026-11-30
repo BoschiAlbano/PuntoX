@@ -52,7 +52,7 @@ export default function SucursalesPage() {
             newButtonDisabled={!puedeCrearSucursal}
             newButtonDisabledMessage={
               sucursales.limite !== null
-                ? `Tu plan permite hasta ${sucursales.limite} sucursales`
+                ? `Tu plan permite hasta ${sucursales.limite} ${sucursales.limite === 1 ? "sucursal" : "sucursales"}`
                 : undefined
             }
             columns={[
