@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { z } from "zod";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
@@ -26,6 +27,8 @@ export async function POST(req: NextRequest) {
       req,
       permission: SET_PERMISSIONS.EMPLEADOS,
     });
+    // Cada reenvío es un email: cuida el cupo diario de Resend
+    await assertDentroDelLimite(LIMITES_API.emailsComercio, String(tenantId), "Demasiados envíos de invitaciones");
 
     const parsed = schema.safeParse(await req.json().catch(() => null));
     if (!parsed.success || !Number.isInteger(parsed.data.usuarioId)) {

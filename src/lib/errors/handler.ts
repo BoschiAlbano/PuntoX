@@ -92,11 +92,19 @@ export function handleError(error: unknown): NextResponse {
     if (error.details) {
       errorResponse.details = error.details;
     }
+    // Límite de pedidos: indicar cuándo reintentar
+    const reintentar = (error.details as { reintentarEnSeg?: number } | undefined)
+      ?.reintentarEnSeg;
     return NextResponse.json(
       {
         error: errorResponse,
       },
-      { status: error.statusCode },
+      {
+        status: error.statusCode,
+        ...(error.statusCode === 429 && reintentar
+          ? { headers: { "Retry-After": String(reintentar) } }
+          : {}),
+      },
     );
   }
 

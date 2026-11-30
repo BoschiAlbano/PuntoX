@@ -8,6 +8,7 @@ import { createError } from "@/lib/errors/types";
 import { Permission } from "./permissions";
 import { getRequestAuthContext, setRequestAuthContext } from "./requestContext";
 import { cookies } from "next/headers";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import {
   estadoSuscripcion,
   suscripcionBloqueada,
@@ -237,6 +238,13 @@ export async function getAuthContext(
         throw new PermisoError(`Permiso denegado: ${permission}`, 403);
       }
     }
+  }
+
+  // 7. Límite de escrituras por usuario (POST/PUT/PATCH/DELETE). Las
+  //    lecturas no se cuentan. Se consume una vez por request (después queda
+  //    el contexto en cache). Si la base falla, se permite (fail open).
+  if (req && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    await assertDentroDelLimite(LIMITES_API.escrituraUsuario, String(usuarioId));
   }
 
   // Construir contexto

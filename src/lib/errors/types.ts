@@ -26,6 +26,9 @@ export enum ErrorCode {
   CONFLICT = "CONFLICT",
   DUPLICATE_RESOURCE = "DUPLICATE_RESOURCE",
   
+  // Límite de pedidos (429)
+  RATE_LIMITED = "RATE_LIMITED",
+
   // Errores del servidor (500)
   INTERNAL_ERROR = "INTERNAL_ERROR",
   DATABASE_ERROR = "DATABASE_ERROR",
@@ -90,6 +93,11 @@ export const createError = {
 
   serviceUnavailable: (message = "Servicio no disponible", details?: unknown): AppErrorClass => {
     return new AppErrorClass(ErrorCode.SERVICE_UNAVAILABLE, message, 503, details);
+  },
+
+  /** 429. handleError agrega Retry-After con `reintentarEnSeg`. */
+  tooManyRequests: (message: string, reintentarEnSeg: number): AppErrorClass => {
+    return new AppErrorClass(ErrorCode.RATE_LIMITED, message, 429, { reintentarEnSeg });
   },
 };
 

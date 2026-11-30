@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
@@ -18,6 +19,7 @@ export async function POST(
     if (!tenantId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
+    await assertDentroDelLimite(LIMITES_API.arcaComercio, String(tenantId), "Demasiados pedidos a ARCA");
 
     const { id } = await params;
     const comprobanteId = BigInt(id);

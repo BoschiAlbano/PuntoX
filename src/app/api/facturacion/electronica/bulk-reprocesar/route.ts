@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest) {
     if (!tenantId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
+    await assertDentroDelLimite(LIMITES_API.arcaLoteComercio, String(tenantId), "Demasiados reprocesos en lote");
 
     const tenantIdBigInt = BigInt(tenantId);
 

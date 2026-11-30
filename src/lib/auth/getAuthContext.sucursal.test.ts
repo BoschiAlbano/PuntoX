@@ -142,3 +142,33 @@ describe("getAuthContext - suscripción del comercio", () => {
     await expect(getAuthContext({ permitirSuscripcionBloqueada: true })).resolves.toBeTruthy();
   });
 });
+
+describe("getAuthContext - límite de escrituras por usuario", () => {
+  let tenant = 900;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    conTenant(++tenant);
+    conPerfil("EMPLEADO");
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({ EstaActivo: true, FechaVencimiento: null } as any);
+  });
+
+  const conMetodo = (method: string) => new NextRequest("http://localhost/api/x", { method });
+
+  it("las lecturas (GET) no consumen el límite", async () => {
+    await getAuthContext({ req: conMetodo("GET") });
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("una escritura por encima del límite responde 429 con el tiempo de espera", async () => {
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([{ conteo: 121, restan: 20 }] as any);
+    await expect(getAuthContext({ req: conMetodo("POST") })).rejects.toMatchObject({
+      statusCode: 429,
+      details: { reintentarEnSeg: 20 },
+    });
+  });
+
+  it("dentro del límite la escritura pasa", async () => {
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([{ conteo: 3, restan: 50 }] as any);
+    await expect(getAuthContext({ req: conMetodo("PATCH") })).resolves.toMatchObject({ tenantId: tenant });
+  });
+});

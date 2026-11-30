@@ -125,3 +125,20 @@ describe("handleError", () => {
     consoleSpy.mockRestore();
   });
 });
+
+describe("handleError - límite de pedidos", () => {
+  it("un 429 incluye Retry-After y el mensaje", async () => {
+    const res = handleError(
+      createError.tooManyRequests("Demasiados pedidos. Probá de nuevo en 20 segundos.", 20),
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("20");
+    expect((await res.json()).error.message).toContain("Demasiados pedidos");
+  });
+
+  it("otros errores no llevan Retry-After", () => {
+    const res = handleError(createError.forbidden("No"));
+    expect(res.status).toBe(403);
+    expect(res.headers.get("Retry-After")).toBeNull();
+  });
+});

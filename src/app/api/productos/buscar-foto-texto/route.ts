@@ -1,4 +1,5 @@
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { NextRequest, NextResponse } from "next/server";
 import { handleError } from "@/lib/errors/handler";
@@ -37,10 +38,12 @@ interface FotoCandidato {
 
 export async function GET(req: NextRequest) {
   try {
-    await getAuthContext({
+    const { usuarioId } = await getAuthContext({
       req,
       permission: GET_PERMISSIONS.PRODUCTOS,
     });
+    // Servicio externo gratuito (OpenFoodFacts): no abusar
+    await assertDentroDelLimite(LIMITES_API.fotosUsuario, String(usuarioId), "Demasiadas búsquedas de fotos");
 
     const q = req.nextUrl.searchParams.get("q")?.trim();
     if (!q) {

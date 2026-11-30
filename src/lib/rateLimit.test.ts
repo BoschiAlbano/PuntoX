@@ -6,6 +6,7 @@ import {
   consumirLimite,
   ipDelCliente,
   reiniciarLimite,
+  assertDentroDelLimite,
   respuestaLimiteExcedido,
   type ReglaLimite,
 } from "./rateLimit";
@@ -17,6 +18,26 @@ const regla: ReglaLimite = { nombre: "prueba:ip", limite: 3, ventanaSeg: 60 };
 /** Simula la fila que devuelve el INSERT ... RETURNING. */
 const fila = (conteo: number, restan = 40) =>
   vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ conteo, restan }] as any);
+
+describe("assertDentroDelLimite (rutas con sesión)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("no hace nada si está dentro del límite", async () => {
+    fila(1);
+    await expect(assertDentroDelLimite(regla, "7")).resolves.toBeUndefined();
+  });
+
+  it("lanza un 429 con el tiempo de espera si se superó", async () => {
+    fila(4, 30);
+    await expect(
+      assertDentroDelLimite(regla, "7", "Demasiadas búsquedas de fotos"),
+    ).rejects.toMatchObject({
+      statusCode: 429,
+      message: "Demasiadas búsquedas de fotos. Probá de nuevo en 30 segundos.",
+      details: { reintentarEnSeg: 30 },
+    });
+  });
+});
 
 describe("reiniciarLimite", () => {
   beforeEach(() => vi.clearAllMocks());

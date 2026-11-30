@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
@@ -10,6 +11,7 @@ export async function GET(req: NextRequest) {
     if (!tenantId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
+    await assertDentroDelLimite(LIMITES_API.arcaComercio, String(tenantId), "Demasiados pedidos a ARCA");
 
     // Pasamos 'false' para que permita probar la conexión incluso si el switch de facturación está apagado
     const arcaConfig = await getArcaConfig(BigInt(tenantId), false);

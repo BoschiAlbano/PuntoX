@@ -1,4 +1,5 @@
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { NextRequest, NextResponse } from "next/server";
 import { handleError } from "@/lib/errors/handler";
@@ -24,10 +25,12 @@ async function fetchWithTimeout(url: string, headers: Record<string, string>) {
 
 export async function GET(req: NextRequest) {
   try {
-    await getAuthContext({
+    const { usuarioId } = await getAuthContext({
       req,
       permission: GET_PERMISSIONS.PRODUCTOS,
     });
+    // Servicio externo gratuito (OpenFoodFacts): no abusar
+    await assertDentroDelLimite(LIMITES_API.fotosUsuario, String(usuarioId), "Demasiadas búsquedas de fotos");
 
     const codigoBarra = req.nextUrl.searchParams.get("codigoBarra")?.trim();
     if (!codigoBarra) {

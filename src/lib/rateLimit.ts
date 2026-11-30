@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import prisma from "@/DB/prisma";
+import { createError } from "@/lib/errors/types";
 
 export interface ReglaLimite {
   /** Identifica la regla, ej. "recuperar:ip". */
@@ -82,17 +83,39 @@ export async function reiniciarLimite(regla: ReglaLimite, valor: string): Promis
   }
 }
 
+/** "45 segundos", "3 minutos". */
+function textoEspera(reintentarEnSeg: number): string {
+  const minutos = Math.ceil(reintentarEnSeg / 60);
+  return reintentarEnSeg < 60
+    ? `${reintentarEnSeg} segundos`
+    : `${minutos} minuto${minutos !== 1 ? "s" : ""}`;
+}
+
 /** Respuesta 429 estándar con Retry-After y un mensaje en castellano. */
 export function respuestaLimiteExcedido(reintentarEnSeg: number) {
-  const minutos = Math.ceil(reintentarEnSeg / 60);
-  const espera =
-    reintentarEnSeg < 60
-      ? `${reintentarEnSeg} segundos`
-      : `${minutos} minuto${minutos !== 1 ? "s" : ""}`;
   return NextResponse.json(
-    { error: `Demasiados intentos. Probá de nuevo en ${espera}.` },
+    { error: `Demasiados intentos. Probá de nuevo en ${textoEspera(reintentarEnSeg)}.` },
     { status: 429, headers: { "Retry-After": String(reintentarEnSeg) } },
   );
+}
+
+/**
+ * Para rutas con sesión: consume el límite y, si se superó, lanza un 429
+ * (createError.tooManyRequests) que handleError responde con Retry-After.
+ */
+export async function assertDentroDelLimite(
+  regla: ReglaLimite,
+  valor: string,
+  /** Frase completa, ej. "Demasiadas búsquedas de fotos". */
+  aviso = "Demasiados pedidos",
+): Promise<void> {
+  const r = await consumirLimite(regla, valor);
+  if (!r.ok) {
+    throw createError.tooManyRequests(
+      `${aviso}. Probá de nuevo en ${textoEspera(r.reintentarEnSeg)}.`,
+      r.reintentarEnSeg,
+    );
+  }
 }
 
 /**
@@ -128,4 +151,21 @@ export const LIMITES_AUTH = {
   recuperarIp: { nombre: "recuperar:ip", limite: 5, ventanaSeg: 60 * 60 },
   /** ...y 3 por hora por nombre de usuario (cuida el cupo de emails). */
   recuperarUsuario: { nombre: "recuperar:usuario", limite: 3, ventanaSeg: 60 * 60 },
+} satisfies Record<string, ReglaLimite>;
+
+/**
+ * Límites de las rutas con sesión. Las lecturas (GET) no se limitan: hay
+ * pantallas que consultan cada pocos segundos.
+ */
+export const LIMITES_API = {
+  /** Escrituras (POST/PUT/PATCH/DELETE) por usuario: 120 por minuto. Lo aplica getAuthContext. */
+  escrituraUsuario: { nombre: "api:escritura:usuario", limite: 120, ventanaSeg: 60 },
+  /** Emails de invitación por comercio: 20 por hora (cuida el cupo diario de Resend). */
+  emailsComercio: { nombre: "api:emails:comercio", limite: 20, ventanaSeg: 60 * 60 },
+  /** Búsqueda de fotos en OpenFoodFacts por usuario: 30 por minuto. */
+  fotosUsuario: { nombre: "api:fotos:usuario", limite: 30, ventanaSeg: 60 },
+  /** Llamadas a ARCA (reprocesar una factura, verificar conexión) por comercio: 30 por minuto. */
+  arcaComercio: { nombre: "api:arca:comercio", limite: 30, ventanaSeg: 60 },
+  /** Reprocesar facturas en lote por comercio: 5 cada 5 minutos. */
+  arcaLoteComercio: { nombre: "api:arca-lote:comercio", limite: 5, ventanaSeg: 5 * 60 },
 } satisfies Record<string, ReglaLimite>;

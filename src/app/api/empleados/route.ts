@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { assertPuedeActuarSobreDueno, idDuenoDelTenant } from "@/lib/tenant/dueno";
 import { z } from "zod";
 import prisma from "@/DB/prisma";
@@ -420,6 +421,11 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
+
+    // Invitar manda un email: cuida el cupo diario de Resend
+    if (data.modoAcceso === "invitacion") {
+      await assertDentroDelLimite(LIMITES_API.emailsComercio, String(tenantId), "Demasiados envíos de invitaciones");
+    }
 
     const localidadIdNumber = Number(data.localidadId);
     if (!Number.isInteger(localidadIdNumber)) {
