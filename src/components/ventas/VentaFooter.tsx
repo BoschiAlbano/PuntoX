@@ -354,7 +354,7 @@ export default function VentaFooter({
       tipoComprobante,
       clienteId: cliente?.Id || 0,
       detalles: items.map((i) => ({
-        articuloId: i.Id,
+        articuloId: i.ArticuloId ?? i.Id,
         codigo: i.Codigo?.toString() || "",
         descripcion: i.Descripcion,
         cantidad: i.cantidad,

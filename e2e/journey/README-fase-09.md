@@ -16,20 +16,20 @@ Registrar una compra a un proveedor e ingreso de stock. Verificar que el stock d
 
 ### Pantalla de compras (`/compras`)
 
-- [ ] **9.1** Ir a `/compras` → pantalla carga correctamente
-- [ ] **9.2** Interfaz de nueva compra visible (formulario o botón "Nueva Compra")
+- [x] **9.1** Ir a `/compras` → pantalla carga correctamente
+- [x] **9.2** Interfaz de nueva compra visible (formulario o botón "Nueva Compra")
 
 ### Flujo de compra
 
-- [ ] **9.3** Iniciar nueva compra → seleccionar `"Proveedor Test E2E"` de la lista
-- [ ] **9.4** Agregar `"Producto Test E2E"` con cantidad `10` y costo unitario `$500`
-- [ ] **9.5** Verificar que el subtotal/total se calcula correctamente (`10 × $500 = $5000`)
-- [ ] **9.6** Confirmar la compra → mensaje de éxito visible
+- [x] **9.3** Iniciar nueva compra → seleccionar `"Proveedor Test E2E"` de la lista
+- [x] **9.4** Agregar `"Producto Test E2E"` con cantidad `10` y costo unitario `$500`
+- [x] **9.5** Verificar que el subtotal/total se calcula correctamente (`10 × $500 = $5000`)
+- [x] **9.6** Confirmar la compra → mensaje de éxito visible
 
 ### Validaciones
 
-- [ ] **9.7** Intentar confirmar compra sin proveedor seleccionado → validación visible
-- [ ] **9.8** Intentar agregar producto con cantidad 0 → validación visible
+- [x] **9.7** Intentar confirmar compra sin proveedor seleccionado → validación visible
+- [x] **9.8** Intentar agregar producto con cantidad 0 → validación visible
 
 ## Datos de prueba
 
@@ -54,6 +54,10 @@ pnpm test:e2e -- e2e/journey/08-compras.spec.ts --project=chromium
 
 ## Estado
 
-- **Implementación:** ⏳ Pendiente
-- **Tests escritos:** 0 / 8
-- **Tests pasando:** —
+- **Implementación:** ✅ Completada (30/11/2026)
+- **Tests escritos:** 2 (cubren las 8 tareas)
+- **Tests pasando:** 2 / 2 (Chromium)
+
+Notas: cobertura liviana a propósito (va a cambiar con el Portal de
+Proveedores). Usa "Producto E2E Dos" (costo $500) y verifica que el stock
+suba. 9.8: la cantidad 0 no se aplica.

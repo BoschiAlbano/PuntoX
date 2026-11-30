@@ -143,7 +143,8 @@ export async function POST(req: NextRequest) {
       }),
     ]);
 
-    if (articulos.length !== data.detalles.length) {
+    // El mismo artículo puede venir en varios renglones
+    if (articulos.length !== new Set(data.detalles.map((d) => d.articuloId)).size) {
       return NextResponse.json(
         { error: "Uno o más productos no fueron encontrados" },
         { status: 404 },

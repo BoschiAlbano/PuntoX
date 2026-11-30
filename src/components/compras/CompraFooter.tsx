@@ -180,7 +180,7 @@ export default function CompraFooter({
     realizarCompra.mutate({
       proveedorId: proveedor.Id,
       detalles: items.map((i) => ({
-        articuloId: i.Id,
+        articuloId: i.ArticuloId ?? i.Id,
         codigo: i.Codigo?.toString() || "",
         descripcion: i.Descripcion,
         cantidad: i.cantidad,
@@ -354,6 +354,7 @@ export default function CompraFooter({
             />
             <button
               onClick={handleAddPayment}
+              aria-label="Agregar pago"
               className="h-10 w-10 min-w-10 bg-[#0066ff] hover:bg-[#0050cb] active:scale-95 text-white rounded-lg flex items-center justify-center transition-all shrink-0"
             >
               <Plus size={18} />
@@ -393,6 +394,7 @@ export default function CompraFooter({
                     </span>
                     <button
                       onClick={() => removePago(idx)}
+                      aria-label={`Eliminar pago ${getTipoLabel(p.tipoPago)}`}
                       className="min-w-[28px] h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
                     >
                       <X size={13} />

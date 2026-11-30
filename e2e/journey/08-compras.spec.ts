@@ -1,0 +1,105 @@
+/**
+ * Fase 9 — Compras (ver README-fase-09.md). Cobertura liviana: esta parte va a
+ * cambiar con el Portal de Proveedores. Necesita la caja abierta, "Proveedor
+ * Test E2E" (Fase 6) y "Producto E2E Dos" (costo $500, Fase 8).
+ */
+import { expect, type Page } from "@playwright/test";
+import { test } from "../fixtures/auth";
+
+const PRODUCTO = { nombre: "Producto E2E Dos", barras: "7790001110004" };
+const PROVEEDOR = "Proveedor Test E2E";
+
+async function irACompras(page: Page) {
+  await page.goto("/compras");
+  await expect(page.locator("#product-search-compras-input")).toBeVisible({
+    timeout: 30000,
+  });
+  // Con la caja abierta (si no, el botón sería "Abrir Caja")
+  await expect(
+    page.getByRole("button", {
+      name: /Seleccionar proveedor|Completar pago|Confirmar compra/,
+    }),
+  ).toBeVisible({ timeout: 30000 });
+}
+
+/** Agrega por código de barras y devuelve el stock actual del producto. */
+async function agregarProducto(page: Page): Promise<number> {
+  const respuesta = page.waitForResponse(
+    (r) =>
+      r.url().includes("/api/compras/productos") &&
+      r.url().includes(PRODUCTO.barras),
+    { timeout: 30000 },
+  );
+  const buscador = page.locator("#product-search-compras-input");
+  await buscador.fill(PRODUCTO.barras);
+  await buscador.press("Enter");
+  const { data } = await (await respuesta).json();
+  await expect(
+    page.getByText(PRODUCTO.nombre).filter({ visible: true }).first(),
+  ).toBeVisible({ timeout: 15000 });
+  return Number(data[0].Stock);
+}
+
+async function elegirProveedor(page: Page) {
+  await page.getByRole("button", { name: "Buscar proveedor..." }).click();
+  const modal = page.getByRole("dialog");
+  await modal
+    .getByPlaceholder("Buscar por Razón Social, CUIT...")
+    .fill(PROVEEDOR);
+  await modal.getByRole("row").filter({ hasText: PROVEEDOR }).first().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+const total = (page: Page, importe: string) =>
+  page.getByText(`$${importe}`, { exact: true }).filter({ visible: true }).first();
+
+test.describe.serial("Fase 9 — Compras", () => {
+  test("9.1 y 9.2 la pantalla de compra carga y no deja confirmar vacía", async ({
+    e2ePage: page,
+  }) => {
+    await irACompras(page);
+    await expect(
+      page.getByRole("button", { name: /Seleccionar proveedor/ }),
+    ).toBeDisabled();
+  });
+
+  test("9.3 a 9.7: compra con proveedor → suma stock", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(120_000);
+    await irACompras(page);
+    const stockAntes = await agregarProducto(page);
+
+    // 9.7 sin proveedor no se puede confirmar
+    await expect(
+      page.getByRole("button", { name: /Seleccionar proveedor/ }),
+    ).toBeDisabled();
+
+    // 9.4 / 9.5 cantidad 10 a $500
+    const cantidad = page.locator('input[placeholder="0"]:visible').first();
+    await cantidad.fill("10");
+    await page.locator('input[aria-label="Costo unitario"]:visible').first().fill("500");
+    await expect(total(page, "5.000,00")).toBeVisible();
+    // 9.8 cantidad 0: no se aplica, la compra no queda en cero
+    await cantidad.fill("0");
+    await expect(total(page, "5.000,00")).toBeVisible();
+    await cantidad.fill("10");
+
+    await elegirProveedor(page); // 9.3
+    await page.getByRole("button", { name: "Agregar pago" }).click();
+
+    const respuesta = page.waitForResponse(
+      (r) => r.url().endsWith("/api/compras") && r.request().method() === "POST",
+      { timeout: 40000 },
+    );
+    await page.getByRole("button", { name: "Confirmar compra" }).click(); // 9.6
+    const creada = await respuesta;
+    expect(creada.status()).toBe(201);
+    expect((await creada.json()).comprobante.total).toBe(5000);
+    await expect(page.getByText("Compra registrada").first()).toBeVisible();
+
+    // El stock subió en 10
+    await irACompras(page);
+    expect(await agregarProducto(page)).toBe(stockAntes + 10);
+  });
+});

@@ -25,6 +25,8 @@ const CLIENTE_CONSUMIDOR_FINAL = {
 } as Partial<Cliente>;
 
 export interface Item extends Producto {
+  /** Artículo real; `Id` identifica el renglón y puede diferir si se repite. */
+  ArticuloId?: number;
   cantidad: number;
   precio: number;
   subtotal: number;
@@ -122,6 +124,7 @@ export const useVentaStore = create<VentaState>()(
                 {
                   ...producto,
                   Id: producto.Id + Date.now(),
+                  ArticuloId: producto.Id,
                   cantidad,
                   precio: precioOverride,
                   subtotal: precioOverride * cantidad,
@@ -182,6 +185,7 @@ export const useVentaStore = create<VentaState>()(
                 ...producto,
                 // Si ya existe el producto y no se unifica, generar ID único
                 Id: existing && !unificarRenglones ? producto.Id + Date.now() : producto.Id,
+                ArticuloId: producto.Id,
                 cantidad,
                 precio: precioFinal,
                 subtotal: precioFinal * cantidad,

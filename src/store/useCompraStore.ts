@@ -4,6 +4,8 @@ import { Producto } from "@/lib/validations/producto.schema";
 import { TIPO_COMPROBANTE_COMPRA } from "@/lib/constants/comprobantes";
 
 export interface ItemCompra extends Producto {
+  /** Artículo real; `Id` identifica el renglón y puede diferir si se repite. */
+  ArticuloId?: number;
   cantidad: number;
   costoUnitario: number; // Nuevo costo ingresado en la compra
   subtotal: number;
@@ -81,6 +83,7 @@ export const useCompraStore = create<CompraState>()(
                 ...producto,
                 // Si ya existe el producto y no se unifica, generar ID único
                 Id: existing && !unificarRenglones ? producto.Id + Date.now() : producto.Id,
+                ArticuloId: producto.Id,
                 cantidad,
                 costoUnitario,
                 subtotal: costoUnitario * cantidad,

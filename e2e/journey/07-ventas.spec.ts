@@ -212,6 +212,28 @@ test.describe.serial("Fase 8 — Ventas", () => {
     await expect(page.getByText(P1.nombre).first()).toBeAttached();
   });
 
+  test("el mismo producto en dos renglones (precio especial) se puede vender", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await irAVentas(page);
+    const respuesta = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/ventas/productos") &&
+        r.url().includes(P1.barras),
+      { timeout: 30000 },
+    );
+    await agregarProducto(page, P1);
+    const { data } = await (await respuesta).json();
+    // código*precio agrega otro renglón del mismo producto
+    const buscador = page.locator("#product-search-input");
+    await buscador.fill(`${data[0].Codigo}*1000`);
+    await buscador.press("Enter");
+    await expect(total(page, "2.500,00")).toBeVisible({ timeout: 20000 });
+    const venta = await cobrarEnEfectivo(page, "2500");
+    expect(venta.total).toBe(2500);
+  });
+
   test("Nota de Débito sobre la factura", async ({ e2ePage: page }) => {
     test.skip(!factura, "Necesita la factura del test anterior");
     await page.goto(`/comprobantes/${factura!.id}`);

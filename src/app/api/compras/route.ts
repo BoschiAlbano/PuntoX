@@ -138,7 +138,8 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    if (articulos.length !== data.detalles.length) {
+    // El mismo artículo puede venir en varios renglones
+    if (articulos.length !== new Set(data.detalles.map((d) => d.articuloId)).size) {
       return NextResponse.json(
         { error: "Uno o más artículos no fueron encontrados" },
         { status: 404 },
@@ -233,23 +234,23 @@ export async function POST(req: NextRequest) {
             },
           });
 
-          // 4b. Incrementar stock
-          const stockExistente = articulo.ArticuloStock[0];
-          if (stockExistente) {
-            await tx.articuloStock.update({
-              where: { Id: stockExistente.Id },
-              data: { Stock: { increment: detalle.cantidad } },
-            });
-          } else {
-            await tx.articuloStock.create({
-              data: {
+          // 4b. Incrementar stock (upsert: otro renglón del mismo artículo
+          // puede haber creado el registro en esta misma compra)
+          await tx.articuloStock.upsert({
+            where: {
+              ArticuloId_SucursalId: {
                 ArticuloId: articulo.Id,
                 SucursalId: sucursalId,
-                Stock: detalle.cantidad,
-                TenantId: tenantIdBigInt,
               },
-            });
-          }
+            },
+            update: { Stock: { increment: detalle.cantidad } },
+            create: {
+              ArticuloId: articulo.Id,
+              SucursalId: sucursalId,
+              Stock: detalle.cantidad,
+              TenantId: tenantIdBigInt,
+            },
+          });
 
           // 4c. Actualizar PrecioCosto siempre
           await tx.articulo.update({
