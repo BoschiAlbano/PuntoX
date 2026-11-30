@@ -3,7 +3,7 @@
  * sus datos maestros. Solo lo ejecuta el superadmin (ver
  * /api/admin/tenants/[id]/reset). Es irreversible.
  *
- * Se borra: comprobantes (ventas, compras, notas de crédito, presupuestos,
+ * Se borra: comprobantes (ventas, compras, notas de crédito y débito, presupuestos,
  * remitos, cuentas corrientes) con sus detalles y formas de pago, facturas
  * electrónicas (incluidas las autorizadas por ARCA), cajas y sus movimientos,
  * gastos, cheques y depósitos, bajas de artículos y la numeración local.
@@ -125,6 +125,8 @@ export async function resetearTienda(
         DELETE FROM "Comprobante_Factura" WHERE "Id" IN (SELECT "Id" FROM "Comprobante" WHERE "TenantId" = ${t})`;
       await tx.$executeRaw`
         DELETE FROM "Comprobante_NotaCredito" WHERE "Id" IN (SELECT "Id" FROM "Comprobante" WHERE "TenantId" = ${t})`;
+      await tx.$executeRaw`
+        DELETE FROM "Comprobante_NotaDebito" WHERE "Id" IN (SELECT "Id" FROM "Comprobante" WHERE "TenantId" = ${t})`;
       await tx.$executeRaw`
         DELETE FROM "Comprobante_Presupuesto" WHERE "Id" IN (SELECT "Id" FROM "Comprobante" WHERE "TenantId" = ${t})`;
       await tx.$executeRaw`

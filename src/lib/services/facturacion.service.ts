@@ -27,6 +27,7 @@ import {
   CONDICION_IVA_LOCAL_TO_AFIP,
   requiereAutorizacionAfip,
   getCbteTipoNotaCredito,
+  getCbteTipoNotaDebito,
 } from "@/lib/constants/afip";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import { planIncluyeAFIP } from "@/lib/planes/features";
@@ -61,52 +62,83 @@ interface ComprobanteConDetalle {
   // ya haya sido autorizada por AFIP antes de declarar la NC).
   Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante?: {
     ComprobanteId: bigint;
-    Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante: {
-      TipoComprobante: number;
-      Comprobante_Factura?: {
-        ClienteId: bigint;
-        Persona_Cliente: {
-          CondicionIvaId: bigint;
-          CondicionIva?: {
-            Descripcion: string;
-          };
-          Persona: {
-            Dni: string | null;
-          };
-        };
-      } | null;
-      FacturaElectronica?: {
-        Estado: string;
-        PuntoVenta: number;
-        CbteNumero: number;
-      } | null;
-    };
+    Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante: FacturaAsociada;
+  } | null;
+  // Igual, cuando el comprobante es una Nota de Débito.
+  Comprobante_NotaDebito?: {
+    ComprobanteId: bigint;
+    FacturaAsociada: FacturaAsociada;
   } | null;
   DetalleComprobante: Array<{
     Cantidad: any;
     Precio: any;
     SubTotal: any;
+    /** Alícuota del renglón (%). */
     Iva: any;
+    /** Null en renglones sin artículo (concepto de una Nota de Débito). */
     Articulo: {
       Iva: {
         Porcentaje: any;
       };
-    };
+    } | null;
   }>;
 }
 
+/** Factura que corrige una Nota de Crédito o de Débito. */
+interface FacturaAsociada {
+  TipoComprobante: number;
+  Comprobante_Factura?: {
+    ClienteId: bigint;
+    Persona_Cliente: {
+      CondicionIvaId: bigint;
+      CondicionIva?: {
+        Descripcion: string;
+      };
+      Persona: {
+        Dni: string | null;
+      };
+    };
+  } | null;
+  FacturaElectronica?: {
+    Estado: string;
+    PuntoVenta: number;
+    CbteNumero: number;
+  } | null;
+}
+
 /**
- * Si el comprobante es una Nota de Crédito, devuelve los datos de la
- * factura que está acreditando (tipo, cliente, y su FacturaElectronica ya
- * autorizada por AFIP). Devuelve null para cualquier otro tipo, o si la NC
+ * Si el comprobante es una Nota de Crédito o de Débito, devuelve los datos de
+ * la factura que corrige (tipo, cliente, y su FacturaElectronica ya
+ * autorizada por AFIP). Devuelve null para cualquier otro tipo, o si la nota
  * no tiene la relación cargada.
  */
-function resolverFacturaAsociadaNotaCredito(comprobante: ComprobanteConDetalle) {
+function resolverFacturaAsociada(
+  comprobante: ComprobanteConDetalle,
+): FacturaAsociada | null {
   return (
     comprobante.Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante
-      ?.Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante ?? null
+      ?.Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante ??
+    comprobante.Comprobante_NotaDebito?.FacturaAsociada ??
+    null
   );
 }
+
+/** Include de Prisma con lo que hace falta de la factura asociada. */
+const INCLUDE_FACTURA_ASOCIADA = {
+  Comprobante_Factura: {
+    include: {
+      Persona_Cliente: {
+        include: {
+          Persona: { select: { Dni: true } },
+          CondicionIva: { select: { Descripcion: true } },
+        },
+      },
+    },
+  },
+  FacturaElectronica: {
+    select: { Estado: true, PuntoVenta: true, CbteNumero: true },
+  },
+} as const;
 
 /**
  * Verifica si la facturación electrónica está habilitada para un tenant.
@@ -192,27 +224,12 @@ export async function autorizarComprobante(
       Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante: {
         include: {
           Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante: {
-            include: {
-              Comprobante_Factura: {
-                include: {
-                  Persona_Cliente: {
-                    include: {
-                      Persona: {
-                        select: { Dni: true },
-                      },
-                      CondicionIva: {
-                        select: { Descripcion: true },
-                      },
-                    },
-                  },
-                },
-              },
-              FacturaElectronica: {
-                select: { Estado: true, PuntoVenta: true, CbteNumero: true },
-              },
-            },
+            include: INCLUDE_FACTURA_ASOCIADA,
           },
         },
+      },
+      Comprobante_NotaDebito: {
+        include: { FacturaAsociada: { include: INCLUDE_FACTURA_ASOCIADA } },
       },
       DetalleComprobante: {
         where: { EstaEliminado: false },
@@ -235,34 +252,37 @@ export async function autorizarComprobante(
   }
 
   // 4. Determinar tipo de comprobante AFIP
-  // La Nota de Crédito no tiene un código AFIP propio: la letra (A/B/C)
-  // depende de la factura que se está acreditando.
+  // Las notas de crédito y débito no tienen un código AFIP propio: la letra
+  // (A/B/C) depende de la factura que corrigen.
   const esNotaCredito =
     comprobante.TipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
-  const facturaAsociada = resolverFacturaAsociadaNotaCredito(comprobante);
+  const esNotaDebito =
+    comprobante.TipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO;
+  const facturaAsociada = resolverFacturaAsociada(comprobante);
 
   let cbteTipoAfip: number | undefined;
-  if (esNotaCredito) {
+  if (esNotaCredito || esNotaDebito) {
+    const nombreNota = esNotaCredito ? "Nota de Crédito" : "Nota de Débito";
     if (!facturaAsociada) {
       return {
         success: false,
-        errores:
-          "Esta Nota de Crédito no tiene una factura asociada registrada.",
+        errores: `Esta ${nombreNota} no tiene una factura asociada registrada.`,
       };
     }
     cbteTipoAfip =
-      getCbteTipoNotaCredito(facturaAsociada.TipoComprobante) ?? undefined;
+      (esNotaCredito
+        ? getCbteTipoNotaCredito(facturaAsociada.TipoComprobante)
+        : getCbteTipoNotaDebito(facturaAsociada.TipoComprobante)) ?? undefined;
     if (!cbteTipoAfip) {
       return {
         success: false,
-        errores: `La factura asociada (tipo ${facturaAsociada.TipoComprobante}) no admite Nota de Crédito electrónica.`,
+        errores: `La factura asociada (tipo ${facturaAsociada.TipoComprobante}) no admite ${nombreNota} electrónica.`,
       };
     }
     if (facturaAsociada.FacturaElectronica?.Estado !== ESTADO_FACTURA_ELECTRONICA.AUTORIZADO) {
       return {
         success: false,
-        errores:
-          "No se puede emitir la Nota de Crédito electrónica: la factura asociada no fue autorizada por AFIP.",
+        errores: `No se puede emitir la ${nombreNota} electrónica: la factura asociada no fue autorizada por AFIP.`,
       };
     }
   } else {
@@ -506,14 +526,14 @@ function prepararDatosAfip(
   puntoVenta: number,
   cbteNumero: number,
   cuitEmisor: number,
-  facturaAsociada: ReturnType<typeof resolverFacturaAsociadaNotaCredito>,
+  facturaAsociada: FacturaAsociada | null,
 ): VoucherData {
   // Determinar documento del receptor
   let docTipo: number = DOC_TIPO_AFIP.SIN_IDENTIFICAR;
   let docNro = 0;
 
-  // El cliente de una Nota de Crédito es el mismo de la factura que
-  // acredita: la NC en sí no tiene Comprobante_Factura propio.
+  // El cliente de una Nota de Crédito o de Débito es el mismo de la factura
+  // que corrige: la nota en sí no tiene Comprobante_Factura propio.
   const clienteData =
     comprobante.Comprobante_Factura?.Persona_Cliente ??
     facturaAsociada?.Comprobante_Factura?.Persona_Cliente;
@@ -550,7 +570,9 @@ function prepararDatosAfip(
   const ivaMap = new Map<number, { baseImp: number; importe: number }>();
 
   for (const detalle of comprobante.DetalleComprobante) {
-    const porcentaje = Number(detalle.Articulo.Iva.Porcentaje);
+    // Renglón sin artículo (concepto de una Nota de Débito): la alícuota
+    // está guardada en el propio renglón.
+    const porcentaje = Number(detalle.Articulo?.Iva.Porcentaje ?? detalle.Iva);
     const porcentajeStr = porcentaje.toString();
     const afipIvaId = PORCENTAJE_IVA_A_AFIP[porcentajeStr];
 
@@ -622,8 +644,8 @@ function prepararDatosAfip(
     data.Iva = ivaArray;
   }
 
-  // Comprobantes asociados: obligatorio para Notas de Crédito, referencia
-  // a la factura que se está acreditando con el PtoVta/Nro con los que
+  // Comprobantes asociados: obligatorio para Notas de Crédito y Débito,
+  // referencia a la factura que se corrige con el PtoVta/Nro con los que
   // ARCA ya la autorizó (no el número interno del sistema). OJO: "Tipo" acá
   // es el código AFIP de la FACTURA original (ej. 11 = Factura C), no el de
   // la Nota de Crédito (ej. 13 = NC-C) — son campos distintos aunque ambos

@@ -144,7 +144,7 @@ export default function ResetTiendaCard({ tenantId }: { tenantId: string }) {
                 <div className="rounded-lg border border-slate-200 p-3 text-sm">
                   <p className="mb-2 font-semibold text-slate-800">Se borra de &quot;{nombre}&quot;:</p>
                   <ul className="space-y-1 text-slate-600">
-                    <li>{n(conteo.comprobantes)} comprobantes (ventas, compras, notas de crédito, presupuestos, remitos)</li>
+                    <li>{n(conteo.comprobantes)} comprobantes (ventas, compras, notas de crédito y débito, presupuestos, remitos)</li>
                     <li>{n(conteo.facturasElectronicas)} facturas electrónicas</li>
                     <li>{n(conteo.cajas)} cajas con sus movimientos y {n(conteo.gastos)} gastos</li>
                     <li>{n(conteo.cheques)} cheques y los saldos de cuenta corriente</li>

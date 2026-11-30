@@ -19,6 +19,16 @@ import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import { isFacturacionElectronicaHabilitada, autorizarComprobante } from "@/lib/services/facturacion.service";
 import { requiereAutorizacionAfip, ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
 
+/** Lo que se muestra de la factura que corrige una nota de crédito o débito. */
+const SELECT_FACTURA_ASOCIADA = {
+  Id: true,
+  Numero: true,
+  TipoComprobante: true,
+  Comprobante_Factura: {
+    include: { Persona_Cliente: { include: { Persona: true } } },
+  },
+} as const;
+
 // POST: Crear comprobante (venta)
 export async function POST(req: NextRequest) {
   try {
@@ -646,7 +656,26 @@ export async function GET(req: NextRequest) {
               Persona_Cliente: { include: { Persona: true } },
             },
           },
-          // Add other relations as needed e.g. Comprobante_NotaCredito
+          // Nota de Crédito / Débito: la factura que corrige
+          Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante: {
+            include: {
+              Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante: {
+                select: SELECT_FACTURA_ASOCIADA,
+              },
+            },
+          },
+          Comprobante_NotaDebito: {
+            include: { FacturaAsociada: { select: SELECT_FACTURA_ASOCIADA } },
+          },
+          // Factura: sus notas de débito
+          NotasDebito: {
+            where: { Comprobante: { EstaEliminado: false } },
+            select: {
+              Comprobante: {
+                select: { Id: true, Numero: true, Total: true, Fecha: true },
+              },
+            },
+          },
         }),
       },
     });
@@ -658,19 +687,55 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    // Factura que corrige (si es Nota de Crédito o de Débito)
+    const asociada =
+      (comprobante as any).Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante
+        ?.Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante ??
+      (comprobante as any).Comprobante_NotaDebito?.FacturaAsociada ??
+      null;
+
     // Resolve Cliente for convenience
     let cliente = null;
-    if (comprobante.Comprobante_Factura) {
-      cliente = (comprobante.Comprobante_Factura as any).Persona_Cliente
-        .Persona;
+    let clienteCtaCteHabilitada = false;
+    const clienteFactura =
+      (comprobante as any).Comprobante_Factura?.Persona_Cliente ??
+      asociada?.Comprobante_Factura?.Persona_Cliente;
+    if (clienteFactura) {
+      cliente = clienteFactura.Persona;
+      clienteCtaCteHabilitada = !!clienteFactura.ActivarCtaCte;
     } else if (comprobante.Comprobante_CuentaCorriente) {
       cliente = (comprobante.Comprobante_CuentaCorriente as any).Persona_Cliente
         .Persona;
     }
 
-    return new NextResponse(JSON.stringify({ ...comprobante, cliente }), {
-      headers: { "Content-Type": "application/json" },
-    });
+    const facturaAsociada = asociada
+      ? {
+          id: Number(asociada.Id),
+          numero: asociada.Numero,
+          tipoComprobante: asociada.TipoComprobante,
+        }
+      : null;
+    const notasDebito = ((comprobante as any).NotasDebito ?? []).map(
+      (n: { Comprobante: { Id: bigint; Numero: number; Total: unknown; Fecha: Date } }) => ({
+        id: Number(n.Comprobante.Id),
+        numero: n.Comprobante.Numero,
+        total: Number(n.Comprobante.Total),
+        fecha: n.Comprobante.Fecha,
+      }),
+    );
+
+    return new NextResponse(
+      JSON.stringify({
+        ...comprobante,
+        cliente,
+        clienteCtaCteHabilitada,
+        facturaAsociada,
+        notasDebito,
+      }),
+      {
+        headers: { "Content-Type": "application/json" },
+      },
+    );
   } catch (error) {
     return handleError(error);
   }
@@ -741,7 +806,16 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (tipoComprobante) {
-      const tipoValido = Object.values(TIPO_COMPROBANTE_VENTA).includes(tipoComprobante);
+      // Solo se cambia entre Factura A/B/C: las notas de crédito y débito
+      // toman su letra de la factura asociada.
+      const FACTURAS: number[] = [
+        TIPO_COMPROBANTE_VENTA.FACTURA_A,
+        TIPO_COMPROBANTE_VENTA.FACTURA_B,
+        TIPO_COMPROBANTE_VENTA.FACTURA_C,
+      ];
+      const tipoValido =
+        FACTURAS.includes(Number(tipoComprobante)) &&
+        FACTURAS.includes(comprobante.TipoComprobante);
       if (!tipoValido) {
         return NextResponse.json(
           { error: "Tipo de comprobante inválido" },

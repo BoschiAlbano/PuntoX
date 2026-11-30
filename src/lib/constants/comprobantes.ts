@@ -7,6 +7,8 @@ export const TIPO_COMPROBANTE_VENTA = {
   REMITO: 5,
   NOTA_CREDITO: 6,
   CUENTA_CORRIENTE_CLIENTE: 7,
+  /** Recargo sobre una factura (8 y 9 son de compras). */
+  NOTA_DEBITO: 10,
 } as const;
 
 export const TIPO_COMPROBANTE_COMPRA = {
@@ -90,6 +92,7 @@ export const TIPO_COMPROBANTE_VENTA_LABELS: Record<number, string> = {
   [TIPO_COMPROBANTE_VENTA.REMITO]: "Remito",
   [TIPO_COMPROBANTE_VENTA.NOTA_CREDITO]: "Nota de Crédito",
   [TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE]: "Cuenta Corriente Cliente",
+  [TIPO_COMPROBANTE_VENTA.NOTA_DEBITO]: "Nota de Débito",
 };
 
 export const TIPO_COMPROBANTE_COMPRA_LABELS: Record<number, string> = {

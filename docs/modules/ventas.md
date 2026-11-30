@@ -263,14 +263,24 @@ El sistema calcula IVA automáticamente basándose en el porcentaje de IVA del p
 
 ### TipoComprobante
 ```typescript
-TIPO_COMPROBANTE = {
-  FACTURA: 1,
-  PRESUPUESTO: 2,
-  REMITO: 3,
-  NOTA_CREDITO: 4,
-  NOTA_DEBITO: 5,
+// src/lib/constants/comprobantes.ts
+TIPO_COMPROBANTE_VENTA = {
+  FACTURA_A: 1,
+  FACTURA_B: 2,
+  FACTURA_C: 3,
+  PRESUPUESTO: 4,
+  REMITO: 5,
+  NOTA_CREDITO: 6,
+  CUENTA_CORRIENTE_CLIENTE: 7,
+  NOTA_DEBITO: 10, // 8 y 9 son de compras
 }
 ```
+
+Las Notas de Crédito y Débito no tienen letra propia: en ARCA salen con la
+letra de la factura que corrigen (`getCbteTipoNotaCredito` /
+`getCbteTipoNotaDebito` en `src/lib/constants/afip.ts`). La Nota de Débito se
+emite desde el detalle de la factura (`POST /api/comprobantes/nota-debito`)
+con un concepto e importe libre, sin artículos.
 
 ### TipoPago
 ```typescript

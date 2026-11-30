@@ -218,8 +218,10 @@ export async function GET(req: NextRequest) {
         > = {};
 
         detalles.forEach((det) => {
+          // Renglones sin artículo (concepto de una Nota de Débito): no son productos
+          if (det.ArticuloId === null) return;
           const articuloId = det.ArticuloId.toString();
-          const nombre = det.Descripcion || det.Articulo.Descripcion;
+          const nombre = det.Descripcion || det.Articulo?.Descripcion || "";
 
           if (!productosAgrupados[articuloId]) {
             productosAgrupados[articuloId] = {
@@ -276,7 +278,9 @@ export async function GET(req: NextRequest) {
           },
         });
 
-        const articulosIds = ventasPorProducto.map((v) => v.ArticuloId);
+        const articulosIds = ventasPorProducto
+          .map((v) => v.ArticuloId)
+          .filter((id): id is bigint => id !== null);
         const articulos = await prisma.articulo.findMany({
           where: {
             TenantId: tenantIdBigInt,

@@ -22,7 +22,7 @@ export const TIPO_COMPROBANTE_LOCAL_A_AFIP: Record<number, number> = {
 };
 
 // Tipos de comprobante local que requieren autorización AFIP
-export const TIPOS_COMPROBANTE_FISCAL = [1, 2, 3, 6] as const; // FACTURA_A, FACTURA_B, FACTURA_C, NOTA_CREDITO
+export const TIPOS_COMPROBANTE_FISCAL = [1, 2, 3, 6, 10] as const; // FACTURA_A, FACTURA_B, FACTURA_C, NOTA_CREDITO, NOTA_DEBITO
 
 // Tipos de documento receptor (códigos AFIP)
 export const DOC_TIPO_AFIP = {
@@ -199,6 +199,25 @@ export function getCbteTipoNotaCredito(
       return CBTE_TIPO_AFIP.NOTA_CREDITO_B;
     case 3: // FACTURA_C
       return CBTE_TIPO_AFIP.NOTA_CREDITO_C;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Igual que getCbteTipoNotaCredito, para la Nota de Débito: la letra sale de
+ * la factura que se corrige (Factura A → ND-A, etc.).
+ */
+export function getCbteTipoNotaDebito(
+  tipoFacturaOriginalLocal: number,
+): number | null {
+  switch (tipoFacturaOriginalLocal) {
+    case 1: // FACTURA_A
+      return CBTE_TIPO_AFIP.NOTA_DEBITO_A;
+    case 2: // FACTURA_B
+      return CBTE_TIPO_AFIP.NOTA_DEBITO_B;
+    case 3: // FACTURA_C
+      return CBTE_TIPO_AFIP.NOTA_DEBITO_C;
     default:
       return null;
   }

@@ -9,14 +9,24 @@ import {
   isFacturacionElectronicaHabilitada,
   autorizarComprobante,
 } from "./facturacion.service";
-import { getArcaConfig, getPuntoVentaSucursal } from "./arca.service";
+import {
+  getArcaConfig,
+  getPuntoVentaSucursal,
+  getUltimoComprobanteAutorizado,
+  autorizarVoucher,
+} from "./arca.service";
 
 vi.mock("@/DB/prisma", () => ({
   default: {
     configuracion: { findFirst: vi.fn() },
     tenant: { findUnique: vi.fn() },
     comprobante: { findFirst: vi.fn() },
-    facturaElectronica: { findUnique: vi.fn() },
+    facturaElectronica: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
   },
 }));
 vi.mock("./arca.service", () => ({
@@ -127,5 +137,125 @@ describe("autorizarComprobante — Nota de Crédito", () => {
     const result = await autorizarComprobante(5n, 1n, 1n);
     expect(result.success).toBe(false);
     expect(result.errores).toContain("no fue autorizada por AFIP");
+  });
+});
+
+describe("autorizarComprobante — Nota de Débito", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getArcaConfig).mockResolvedValue({
+      cuit: 20123456789,
+      cert: "cert",
+      key: "key",
+      production: false,
+    } as any);
+    vi.mocked(getPuntoVentaSucursal).mockResolvedValue(3);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.create).mockResolvedValue({ Id: 70n } as any);
+    vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({
+      Id: 70n,
+      CbteNumero: 5,
+    } as any);
+    vi.mocked(autorizarVoucher).mockResolvedValue({
+      Resultado: "A",
+      CAE: "75123456789012",
+      CAEFchVto: "20261210",
+    } as any);
+  });
+
+  /** ND con un renglón sin artículo (el concepto) al 21%. */
+  const notaDebito = (facturaAsociada: unknown) => ({
+    Id: 8n,
+    TenantId: 1n,
+    SucursalId: 1n,
+    TipoComprobante: 10, // NOTA_DEBITO
+    Numero: 1,
+    Fecha: new Date("2026-11-30T12:00:00Z"),
+    SubTotal: 1210,
+    Descuento: 0,
+    Total: 1210,
+    Iva21: 210,
+    Iva105: 0,
+    Comprobante_Factura: null,
+    Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante: null,
+    Comprobante_NotaDebito: facturaAsociada
+      ? { ComprobanteId: 3n, FacturaAsociada: facturaAsociada }
+      : null,
+    DetalleComprobante: [
+      { Cantidad: 1, Precio: 1210, SubTotal: 1210, Iva: 21, Articulo: null },
+    ],
+  });
+
+  it("retorna error si no tiene factura asociada", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(notaDebito(null) as any);
+    const result = await autorizarComprobante(8n, 1n, 1n);
+    expect(result.success).toBe(false);
+    expect(result.errores).toContain("Nota de Débito no tiene una factura asociada");
+  });
+
+  it("retorna error si la factura asociada no está autorizada", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      notaDebito({
+        TipoComprobante: 2,
+        Comprobante_Factura: null,
+        FacturaElectronica: { Estado: "RECHAZADO", PuntoVenta: 3, CbteNumero: 12 },
+      }) as any,
+    );
+    const result = await autorizarComprobante(8n, 1n, 1n);
+    expect(result.success).toBe(false);
+    expect(result.errores).toContain("no fue autorizada por AFIP");
+    expect(autorizarVoucher).not.toHaveBeenCalled();
+  });
+
+  it("envía una ND B (7) asociada a la Factura B, con el IVA del concepto", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      notaDebito({
+        TipoComprobante: 2, // FACTURA_B
+        Comprobante_Factura: null,
+        FacturaElectronica: { Estado: "AUTORIZADO", PuntoVenta: 3, CbteNumero: 12 },
+      }) as any,
+    );
+
+    const result = await autorizarComprobante(8n, 1n, 1n);
+
+    expect(result.success).toBe(true);
+    expect(getUltimoComprobanteAutorizado).toHaveBeenCalledWith(expect.anything(), 3, 7);
+    const voucher = vi.mocked(autorizarVoucher).mock.calls[0][1];
+    expect(voucher).toMatchObject({
+      CbteTipo: 7,
+      CbteDesde: 5,
+      ImpTotal: 1210,
+      ImpNeto: 1000,
+      ImpIVA: 210,
+      Iva: [{ Id: 5, BaseImp: 1000, Importe: 210 }],
+      CbtesAsoc: [{ Tipo: 6, PtoVta: 3, Nro: 12, Cuit: "20123456789" }],
+    });
+  });
+
+  it("una ND C (12) no discrimina IVA", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
+      ...notaDebito({
+        TipoComprobante: 3, // FACTURA_C
+        Comprobante_Factura: null,
+        FacturaElectronica: { Estado: "AUTORIZADO", PuntoVenta: 3, CbteNumero: 40 },
+      }),
+      Iva21: 0,
+      DetalleComprobante: [
+        { Cantidad: 1, Precio: 1210, SubTotal: 1210, Iva: 0, Articulo: null },
+      ],
+    } as any);
+
+    await autorizarComprobante(8n, 1n, 1n);
+
+    const voucher = vi.mocked(autorizarVoucher).mock.calls[0][1];
+    expect(voucher).toMatchObject({
+      CbteTipo: 12,
+      ImpNeto: 1210,
+      ImpIVA: 0,
+      CbtesAsoc: [{ Tipo: 11, PtoVta: 3, Nro: 40 }],
+    });
+    expect(voucher.Iva).toBeUndefined();
   });
 });

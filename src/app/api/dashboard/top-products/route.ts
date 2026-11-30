@@ -96,7 +96,9 @@ export async function GET(req: NextRequest) {
     });
 
     // Como prisma.groupBy no trae relaciones por diseño, buscamos los nombres de esos artículos
-    const articuloIds = topVendidosAgrupado.map((a) => a.ArticuloId);
+    const articuloIds = topVendidosAgrupado
+      .map((a) => a.ArticuloId)
+      .filter((id): id is bigint => id !== null);
 
     const articulos = await prisma.articulo.findMany({
       where: {
@@ -130,7 +132,7 @@ export async function GET(req: NextRequest) {
     const topProducts = topVendidosAgrupado.map((item, index) => {
       const uds = Number(item._sum.Cantidad || 0);
       const pct = (uds / totalUnidades) * 100;
-      const articuloId = item.ArticuloId.toString();
+      const articuloId = String(item.ArticuloId ?? "");
 
       return {
         id: articuloId,

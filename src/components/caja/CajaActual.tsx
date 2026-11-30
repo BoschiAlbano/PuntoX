@@ -220,6 +220,7 @@ export default function CajaActual({
           TIPO_COMPROBANTE_VENTA.FACTURA_B,
           TIPO_COMPROBANTE_VENTA.FACTURA_C,
           TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+          TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
         ];
         if (!tiposAfip.includes(m.Comprobante.TipoComprobante)) return false;
 
@@ -478,6 +479,7 @@ export default function CajaActual({
             TIPO_COMPROBANTE_VENTA.FACTURA_B,
             TIPO_COMPROBANTE_VENTA.FACTURA_C,
             TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+            TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
           ];
           const esTipoAfip = tiposAfip.includes(
             mov.Comprobante.TipoComprobante,
@@ -643,6 +645,7 @@ export default function CajaActual({
             TIPO_COMPROBANTE_VENTA.FACTURA_B,
             TIPO_COMPROBANTE_VENTA.FACTURA_C,
             TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+            TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
           ];
           const esTipoAfipAcciones =
             mov.Comprobante &&

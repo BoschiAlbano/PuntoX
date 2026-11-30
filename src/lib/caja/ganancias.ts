@@ -15,6 +15,7 @@ export async function calcularGananciaVentasCaja(cajaId: bigint): Promise<number
           TIPO_COMPROBANTE_VENTA.FACTURA_C,
           TIPO_COMPROBANTE_VENTA.REMITO,
           TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+          TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
         ],
       },
       EstaEliminado: false,

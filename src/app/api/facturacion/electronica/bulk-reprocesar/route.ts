@@ -151,7 +151,14 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      if (tipoComprobante) {
+      // El cambio de tipo es solo entre Factura A/B/C: una Nota de Crédito o
+      // de Débito toma su letra de la factura asociada.
+      const FACTURAS = [1, 2, 3];
+      if (
+        tipoComprobante &&
+        FACTURAS.includes(comprobante.TipoComprobante) &&
+        FACTURAS.includes(Number(tipoComprobante))
+      ) {
         await prisma.comprobante.update({
           where: { Id: comprobanteId },
           data: { TipoComprobante: tipoComprobante },

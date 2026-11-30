@@ -274,15 +274,15 @@ model PromocionCantidad {
 
 /// Ítems requeridos para que se aplique un Artículo Combo
 model ArticuloComboItem {
-  Id                BigInt   @id @default(autoincrement())
+  Id                BigInt  @id @default(autoincrement())
   ComboId           BigInt
   ComponenteId      BigInt
-  CantidadRequerida Decimal  @db.Decimal(18, 3)
+  CantidadRequerida Decimal @db.Decimal(18, 3)
   TenantId          BigInt
-  
-  Combo             Articulo @relation("ComboParent", fields: [ComboId], references: [Id], onDelete: Cascade)
-  Componente        Articulo @relation("ComboComponent", fields: [ComponenteId], references: [Id], onDelete: Restrict)
-  Tenant            Tenant   @relation(fields: [TenantId], references: [Id])
+
+  Combo      Articulo @relation("ComboParent", fields: [ComboId], references: [Id], onDelete: Cascade)
+  Componente Articulo @relation("ComboComponent", fields: [ComponenteId], references: [Id], onDelete: Restrict)
+  Tenant     Tenant   @relation(fields: [TenantId], references: [Id])
 
   @@index([ComboId])
   @@index([ComponenteId])
@@ -427,6 +427,10 @@ model Comprobante {
   Comprobante_Factura                                                        Comprobante_Factura?
   Comprobante_NotaCredito_Comprobante_NotaCredito_ComprobanteIdToComprobante Comprobante_NotaCredito[]    @relation("Comprobante_NotaCredito_ComprobanteIdToComprobante")
   Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante            Comprobante_NotaCredito?     @relation("Comprobante_NotaCredito_IdToComprobante")
+  /// Notas de débito que corrigen esta factura
+  NotasDebito                                                                Comprobante_NotaDebito[]     @relation("NotaDebito_FacturaAsociada")
+  /// Si este comprobante es una Nota de Débito: la factura que corrige
+  Comprobante_NotaDebito                                                     Comprobante_NotaDebito?      @relation("NotaDebito_Comprobante")
   Comprobante_Presupuesto                                                    Comprobante_Presupuesto?
   Comprobante_Remito                                                         Comprobante_Remito?
   DetalleComprobante                                                         DetalleComprobante[]
@@ -512,6 +516,19 @@ model Comprobante_NotaCredito {
 
   @@index([ComprobanteId])
   @@index([Id])
+}
+
+/// Nota de Débito: recargo (intereses, gastos, diferencia de precio) sobre
+/// una factura ya emitida. La letra (A/B/C) es la de la factura asociada.
+model Comprobante_NotaDebito {
+  /// Hereda TenantId desde Comprobante (Id es PK y FK)
+  Id              BigInt      @id
+  /// Factura que corrige
+  ComprobanteId   BigInt
+  Comprobante     Comprobante @relation("NotaDebito_Comprobante", fields: [Id], references: [Id], onUpdate: NoAction)
+  FacturaAsociada Comprobante @relation("NotaDebito_FacturaAsociada", fields: [ComprobanteId], references: [Id], onUpdate: NoAction)
+
+  @@index([ComprobanteId])
 }
 
 /// Datos de presupuestos (asociados a cliente).
@@ -756,7 +773,8 @@ model DetalleCaja {
 model DetalleComprobante {
   Id            BigInt      @id @default(autoincrement())
   ComprobanteId BigInt
-  ArticuloId    BigInt
+  /// Null en renglones sin artículo (ej. el concepto de una Nota de Débito)
+  ArticuloId    BigInt?
   Codigo        String      @db.VarChar(8000)
   Descripcion   String      @db.VarChar(8000)
   Cantidad      Decimal     @db.Decimal(18, 3)
@@ -767,7 +785,7 @@ model DetalleComprobante {
   Costo         Decimal     @default(0) @db.Decimal(18, 2)
   /// Tenant dueÃ±o de este detalle
   TenantId      BigInt
-  Articulo      Articulo    @relation(fields: [ArticuloId], references: [Id], onUpdate: NoAction)
+  Articulo      Articulo?   @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   Comprobante   Comprobante @relation(fields: [ComprobanteId], references: [Id], onUpdate: NoAction)
   Tenant        Tenant      @relation(fields: [TenantId], references: [Id])
 

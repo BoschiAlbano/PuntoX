@@ -100,6 +100,7 @@ export async function GET(req: NextRequest) {
                       TIPO_COMPROBANTE_VENTA.FACTURA_B,
                       TIPO_COMPROBANTE_VENTA.FACTURA_C,
                       TIPO_COMPROBANTE_VENTA.REMITO,
+                      TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
                     ],
                   },
                   EstaEliminado: false,

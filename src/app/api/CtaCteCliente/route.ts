@@ -139,6 +139,8 @@ export async function GET(req: NextRequest) {
           tipoStr = "Factura B";
         if (f.TipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_C)
           tipoStr = "Factura C";
+        if (f.TipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO)
+          tipoStr = "Nota de Débito";
 
         movimientos.push({
           id: Number(f.Id),

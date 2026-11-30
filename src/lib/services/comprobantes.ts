@@ -65,6 +65,17 @@ export const createComprobanteBaseSchema = z
 
 export type CreateComprobanteData = z.infer<typeof createComprobanteBaseSchema>;
 
+/**
+ * Renglón de comprobante. `articuloId` null = concepto sin artículo (ej. el
+ * recargo de una Nota de Débito): no mueve stock.
+ */
+type DetalleBase = Omit<z.infer<typeof detalleComprobanteSchema>, "articuloId"> & {
+  articuloId: number | null;
+};
+type DatosComprobanteBase = Omit<CreateComprobanteData, "detalles"> & {
+  detalles: DetalleBase[];
+};
+
 export async function ensureConsumerFinal(
   tx: TransactionClient,
   tenantId: bigint,
@@ -142,7 +153,7 @@ export async function ensureConsumerFinal(
 // Helpers
 async function createBaseComprobante(
   tx: TransactionClient,
-  data: CreateComprobanteData,
+  data: DatosComprobanteBase,
   tenantId: bigint,
   usuarioId: bigint,
   empleadoId: bigint,
@@ -181,7 +192,9 @@ async function createBaseComprobante(
   });
 
   // Fetch articles for stock handling
-  const articleIds = data.detalles.map((d) => BigInt(d.articuloId));
+  const articleIds = data.detalles
+    .filter((d) => d.articuloId !== null)
+    .map((d) => BigInt(d.articuloId!));
   const articulos = await tx.articulo.findMany({
     where: { Id: { in: articleIds }, TenantId: tenantId },
     select: { 
@@ -203,7 +216,7 @@ async function createBaseComprobante(
       data: {
         TenantId: tenantId,
         ComprobanteId: comprobante.Id,
-        ArticuloId: BigInt(detalle.articuloId),
+        ArticuloId: detalle.articuloId === null ? null : BigInt(detalle.articuloId),
         Codigo: detalle.codigo,
         Descripcion: detalle.descripcion,
         Cantidad: detalle.cantidad,
@@ -215,11 +228,9 @@ async function createBaseComprobante(
       },
     });
 
-    if (descuentaStock) {
-      const art = articulos.find(
-        (a: any) =>
-          a.Id === BigInt(detalle.articuloId),
-      );
+    if (descuentaStock && detalle.articuloId !== null) {
+      const articuloId = BigInt(detalle.articuloId);
+      const art = articulos.find((a) => a.Id === articuloId);
       if (art && art.DescuentaStock) {
         const isNotaCredito =
           data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
@@ -341,6 +352,8 @@ async function createBaseComprobante(
       descripcionMov = `Pago Cta Cte - Comp #${numero}`;
     } else if (isNotaCredito) {
       descripcionMov = `Nota Crédito - Comp #${numero}`;
+    } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO) {
+      descripcionMov = `Nota Débito - Comp #${numero}`;
     } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.PRESUPUESTO) {
       descripcionMov = `Presupuesto - Comp #${numero}`;
     } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.REMITO) {
@@ -708,6 +721,85 @@ export async function createNotaCredito(
       Id: comprobante.Id,
       ComprobanteId: BigInt(comprobanteAsociadoId),
     },
+  });
+  return comprobante;
+}
+
+/**
+ * Nota de Débito: un recargo (intereses, gastos, diferencia de precio) sobre
+ * una factura ya emitida. Es un renglón sin artículo con el concepto: no
+ * mueve stock. Para la caja y la cuenta corriente cuenta como una venta
+ * (entrada); la letra A/B/C la toma de la factura al enviarla a ARCA.
+ */
+export async function createNotaDebito(
+  tx: TransactionClient,
+  params: {
+    tenantId: bigint;
+    usuarioId: bigint;
+    empleadoId: bigint;
+    sucursalId: bigint;
+    cajaId: bigint;
+    numero: number;
+    clienteId: number;
+    facturaAsociadaId: bigint;
+    concepto: string;
+    /** Importe final, IVA incluido. */
+    importe: number;
+    /** Alícuota de IVA (%); 0 para comprobantes C. */
+    alicuotaIva: number;
+    tipoPago: number;
+  },
+) {
+  const { importe, alicuotaIva, clienteId } = params;
+  const data: DatosComprobanteBase = {
+    tipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
+    clienteId,
+    descuento: 0,
+    detalles: [
+      {
+        articuloId: null,
+        codigo: "",
+        descripcion: params.concepto,
+        cantidad: 1,
+        precio: importe,
+        iva: alicuotaIva,
+        subtotal: importe,
+        costo: 0,
+      },
+    ],
+    formasPago: [
+      {
+        tipoPago: params.tipoPago,
+        monto: importe,
+        ...(params.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE ? { clienteId } : {}),
+      },
+    ],
+  };
+
+  const { comprobante } = await createBaseComprobante(
+    tx,
+    data,
+    params.tenantId,
+    params.usuarioId,
+    params.empleadoId,
+    params.numero,
+    false,
+    params.sucursalId,
+    clienteId,
+    params.cajaId,
+  );
+
+  const ivaContenido = (importe * alicuotaIva) / (100 + alicuotaIva);
+  await tx.comprobante.update({
+    where: { Id: comprobante.Id },
+    data: {
+      Iva21: alicuotaIva === 21 ? ivaContenido : 0,
+      Iva105: alicuotaIva === 10.5 ? ivaContenido : 0,
+    },
+  });
+
+  await tx.comprobante_NotaDebito.create({
+    data: { Id: comprobante.Id, ComprobanteId: params.facturaAsociadaId },
   });
   return comprobante;
 }

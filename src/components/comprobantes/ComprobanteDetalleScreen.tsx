@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -26,6 +27,7 @@ import {
   Percent,
   Banknote,
   Receipt,
+  FilePlus2,
 } from "lucide-react";
 import { useReactToPrint } from "react-to-print";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
@@ -36,6 +38,7 @@ import {
 import { TicketImpresion } from "@/components/ventas/TicketImpresion";
 import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
+import NotaDebitoModal from "@/components/comprobantes/NotaDebitoModal";
 
 interface ComprobanteDetalleScreenProps {
   id: number;
@@ -64,9 +67,18 @@ const getTipoComprobanteLabel = (tipo: number) => {
       return "Remito";
     case 6:
       return "Nota de Crédito";
+    case 10:
+      return "Nota de Débito";
     default:
       return "Comprobante";
   }
+};
+
+/** Letra de una factura local (1/2/3 → A/B/C). */
+const LETRA_FACTURA: Record<number, "A" | "B" | "C"> = {
+  1: "A",
+  2: "B",
+  3: "C",
 };
 
 const getTipoComprobanteColor = (tipo: number) => {
@@ -198,7 +210,8 @@ export default function ComprobanteDetalleScreen({
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const { isAdministrador, isSuperAdmin } = useUserStore();
+  const { isAdministrador, isSuperAdmin, hasPermission } = useUserStore();
+  const [notaDebitoAbierta, setNotaDebitoAbierta] = useState(false);
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
   const isAdmin = isAdministrador || isSuperAdmin;
 
@@ -283,7 +296,42 @@ export default function ComprobanteDetalleScreen({
       ? (gananciaNeta / Number(selectedTicket.Total)) * 100
       : 0;
   const showRentabilidad = isAdmin && esVenta;
-  const tipoColor = getTipoComprobanteColor(selectedTicket.TipoComprobante);
+  // Nota de Crédito / Débito: la letra y el color son los de la factura
+  // que corrige.
+  const facturaAsociada: {
+    id: number;
+    numero: number;
+    tipoComprobante: number;
+  } | null = selectedTicket.facturaAsociada ?? null;
+  const letra =
+    LETRA_FACTURA[
+      facturaAsociada?.tipoComprobante ?? selectedTicket.TipoComprobante
+    ];
+  const tipoLabel =
+    facturaAsociada && letra
+      ? `${getTipoComprobanteLabel(selectedTicket.TipoComprobante)} ${letra}`
+      : getTipoComprobanteLabel(selectedTicket.TipoComprobante);
+  const tipoColor = getTipoComprobanteColor(
+    facturaAsociada?.tipoComprobante ?? selectedTicket.TipoComprobante,
+  );
+
+  // Nota de Débito: sobre una factura ya cobrada y, si tiene FE, autorizada
+  const esFactura = [
+    TIPO_COMPROBANTE_VENTA.FACTURA_A,
+    TIPO_COMPROBANTE_VENTA.FACTURA_B,
+    TIPO_COMPROBANTE_VENTA.FACTURA_C,
+  ].includes(selectedTicket.TipoComprobante);
+  const facturaPendiente = selectedTicket.Comprobante_Factura?.Estado === 1;
+  const puedeNotaDebito =
+    esFactura &&
+    !facturaPendiente &&
+    (!tieneFe || feAutorizado) &&
+    (isAdmin || hasPermission("/ventas"));
+  const notasDebito: { id: number; numero: number; total: number }[] =
+    selectedTicket.notasDebito ?? [];
+  const clienteNombre = selectedTicket.cliente?.Nombre
+    ? `${selectedTicket.cliente.Nombre} ${selectedTicket.cliente.Apellido || ""}`.trim()
+    : "Consumidor Final";
 
   const datosVentaImpresion = selectedTicket
     ? {
@@ -301,9 +349,8 @@ export default function ComprobanteDetalleScreen({
         fecha: selectedTicket.Fecha,
         numeroComprobante:
           selectedTicket.Numero?.toString().padStart(8, "0") || "00000000",
-        tipoComprobante: getTipoComprobanteLabel(
-          selectedTicket.TipoComprobante,
-        ),
+        // Con letra ("Nota de Débito B"): el QR de ARCA usa el código del tipo
+        tipoComprobante: tipoLabel,
         formasPago:
           selectedTicket.FormaPago?.map((fp: any) => ({
             tipoPago: Number(fp.TipoPago ?? 0),
@@ -320,7 +367,7 @@ export default function ComprobanteDetalleScreen({
     : null;
 
   return (
-    <div className="flex flex-col w-full bg-[#F5F8FD]">
+    <div className="flex flex-col w-full">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
         <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
@@ -355,24 +402,49 @@ export default function ComprobanteDetalleScreen({
                     color: tipoColor.text,
                   }}
                 >
-                  {getTipoComprobanteLabel(selectedTicket.TipoComprobante)}
+                  {tipoLabel}
                 </Chip>
               </div>
               <span className="text-xs sm:text-sm font-medium text-slate-500 truncate">
                 {formatDate(selectedTicket.Fecha)}
+                {facturaAsociada && letra && (
+                  <>
+                    {" · Corrige a "}
+                    <Link
+                      href={`/comprobantes/${facturaAsociada.id}`}
+                      className="font-semibold text-[#0066ff] hover:underline"
+                    >
+                      Factura {letra} #
+                      {String(facturaAsociada.numero).padStart(8, "0")}
+                    </Link>
+                  </>
+                )}
               </span>
             </div>
           </div>
         </div>
 
-        <Button
-          onPress={() => handlePrintTicket()}
-          size="sm"
-          className="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 sm:px-6 h-9 sm:h-11 rounded-xl shadow-md transition-all duration-200 cursor-pointer shrink-0"
-          startContent={<FileText size={16} strokeWidth={2.5} />}
-        >
-          Reimprimir
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          {puedeNotaDebito && letra && (
+            <Button
+              onPress={() => setNotaDebitoAbierta(true)}
+              size="sm"
+              variant="bordered"
+              className="bg-white border-slate-300 text-slate-700 font-bold px-3 sm:px-5 h-9 sm:h-11 rounded-xl shadow-sm cursor-pointer"
+              startContent={<FilePlus2 size={16} strokeWidth={2.5} />}
+            >
+              Nota de Débito
+            </Button>
+          )}
+          <Button
+            onPress={() => handlePrintTicket()}
+            size="sm"
+            className="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 sm:px-6 h-9 sm:h-11 rounded-xl shadow-md transition-all duration-200 cursor-pointer shrink-0"
+            startContent={<FileText size={16} strokeWidth={2.5} />}
+          >
+            Reimprimir
+          </Button>
+        </div>
       </div>
 
       {/* Main Content */}
@@ -523,6 +595,34 @@ export default function ComprobanteDetalleScreen({
               </Card>
             )}
           </div>
+
+          {/* Notas de débito de esta factura */}
+          {notasDebito.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 sm:px-5 py-3 shadow-sm">
+              <p className="text-[11px] uppercase font-bold tracking-widest text-slate-500 mb-2">
+                Notas de débito
+              </p>
+              <ul className="flex flex-col gap-1.5">
+                {notasDebito.map((n) => (
+                  <li
+                    key={n.id}
+                    className="flex items-center justify-between gap-3 text-sm"
+                  >
+                    <Link
+                      href={`/comprobantes/${n.id}`}
+                      className="font-semibold text-[#0066ff] hover:underline"
+                    >
+                      Nota de Débito {letra} #
+                      {String(n.numero).padStart(8, "0")}
+                    </Link>
+                    <span className="font-bold text-slate-800">
+                      {formatCurrency(n.total)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* ARCA / FE Status */}
           {tieneFe && (
@@ -884,6 +984,20 @@ export default function ComprobanteDetalleScreen({
           </div>
         </div>
       </div>
+
+      {puedeNotaDebito && letra && (
+        <NotaDebitoModal
+          isOpen={notaDebitoAbierta}
+          onClose={() => setNotaDebitoAbierta(false)}
+          factura={{
+            id: Number(selectedTicket.Id),
+            numero: selectedTicket.Numero,
+            letra,
+          }}
+          clienteNombre={clienteNombre}
+          clienteCtaCteHabilitada={!!selectedTicket.clienteCtaCteHabilitada}
+        />
+      )}
 
       {/* Hidden Ticket Component */}
       <div style={{ display: "none" }}>
