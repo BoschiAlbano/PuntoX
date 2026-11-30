@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { documentoParaBuscar } from "@/lib/validations/documento";
 import { assertReferenciasDelTenant } from "@/lib/tenant/pertenencia";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
@@ -62,6 +63,10 @@ export async function GET(req: NextRequest) {
         { Apellido: { contains: busqueda, mode: "insensitive" } },
         { Mail: { contains: busqueda, mode: "insensitive" } },
         { Dni: { contains: busqueda, mode: "insensitive" } },
+        // Guardado solo con números: también encuentra si se escribe con guiones
+        ...(documentoParaBuscar(busqueda)
+          ? [{ Dni: { contains: documentoParaBuscar(busqueda)! } }]
+          : []),
       ];
     }
 

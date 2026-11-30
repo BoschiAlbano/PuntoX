@@ -6,7 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import FormularioProveedor from "@/components/proveedores/FormularioProveedor";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { Proveedor } from "@/lib/validations/proveedor.schema";
-import { handleError } from "@/lib/auth/errorHandler";
+import { handleError, extractErrorMessage } from "@/lib/auth/errorHandler";
 import { LoadingComponent } from "@/components/loading/loading";
 import { useBreadcrumbStore } from "@/store/useBreadcrumbStore";
 import { useEffect } from "react";
@@ -47,7 +47,7 @@ export default function EditarProveedorPage() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err?.error || err?.message || "Error al actualizar proveedor");
+        throw new Error(extractErrorMessage(err, "Error al actualizar proveedor"));
       }
       return res.json();
     },

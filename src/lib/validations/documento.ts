@@ -33,6 +33,34 @@ export function errorDocumento(documento: string): string | null {
   return "Ingresá un DNI (7 u 8 dígitos) o un CUIT (11 dígitos)";
 }
 
+/** Mensaje de error de un CUIT obligatorio (ya normalizado), o null. */
+export function errorCuit(cuit: string): string | null {
+  if (!cuit) return "El CUIT es requerido";
+  if (!/^\d+$/.test(cuit)) return "El CUIT solo puede tener números";
+  if (cuit.length !== 11) return "El CUIT tiene 11 dígitos";
+  return esCuitValido(cuit) ? null : "El CUIT no es válido: revisá los números";
+}
+
+/** CUIT obligatorio (proveedores); se guarda solo con números. */
+export const cuitSchema = z
+  .string()
+  .transform(normalizarDocumento)
+  .superRefine((valor, ctx) => {
+    const error = errorCuit(valor);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  });
+
+/**
+ * Texto de búsqueda sin guiones cuando parece un documento ("20-1234…"), o
+ * null si no hace falta buscar de otra forma.
+ */
+export function documentoParaBuscar(busqueda: string): string | null {
+  const sinSeparadores = normalizarDocumento(busqueda);
+  return sinSeparadores !== busqueda && /^\d+$/.test(sinSeparadores)
+    ? sinSeparadores
+    : null;
+}
+
 export const documentoSchema = z
   .string()
   .transform(normalizarDocumento)

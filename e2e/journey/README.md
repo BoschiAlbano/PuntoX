@@ -12,7 +12,7 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **3** — Datos maestros          | [README-fase-03.md](README-fase-03.md) | `02-maestros.spec.ts`         | 17      | ✅ Completada (17/17) |
 | **4** — Productos               | [README-fase-04.md](README-fase-04.md) | `03-productos.spec.ts`        | 13      | ✅ Completada (13/13) |
 | **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 14      | ✅ Completada (13 + 1 salteado) |
-| **6** — Proveedores             | [README-fase-06.md](README-fase-06.md) | `05-proveedores.spec.ts`      | 10      | ⏳ Pendiente          |
+| **6** — Proveedores             | [README-fase-06.md](README-fase-06.md) | `05-proveedores.spec.ts`      | 10      | ✅ Completada (10/10) |
 | **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 11      | ✅ Completada (11/11) |
 | **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 5       | ✅ Completada (5/5)   |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 8       | ⏳ Pendiente          |

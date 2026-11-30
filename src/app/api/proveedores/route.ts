@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { documentoParaBuscar } from "@/lib/validations/documento";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS, TIPO_PAGO, TIPO_COMPROBANTE_COMPRA } from "@/lib/constants/comprobantes";
@@ -45,6 +46,10 @@ export async function GET(req: NextRequest) {
       where.OR = [
         { RazonSocial: { contains: busqueda, mode: "insensitive" } },
         { CUIT: { contains: busqueda, mode: "insensitive" } },
+        // Guardado solo con números: también encuentra si se escribe con guiones
+        ...(documentoParaBuscar(busqueda)
+          ? [{ CUIT: { contains: documentoParaBuscar(busqueda)! } }]
+          : []),
         { Mail: { contains: busqueda, mode: "insensitive" } },
       ];
     }

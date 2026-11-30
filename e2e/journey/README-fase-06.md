@@ -16,22 +16,22 @@ Realizar el CRUD completo de proveedores y verificar el módulo de cuentas corri
 
 ### CRUD Proveedores (`/proveedores`)
 
-- [ ] **6.1** Ir a `/proveedores` → tabla y buscador visibles
-- [ ] **6.2** Click "Nuevo" → modal con campos: Nombre, CUIT, Email, Teléfono, Dirección
-- [ ] **6.3** Crear proveedor completo → guardar → aparece en tabla
-- [ ] **6.4** Buscar el proveedor por nombre → resultado correcto
-- [ ] **6.5** Editar teléfono del proveedor → guardar → verificar cambio en tabla
-- [ ] **6.6** Intentar crear proveedor sin nombre → error de validación visible
-- [ ] **6.7** Menú "Más opciones" en fila → opciones visibles
+- [x] **6.1** Ir a `/proveedores` → tabla y buscador visibles
+- [x] **6.2** Click "Nuevo" → modal con campos: Nombre, CUIT, Email, Teléfono, Dirección
+- [x] **6.3** Crear proveedor completo → guardar → aparece en tabla
+- [x] **6.4** Buscar el proveedor por nombre → resultado correcto
+- [x] **6.5** Editar teléfono del proveedor → guardar → verificar cambio en tabla
+- [x] **6.6** Intentar crear proveedor sin nombre → error de validación visible
+- [x] **6.7** Menú "Más opciones" en fila → opciones visibles
 
 ### Cuentas Corrientes (`/proveedores/cuentas-corrientes`)
 
-- [ ] **6.8** Ir a `/proveedores/cuentas-corrientes` → tabla carga correctamente
-- [ ] **6.9** Verificar que el proveedor creado puede tener cuenta corriente
+- [x] **6.8** Ir a `/proveedores/cuentas-corrientes` → tabla carga correctamente
+- [x] **6.9** Verificar que el proveedor creado puede tener cuenta corriente
 
 ### Cleanup
 
-- [ ] **6.10** Eliminar el proveedor de prueba → confirmación → desaparece de tabla
+- [x] **6.10** Eliminar el proveedor de prueba → confirmación → desaparece de tabla
 
 ## Datos de prueba
 
@@ -57,6 +57,10 @@ pnpm test:e2e -- e2e/journey/05-proveedores.spec.ts --project=chromium
 
 ## Estado
 
-- **Implementación:** ⏳ Pendiente
-- **Tests escritos:** 0 / 10
-- **Tests pasando:** —
+- **Implementación:** ✅ Completada (30/11/2026)
+- **Tests escritos:** 10 (cubren las 10 tareas, más la validación de CUIT)
+- **Tests pasando:** 10 / 10 (Chromium)
+
+Notas: cobertura liviana a propósito (va a cambiar con el Portal de
+Proveedores). "Proveedor Test E2E" es permanente (lo usa la Fase 9); la baja
+es "Desactivar".

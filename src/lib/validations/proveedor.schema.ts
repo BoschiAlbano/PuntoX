@@ -1,9 +1,10 @@
 import z from "zod";
+import { cuitSchema } from "./documento";
 
 // Schema para crear proveedor
 export const createProveedorSchema = z.object({
   RazonSocial: z.string().min(1, "La razón social es requerida"),
-  CUIT: z.string().min(1, "El CUIT es requerido").max(15, "El CUIT no puede exceder los 15 caracteres"),
+  CUIT: cuitSchema,
   Direccion: z.string().min(1, "La dirección es requerida"),
   Telefono: z.string().max(25, "El teléfono no puede exceder los 25 caracteres").optional().nullable(),
   Mail: z.string().email("Email inválido"),
@@ -15,7 +16,7 @@ export const createProveedorSchema = z.object({
 export const updateProveedorSchema = z.object({
   Id: z.union([z.number(), z.string()]),
   RazonSocial: z.string().min(1, "La razón social es requerida").optional(),
-  CUIT: z.string().min(1, "El CUIT es requerido").max(15, "El CUIT no puede exceder los 15 caracteres").optional(),
+  CUIT: cuitSchema.optional(),
   Direccion: z.string().min(1, "La dirección es requerida").optional(),
   Telefono: z.string().max(25, "El teléfono no puede exceder los 25 caracteres").optional().nullable(),
   Mail: z.string().email("Email inválido").optional(),

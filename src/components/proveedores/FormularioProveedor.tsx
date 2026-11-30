@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  errorCuit,
+  normalizarDocumento,
+} from "@/lib/validations/documento";
 import { useEffect, useState } from "react";
 import {
   Button,
@@ -135,15 +139,21 @@ export default function FormularioProveedor({
     });
   };
 
+  const cuit = normalizarDocumento(formData?.CUIT ?? "");
+  // Mientras se escribe no se marca el error: recién con los 11 dígitos (al
+  // editar, uno guardado incompleto también se marca)
+  const errorDelCuit =
+    cuit.length >= 11 || (initialData && cuit) ? errorCuit(cuit) : null;
+
   const handleSubmit = () => {
     const payload: Partial<Proveedor> = {
       RazonSocial: formData?.RazonSocial?.trim(),
-      CUIT: formData?.CUIT?.trim(),
       Direccion: formData?.Direccion?.trim(),
       Telefono: formData?.Telefono?.trim() || null,
       Mail: formData?.Mail?.trim(),
       LocalidadId: Number(formData?.LocalidadId),
       CondicionIvaId: Number(formData?.CondicionIvaId),
+      CUIT: cuit,
     };
 
     onSubmit(payload);
@@ -182,7 +192,7 @@ export default function FormularioProveedor({
           <Button
             onPress={handleSubmit}
             isLoading={isSaving}
-            isDisabled={!formData.RazonSocial || !formData.CUIT || !formData.Direccion || !formData.LocalidadId || !formData.CondicionIvaId}
+            isDisabled={!formData.RazonSocial || !!errorCuit(cuit) || !formData.Direccion || !formData.LocalidadId || !formData.CondicionIvaId}
             className="flex-1 sm:flex-none bg-[#0F2233] hover:bg-[#1a364d] text-white font-semibold shadow-md shadow-[#0F2233]/20"
           >
             {isEdit ? "Actualizar" : "Guardar"}
@@ -214,9 +224,14 @@ export default function FormularioProveedor({
                   label="CUIT *"
                   placeholder="30-12345678-9"
                   value={formData.CUIT}
-                  onChange={(e) => handleChange("CUIT", e.target.value)}
+                  onChange={(e) =>
+                    handleChange("CUIT", e.target.value.replace(/[^\d.\- ]/g, ""))
+                  }
                   isRequired
-                  maxLength={15}
+                  maxLength={13}
+                  inputMode="numeric"
+                  isInvalid={!!errorDelCuit}
+                  errorMessage={errorDelCuit}
                   classNames={inputClassNames}
                 />
                 <Input
