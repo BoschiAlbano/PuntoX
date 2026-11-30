@@ -21,46 +21,56 @@ Simular en un solo flujo continuo el día laboral completo de un comerciante usa
 
 ### PASO 1: Login y bienvenida
 
-- [ ] **13.1** Login con `admin_e2e` / `(ver .env.e2e)` → redirige a `/ventas`
-- [ ] **13.2** Sidebar visible con todos los módulos habilitados
+- [x] **13.1** Login con `admin_e2e` / `(ver .env.e2e)` → entra a `/dashboard` _(la app entra al dashboard, no a `/ventas`)_
+- [x] **13.2** Sidebar visible con todos los módulos habilitados (secciones y links con ruta, no `#`)
 
 ### PASO 2: Configurar la tienda
 
-- [ ] **13.3** Ir a `/configuracion` → completar nombre del negocio y guardar
-- [ ] **13.4** Confirmación de guardado visible
+- [x] **13.3** Ir a `/configuracion` → cambiar el **nombre de fantasía** y guardar _(se restaura siempre al final, con `try/finally`)_
+- [x] **13.4** Confirmación de guardado visible ("Configuración guardada") y el valor nuevo persiste al volver a entrar
 
 ### PASO 3: Cargar catálogo (si no existe)
 
-- [ ] **13.5** Verificar que `"Marca E2E"` existe en `/productos` tab Marcas (o crearla)
-- [ ] **13.6** Verificar que `"Producto Test E2E"` existe en `/productos` (o crearlo con precio $1500)
+- [x] **13.5** Verificar que `"Marca E2E"` existe en `/productos/marcas` (o crearla)
+- [x] **13.6** Verificar que `"Producto E2E"` existe en `/productos` (o crearlo con precio $1500) y que tiene stock (si no, suma 10)
 
 ### PASO 4: Cargar un cliente (si no existe)
 
-- [ ] **13.7** Verificar que `"Cliente Test E2E"` existe en `/clientes` (o crearlo)
+- [x] **13.7** Verificar que `"Cliente Test E2E"` existe en `/clientes` (o crearlo)
 
 ### PASO 5: Abrir la caja
 
-- [ ] **13.8** Ir a `/caja` → verificar estado (si está cerrada, abrirla)
-- [ ] **13.9** Caja queda abierta con monto registrado
+- [x] **13.8** Ir a `/caja` → verificar estado (si está cerrada, abrirla)
+- [x] **13.9** Caja queda abierta con monto registrado
 
 ### PASO 6: Realizar una venta
 
-- [ ] **13.10** Ir a `/ventas` → buscar `"Producto Test E2E"`
-- [ ] **13.11** Agregar al carrito con cantidad 2
-- [ ] **13.12** Asignar cliente `"Cliente Test E2E"`
-- [ ] **13.13** Pago en efectivo con $5000
-- [ ] **13.14** Confirmar venta → éxito
+- [x] **13.10** Ir a `/ventas` → buscar `"Producto E2E"` por nombre (tarjeta con precio y stock actual)
+- [x] **13.11** Agregar al carrito con cantidad 2 ($3.000)
+- [x] **13.12** Asignar cliente `"Cliente Test E2E"`
+- [x] **13.13** Pago en efectivo _(adaptado: con $5000 no deja confirmar porque la venta exige el pago exacto; se quita y se cobran los $3000 justos)_
+- [x] **13.14** Confirmar venta → éxito (POST `/api/comprobantes` 201, total 3000)
+
+### Verificación de punta a punta (agregada)
+
+- [x] El stock del producto bajó exactamente en 2 (respuesta de `/api/productos` antes y después)
+- [x] `/comprobantes/[id]`: número, cliente, un solo renglón (2 × Producto E2E, $1.500, $3.000) y forma de pago EFECTIVO
+- [x] La venta aparece en los movimientos de la caja abierta (API y tabla "Movimientos", +$3.000, Entrada)
 
 ### PASO 7: Cerrar la caja
 
-- [ ] **13.15** Ir a `/caja` → cerrar la caja completando el formulario de cierre
-- [ ] **13.16** Verificar que la caja quedó cerrada
+- [x] **13.15** Ir a `/caja` → cerrar la caja contando el efectivo esperado ("cuadra perfecto")
+- [x] **13.16** Verificar que la caja quedó cerrada (pantalla y API) → **se reabre enseguida** para las otras fases
 
 ### PASO 8: Ver resultados
 
-- [ ] **13.17** Ir a `/dashboard` → stat cards actualizadas con datos del día
-- [ ] **13.18** Ir a `/analiticas` → gráficos cargados
-- [ ] **13.19** Buscar el comprobante generado en `/comprobantes` (si aplica)
+- [x] **13.17** Ir a `/dashboard` → "Ventas del día" sube al menos $3000 y 1 transacción respecto de antes de la venta
+- [x] **13.18** Ir a `/analiticas` → KPIs y gráficos (SVG de recharts) cargados
+- [x] **13.19** Buscar el comprobante generado: no hay pantalla `/comprobantes` (solo el detalle `/comprobantes/[id]`), así que se busca en el historial de la caja cerrada (`/caja/historial/[id]`) y se abre desde ahí
+
+### Cierre
+
+- [x] **final** La caja queda abierta (test aparte, corre aunque falle algún paso anterior)
 
 ## Duración estimada
 
@@ -70,7 +80,7 @@ Simular en un solo flujo continuo el día laboral completo de un comerciante usa
 
 ```bash
 # Ejecutar solo esta fase
-pnpm test:e2e -- e2e/journey/12-viaje-completo.spec.ts --project=chromium
+npx playwright test e2e/journey/12-viaje-completo.spec.ts --project=chromium --workers=1
 
 # Ejecutar toda la suite journey en orden
 pnpm test:e2e -- e2e/journey/ --project=chromium
@@ -83,6 +93,20 @@ pnpm test:e2e -- e2e/journey/ --project=chromium
 
 ## Estado
 
-- **Implementación:** ⏳ Pendiente
-- **Tests escritos:** 0 / 19
-- **Tests pasando:** —
+- **Implementación:** ✅ Completada (30/11/2026)
+- **Tests escritos:** 16 (cubren las 19 tareas, más 3 verificaciones de punta a punta y el test final) + 1 `test.fixme` que documenta un error de la app
+- **Tests pasando:** 16 / 16 (Chromium), dos corridas seguidas (~3 min cada una)
+
+### Notas
+
+- Un solo login para todo el día: los pasos comparten una pestaña (`beforeAll`), así no se gastan intentos de login (el límite por IP lo comparten las otras fases). El test final hace su propio login.
+- 13.3 cambia el **nombre de fantasía** (no el nombre del tenant, que usan el global-setup y las otras fases) y lo restaura en un `finally`. Guardar el perfil exige provincia, departamento y localidad: como el comercio E2E no tenía localidad, la primera corrida le cargó la primera de la lista (Buenos Aires › 25 de Mayo); ese dato queda (la UI no permite volver a dejarlo vacío).
+- 13.13: la venta exige el pago exacto (no calcula vuelto), así que el pago de $5000 se adapta: se prueba que no deja confirmar y se cobra el total justo.
+- El cierre de caja (13.15) cuenta el efectivo esperado según la API, y la caja se reabre en el mismo test (`finally`) para que esté cerrada lo menos posible.
+- Datos: el producto activo es "Producto E2E" (no "Producto Test E2E", como decía el README).
+
+### Errores de la app encontrados
+
+1. **Ventas: al quitar el único pago, el método queda en "Tarjeta"** (`test.fixme` en el spec). En `/ventas`, con el método "Efectivo", agregar un pago y luego quitarlo ("Eliminar pago Efectivo") deja el selector "Método" en **Tarjeta**; el siguiente "Agregar pago" se registra como tarjeta aunque el cajero haya querido cobrar en efectivo, y la caja no suma ese efectivo. Causa probable: `src/components/ventas/VentaFooter.tsx`, el efecto de las líneas ~430-438 cambia `currentTipo` a la primera opción disponible cuando "Efectivo" sale de `paymentOptions`, y `handleRemovePayment` (~211) no lo vuelve al método por defecto (`configuracion.tipoFormaPagoPorDefectoVenta`). La venta 8.4 de la Fase 8 (pago de $5000 quitado y reemplazado) quedó registrada como Tarjeta por esto.
+2. **Marcas duplicadas**: en el comercio E2E hay dos marcas activas "Marca E2E" (Id 127 y 138). `POST /api/marcas` (`src/app/api/marcas/route.ts`, ~línea 127) crea la marca sin verificar si ya existe otra activa con la misma descripción en el tenant. El spec no depende de esto (toma la primera).
+3. **Guardado parcial del perfil del negocio**: `PerfilTab.handleSave` (`src/components/configuracion/PerfilTab.tsx`) guarda el tenant y la configuración en paralelo (`Promise.all`); si la configuración falla (por ejemplo, sin localidad: "localidadId: Debe seleccionar una localidad") el nombre del tenant igual queda guardado. Menor; el spec evita el caso completando la localidad.
