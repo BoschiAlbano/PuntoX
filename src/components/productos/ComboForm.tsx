@@ -231,8 +231,8 @@ export default function ComboForm({
         body: JSON.stringify(data),
       });
       if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Error al crear rubro");
+        const error = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(error, "Error al crear rubro"));
       }
       return res.json();
     },
@@ -265,8 +265,8 @@ export default function ComboForm({
         body: JSON.stringify(data),
       });
       if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Error al crear unidad");
+        const error = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(error, "Error al crear unidad"));
       }
       return res.json();
     },

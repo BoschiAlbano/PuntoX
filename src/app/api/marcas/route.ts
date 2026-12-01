@@ -14,8 +14,7 @@ import {
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
-import { assertMarcaNoRepetida } from "@/lib/marcas/repetida";
-import { normalizarTexto } from "@/lib/utils/normalizarTexto";
+import { assertDescripcionNoRepetida, assertEdicionNoRepetida } from "@/lib/catalogos/descripcionRepetida";
 
 export async function GET(req: NextRequest) {
   try {
@@ -126,9 +125,12 @@ export async function POST(req: NextRequest) {
     const validatedData = createMarcaSchema.parse(body);
 
     // Sin nombres repetidos (si hay una desactivada, se sugiere reactivarla)
-    await assertMarcaNoRepetida(BigInt(tenantId), validatedData.Descripcion, {
-      avisarInactivas: true,
-    });
+    await assertDescripcionNoRepetida(
+      "marca",
+      BigInt(tenantId),
+      validatedData.Descripcion,
+      { avisarInactivas: true },
+    );
 
     // Crear la marca con datos validados
     const marca = await prisma.marca.create({
@@ -225,9 +227,12 @@ export async function DELETE(req: NextRequest) {
 
     // Toggle: invertir el estado. Reactivar no puede repetir una activa.
     if (marcaActual.EstaEliminado) {
-      await assertMarcaNoRepetida(tenantIdBigInt, marcaActual.Descripcion, {
-        excluirId: BigInt(marcaId),
-      });
+      await assertDescripcionNoRepetida(
+        "marca",
+        tenantIdBigInt,
+        marcaActual.Descripcion,
+        { excluirId: BigInt(marcaId) },
+      );
     }
     const marcaActualizada = await prisma.marca.update({
       where: { Id: marcaId, TenantId: tenantIdBigInt },
@@ -259,27 +264,8 @@ export async function PATCH(req: NextRequest) {
     const tenantIdBigInt = BigInt(tenantId);
     const marcaId = BigInt(validatedData.Id);
 
-    // Sin nombres repetidos: si queda activa con otro nombre, o si se
-    // reactiva, ninguna otra activa puede llamarse igual.
-    const actual = await prisma.marca.findUnique({
-      where: { Id: marcaId, TenantId: tenantIdBigInt },
-      select: { Descripcion: true, EstaEliminado: true },
-    });
-    if (!actual) {
-      return NextResponse.json(
-        { error: "Marca no encontrada" },
-        { status: 404 },
-      );
-    }
-    const nombre = validatedData.Descripcion ?? actual.Descripcion;
-    const quedaActiva = !(validatedData.EstaEliminado ?? actual.EstaEliminado);
-    const cambiaNombre =
-      normalizarTexto(nombre) !== normalizarTexto(actual.Descripcion);
-    if (quedaActiva && (cambiaNombre || actual.EstaEliminado)) {
-      await assertMarcaNoRepetida(tenantIdBigInt, nombre, {
-        excluirId: marcaId,
-      });
-    }
+    // Sin nombres repetidos (renombrar o reactivar); 404 si no existe
+    await assertEdicionNoRepetida("marca", tenantIdBigInt, marcaId, validatedData);
 
     // Actualizar la marca con datos validados
     const marca = await prisma.marca.update({

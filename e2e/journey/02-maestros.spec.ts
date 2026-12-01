@@ -33,16 +33,24 @@ async function createIfNotExists(
   namePlaceholder: string,
   name: string,
 ): Promise<void> {
-  // Buscar si ya existe
+  // Buscar si ya existe, esperando la respuesta de la API (con una espera
+  // fija, si la búsqueda tardaba, creía que no existía e intentaba crearlo)
   const buscar = page.getByPlaceholder(searchPlaceholder);
+  const busqueda = page.waitForResponse(
+    (r) =>
+      r.request().method() === "GET" &&
+      new URL(r.url()).searchParams.get("q") === name,
+    { timeout: 20000 },
+  );
   await buscar.fill(name);
-  await page.waitForTimeout(1000);
+  await busqueda;
 
-  const yaExiste = await page
-    .getByRole("row")
-    .filter({ hasText: name })
-    .first()
-    .isVisible()
+  // La tabla puede tardar en pintar el resultado: se le da un margen
+  const yaExiste = await expect(
+    page.getByRole("row").filter({ hasText: name }).first(),
+  )
+    .toBeVisible({ timeout: 5000 })
+    .then(() => true)
     .catch(() => false);
 
   if (yaExiste) {
@@ -103,7 +111,7 @@ async function desactivarFila(
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Las marcas no pueden repetir nombre: la temporal lleva un sufijo único por
+// Marcas, rubros y unidades no pueden repetir nombre: los temporales llevan un sufijo único por
 // corrida, así una corrida que falló a mitad de camino no bloquea la próxima.
 const sufijo = Date.now().toString().slice(-6);
 const MARCA_TEMP = `Marca Test E2E ${sufijo}`;
@@ -260,6 +268,11 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
   });
 });
 
+const RUBRO_TEMP = `Rubro Test E2E ${sufijo}`;
+const RUBRO_TEMP_EDITADO = `Rubro Test E2E Editado ${sufijo}`;
+
+const UNIDAD_TEMP = `Unidad Temporal ${sufijo}`;
+
 test.describe.serial("Fase 3 — Rubros (/productos/rubros)", () => {
   test("3.7 /productos/rubros carga con buscador y boton Nuevo", async ({
     e2ePage: page,
@@ -286,17 +299,17 @@ test.describe.serial("Fase 3 — Rubros (/productos/rubros)", () => {
       timeout: 8000,
     });
 
-    await page.getByPlaceholder("Nombre del rubro").fill("Rubro Test E2E");
+    await page.getByPlaceholder("Nombre del rubro").fill(RUBRO_TEMP);
     await page.getByRole("button", { name: "Crear" }).click();
 
     await expect(
       page.getByText("Registro creado correctamente").first(),
     ).toBeVisible({ timeout: 10000 });
 
-    await page.getByPlaceholder("Buscar rubros...").fill("Rubro Test E2E");
+    await page.getByPlaceholder("Buscar rubros...").fill(RUBRO_TEMP);
     await page.waitForTimeout(800);
     await expect(
-      page.getByRole("row").filter({ hasText: "Rubro Test E2E" }).first(),
+      page.getByRole("row").filter({ hasText: RUBRO_TEMP }).first(),
     ).toBeVisible({ timeout: 8000 });
   });
 
@@ -306,11 +319,11 @@ test.describe.serial("Fase 3 — Rubros (/productos/rubros)", () => {
     await page.goto("/productos/rubros");
     await page.waitForLoadState("networkidle");
 
-    await page.getByPlaceholder("Buscar rubros...").fill("Rubro Test E2E");
+    await page.getByPlaceholder("Buscar rubros...").fill(RUBRO_TEMP);
     await page.waitForTimeout(800);
 
     // first = lapiz (editar)
-    await clickRowAction(page, "Rubro Test E2E", "first");
+    await clickRowAction(page, RUBRO_TEMP, "first");
 
     await expect(page.getByText("Editar Rubro").first()).toBeVisible({
       timeout: 8000,
@@ -318,7 +331,7 @@ test.describe.serial("Fase 3 — Rubros (/productos/rubros)", () => {
 
     const input = page.getByPlaceholder("Nombre del rubro");
     await input.clear();
-    await input.fill("Rubro Test E2E Editado");
+    await input.fill(RUBRO_TEMP_EDITADO);
     await page.getByRole("button", { name: "Guardar Cambios" }).click();
 
     await expect(
@@ -334,12 +347,12 @@ test.describe.serial("Fase 3 — Rubros (/productos/rubros)", () => {
 
     await page
       .getByPlaceholder("Buscar rubros...")
-      .fill("Rubro Test E2E Editado");
+      .fill(RUBRO_TEMP_EDITADO);
     await page.waitForTimeout(800);
 
     await desactivarFila(
       page,
-      "Rubro Test E2E Editado",
+      RUBRO_TEMP_EDITADO,
       /Rubro desactivado correctamente/,
     );
   });
@@ -394,7 +407,7 @@ test.describe
 
     await page
       .getByPlaceholder("Nombre de la unidad de medida")
-      .fill("Unidad Temporal");
+      .fill(UNIDAD_TEMP);
     await page.getByRole("button", { name: "Crear" }).click();
 
     await expect(
@@ -403,10 +416,10 @@ test.describe
 
     await page
       .getByPlaceholder("Buscar unidades de medida...")
-      .fill("Unidad Temporal");
+      .fill(UNIDAD_TEMP);
     await page.waitForTimeout(800);
     await expect(
-      page.getByRole("row").filter({ hasText: "Unidad Temporal" }).first(),
+      page.getByRole("row").filter({ hasText: UNIDAD_TEMP }).first(),
     ).toBeVisible({ timeout: 8000 });
   });
 
@@ -418,12 +431,12 @@ test.describe
 
     await page
       .getByPlaceholder("Buscar unidades de medida...")
-      .fill("Unidad Temporal");
+      .fill(UNIDAD_TEMP);
     await page.waitForTimeout(800);
 
     await desactivarFila(
       page,
-      "Unidad Temporal",
+      UNIDAD_TEMP,
       /Unidad de medida desactivada correctamente/,
     );
   });

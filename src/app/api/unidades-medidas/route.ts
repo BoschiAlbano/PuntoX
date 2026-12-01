@@ -14,6 +14,7 @@ import {
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
+import { assertDescripcionNoRepetida, assertEdicionNoRepetida } from "@/lib/catalogos/descripcionRepetida";
 
 export async function GET(req: NextRequest) {
   try {
@@ -127,7 +128,15 @@ export async function POST(req: NextRequest) {
     // Validar el body con Zod
     const validatedData = createUnidadMedidaSchema.parse(body);
 
-    // Crear la marca con datos validados
+    // Sin nombres repetidos (si hay uno desactivado, se sugiere reactivarlo)
+    await assertDescripcionNoRepetida(
+      "unidadMedida",
+      BigInt(tenantId),
+      validatedData.Descripcion,
+      { avisarInactivas: true },
+    );
+
+    // Crear la unidad con datos validados
     const unidadMedida = await prisma.unidadMedida.create({
       data: {
         Descripcion: validatedData.Descripcion,
@@ -185,7 +194,7 @@ export async function DELETE(req: NextRequest) {
 
     const unidadMedidaActual = await prisma.unidadMedida.findUnique({
       where: { Id: unidadMedidaId, TenantId: tenantIdBigInt },
-      select: { EstaEliminado: true },
+      select: { EstaEliminado: true, Descripcion: true },
     });
 
     if (!unidadMedidaActual) {
@@ -220,7 +229,15 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Toggle: invertir el estado
+    // Toggle: invertir el estado. Reactivar no puede repetir uno activo.
+    if (unidadMedidaActual.EstaEliminado) {
+      await assertDescripcionNoRepetida(
+        "unidadMedida",
+        tenantIdBigInt,
+        unidadMedidaActual.Descripcion,
+        { excluirId: BigInt(unidadMedidaId) },
+      );
+    }
     const unidadMedidaActualizada = await prisma.unidadMedida.update({
       where: { Id: unidadMedidaId, TenantId: tenantIdBigInt },
       data: { EstaEliminado: !unidadMedidaActual.EstaEliminado },
@@ -250,7 +267,15 @@ export async function PATCH(req: NextRequest) {
 
     const tenantIdBigInt = BigInt(tenantId);
 
-    // Crear la marca con datos validados
+    // Sin nombres repetidos (renombrar o reactivar); 404 si no existe
+    await assertEdicionNoRepetida(
+      "unidadMedida",
+      tenantIdBigInt,
+      BigInt(validatedData.Id),
+      validatedData,
+    );
+
+    // Actualizar la unidad con datos validados
     const unidadMedida = await prisma.unidadMedida.update({
       where: {
         Id: BigInt(validatedData.Id),

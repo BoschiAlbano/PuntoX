@@ -53,7 +53,7 @@ Crear y gestionar los datos maestros del catálogo que serán usados como prerre
 ## Datos de prueba
 
 ```
-Marca temporal:    "Marca Test E2E <sufijo>" → renombrar/desactivar (sufijo único por corrida: las marcas no repiten nombre)
+Marca temporal:    "Marca Test E2E <sufijo>" → renombrar/desactivar (sufijo único por corrida: marcas, rubros y unidades no repiten nombre; lo mismo "Rubro Test E2E <sufijo>" y "Unidad Temporal <sufijo>")
 Rubro temporal:    "Rubro Test E2E" → renombrar/eliminar
 Unidad temporal:   "Temporal" → eliminar
 
@@ -78,7 +78,8 @@ pnpm test:e2e -- e2e/journey/02-maestros.spec.ts --project=chromium
 
 - **Implementación:** ✅ Completada
 - **Tests escritos:** 18 / 18
-- **Tests pasando:** 18 / 18 (bloque Marcas: 7/7 el 01/12/2026)
+- **Tests pasando:** 18 / 18 (Chromium, 01/12/2026)
+- **Datos permanentes:** `createIfNotExists` espera la respuesta de la búsqueda y hasta 5 s a que se pinte la fila. Antes esperaba 1 s fijo y, si la búsqueda tardaba, creaba un duplicado: así quedaron dos "Un" y dos "Marca E2E" en el comercio E2E. Ahora el servidor rechaza el duplicado.
 
 ## Descubrimientos clave
 

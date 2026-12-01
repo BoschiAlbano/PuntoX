@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { addToast } from "@heroui/react";
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import GenericCrud from "@/components/shared/GenericCrud";
 import UnidadMedidaForm, { UnidadMedida } from "./UnidadMedidaForm";
 import StatusBadge from "@/components/shared/StatusBadge";
@@ -26,7 +27,7 @@ async function bulkPatchUnidadesMedidas(
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error || err?.message || "Error al actualizar");
+      throw new Error(extractErrorMessage(err, "Error al actualizar"));
     }
   }
 }

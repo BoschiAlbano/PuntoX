@@ -13,6 +13,7 @@ import {
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
+import { assertDescripcionNoRepetida, assertEdicionNoRepetida } from "@/lib/catalogos/descripcionRepetida";
 import { Prisma } from "../../../../prisma/generated/prisma";
 
 export async function GET(req: NextRequest) {
@@ -123,6 +124,14 @@ export async function POST(req: NextRequest) {
     // Validar el body con Zod
     const validatedData = createRubroSchema.parse(body);
 
+    // Sin nombres repetidos (si hay uno desactivado, se sugiere reactivarlo)
+    await assertDescripcionNoRepetida(
+      "rubro",
+      BigInt(tenantId),
+      validatedData.Descripcion,
+      { avisarInactivas: true },
+    );
+
     // Crear el rubro con datos validados
     const rubro = await prisma.rubro.create({
       data: {
@@ -168,7 +177,7 @@ export async function DELETE(req: NextRequest) {
 
     const rubroActual = await prisma.rubro.findUnique({
       where: { Id: rubroId, TenantId: tenantIdBigInt },
-      select: { EstaEliminado: true },
+      select: { EstaEliminado: true, Descripcion: true },
     });
 
     if (!rubroActual) {
@@ -203,7 +212,15 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Toggle: invertir el estado
+    // Toggle: invertir el estado. Reactivar no puede repetir uno activo.
+    if (rubroActual.EstaEliminado) {
+      await assertDescripcionNoRepetida(
+        "rubro",
+        tenantIdBigInt,
+        rubroActual.Descripcion,
+        { excluirId: BigInt(rubroId) },
+      );
+    }
     const rubroActualizado = await prisma.rubro.update({
       where: { Id: rubroId, TenantId: tenantIdBigInt },
       data: { EstaEliminado: !rubroActual.EstaEliminado },
@@ -232,6 +249,14 @@ export async function PATCH(req: NextRequest) {
     const validatedData = updateRubroSchema.parse(body);
 
     const tenantIdBigInt = BigInt(tenantId);
+
+    // Sin nombres repetidos (renombrar o reactivar); 404 si no existe
+    await assertEdicionNoRepetida(
+      "rubro",
+      tenantIdBigInt,
+      BigInt(validatedData.Id),
+      validatedData,
+    );
 
     // Actualizar rubro
     const rubro = await prisma.rubro.update({
