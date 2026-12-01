@@ -50,6 +50,7 @@ type Graficas<T> = { tipo: string; datos: T[] };
 type Resumen = {
   todaySales: { amount: number; transactions: number; percentage: number };
   lowStock: { count: number };
+  todayExpenses: { amount: number; count: number };
 };
 type TopProductos = {
   totalUnidades: number;
@@ -59,7 +60,7 @@ type MediosDePago = {
   totalTransacciones: number;
   paymentMethods: Array<{ name: string; pct: number; money: number; count: number }>;
 };
-type StockBajo = { totalCount: number; lowStockItems: unknown[] };
+type StockBajo = { totalCount: number; lowStockItems: { name: string }[] };
 
 /** Respuestas de una carga de /analiticas. */
 type CargaAnaliticas = {
@@ -508,8 +509,21 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
     await expect(valorStat(page, "Emitidas")).toHaveText(
       String(resumen.todaySales.transactions),
     );
-    // "Neto del día" parte de las mismas ventas (menos los egresos de la caja)
-    await expect(valorStat(page, "Neto del día")).toHaveText(/^\$-?[\d.]+(,\d+)?$/);
+    // Gastos del día: de todas las cajas de la sucursal (antes, solo la abierta)
+    await expect(valorStat(page, "Gastos del día")).toHaveText(
+      await formatear(page, resumen.todayExpenses.amount, "pesosDashboard"),
+    );
+    await expect(subtituloStat(page, "Gastos del día")).toHaveText(
+      `${resumen.todayExpenses.count} gastos`,
+    );
+    // "Neto del día" = ventas del día − gastos del día
+    await expect(valorStat(page, "Neto del día")).toHaveText(
+      await formatear(
+        page,
+        resumen.todaySales.amount - resumen.todayExpenses.amount,
+        "pesosDashboard",
+      ),
+    );
 
     // 12.4 medios de pago: "Cobranza del día" es la suma de los medios
     const cobranza = sumar(medios.paymentMethods, (m) => Number(m.money));
@@ -834,13 +848,64 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       .toBe(0);
   });
 
-  test.fixme("ERROR: la lista de alertas de stock del dashboard se puede abrir", async () => {
-    // dashboard/page.tsx:24 usa useDisclosure() sin onOpen: el modal
-    // "Alertas de Inventario Crítico" (líneas 397-540) nunca se puede abrir.
+  test("12.5b la tarjeta \"Alertas\" abre la lista de inventario crítico", async () => {
+    // Antes era test.fixme: useDisclosure() sin onOpen, el modal nunca abría
+    const stockP = esperarApi(page, "/api/dashboard/low-stock");
     await page.goto("/dashboard");
-    await tituloTarjeta(page, "Alertas").click();
-    await expect(
-      page.getByRole("dialog").getByText("Alertas de Inventario Crítico"),
-    ).toBeVisible();
+    const stock = await json<StockBajo>(stockP);
+    await page
+      .getByRole("button", { name: "Ver alertas de stock" })
+      .filter({ visible: true })
+      .first()
+      .click();
+    const modal = page.getByRole("dialog");
+    await expect(modal.getByText("Alertas de Inventario Crítico")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(modal.getByText(`Total: ${stock.totalCount}`)).toBeVisible();
+    if (stock.lowStockItems[0]) {
+      await expect(
+        modal.getByText(stock.lowStockItems[0].name, { exact: true }).first(),
+      ).toBeVisible();
+    } else {
+      await expect(modal.getByText("No hay alertas críticas de stock")).toBeVisible();
+    }
+    await modal.getByRole("button", { name: "Cerrar" }).last().click();
+    await expect(modal).toHaveCount(0);
+  });
+
+  test("12.5c tarjetas de ARCA (Pendientes, Rechazadas, Estado) coinciden con la API", async () => {
+    // Antes eran fijas: 0, 0 y "OK"
+    const arcaP = esperarApi(page, "/api/dashboard/arca");
+    await page.goto("/dashboard");
+    const arca = await json<{
+      estado: string;
+      produccion: boolean;
+      diasParaVencer: number | null;
+      pendientes: number | null;
+      rechazadas: number | null;
+    }>(arcaP);
+
+    const esperado = (n: number | null) => (n === null ? "—" : String(n));
+    await expect(valorStat(page, "Pendientes")).toHaveText(esperado(arca.pendientes));
+    await expect(valorStat(page, "Rechazadas")).toHaveText(esperado(arca.rechazadas));
+    const estado: Record<string, string> = {
+      activa: "Activa",
+      "vence-pronto": `Vence en ${arca.diasParaVencer} d`,
+      vencida: "Vencida",
+      "sin-plan": "No incluida",
+      "no-habilitada": "Inactiva",
+    };
+    await expect(valorStat(page, "Estado")).toHaveText(estado[arca.estado]);
+
+    // Con facturación electrónica activa, "Pendientes" lleva a Caja
+    if (arca.pendientes !== null) {
+      await page
+        .getByRole("button", { name: "Ir a Caja para emitir las pendientes" })
+        .filter({ visible: true })
+        .first()
+        .click();
+      await expect(page).toHaveURL(/\/caja/, { timeout: 30_000 });
+    }
   });
 });

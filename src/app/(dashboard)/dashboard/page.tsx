@@ -8,6 +8,7 @@ import {
   useTopProducts,
   usePaymentMethods,
   useLowStock,
+  useArcaDashboard,
 } from "@/hooks/useDashboard";
 import { useCaja } from "@/hooks/useCaja";
 import {
@@ -19,11 +20,53 @@ import {
   useDisclosure,
 } from "@heroui/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { modalMotionProps } from "@/lib/motionConfig";
 
 export default function DashboardPage() {
-  const { isOpen, onOpenChange } = useDisclosure();
+  // Modal "Alertas de Inventario Crítico": lo abre la tarjeta "Alertas"
+  const { isOpen, onOpen, onOpenChange } = useDisclosure();
   const { data: summaryData, isLoading } = useDashboardSummary();
   const { data: lowStockData, isLoading: isLoadingLowStock } = useLowStock();
+  const { data: arca, isLoading: isLoadingArca } = useArcaDashboard();
+  const router = useRouter();
+
+  // Tarjetas de ARCA: sin facturación electrónica activa no hay conteos
+  const emiteArca = arca?.pendientes != null;
+  const irACaja = () => router.push("/caja");
+  const estadoArca = (() => {
+    if (isLoadingArca || !arca)
+      return { valor: "...", detalle: "Cargando...", color: "blue" as const };
+    const entorno = arca.produccion ? "Producción" : "Homologación";
+    switch (arca.estado) {
+      case "activa":
+        return { valor: "Activa", detalle: entorno, color: "blue" as const };
+      case "vence-pronto":
+        return {
+          valor: `Vence en ${arca.diasParaVencer} d`,
+          detalle: "Renová el certificado",
+          color: "orange" as const,
+        };
+      case "vencida":
+        return {
+          valor: "Vencida",
+          detalle: "El certificado venció",
+          color: "red" as const,
+        };
+      case "sin-plan":
+        return {
+          valor: "No incluida",
+          detalle: "Tu plan no incluye ARCA",
+          color: "white" as const,
+        };
+      default:
+        return {
+          valor: "Inactiva",
+          detalle: "Sin certificado configurado",
+          color: "white" as const,
+        };
+    }
+  })();
   const { data: topProductsData, isLoading: isLoadingTopProducts } =
     useTopProducts();
   const { data: paymentMethodsData, isLoading: isLoadingPaymentMethods } =
@@ -56,13 +99,8 @@ export default function DashboardPage() {
       0,
     ) ?? 0;
 
-  const totalGastosCajaActual = cajaActual
-    ? Number(cajaActual.TotalSalidaEfectivo || 0) +
-      Number(cajaActual.TotalSalidaTarjeta || 0) +
-      Number(cajaActual.TotalSalidaTransf || 0) +
-      Number(cajaActual.TotalSalidaCheque || 0) +
-      Number(cajaActual.TotalSalidaCtaCte || 0)
-    : 0;
+  // Gastos del día de la sucursal (todas sus cajas, no solo la abierta)
+  const gastosHoy = summaryData?.todayExpenses?.amount ?? 0;
 
   const infoBadge = (label: string) => (
     <Tooltip content={label} placement="top" showArrow color="default">
@@ -159,11 +197,7 @@ export default function DashboardPage() {
               <StatCard
                 title="Cobranza actual"
                 value={`$${totalCobranzaCajaActual.toLocaleString("es-AR")}`}
-                subtitle={
-                  isLoadingCaja
-                    ? "Cargando..."
-                    : `${paymentMethodsData?.totalTransacciones || 0} pagos`
-                }
+                subtitle={isLoadingCaja ? "Cargando..." : "Desde la apertura"}
                 bottomText={
                   isLoadingCaja ? "Cargando..." : "Total en caja actual"
                 }
@@ -219,15 +253,13 @@ export default function DashboardPage() {
 
               <StatCard
                 title="Gastos del día"
-                value={`$${totalGastosCajaActual.toLocaleString("es-AR")}`}
+                value={`$${gastosHoy.toLocaleString("es-AR")}`}
                 subtitle={
-                  isLoadingCaja
+                  isLoading
                     ? "Cargando..."
-                    : `${Number(cajaActual?.Gasto?.length || 0)} movimientos`
+                    : `${summaryData?.todayExpenses?.count ?? 0} gastos`
                 }
-                bottomText={
-                  isLoadingCaja ? "Cargando..." : "Egresos operativos"
-                }
+                bottomText={isLoading ? "Cargando..." : "Egresos operativos"}
                 icon={AlertTriangle}
                 colorScheme="orange"
                 chartType="none"
@@ -236,8 +268,8 @@ export default function DashboardPage() {
 
               <StatCard
                 title="Neto del día"
-                value={`$${((summaryData?.todaySales?.amount || 0) - totalGastosCajaActual).toLocaleString("es-AR")}`}
-                subtitle={isLoading ? "Cargando..." : "Ventas menos egresos"}
+                value={`$${((summaryData?.todaySales?.amount || 0) - gastosHoy).toLocaleString("es-AR")}`}
+                subtitle={isLoading ? "Cargando..." : "Ventas menos gastos"}
                 bottomText={isLoading ? "Cargando..." : "Resultado operativo"}
                 icon={Wallet}
                 colorScheme="green"
@@ -326,12 +358,14 @@ export default function DashboardPage() {
                 }
                 subtitle="Criticas de stock"
                 bottomText={
-                  isLoadingLowStock ? "Cargando..." : "Revisión rápida"
+                  isLoadingLowStock ? "Cargando..." : "Ver el detalle →"
                 }
                 icon={AlertTriangle}
                 colorScheme="orange"
                 chartType="none"
                 delay={0.65}
+                onPress={onOpen}
+                actionLabel="Ver alertas de stock"
               />
             </div>
           </div>
@@ -342,7 +376,7 @@ export default function DashboardPage() {
                 Comprobantes
               </h2>
               {infoBadge(
-                "Datos operativos de facturación y estado de emisión en el sistema actual.",
+                "Emitidas: ventas del día. Pendientes y rechazadas: facturas, notas de crédito y débito de esta sucursal de los últimos días (los que ARCA todavía acepta). Estado: configuración de la facturación electrónica.",
               )}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -359,34 +393,50 @@ export default function DashboardPage() {
 
               <StatCard
                 title="Pendientes"
-                value={0}
-                subtitle="Sin emisión"
-                bottomText="ARCA / emisión"
+                value={isLoadingArca ? "..." : emiteArca ? arca!.pendientes! : "—"}
+                subtitle="Sin emitir en ARCA"
+                bottomText={
+                  emiteArca
+                    ? `Últimos ${arca!.dias} días · Emitir en Caja →`
+                    : "Sin facturación electrónica"
+                }
                 icon={AlertTriangle}
                 colorScheme="orange"
                 chartType="none"
                 delay={0.75}
+                {...(emiteArca && {
+                  onPress: irACaja,
+                  actionLabel: "Ir a Caja para emitir las pendientes",
+                })}
               />
 
               <StatCard
                 title="Rechazadas"
-                value={0}
-                subtitle="Con observación"
-                bottomText="Ver detalle en AFIP"
+                value={isLoadingArca ? "..." : emiteArca ? arca!.rechazadas! : "—"}
+                subtitle="Con error de ARCA"
+                bottomText={
+                  emiteArca
+                    ? `Últimos ${arca!.dias} días · Reintentar en Caja →`
+                    : "Sin facturación electrónica"
+                }
                 icon={AlertTriangle}
                 colorScheme="red"
                 chartType="none"
                 delay={0.8}
+                {...(emiteArca && {
+                  onPress: irACaja,
+                  actionLabel: "Ir a Caja para reintentar las rechazadas",
+                })}
               />
 
               <StatCard
                 title="Estado"
-                value={"OK"}
-                subtitle="Sistema actual"
-                bottomText="Conexión operativa"
+                value={estadoArca.valor}
+                subtitle="Facturación electrónica"
+                bottomText={estadoArca.detalle}
                 icon={TrendingUp}
-                colorScheme="blue"
-                chartType="line"
+                colorScheme={estadoArca.color}
+                chartType="none"
                 delay={0.85}
               />
             </div>
@@ -397,6 +447,9 @@ export default function DashboardPage() {
       <Modal
         isOpen={isOpen}
         onOpenChange={onOpenChange}
+        placement="center"
+        backdrop="opaque"
+        motionProps={modalMotionProps}
         scrollBehavior="inside"
         size="2xl"
         classNames={{

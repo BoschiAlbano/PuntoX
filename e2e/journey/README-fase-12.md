@@ -21,6 +21,8 @@ Verificar que el dashboard (`/dashboard`) y las analíticas (`/analiticas`) mues
 - [x] **12.3** "Top vendido" y "Productos vendidos" coinciden con `/api/dashboard/top-products` (ranking ordenado, unidades ≤ total)
 - [x] **12.4** "Cobranza del día" = suma de medios de `/api/dashboard/payment-methods`, "N pagos"; cantidades y porcentajes por medio coherentes
 - [x] **12.5** "Stock bajo" y "Alertas" coinciden con summary y `/api/dashboard/low-stock` (y entre sí); "Ver todos" → `/productos?bajoStock=true`
+- [x] **12.5b** La tarjeta "Alertas" abre el modal "Alertas de Inventario Crítico" con el total y los productos de la API (01/12/2026)
+- [x] **12.5c** "Pendientes", "Rechazadas" y "Estado" coinciden con `/api/dashboard/arca`; con ARCA activa, "Pendientes" lleva a Caja (01/12/2026)
 
 ### Analytics (`/analiticas`)
 
@@ -57,14 +59,14 @@ Datos de referencia (comercio E2E, 30/11/2026, una sola sucursal): 11 Facturas B
 2. ✅ **Corregido (01/12/2026).** **IVA Facturado suma el IVA de las NC y de las compras** (era `test.fixme`; ahora activo). `kpis/route.ts:131-164` agrega Iva21+Iva105 de todos los comprobantes del período sin filtrar tipo. Con los datos de hoy muestra $3.470,78; lo esperado es 2.774,66 − 570,12 + 126 = $2.330,54 (diferencia = 2 × IVA de las NC).
 3. ✅ **Corregido (01/12/2026).** **Mix de Medios de Pago cuenta pagos de compras y devoluciones de NC como cobros** (era `test.fixme`; ahora activo). `graficas/route.ts:136-152` (tipo `pagos`) toma todas las `FormaPago` del período sin filtrar `TipoComprobante`. Hoy "Efectivo" muestra $17.000 de más: $5.000 de la compra + $6.000 de NC sumados en vez de restados.
 4. ✅ **Corregido (01/12/2026).** **"Ventas del día" (dashboard) no refleja NC ni ND** (era `test.fixme`; ahora activo). `src/app/api/dashboard/summary/route.ts:51-57` solo suma facturas, presupuestos y remitos; "Neto del día" y "Emitidas" heredan el error. Hoy muestra $29.200; lo esperado es $23.926 (diferencia $5.274 = 6.000 − 726). Lo mismo `payment-methods/route.ts:47` (la "Cobranza del día" no incluye lo cobrado por ND ni descuenta lo devuelto por NC).
-5. **La lista de alertas de stock no se puede abrir** (`test.fixme`). `src/app/(dashboard)/dashboard/page.tsx:24` usa `useDisclosure()` sin `onOpen` y ningún elemento abre el modal "Alertas de Inventario Crítico" (líneas 397-540): código muerto.
+5. ✅ **Corregido (01/12/2026).** La tarjeta "Alertas" abre el modal (también con teclado); el test dejó de ser `fixme` (12.5b). Antes: **La lista de alertas de stock no se puede abrir** (`test.fixme`). `src/app/(dashboard)/dashboard/page.tsx:24` usa `useDisclosure()` sin `onOpen` y ningún elemento abre el modal "Alertas de Inventario Crítico" (líneas 397-540): código muerto.
 6. ✅ **Agregado (01/12/2026): filtro por sucursal** (era `test.fixme`; ahora activo). Selector "Sucursal" en `/analiticas` (solo si el comercio tiene más de una) que manda `?sucursal=<Id>` a las tres APIs (`src/lib/analiticas/filtroSucursal.ts`): un administrador elige cualquier sucursal del comercio; un empleado, las asignadas. Antes: Las APIs `/api/analiticas/*` agregan todo el comercio (no leen `x-sucursal-id` ni un parámetro), mientras que `/dashboard` es de la sucursal activa: con más de una sucursal, los dos tableros no son comparables.
 
 Sin test (dependen de la hora o no son verificables de forma estable):
 
 7. ✅ **Corregido (01/12/2026).** **Rango por defecto y gráfico en UTC.** `src/app/(dashboard)/analiticas/page.tsx:65-66` arma las fechas por defecto con `toISOString()` (UTC): entre las 21 y las 24 h de Argentina el rango termina "mañana". `graficas/route.ts:104` agrupa los ingresos por día UTC: una venta de las 22 h aparece en el día siguiente.
 8. ✅ **Corregido (01/12/2026).** **Margen de Ganancia ignora el descuento del comprobante**: `kpis/route.ts` (margen) usa `DetalleComprobante.SubTotal − Costo`, y el descuento se aplica al total del comprobante, así que el margen queda inflado en el monto del descuento ($1.800 hoy).
-9. **Dashboard: tarjetas fijas o mezcladas.** "Pendientes" y "Rechazadas" valen siempre 0 y "Estado" siempre "OK" (`dashboard/page.tsx` sección Comprobantes). "Gastos del día" y "Neto del día" usan los egresos de la **caja actual**, no los del día; el subtítulo de "Cobranza actual" muestra los pagos **del día**. `summary/route.ts:214` devuelve `monthRevenue` = ingresos de hoy (no se muestra).
+9. ✅ **Corregido (01/12/2026).** "Pendientes" y "Rechazadas" cuentan facturas, NC y ND de la sucursal sin autorizar o con error de ARCA en los últimos 5 días (el rango que ARCA acepta) y llevan a Caja; "Estado" muestra la configuración de facturación electrónica (activa en producción u homologación, certificado por vencer o vencido, inactiva, o no incluida en el plan), sin consultar a ARCA (`/api/dashboard/arca`). "Gastos del día" y "Neto del día" usan los gastos del día de todas las cajas de la sucursal (`todayExpenses` en summary); el subtítulo de "Cobranza actual" dice "Desde la apertura". `monthRevenue` ya se había corregido. Antes: **Dashboard: tarjetas fijas o mezcladas.** "Pendientes" y "Rechazadas" valen siempre 0 y "Estado" siempre "OK" (`dashboard/page.tsx` sección Comprobantes). "Gastos del día" y "Neto del día" usan los egresos de la **caja actual**, no los del día; el subtítulo de "Cobranza actual" muestra los pagos **del día**. `summary/route.ts:214` devuelve `monthRevenue` = ingresos de hoy (no se muestra).
 10. ✅ **Corregido (01/12/2026).** **`?date=` de top-products y payment-methods** (`top-products/route.ts`, `payment-methods/route.ts`): `new Date("YYYY-MM-DD")` es medianoche UTC y `setHours(0)` en hora local lo corre al día anterior. Hoy la pantalla no manda ese parámetro.
 
 ## Cómo ejecutar
@@ -81,8 +83,8 @@ npx playwright test e2e/journey/11-analiticas.spec.ts --project=chromium --worke
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 13 (12 activos + 1 `test.fixme`: alertas de stock)
-- **Tests pasando:** 12 / 12 activos (Chromium)
+- **Tests escritos:** 14
+- **Tests pasando:** 14 / 14 (Chromium, 01/12/2026)
 
 ### Corrección (01/12/2026)
 

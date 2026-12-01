@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion";
 import { LucideIcon } from "lucide-react";
-import { ReactNode } from "react";
+import React, { ReactNode } from "react";
 
 interface StatCardProps {
   title: string;
@@ -20,6 +20,10 @@ interface StatCardProps {
     | "white";
   chartType?: "line" | "bar" | "none";
   delay: number;
+  /** Hace la tarjeta clickeable (también con Enter o espacio). */
+  onPress?: () => void;
+  /** Nombre accesible de la acción, por ejemplo "Ver alertas de stock". */
+  actionLabel?: string;
 }
 
 const colorClasses: Record<
@@ -92,6 +96,8 @@ export default function StatCard({
   colorScheme,
   chartType = "line",
   delay,
+  onPress,
+  actionLabel,
 }: StatCardProps) {
   const scheme = colorClasses[colorScheme] || colorClasses.blue;
   const isWhite = colorScheme === "white";
@@ -103,7 +109,23 @@ export default function StatCard({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay, duration: 0.2, ease: [0.25, 0.1, 0.25, 1] }}
-      className={`${scheme.bg} rounded-2xl p-5 shadow-[0_10px_30px_rgba(15,23,42,0.06)] flex flex-col justify-between w-full h-full relative overflow-hidden`}
+      className={`${scheme.bg} rounded-2xl p-5 shadow-[0_10px_30px_rgba(15,23,42,0.06)] flex flex-col justify-between w-full h-full relative overflow-hidden${
+        onPress
+          ? " cursor-pointer transition-shadow hover:shadow-[0_14px_36px_rgba(15,23,42,0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0066FF]"
+          : ""
+      }`}
+      {...(onPress && {
+        role: "button",
+        tabIndex: 0,
+        "aria-label": actionLabel ?? title,
+        onClick: onPress,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onPress();
+          }
+        },
+      })}
     >
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.9),transparent_40%)]" />
 

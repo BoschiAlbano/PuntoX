@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useUserStore } from "@/store/useUserStore";
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 
 interface DashboardSummaryData {
   todaySales: {
@@ -8,6 +9,11 @@ interface DashboardSummaryData {
     percentage: number;
   };
   lowStock: {
+    count: number;
+  };
+  /** Gastos del día de la sucursal (todas sus cajas). */
+  todayExpenses: {
+    amount: number;
     count: number;
   };
   todayRevenue?: {
@@ -152,6 +158,38 @@ export function useLowStock() {
   return useQuery({
     queryKey: ["dashboard", "low-stock", currentBranchId],
     queryFn: ({ signal }) => fetchLowStock(signal),
+    refetchInterval: 120000, // 2 minutes
+    staleTime: 60000, // 1 minute
+  });
+}
+
+/** Facturación electrónica de la sucursal activa (GET /api/dashboard/arca). */
+export type ArcaDashboard = {
+  estado: "activa" | "vence-pronto" | "vencida" | "no-habilitada" | "sin-plan";
+  produccion: boolean;
+  diasParaVencer: number | null;
+  /** null cuando la facturación electrónica no está activa */
+  pendientes: number | null;
+  rechazadas: number | null;
+  dias: number;
+};
+
+const fetchArca = async (signal?: AbortSignal): Promise<ArcaDashboard> => {
+  const response = await fetch("/api/dashboard/arca", { signal });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(
+      extractErrorMessage(errorData, "Error al cargar el estado de ARCA"),
+    );
+  }
+  return response.json();
+};
+
+export function useArcaDashboard() {
+  const currentBranchId = useUserStore((state) => state.currentBranch?.Id);
+  return useQuery({
+    queryKey: ["dashboard", "arca", currentBranchId],
+    queryFn: ({ signal }) => fetchArca(signal),
     refetchInterval: 120000, // 2 minutes
     staleTime: 60000, // 1 minute
   });

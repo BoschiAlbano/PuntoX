@@ -89,6 +89,7 @@ export async function GET(req: NextRequest) {
       stockBajoResult,
       clientesHoy,
       clientesAyer,
+      gastosHoy,
     ] = await Promise.all([
       ventasDe(hoy.desde, hoy.hasta),
       ventasDe(ayer.desde, ayer.hasta),
@@ -97,6 +98,17 @@ export async function GET(req: NextRequest) {
       stockBajoRawPromise,
       clientesHoyPromise,
       clientesAyerPromise,
+      // Gastos del día de la sucursal, de todas sus cajas (no solo la abierta)
+      prisma.gasto.aggregate({
+        where: {
+          TenantId: tenantIdBigInt,
+          EstaEliminado: false,
+          Caja: { SucursalId: sucursalIdBigInt },
+          Fecha: { gte: hoy.desde, lt: hoy.hasta },
+        },
+        _sum: { Monto: true },
+        _count: true,
+      }),
     ]);
 
     // Procesar resultados
@@ -131,6 +143,10 @@ export async function GET(req: NextRequest) {
       },
       lowStock: {
         count: stockBajoCount,
+      },
+      todayExpenses: {
+        amount: Number(gastosHoy._sum.Monto ?? 0),
+        count: gastosHoy._count,
       },
       todayRevenue: {
         amount: ventasHoyMonto,
