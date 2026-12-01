@@ -121,17 +121,6 @@ const selectorMetodo = (p: Page) =>
     .filter({ visible: true })
     .first();
 
-async function elegirMetodo(p: Page, metodo: string) {
-  await selectorMetodo(p).click();
-  await p
-    .locator('[role="option"]')
-    .filter({ hasText: metodo })
-    .filter({ visible: true })
-    .first()
-    .click();
-  await expect(selectorMetodo(p)).toContainText(metodo);
-}
-
 /** Carrito con el producto, listo para cobrar (pantalla de venta abierta). */
 async function cargarCarrito(p: Page) {
   await p.goto("/ventas");
@@ -488,9 +477,8 @@ test.describe.serial("Fase 13 — Viaje completo", () => {
       .getByRole("button", { name: "Eliminar pago Efectivo" })
       .first()
       .click();
-    // Al quitar el pago el método queda en "Tarjeta" (ver el test fixme de
-    // abajo): hay que volver a elegir Efectivo a mano
-    await elegirMetodo(page, "Efectivo");
+    // Al quitar el pago, el método vuelve a Efectivo
+    await expect(selectorMetodo(page)).toContainText("Efectivo");
     await monto.fill(String(TOTAL));
     await page.getByRole("button", { name: "Agregar pago" }).click();
     await expect(
@@ -585,10 +573,15 @@ test.describe.serial("Fase 13 — Viaje completo", () => {
       await botonCerrar(page).click();
       const modal = page.getByRole("dialog");
       await expect(modal.getByText("Cierre de Caja")).toBeVisible();
+      // El esperado puede ser negativo si una compra o gasto en efectivo
+      // superó lo que había (otras fases usan esta caja): se cuenta 0
+      const contado = Math.max(esperado, 0);
       await modal
         .getByLabel("Efectivo contado en la caja")
-        .fill(String(esperado).replace(".", ","));
-      await expect(modal.getByText(/cuadra perfecto/)).toBeVisible();
+        .fill(String(contado).replace(".", ","));
+      await expect(
+        modal.getByText(esperado >= 0 ? /cuadra perfecto/ : /hay dinero de más/),
+      ).toBeVisible();
       await modal.getByRole("button", { name: "Confirmar Cierre" }).click();
       await expect(
         page.getByText("La caja se cerró exitosamente").first(),
@@ -664,10 +657,10 @@ test.describe.serial("Fase 13 — Viaje completo", () => {
   });
 });
 
-// Error de la app encontrado en esta fase (ver README-fase-13.md, "Errores")
-test.describe("Fase 13 — errores conocidos", () => {
-  test.fixme(
-    "al quitar el único pago, el método vuelve a Efectivo (hoy queda en Tarjeta)",
+// Error encontrado en esta fase y ya corregido (ver README-fase-13.md)
+test.describe("Fase 13 — pago quitado", () => {
+  test(
+    "al quitar el único pago, el método vuelve a Efectivo",
     async ({ e2ePage: p }) => {
       // VentaFooter.tsx: al agregar el pago en efectivo, "Efectivo" sale de
       // las opciones y un efecto cambia el método a "Tarjeta"; al quitar el

@@ -209,7 +209,12 @@ export default function VentaFooter({
   };
 
   const handleRemovePayment = (index: number) => {
+    const quitado = pagos[index];
     removePago(index);
+    // Al agregar un pago su método sale de la lista y el selector pasa a otro
+    // (ej. Tarjeta). Al quitarlo se vuelve a ese método: si no, el siguiente
+    // "Agregar pago" se registraba con el otro sin que el cajero lo note.
+    if (quitado) setCurrentTipo(quitado.tipoPago);
   };
 
   const createSaleMutation = useMutation({
@@ -511,7 +516,13 @@ export default function VentaFooter({
               <div className="flex gap-2 items-end shrink-0">
                 <Select
                   label="Método"
-                  selectedKeys={[currentTipo.toString()]}
+                  selectedKeys={
+                  // Mientras el método elegido ya no está en la lista (se usó
+                  // en un pago), no se marca nada hasta que el efecto elija otro
+                  paymentOptions.some((op) => op.key === currentTipo)
+                    ? [currentTipo.toString()]
+                    : []
+                }
                   onChange={(e) => setCurrentTipo(Number(e.target.value))}
                   className="flex-[1.2]"
                   size="sm"

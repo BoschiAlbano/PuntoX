@@ -67,6 +67,11 @@ test.describe.serial("Fase 9 — Compras", () => {
     e2ePage: page,
   }) => {
     test.setTimeout(120_000);
+    // La caja que carga la pantalla (para saber el efectivo disponible)
+    const respuestaCaja = page.waitForResponse(
+      (r) => r.url().includes("/api/caja?soloAbierta=true"),
+      { timeout: 30000 },
+    );
     await irACompras(page);
     const stockAntes = await agregarProducto(page);
 
@@ -86,7 +91,16 @@ test.describe.serial("Fase 9 — Compras", () => {
     await cantidad.fill("10");
 
     await elegirProveedor(page); // 9.3
+    // Pago en efectivo de $5000: si supera el efectivo de la caja, avisa
     await page.getByRole("button", { name: "Agregar pago" }).click();
+    const { caja } = await (await respuestaCaja).json();
+    const disponible =
+      Number(caja.MontoInicial) +
+      Number(caja.TotalEntradaEfectivo) -
+      Number(caja.TotalSalidaEfectivo);
+    const aviso = page.getByText(/El pago en efectivo supera lo que hay en la caja/);
+    if (disponible < 5000) await expect(aviso).toBeVisible();
+    else await expect(aviso).toHaveCount(0);
 
     const respuesta = page.waitForResponse(
       (r) => r.url().endsWith("/api/compras") && r.request().method() === "POST",

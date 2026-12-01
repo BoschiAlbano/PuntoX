@@ -124,7 +124,6 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): las 14 fases escrit
 - [x] Fase 11 — Sucursales
 - [x] Fases 12, 13 — Analytics y Viaje completo
 - [ ] **Errores encontrados por las fases 11–13** (detalle en `e2e/journey/README-fase-11.md`, `-12.md` y `-13.md`):
-  - Ventas: al quitar el único pago, el método queda en "Tarjeta" y el siguiente pago se registra como tarjeta.
   - Analíticas/Dashboard: Ingresos Netos resta dos veces el descuento y no incluye NC/ND; IVA Facturado suma NC y compras; el mix de medios de pago cuenta compras y NC como cobros; "Ventas del día" ignora NC/ND; fechas en UTC; sin filtro por sucursal; modal de inventario crítico inaccesible.
   - Sucursales: sin acciones en la tabla; una sucursal desactivada no se puede ver ni reactivar y sigue contando para el plan.
   - Marcas duplicadas permitidas; el perfil del negocio puede guardarse a medias.
@@ -132,8 +131,9 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): las 14 fases escrit
 - [x] **Código de barras único** (30/11/2026) — no puede repetirse entre productos activos del comercio (alta, edición y reactivación; igual que el código interno). `src/lib/productos/codigos.ts`.
 - [x] **Cierre de caja con monto obligatorio** (30/11/2026) — hay que escribir el efectivo contado (0 si no quedó); antes un campo vacío cerraba como $0.
 - [x] **Nota de Crédito desde la factura** (30/11/2026) — se quitó del punto de venta, donde la factura se indicaba solo por número (cada tipo numera aparte y podía quedar asociada a otra). Botón en el detalle de la factura: productos y cantidades a devolver, con precios, descuento y letra de la factura; no se puede acreditar más de lo facturado (`POST /api/comprobantes/nota-credito`, cálculo en `src/lib/comprobantes/notaCredito.ts`).
-- [x] **Aviso de gasto mayor al efectivo en caja** (30/11/2026) — informa y deja guardar.
+- [x] **Aviso de gasto o compra mayor al efectivo en caja** (30/11/2026; compras 01/12/2026) — informa y deja confirmar.
 - [x] **Edición de clientes y proveedores** (30/11/2026) — la pantalla de edición mostraba el primer registro de la lista (la API ignoraba `?Id=`); en clientes además no cargaba condición de IVA, ubicación ni cuenta corriente.
+- [x] **Método de pago al quitar un pago** (01/12/2026) — en Ventas y Compras, quitar el único pago dejaba el selector en "Tarjeta" y el siguiente cobro se registraba como tarjeta aunque fuera efectivo. Ahora vuelve al método del pago quitado.
 - [x] **Mismo producto en dos renglones** (30/11/2026) — en Ventas y Compras fallaba al guardar ("Uno o más productos no fueron encontrados"): pasaba con precio especial (`código*precio`) o con "unificar renglones" desactivado.
 - [x] **CUIT de clientes** (30/11/2026) — el documento admite DNI (7-8) o CUIT (11, con dígito verificador), guardado solo con números (`src/lib/validations/documento.ts`, migración `20261130180000_documento_cuit`). Un comprobante A sin CUIT no se envía a ARCA y avisa. El ticket muestra el documento del cliente.
 - [x] **CUIT de proveedores** (30/11/2026) — 11 dígitos con dígito verificador, guardado solo con números; la búsqueda acepta guiones. Los ya cargados no cambian: al editar uno inválido hay que corregirlo (en "PuntoX - Administración" hay 5, parecen datos de ejemplo).

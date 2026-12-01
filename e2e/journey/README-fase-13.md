@@ -94,8 +94,8 @@ pnpm test:e2e -- e2e/journey/ --project=chromium
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 16 (cubren las 19 tareas, más 3 verificaciones de punta a punta y el test final) + 1 `test.fixme` que documenta un error de la app
-- **Tests pasando:** 16 / 16 (Chromium), dos corridas seguidas (~3 min cada una)
+- **Tests escritos:** 17 (cubren las 19 tareas, más 3 verificaciones de punta a punta, el del pago quitado y el test final)
+- **Tests pasando:** 17 / 17 (Chromium)
 
 ### Notas
 
@@ -107,6 +107,6 @@ pnpm test:e2e -- e2e/journey/ --project=chromium
 
 ### Errores de la app encontrados
 
-1. **Ventas: al quitar el único pago, el método queda en "Tarjeta"** (`test.fixme` en el spec). En `/ventas`, con el método "Efectivo", agregar un pago y luego quitarlo ("Eliminar pago Efectivo") deja el selector "Método" en **Tarjeta**; el siguiente "Agregar pago" se registra como tarjeta aunque el cajero haya querido cobrar en efectivo, y la caja no suma ese efectivo. Causa probable: `src/components/ventas/VentaFooter.tsx`, el efecto de las líneas ~430-438 cambia `currentTipo` a la primera opción disponible cuando "Efectivo" sale de `paymentOptions`, y `handleRemovePayment` (~211) no lo vuelve al método por defecto (`configuracion.tipoFormaPagoPorDefectoVenta`). La venta 8.4 de la Fase 8 (pago de $5000 quitado y reemplazado) quedó registrada como Tarjeta por esto.
+1. ✅ **Corregido (01/12/2026). Ventas: al quitar el único pago, el método quedaba en "Tarjeta"** y el siguiente "Agregar pago" se registraba como tarjeta aunque fuera efectivo. Ahora, al quitar un pago, el selector vuelve al método de ese pago (`VentaFooter.tsx` y `CompraFooter.tsx`). El test "al quitar el único pago, el método vuelve a Efectivo" ya no es `fixme`.
 2. **Marcas duplicadas**: en el comercio E2E hay dos marcas activas "Marca E2E" (Id 127 y 138). `POST /api/marcas` (`src/app/api/marcas/route.ts`, ~línea 127) crea la marca sin verificar si ya existe otra activa con la misma descripción en el tenant. El spec no depende de esto (toma la primera).
 3. **Guardado parcial del perfil del negocio**: `PerfilTab.handleSave` (`src/components/configuracion/PerfilTab.tsx`) guarda el tenant y la configuración en paralelo (`Promise.all`); si la configuración falla (por ejemplo, sin localidad: "localidadId: Debe seleccionar una localidad") el nombre del tenant igual queda guardado. Menor; el spec evita el caso completando la localidad.

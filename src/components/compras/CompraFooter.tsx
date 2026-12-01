@@ -64,6 +64,21 @@ export default function CompraFooter({
   const [isProveedorModalOpen, setIsProveedorModalOpen] = useState(false);
 
   const totalPagado = pagos.reduce((acc, p) => acc + p.monto, 0);
+
+  // Efectivo en el cajón (apertura + entradas - salidas): si la compra paga
+  // más en efectivo, se avisa (se puede confirmar igual, como en Gastos)
+  const efectivoDisponible = cajaActual
+    ? Number(cajaActual.MontoInicial || 0) +
+      Number(cajaActual.TotalEntradaEfectivo || 0) -
+      Number(cajaActual.TotalSalidaEfectivo || 0)
+    : 0;
+  const efectivoDeLaCompra = pagos
+    .filter((p) => p.tipoPago === TIPO_PAGO.EFECTIVO)
+    .reduce((acc, p) => acc + p.monto, 0);
+  const superaEfectivo =
+    !!cajaActual &&
+    efectivoDeLaCompra > 0 &&
+    efectivoDeLaCompra > efectivoDisponible + 0.001;
   const restante = total - totalPagado;
 
   const handleAbrirCaja = async () => {
@@ -145,6 +160,13 @@ export default function CompraFooter({
       return;
     }
     addPago({ tipoPago: currentTipo, monto: montoVal });
+  };
+
+  const handleRemovePayment = (index: number) => {
+    const quitado = pagos[index];
+    removePago(index);
+    // Volver al método del pago quitado (ver VentaFooter)
+    if (quitado) setCurrentTipo(quitado.tipoPago);
   };
 
   const realizarCompra = useRealizarCompra(() => {
@@ -312,7 +334,13 @@ export default function CompraFooter({
           <div className="flex gap-2 items-end shrink-0">
             <Select
               label="Método"
-              selectedKeys={[currentTipo.toString()]}
+              selectedKeys={
+                  // Mientras el método elegido ya no está en la lista (se usó
+                  // en un pago), no se marca nada hasta que el efecto elija otro
+                  paymentOptions.some((op) => op.key === currentTipo)
+                    ? [currentTipo.toString()]
+                    : []
+                }
               onChange={(e) => setCurrentTipo(Number(e.target.value))}
               className="flex-[1.2]"
               size="sm"
@@ -393,7 +421,7 @@ export default function CompraFooter({
                       })}
                     </span>
                     <button
-                      onClick={() => removePago(idx)}
+                      onClick={() => handleRemovePayment(idx)}
                       aria-label={`Eliminar pago ${getTipoLabel(p.tipoPago)}`}
                       className="min-w-[28px] h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
                     >
@@ -427,6 +455,25 @@ export default function CompraFooter({
               </>
             )}
           </div>
+
+          {superaEfectivo && (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 shrink-0"
+            >
+              <p className="font-semibold">
+                El pago en efectivo supera lo que hay en la caja ($
+                {efectivoDisponible.toLocaleString("es-AR", {
+                  minimumFractionDigits: 2,
+                })}
+                ).
+              </p>
+              <p className="mt-0.5">
+                Podés confirmar igual, pero al cerrar el efectivo esperado va a
+                quedar negativo.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
