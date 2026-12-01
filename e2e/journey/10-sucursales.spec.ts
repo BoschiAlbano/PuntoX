@@ -75,8 +75,11 @@ async function buscarSucursal(page: Page, texto: string) {
 async function abrirEdicion(page: Page, texto: string) {
   const f = fila(page, texto);
   await expect(f).toBeVisible({ timeout: 20000 });
-  await f.focus();
-  await page.keyboard.press("Enter");
+  await f
+    .getByRole("button", { name: /^Editar / })
+    .filter({ visible: true })
+    .first()
+    .click();
   const modal = page.getByRole("dialog");
   await expect(modal.getByText("Editar Sucursal")).toBeVisible({
     timeout: 15000,
@@ -102,6 +105,34 @@ async function guardarYEsperar(
   const r = await respuesta;
   expect(r.ok(), `${metodo} /api/sucursales: ${await r.text()}`).toBe(true);
   await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+}
+
+/** Botón visible por nombre accesible (la tabla duplica acciones en mobile). */
+const boton = (page: Page, nombre: string) =>
+  page.getByRole("button", { name: nombre, exact: true }).filter({ visible: true }).first();
+
+/** Activa o desactiva con el botón de la columna Acciones y espera el PATCH. */
+async function cambiarEstado(page: Page, nombreBoton: string) {
+  const respuesta = page.waitForResponse(
+    (r) =>
+      r.url().includes("/api/sucursales/") && r.request().method() === "PATCH",
+    { timeout: 30000 },
+  );
+  await boton(page, nombreBoton).click();
+  const r = await respuesta;
+  expect(r.ok(), `PATCH /api/sucursales: ${await r.text()}`).toBe(true);
+}
+
+/** "Mostrar inactivos" / "Ocultar inactivos" del menú "Más opciones". */
+async function alternarInactivos(page: Page) {
+  await page
+    .getByRole("button", { name: /Más opciones/i })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await page
+    .getByRole("menuitem", { name: /(Mostrar|Ocultar) inactivos/ })
+    .click();
 }
 
 /** Desactiva desde el modal de edición (switch "Estado de Operación"). */
@@ -335,19 +366,14 @@ test.describe.serial("Fase 11 — Sucursales", () => {
     await expect(fila(page, SUCURSAL.nombreEditado)).toContainText("1 usuario");
   });
 
-  // BUG de la app: el detalle de la sucursal ("Perfil de Sede", con la
-  // sección "Equipo de Trabajo") existe (renderRowPreview en
-  // src/app/(dashboard)/sucursales/page.tsx) pero no se puede abrir: la
-  // página no renderiza la columna "acciones" (renderCell devuelve null en
-  // `default`, sin usar el tercer parámetro `actions`) y GenericCrud le pasa
-  // onRowClick={undefined} a GenericTable (GenericCrud.tsx, ~línea 1140), así
-  // que hacer clic en la fila no abre nada.
-  test.fixme("11.7 abrir el detalle de la sucursal → sección de usuarios", async ({
+  test("11.7 abrir el detalle de la sucursal → sección de usuarios", async ({
     e2ePage: page,
   }) => {
     await buscarSucursal(page, SUCURSAL.nombreEditado);
-    await fila(page, SUCURSAL.nombreEditado).click();
-    await expect(page.getByText("Equipo de Trabajo")).toBeVisible();
+    await boton(page, `Ver ${SUCURSAL.nombreEditado}`).click();
+    await expect(page.getByText("Equipo de Trabajo").first()).toBeVisible({
+      timeout: 15000,
+    });
   });
 
   test("11.8 asignar un empleado temporal a la sucursal", async ({
@@ -460,12 +486,29 @@ test.describe.serial("Fase 11 — Sucursales", () => {
     e2ePage: page,
   }) => {
     await buscarSucursal(page, SUCURSAL.nombreEditado);
-    await desactivar(page, SUCURSAL.nombreEditado);
+    await cambiarEstado(page, `Desactivar ${SUCURSAL.nombreEditado}`);
     await buscarSucursal(page, SUCURSAL.nombreEditado);
     await expect(
       page.getByRole("row").filter({ hasText: SUCURSAL.nombreEditado }),
     ).toHaveCount(0);
     // Casa Central sigue siendo la sucursal activa
     await expect(selector(page, CASA_CENTRAL)).toBeVisible();
+  });
+
+  test("11.12 la sucursal inactiva se ve con \"Mostrar inactivos\" y se reactiva", async ({
+    e2ePage: page,
+  }) => {
+    await buscarSucursal(page, SUCURSAL.nombreEditado);
+    await alternarInactivos(page);
+    try {
+      await expect(fila(page, SUCURSAL.nombreEditado)).toBeVisible({
+        timeout: 15000,
+      });
+      await cambiarEstado(page, `Activar ${SUCURSAL.nombreEditado}`);
+      // y se vuelve a desactivar para no dejarla ocupando el plan
+      await cambiarEstado(page, `Desactivar ${SUCURSAL.nombreEditado}`);
+    } finally {
+      await alternarInactivos(page);
+    }
   });
 });

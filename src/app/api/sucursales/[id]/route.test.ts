@@ -7,6 +7,7 @@ import { GET, PATCH } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
+import { assertDentroDeLimite } from "@/lib/planes/features";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
@@ -19,8 +20,10 @@ vi.mock("@/DB/prisma", () => ({
       update: vi.fn(),
       updateMany: vi.fn(),
     },
+    caja: { count: vi.fn() },
   },
 }));
+vi.mock("@/lib/planes/features", () => ({ assertDentroDeLimite: vi.fn() }));
 describe("GET /api/sucursales/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -129,5 +132,76 @@ describe("PATCH /api/sucursales/[id]", () => {
     const data = await res.json();
     expect(res.status).toBe(200);
     expect(data.sucursal.nombre).toBe("Sucursal Editada");
+  });
+});
+
+describe("PATCH /api/sucursales/[id] — activar y desactivar", () => {
+  const auth = {
+    tenantId: 1,
+    usuarioId: 1,
+    user: {} as any,
+    sucursalId: 0,
+    isSuperAdmin: false,
+    permissions: ["sucursales"],
+  };
+  const actualizada = {
+    Id: 2n,
+    Nombre: "Norte",
+    Direccion: null,
+    EsPrincipal: false,
+    EstaActiva: false,
+    FechaCreacion: new Date(),
+  };
+  const pedido = (body: object) =>
+    PATCH(
+      new NextRequest("http://localhost:3000/api/sucursales/2", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ id: "2" }) },
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(auth as any);
+    vi.mocked(prisma.caja.count).mockResolvedValue(0);
+    vi.mocked(prisma.sucursal.update).mockResolvedValue(actualizada as any);
+  });
+
+  it("no deja desactivar la sucursal principal", async () => {
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Central", EsPrincipal: true, EstaActiva: true,
+    } as any);
+    const res = await pedido({ estaActiva: false });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("principal");
+    expect(prisma.sucursal.update).not.toHaveBeenCalled();
+  });
+
+  it("no deja desactivar una sucursal con la caja abierta", async () => {
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Norte", EsPrincipal: false, EstaActiva: true,
+    } as any);
+    vi.mocked(prisma.caja.count).mockResolvedValue(1);
+    const res = await pedido({ estaActiva: false });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("caja abierta");
+  });
+
+  it("desactiva una sucursal secundaria sin caja abierta", async () => {
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Norte", EsPrincipal: false, EstaActiva: true,
+    } as any);
+    const res = await pedido({ estaActiva: false });
+    expect(res.status).toBe(200);
+    expect(assertDentroDeLimite).not.toHaveBeenCalled();
+  });
+
+  it("reactivar respeta el límite de sucursales del plan", async () => {
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Norte", EsPrincipal: false, EstaActiva: false,
+    } as any);
+    await pedido({ estaActiva: true });
+    expect(assertDentroDeLimite).toHaveBeenCalledWith(1, "sucursales");
   });
 });

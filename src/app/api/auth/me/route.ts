@@ -25,7 +25,8 @@ export async function GET() {
             Plan: true,
             _count: {
               select: {
-                Sucursales: { where: { EstaEliminado: false } },
+                // Igual que el límite del servidor (lib/planes/features.ts)
+                Sucursales: { where: { EstaEliminado: false, EstaActiva: true } },
                 Usuarios: { where: { EstaEliminado: false } },
                 Articulos: { where: { EstaEliminado: false } },
               },

@@ -1,5 +1,6 @@
 "use client";
 
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { useState, useEffect } from "react";
 import {
@@ -124,7 +125,7 @@ export default function SucursalForm({
         const errorData = await res.json();
         addToast({
           title: "Error",
-          description: errorData.error || "Error al guardar",
+          description: extractErrorMessage(errorData, "Error al guardar"),
           color: "danger",
         });
       }

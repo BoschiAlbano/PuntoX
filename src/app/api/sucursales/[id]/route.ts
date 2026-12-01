@@ -16,6 +16,8 @@ import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
+import { assertDentroDeLimite } from "@/lib/planes/features";
+import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
 
 // Schema de validación para actualizar sucursal
 const actualizarSucursalSchema = z.object({
@@ -148,21 +150,40 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
 
     // Si cambia el nombre, verificar que no exista otra con ese nombre
     if (data.nombre && data.nombre !== sucursalExistente.Nombre) {
-      const nombreDuplicado = await prisma.sucursal.findFirst({
-        where: {
-          TenantId: BigInt(tenantId),
-          Nombre: data.nombre,
-          EstaEliminado: false,
-          Id: { not: sucursalId },
-        },
-      });
+      const duplicado = await avisoNombreDuplicado(
+        BigInt(tenantId),
+        data.nombre,
+        sucursalId,
+      );
+      if (duplicado) {
+        return NextResponse.json({ error: duplicado }, { status: 400 });
+      }
+    }
 
-      if (nombreDuplicado) {
+    // Desactivar: las mismas protecciones que eliminar
+    const desactivando =
+      data.estaActiva === false && sucursalExistente.EstaActiva;
+    if (desactivando) {
+      if (sucursalExistente.EsPrincipal || data.esPrincipal === true) {
         return NextResponse.json(
-          { error: "Ya existe una sucursal con ese nombre" },
+          { error: "No se puede desactivar la sucursal principal" },
           { status: 400 },
         );
       }
+      const cajasAbiertas = await prisma.caja.count({
+        where: { SucursalId: sucursalId, FechaCierre: null, EstaEliminado: false },
+      });
+      if (cajasAbiertas > 0) {
+        return NextResponse.json(
+          { error: "No se puede desactivar una sucursal con la caja abierta" },
+          { status: 400 },
+        );
+      }
+    }
+
+    // Reactivar vuelve a ocupar un lugar del plan
+    if (data.estaActiva === true && !sucursalExistente.EstaActiva) {
+      await assertDentroDeLimite(tenantId, "sucursales");
     }
 
     // Si se marca como principal, quitar el flag de las demás

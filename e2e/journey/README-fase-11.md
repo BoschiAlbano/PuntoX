@@ -25,7 +25,7 @@ Gestionar sucursales del tenant: crear, editar, buscar y eliminar. Verificar la 
 
 ### Asignación de usuarios
 
-- [ ] **11.7** Abrir detalle de la sucursal → sección de usuarios asignados visible — **`test.fixme`: el detalle no se puede abrir (bug, ver abajo)**. Sí se verifica la columna USUARIOS de la tabla ("1 usuario": el creador queda asignado solo).
+- [x] **11.7** Abrir detalle de la sucursal (botón "Ver") → sección "Equipo de Trabajo" visible. También se verifica la columna USUARIOS de la tabla ("1 usuario": el creador queda asignado solo).
 - [x] **11.8** Asignar un empleado a la sucursal → guardar. `emp_test_e2e` ya no existe (la Fase 10 lo borra): se crea un empleado temporal con la sucursal en el campo "Sucursal" del alta de empleados, se verifica "2 usuarios" en la sucursal y se elimina el empleado.
 
 ### Cambio de sucursal
@@ -35,7 +35,8 @@ Gestionar sucursales del tenant: crear, editar, buscar y eliminar. Verificar la 
 
 ### Cleanup
 
-- [x] **11.11** Desactivar (no hay "Eliminar") la sucursal de prueba → desaparece de la lista
+- [x] **11.11** Desactivar (botón de la columna Acciones; no hay "Eliminar") la sucursal de prueba → desaparece de la lista
+- [x] **11.12** "Mostrar inactivos" → la sucursal aparece, se reactiva y se vuelve a desactivar
 
 ## Datos de prueba
 
@@ -60,15 +61,16 @@ npx playwright test e2e/journey/10-sucursales.spec.ts --project=chromium --worke
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 10 (9 activos + 1 `test.fixme`), más una limpieza al principio
-- **Tests pasando:** 9 / 9 activos (Chromium); 1 salteado (`fixme` de 11.7)
+- **Tests escritos:** 11, más una limpieza al principio
+- **Tests pasando:** 11 / 11 (Chromium, 01/12/2026)
 
 ## Notas
 
 - **Nombre único por corrida:** la sucursal no se puede eliminar desde la UI,
   solo desactivar, y un nombre desactivado queda tomado para siempre
-  ("Ya existe una sucursal con ese nombre"). Por eso lleva `Date.now()`.
-  Cada corrida deja una sucursal inactiva más en el comercio E2E.
+  (avisa que hay una inactiva con ese nombre). Por eso lleva `Date.now()`.
+  Cada corrida deja una sucursal inactiva más en el comercio E2E (no
+  ocupa lugar del plan).
 - **Limpieza:** el primer test desactiva las sucursales de prueba que hayan
   quedado activas de corridas anteriores que fallaron a mitad de camino.
 - **Cambio de sucursal:** afecta a los otros specs (ventas y caja usan la
@@ -77,47 +79,33 @@ npx playwright test e2e/journey/10-sucursales.spec.ts --project=chromium --worke
   un `finally` (y un `afterAll` de respaldo con login nuevo) vuelve a
   "Casa Central" con la misma llamada que hace el selector
   (`POST /api/sucursales/cambiar`).
-- **Edición:** la columna ACCIONES está vacía, así que el modal "Editar
-  Sucursal" se abre enfocando la fila y apretando Enter (el único camino que
-  ofrece la tabla).
+- **Edición:** con el botón "Editar <nombre>" de la columna ACCIONES.
 
 ### Diferencias con lo que pedía el README original
 
 | README | App actual |
 |---|---|
 | Botón "Nueva Sucursal" | Botón "Nuevo" (el modal se titula "Nueva Sucursal") |
-| Editar desde la fila | No hay botón: Enter sobre la fila enfocada |
-| "Eliminar" con confirmación | No existe: se desactiva con el switch "Estado de Operación" del modal de edición, sin confirmación |
-| Detalle de la sucursal con usuarios | Existe ("Perfil de Sede" / "Equipo de Trabajo") pero no se puede abrir |
+| Editar desde la fila | Botón "Editar" en ACCIONES |
+| "Eliminar" con confirmación | No existe: se desactiva (botón en ACCIONES o switch "Estado de Operación" del modal), sin confirmación, y se reactiva desde "Mostrar inactivos" |
+| Detalle de la sucursal con usuarios | Botón "Ver": "Perfil de Sede" / "Equipo de Trabajo" |
 | Asignar usuario desde la sucursal | Se asigna desde el alta/edición del empleado (campo "Sucursal") |
 | Selector "en el header" | Está en el sidebar; al cambiar recarga la página |
 
-### Errores de la app encontrados
+### Errores de la app encontrados (corregidos el 01/12/2026)
 
-1. **No se puede abrir el detalle ni editar/eliminar con el mouse.** La tabla
-   de `/sucursales` tiene una columna ACCIONES que siempre está vacía:
-   `renderCell` en `src/app/(dashboard)/sucursales/page.tsx` no tiene
-   `case "acciones"` (cae en `default: return null`) y no usa el tercer
-   parámetro `actions` que le pasa GenericCrud. Además GenericCrud le pasa
-   `onRowClick={undefined}` a GenericTable
-   (`src/components/shared/GenericCrud.tsx`, ~línea 1140), así que el
-   `renderRowPreview` ("Perfil de Sede", con "Equipo de Trabajo") nunca se
-   muestra. Reproducir: entrar a `/sucursales` y hacer clic en cualquier
-   fila o mirar la columna ACCIONES. Solo funciona Tab hasta la fila + Enter
-   (abre la edición).
-2. **Una sucursal desactivada desaparece para siempre.** `GET /api/sucursales`
-   filtra `EstaActiva = true` por defecto (`soloActivas`) y la página no
-   ofrece ver inactivas, así que no se puede reactivar desde la UI. Como
-   sigue con `EstaEliminado = false`, su nombre queda tomado (el alta
-   responde "Ya existe una sucursal con ese nombre" aunque no se vea en la
-   lista) y sigue contando para el límite `maxSucursales` del plan
-   (`src/lib/planes/features.ts`, `contar` de sucursales). Reproducir:
-   editar una sucursal, apagar "Estado de Operación", guardar e intentar
-   crear otra con el mismo nombre.
-3. **Menor (no alcanzable desde la UI):** el índice único
-   `@@unique([TenantId, Nombre])` de `Sucursal` (`prisma/schema.prisma`)
-   incluye las eliminadas, pero la validación de duplicados del `POST` y del
-   `PATCH` (`src/app/api/sucursales/route.ts` y `[id]/route.ts`) solo mira
-   `EstaEliminado = false`: después de un `DELETE` por API, crear otra con
-   el mismo nombre choca contra el índice en lugar de dar el mensaje
-   amigable.
+1. ~~**No se puede abrir el detalle ni editar/eliminar con el mouse.**~~ La
+   columna ACCIONES estaba vacía. Ahora tiene "Ver" (abre el "Perfil de
+   Sede" con "Equipo de Trabajo"), "Editar" y "Activar/Desactivar"
+   (`src/app/(dashboard)/sucursales/page.tsx`).
+2. ~~**Una sucursal desactivada desaparece para siempre.**~~ "Mostrar
+   inactivos" (menú "Más opciones") la muestra y se reactiva con el mismo
+   botón. Una sucursal inactiva ya no cuenta para el límite del plan
+   (`src/lib/planes/features.ts`, `/api/auth/me`); reactivarla sí vuelve a
+   controlar el límite. No se puede desactivar la principal ni una sucursal
+   con la caja abierta.
+3. ~~**Nombre duplicado contra inactivas o eliminadas.**~~ La validación del
+   alta y la edición busca entre todas las sucursales del comercio, sin
+   distinguir mayúsculas, y explica si el nombre es de una inactiva
+   ("reactivala desde Mostrar inactivos") o de una eliminada
+   (`src/lib/sucursal/nombreDuplicado.ts`).

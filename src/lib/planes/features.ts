@@ -92,8 +92,9 @@ const LIMITE_CONFIG: Record<
   sucursales: {
     featureKey: "maxSucursales",
     contar: (tenantId) =>
+      // Solo las activas: una sucursal desactivada no ocupa lugar del plan
       prisma.sucursal.count({
-        where: { TenantId: tenantId, EstaEliminado: false },
+        where: { TenantId: tenantId, EstaEliminado: false, EstaActiva: true },
       }),
     etiqueta: ["sucursal", "sucursales"],
   },

@@ -16,6 +16,7 @@ import { z } from "zod";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
 import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/features";
 import { handleError } from "@/lib/errors/handler";
 import {
@@ -46,7 +47,9 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const pagination = parsePaginationParams(req);
     const busqueda = searchParams.get("q")?.trim() || "";
-    const soloActivas = searchParams.get("soloActivas") !== "false";
+    const soloActivas =
+      searchParams.get("soloActivas") !== "false" &&
+      searchParams.get("incluirInactivos") !== "true";
     const incluirEliminadas = searchParams.get("incluirEliminadas") === "true";
 
     // Construir filtro
@@ -133,19 +136,9 @@ export async function POST(req: NextRequest) {
     const data = crearSucursalSchema.parse(body);
 
     // Verificar que no exista una sucursal con el mismo nombre
-    const existente = await prisma.sucursal.findFirst({
-      where: {
-        TenantId: BigInt(tenantId),
-        Nombre: data.nombre,
-        EstaEliminado: false,
-      },
-    });
-
-    if (existente) {
-      return NextResponse.json(
-        { error: "Ya existe una sucursal con ese nombre" },
-        { status: 400 },
-      );
+    const duplicado = await avisoNombreDuplicado(BigInt(tenantId), data.nombre);
+    if (duplicado) {
+      return NextResponse.json({ error: duplicado }, { status: 400 });
     }
 
     // Si se marca como principal, quitar el flag de las demás

@@ -1,7 +1,14 @@
 "use client";
 
 import GenericCrud from "@/components/shared/GenericCrud";
-import { Chip } from "@heroui/react";
+import { Chip, addToast } from "@heroui/react";
+import { useState } from "react";
+import {
+  EditButton,
+  ToggleStatusButton,
+  ViewButton,
+} from "@/components/shared/TableActions";
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import {
   Building2,
   MapPin,
@@ -33,6 +40,36 @@ export default function SucursalesPage() {
   const queryClient = useQueryClient();
   const { puedeCrearSucursal, sucursales } = usePlanFeatures();
   const refreshUserData = useUserStore((s) => s.refreshUserData);
+  const [cambiandoId, setCambiandoId] = useState<number | null>(null);
+
+  /** Activa o desactiva la sucursal (el servidor valida principal, caja abierta y plan). */
+  const cambiarEstado = async (item: Sucursal) => {
+    setCambiandoId(item.Id);
+    try {
+      const res = await fetch(`/api/sucursales/${item.Id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ estaActiva: !item.estaActiva }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(extractErrorMessage(data, "No se pudo cambiar el estado"));
+      addToast({
+        title: "Estado actualizado",
+        description: `Sucursal ${item.estaActiva ? "desactivada" : "activada"} correctamente`,
+        color: "success",
+      });
+      queryClient.invalidateQueries({ queryKey: ["sucursales"] });
+      refreshUserData();
+    } catch (error) {
+      addToast({
+        title: "Error",
+        description: error instanceof Error ? error.message : "No se pudo cambiar el estado",
+        color: "danger",
+      });
+    } finally {
+      setCambiandoId(null);
+    }
+  };
 
   return (
     <div className="flex flex-col items-stretch min-h-full relative min-w-0 flex-1">
@@ -49,6 +86,7 @@ export default function SucursalesPage() {
             searchPlaceholder="Buscar por nombre o dirección..."
             initialLimit={10}
             enableBulkActions={false}
+            enableInactiveFilter
             newButtonDisabled={!puedeCrearSucursal}
             newButtonDisabledMessage={
               sucursales.limite !== null
@@ -62,7 +100,7 @@ export default function SucursalesPage() {
               { uid: "estado", name: "ESTADO", sortable: false },
               { uid: "acciones", name: "ACCIONES", sortable: false },
             ]}
-            renderCell={(item, columnKey) => {
+            renderCell={(item, columnKey, actions) => {
               switch (columnKey) {
                 case "nombre":
                   return (
@@ -151,6 +189,33 @@ export default function SucursalesPage() {
                           Principal
                         </span>
                       )}
+                    </div>
+                  );
+                case "acciones":
+                  return (
+                    <div className="flex sm:gap-2 gap-0 w-full justify-center items-center">
+                      <ViewButton
+                        label={`Ver ${item.nombre}`}
+                        onPress={() => actions.onPreview?.(item)}
+                      />
+                      <EditButton
+                        label={`Editar ${item.nombre}`}
+                        onPress={() => actions.onEdit(item)}
+                      />
+                      <ToggleStatusButton
+                        isInactive={!item.estaActiva}
+                        isDisabled={
+                          cambiandoId === item.Id ||
+                          (item.esPrincipal && item.estaActiva)
+                        }
+                        tooltipContent={
+                          item.esPrincipal && item.estaActiva
+                            ? "La sucursal principal no se puede desactivar"
+                            : undefined
+                        }
+                        label={`${item.estaActiva ? "Desactivar" : "Activar"} ${item.nombre}`}
+                        onPress={() => cambiarEstado(item)}
+                      />
                     </div>
                   );
                 default:
