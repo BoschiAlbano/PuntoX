@@ -76,6 +76,14 @@ const payloadSchema = z.object({
   codigoBascula: z.string().optional().nullable(),
   foto: z.string().optional().nullable(),
   ShowFoto: z.boolean().optional(),
+  // Datos del comercio (pantalla Perfil): se guardan en la misma transacción
+  // que la configuración, así un error no deja el perfil guardado a medias.
+  tenant: z
+    .object({
+      nombre: z.string().trim().min(1, "El nombre del comercio es requerido"),
+      dominio: z.string().trim().optional().nullable(),
+    })
+    .optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -272,8 +280,33 @@ export async function PUT(req: NextRequest) {
       },
     });
 
+    // El dominio es único entre comercios: aviso claro antes de guardar
+    if (data.tenant?.dominio) {
+      const otro = await prisma.tenant.findFirst({
+        where: { Dominio: data.tenant.dominio, Id: { not: BigInt(tenantId) } },
+        select: { Id: true },
+      });
+      if (otro) {
+        return NextResponse.json(
+          { error: "Ese dominio ya lo usa otro comercio" },
+          { status: 409 },
+        );
+      }
+    }
+
     // Usar transacción para asegurar atomicidad
     const result = await prisma.$transaction(async (tx) => {
+      if (data.tenant) {
+        await tx.tenant.update({
+          where: { Id: BigInt(tenantId) },
+          data: {
+            Nombre: data.tenant.nombre,
+            ...(data.tenant.dominio !== undefined && {
+              Dominio: data.tenant.dominio || null,
+            }),
+          },
+        });
+      }
       // Si no existe configuración, crear una nueva
       if (!config) {
         const newConfig = await tx.configuracion.create({

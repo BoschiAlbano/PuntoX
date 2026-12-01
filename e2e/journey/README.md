@@ -19,7 +19,7 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 11      | ✅ Completada (11/11) |
 | **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ✅ Completada (11/11) |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 13      | ✅ Completada (12 + 1 pendiente) |
-| **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 17      | ✅ Completada (17/17)  |
+| **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 
 **Total tests estimados: ~172**
 

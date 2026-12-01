@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import { addToast } from "@heroui/react";
 import { handleError } from "@/lib/auth/errorHandler";
 
@@ -460,15 +461,18 @@ const saveTenant = async (tenantData: Partial<Tenant>): Promise<Tenant> => {
     const error = await response
       .json()
       .catch(() => ({ error: "Error desconocido" }));
-    throw new Error(error?.error || "Error al guardar tenant");
+    throw new Error(extractErrorMessage(error, "Error al guardar tenant"));
   }
 
   const data = await response.json();
   return data?.tenant;
 };
 
+/** Nombre y dominio del comercio, guardados junto con la configuración. */
+export type DatosComercio = { nombre: string; dominio: string };
+
 const saveConfiguracion = async (
-  configData: Partial<Configuracion>,
+  configData: Partial<Configuracion> & { tenant?: DatosComercio },
 ): Promise<Configuracion> => {
   const response = await fetch("/api/configuracion", {
     method: "PUT",
@@ -481,7 +485,7 @@ const saveConfiguracion = async (
     const error = await response
       .json()
       .catch(() => ({ error: "Error desconocido" }));
-    throw new Error(error?.error || "Error al guardar configuración");
+    throw new Error(extractErrorMessage(error, "Error al guardar configuración"));
   }
 
   const data = await response.json();
@@ -753,8 +757,11 @@ export function useConfiguracion(options?: {
 
   const saveConfiguracionMutation = useMutation({
     mutationFn: saveConfiguracion,
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       queryClient.setQueryData(["configuracion"], data);
+      if (variables.tenant) {
+        queryClient.invalidateQueries({ queryKey: ["tenant"] });
+      }
       if (silentCount === 0) {
         addToast({
           title: "Configuración actualizada",
@@ -966,7 +973,7 @@ export function useConfiguracion(options?: {
       }
     },
     saveConfiguracion: async (
-      data: Partial<Configuracion>,
+      data: Partial<Configuracion> & { tenant?: DatosComercio },
       silent?: boolean,
     ) => {
       if (silent) {

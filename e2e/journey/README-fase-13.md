@@ -28,6 +28,7 @@ Simular en un solo flujo continuo el día laboral completo de un comerciante usa
 
 - [x] **13.3** Ir a `/configuracion` → cambiar el **nombre de fantasía** y guardar _(se restaura siempre al final, con `try/finally`)_
 - [x] **13.4** Confirmación de guardado visible ("Configuración guardada") y el valor nuevo persiste al volver a entrar
+- [x] **13.4b** Con la razón social vacía y el nombre del comercio cambiado → 400 y no se guarda nada (el nombre del comercio sigue igual)
 
 ### PASO 3: Cargar catálogo (si no existe)
 
@@ -94,8 +95,8 @@ pnpm test:e2e -- e2e/journey/ --project=chromium
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 17 (cubren las 19 tareas, más 3 verificaciones de punta a punta, el del pago quitado y el test final)
-- **Tests pasando:** 17 / 17 (Chromium)
+- **Tests escritos:** 18 (cubren las 19 tareas, más 3 verificaciones de punta a punta, el del pago quitado y el test final)
+- **Tests pasando:** 18 / 18 (Chromium, 01/12/2026)
 
 ### Notas
 
@@ -109,4 +110,4 @@ pnpm test:e2e -- e2e/journey/ --project=chromium
 
 1. ✅ **Corregido (01/12/2026). Ventas: al quitar el único pago, el método quedaba en "Tarjeta"** y el siguiente "Agregar pago" se registraba como tarjeta aunque fuera efectivo. Ahora, al quitar un pago, el selector vuelve al método de ese pago (`VentaFooter.tsx` y `CompraFooter.tsx`). El test "al quitar el único pago, el método vuelve a Efectivo" ya no es `fixme`.
 2. ✅ **Corregido (01/12/2026). Marcas duplicadas.** Alta, edición y reactivación rechazan un nombre que ya usa otra marca activa (sin distinguir mayúsculas, acentos ni espacios); si la que coincide está desactivada, sugiere reactivarla (`src/lib/marcas/repetida.ts`). Las dos "Marca E2E" que ya existían quedan como están. Detalle original: en el comercio E2E hay dos marcas activas "Marca E2E" (Id 127 y 138). `POST /api/marcas` (`src/app/api/marcas/route.ts`, ~línea 127) crea la marca sin verificar si ya existe otra activa con la misma descripción en el tenant. El spec no depende de esto (toma la primera).
-3. **Guardado parcial del perfil del negocio**: `PerfilTab.handleSave` (`src/components/configuracion/PerfilTab.tsx`) guarda el tenant y la configuración en paralelo (`Promise.all`); si la configuración falla (por ejemplo, sin localidad: "localidadId: Debe seleccionar una localidad") el nombre del tenant igual queda guardado. Menor; el spec evita el caso completando la localidad.
+3. ✅ **Corregido (01/12/2026). Guardado parcial del perfil del negocio.** El nombre y el dominio del comercio viajan en el mismo `PUT /api/configuracion` y se guardan en su transacción; el logo se sube solo si eso salió bien (y si falla avisa "Datos guardados, el logo no"). Dominio de otro comercio → 409 "Ese dominio ya lo usa otro comercio". Detalle original: `PerfilTab.handleSave` (`src/components/configuracion/PerfilTab.tsx`) guarda el tenant y la configuración en paralelo (`Promise.all`); si la configuración falla (por ejemplo, sin localidad: "localidadId: Debe seleccionar una localidad") el nombre del tenant igual queda guardado. Menor; el spec evita el caso completando la localidad.

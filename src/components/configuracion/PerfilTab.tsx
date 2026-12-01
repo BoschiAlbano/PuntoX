@@ -71,11 +71,10 @@ export function PerfilTab() {
     tenant: tenantData,
     configuracion: configuracionData,
     branding: brandingData,
-    saveTenant: saveTenantMutation,
     saveConfiguracion: saveConfiguracionMutation,
     saveBranding: saveBrandingMutation,
-    isSavingTenant,
     isSavingConfiguracion,
+    isSavingBranding,
     isLoadingTenant,
     isLoadingConfiguracion,
     isLoadingBranding,
@@ -173,52 +172,68 @@ export function PerfilTab() {
     }
   };
 
-  const handleSave = async () => {
-    try {
-      const [, , brandingResult] = await Promise.all([
-        saveTenantMutation(tenant, true), // silent: true
-        saveConfiguracionMutation(configuracion, true), // silent: true
-        logo
-          ? saveBrandingMutation(
-              {
-                ...brandingData,
-                slogan: brandingData?.slogan || "",
-                color: brandingData?.color || "",
-                logo,
-              },
-              true,
-            ) // silent: true
-          : Promise.resolve(null),
-      ]);
-      if (brandingResult?.logoPreview) {
-        setLogoPreview(brandingResult.logoPreview);
-        setLogoPreviewOriginal(brandingResult.logoPreview);
-      }
-      setLogo(null);
+  // ¿Cambió el nombre o el dominio del comercio?
+  const tenantCambio =
+    !!tenantData &&
+    (tenant.nombre !== (tenantData.nombre || "") ||
+      tenant.dominio !== (tenantData.dominio || ""));
 
-      // Mostrar un solo mensaje de éxito
-      addToast({
-        title: "Configuración guardada",
-        description: "Los datos del negocio se guardaron correctamente.",
-        color: "success",
-      });
+  const handleSave = async () => {
+    // 1) Comercio y configuración juntos, en una sola transacción del
+    //    servidor: si algo falla (por ejemplo, falta la localidad) no se
+    //    guarda nada. El error lo muestra el hook.
+    try {
+      await saveConfiguracionMutation(
+        tenantCambio ? { ...configuracion, tenant } : configuracion,
+        true, // silent: un solo mensaje al final
+      );
     } catch (error) {
       console.error("Error saving profile", error);
-      // El error ya se maneja en el hook con handleError
+      return;
     }
+
+    // 2) El logo, solo si lo anterior se guardó
+    if (logo) {
+      try {
+        const brandingResult = await saveBrandingMutation(
+          {
+            ...brandingData,
+            slogan: brandingData?.slogan || "",
+            color: brandingData?.color || "",
+            logo,
+          },
+          true,
+        );
+        if (brandingResult?.logoPreview) {
+          setLogoPreview(brandingResult.logoPreview);
+          setLogoPreviewOriginal(brandingResult.logoPreview);
+        }
+        setLogo(null);
+      } catch (error) {
+        console.error("Error saving logo", error);
+        addToast({
+          title: "Datos guardados, el logo no",
+          description:
+            "Los datos del negocio se guardaron, pero el logo no se pudo subir. Probá de nuevo.",
+          color: "warning",
+        });
+        return;
+      }
+    }
+
+    addToast({
+      title: "Configuración guardada",
+      description: "Los datos del negocio se guardaron correctamente.",
+      color: "success",
+    });
   };
 
-  const isSaving = isSavingTenant || isSavingConfiguracion;
+  const isSaving = isSavingConfiguracion || isSavingBranding;
   const isLoading =
     isLoadingTenant || isLoadingConfiguracion || isLoadingBranding;
 
   const hasChanges =
-    (!!tenantData &&
-      JSON.stringify(tenant) !==
-        JSON.stringify({
-          nombre: tenantData.nombre || "",
-          dominio: tenantData.dominio || "",
-        })) ||
+    tenantCambio ||
     (!!configuracionData &&
       JSON.stringify(configuracion) !==
         JSON.stringify({

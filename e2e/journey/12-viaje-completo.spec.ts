@@ -307,6 +307,42 @@ test.describe.serial("Fase 13 — Viaje completo", () => {
     }
   });
 
+  test("13.4b perfil con un dato obligatorio vacío: no se guarda nada (ni el nombre del comercio)", async () => {
+    test.setTimeout(90_000);
+    const tenantAntes = esperarGet(page, "/api/tenant");
+    await page.goto("/configuracion");
+    const nombreComercio = ((await (await tenantAntes).json()) as {
+      tenant: { nombre: string; dominio: string };
+    }).tenant;
+    const nombre = page.getByLabel("Nombre del tenant");
+    await expect(nombre).toHaveValue(nombreComercio.nombre, { timeout: 30000 });
+
+    try {
+      await nombre.fill(`${nombreComercio.nombre} NO GUARDAR`);
+      await page.getByLabel("Razón social").fill("");
+      const respuesta = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/configuracion") &&
+          r.request().method() === "PUT",
+        { timeout: 30000 },
+      );
+      await page.getByRole("button", { name: "Guardar cambios" }).click();
+      expect((await respuesta).status()).toBe(400);
+      await expect(page.getByText("Configuración guardada")).toHaveCount(0);
+    } finally {
+      // El nombre del comercio no cambió en el servidor
+      const r = await page.request.get("/api/tenant");
+      const { tenant } = (await r.json()) as { tenant: { nombre: string } };
+      if (tenant.nombre !== nombreComercio.nombre) {
+        // Red de seguridad si el error volviera: restaurar el nombre
+        await page.request.put("/api/tenant", {
+          data: { nombre: nombreComercio.nombre },
+        });
+      }
+      expect(tenant.nombre).toBe(nombreComercio.nombre);
+    }
+  });
+
   test("13.5 'Marca E2E' existe (o se crea)", async () => {
     await page.goto("/productos/marcas");
     const buscador = page.getByPlaceholder("Buscar marcas...");
