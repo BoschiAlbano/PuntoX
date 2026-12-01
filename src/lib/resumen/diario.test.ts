@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import prisma from "@/DB/prisma";
 import { sendEmail } from "@/lib/email/send";
 import { destinatariosAdministradores } from "@/lib/email/destinatarios";
+import { resumenVentas } from "@/lib/analiticas/ventas";
 import {
   ENTIDAD_TIPO_RESUMEN,
   diaAnteriorArgentina,
@@ -13,12 +14,23 @@ vi.mock("@/DB/prisma", () => ({
   default: {
     configuracion: { findMany: vi.fn() },
     notificacion: { findFirst: vi.fn(), create: vi.fn() },
-    comprobante: { aggregate: vi.fn() },
     caja: { count: vi.fn(), findMany: vi.fn() },
     $queryRaw: vi.fn(),
   },
 }));
 vi.mock("@/lib/email/send", () => ({ sendEmail: vi.fn() }));
+// Las ventas netas se calculan en lib/analiticas/ventas (tiene sus tests)
+vi.mock("@/lib/analiticas/ventas", () => ({ resumenVentas: vi.fn() }));
+
+const ventas = (ingresos: number, tickets: number) => ({
+  ingresos,
+  tickets,
+  descuentos: 0,
+  iva: 0,
+  notasCredito: 0,
+  notasDebito: 0,
+  margen: 0,
+});
 vi.mock("@/lib/email/destinatarios", () => ({
   destinatariosAdministradores: vi.fn(),
 }));
@@ -61,10 +73,7 @@ describe("procesarResumenDiario", () => {
       { TenantId: 5n, Tenant: { Nombre: "Kiosco Ana" } },
     ] as any);
     vi.mocked(prisma.notificacion.findFirst).mockResolvedValue(null);
-    vi.mocked(prisma.comprobante.aggregate).mockResolvedValue({
-      _sum: { Total: 1000 },
-      _count: { Id: 4 },
-    } as any);
+    vi.mocked(resumenVentas).mockResolvedValue(ventas(1000, 4));
     // 1ª consulta: stock bajo; 2ª: clientes sobre su límite (ambas vacías)
     vi.mocked(prisma.$queryRaw).mockResolvedValue([] as any);
     vi.mocked(prisma.caja.count).mockResolvedValue(0);
@@ -80,9 +89,10 @@ describe("procesarResumenDiario", () => {
     const res = await procesarResumenDiario(AHORA);
 
     expect(res).toEqual({ fecha: "2026-11-25", procesados: 1, emailsEnviados: 1, errores: 0 });
-    const filtro = vi.mocked(prisma.comprobante.aggregate).mock.calls[0][0] as any;
-    expect(filtro.where.Fecha.gte.toISOString()).toBe("2026-11-25T03:00:00.000Z");
-    expect(filtro.where.Fecha.lt.toISOString()).toBe("2026-11-26T03:00:00.000Z");
+    const filtro = vi.mocked(resumenVentas).mock.calls[0][0] as any;
+    expect(filtro.tenantId).toBe(5n);
+    expect(filtro.fecha.gte.toISOString()).toBe("2026-11-25T03:00:00.000Z");
+    expect(filtro.fecha.lt.toISOString()).toBe("2026-11-26T03:00:00.000Z");
 
     const notif = vi.mocked(prisma.notificacion.create).mock.calls[0][0].data as any;
     expect(notif).toMatchObject({
@@ -134,10 +144,7 @@ describe("procesarResumenDiario", () => {
   });
 
   it("sin ventas crea la notificación pero no manda email", async () => {
-    vi.mocked(prisma.comprobante.aggregate).mockResolvedValue({
-      _sum: { Total: null },
-      _count: { Id: 0 },
-    } as any);
+    vi.mocked(resumenVentas).mockResolvedValue(ventas(0, 0));
     const res = await procesarResumenDiario(AHORA);
     expect(prisma.notificacion.create).toHaveBeenCalledTimes(1);
     expect(sendEmail).not.toHaveBeenCalled();
@@ -170,9 +177,9 @@ describe("procesarResumenDiario", () => {
       { TenantId: 5n, Tenant: { Nombre: "A" } },
       { TenantId: 6n, Tenant: { Nombre: "B" } },
     ] as any);
-    vi.mocked(prisma.comprobante.aggregate)
+    vi.mocked(resumenVentas)
       .mockRejectedValueOnce(new Error("timeout"))
-      .mockResolvedValueOnce({ _sum: { Total: 10 }, _count: { Id: 1 } } as any);
+      .mockResolvedValueOnce(ventas(10, 1));
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await procesarResumenDiario(AHORA);
     expect(res).toMatchObject({ procesados: 1, errores: 1 });

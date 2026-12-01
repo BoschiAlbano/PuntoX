@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { handleError } from "@/lib/errors/handler";
-import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import { resumenVentas } from "@/lib/analiticas/ventas";
+import {
+  rangoDiaArgentina,
+  rangoMesArgentina,
+} from "@/lib/utils/rangoFechas";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 
 export async function GET(req: NextRequest) {
@@ -20,66 +24,22 @@ export async function GET(req: NextRequest) {
     const tenantIdBigInt = BigInt(tenantId);
     const sucursalIdBigInt = BigInt(sucursalId);
 
-    // Definir rangos de fechas
-    const now = new Date();
+    // Días y meses en hora Argentina (el servidor está en UTC)
+    const hoy = rangoDiaArgentina();
+    const ayer = rangoDiaArgentina(new Date(), -1);
+    const mes = rangoMesArgentina();
+    const mesAnterior = rangoMesArgentina(new Date(), -1);
+    const hoyInicio = hoy.desde;
+    const hoyFin = hoy.hasta;
+    const ayerInicio = ayer.desde;
 
-    // Rango de "Hoy"
-    const hoyInicio = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-    );
-    const hoyFin = new Date(hoyInicio);
-    hoyFin.setDate(hoyFin.getDate() + 1);
-
-    // Rango de "Ayer" (para comparativa)
-    const ayerInicio = new Date(hoyInicio);
-    ayerInicio.setDate(ayerInicio.getDate() - 1);
-
-    // Rango de "Este Mes"
-    const esteMesInicio = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    // Rango de "Mes Anterior" (para comparativa)
-    const mesAnteriorInicio = new Date(
-      now.getFullYear(),
-      now.getMonth() - 1,
-      1,
-    );
-    const mesAnteriorFin = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    // Tipos de comprobante de venta válidos
-    const tiposVenta = [
-      TIPO_COMPROBANTE_VENTA.FACTURA_A,
-      TIPO_COMPROBANTE_VENTA.FACTURA_B,
-      TIPO_COMPROBANTE_VENTA.FACTURA_C,
-      TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-      TIPO_COMPROBANTE_VENTA.REMITO,
-    ];
-
-    // ---- PROMESA 1: Ventas Hoy ----
-    const ventasHoyPromise = prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        SucursalId: sucursalIdBigInt,
-        EstaEliminado: false,
-        Fecha: { gte: hoyInicio, lt: hoyFin },
-        TipoComprobante: { in: tiposVenta },
-      },
-      _sum: { Total: true },
-      _count: { Id: true },
-    });
-
-    // ---- PROMESA 2: Ventas Ayer (Comparativa) ----
-    const ventasAyerPromise = prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        SucursalId: sucursalIdBigInt,
-        EstaEliminado: false,
-        Fecha: { gte: ayerInicio, lt: hoyInicio },
-        TipoComprobante: { in: tiposVenta },
-      },
-      _sum: { Total: true },
-    });
+    // Ventas netas (ventas + Notas de Débito − Notas de Crédito) de la sucursal
+    const ventasDe = (desde: Date, hasta: Date) =>
+      resumenVentas({
+        tenantId: tenantIdBigInt,
+        sucursalId: sucursalIdBigInt,
+        fecha: { gte: desde, lt: hasta },
+      });
 
     // ---- PROMESA 3: Stock Bajo ----
     // Un artículo solo se considera en alerta cuando el mínimo es positivo y el stock actual
@@ -94,30 +54,6 @@ export async function GET(req: NextRequest) {
         AND COALESCE(ast."StockMinimo", a."StockMinimo", 0) > 0
         AND ast."Stock" <= COALESCE(ast."StockMinimo", a."StockMinimo", 0)
     `;
-
-    // ---- PROMESA 4: Ingresos del Día ----
-    const ingresosHoyPromise = prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        SucursalId: sucursalIdBigInt,
-        EstaEliminado: false,
-        Fecha: { gte: hoyInicio, lt: hoyFin },
-        TipoComprobante: { in: tiposVenta },
-      },
-      _sum: { Total: true },
-    });
-
-    // ---- PROMESA 5: Ingresos de Ayer ----
-    const ingresosAyerPromise = prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        SucursalId: sucursalIdBigInt,
-        EstaEliminado: false,
-        Fecha: { gte: ayerInicio, lt: hoyInicio },
-        TipoComprobante: { in: tiposVenta },
-      },
-      _sum: { Total: true },
-    });
 
     // ---- PROMESA 6 & 7: Clientes del Día (Distinct IDs) ----
     const clientesHoyPromise = prisma.comprobante_Factura.groupBy({
@@ -148,46 +84,35 @@ export async function GET(req: NextRequest) {
     const [
       ventasHoy,
       ventasAyer,
+      ventasMes,
+      ventasMesAnterior,
       stockBajoResult,
-      ingresosHoy,
-      ingresosAyer,
       clientesHoy,
       clientesAyer,
     ] = await Promise.all([
-      ventasHoyPromise,
-      ventasAyerPromise,
+      ventasDe(hoy.desde, hoy.hasta),
+      ventasDe(ayer.desde, ayer.hasta),
+      ventasDe(mes.desde, mes.hasta),
+      ventasDe(mesAnterior.desde, mesAnterior.hasta),
       stockBajoRawPromise,
-      ingresosHoyPromise,
-      ingresosAyerPromise,
       clientesHoyPromise,
       clientesAyerPromise,
     ]);
 
     // Procesar resultados
 
+    const variacion = (a: number, b: number) =>
+      b > 0 ? Number((((a - b) / b) * 100).toFixed(2)) : 0;
+
     // 1. Ventas Hoy
-    const ventasHoyMonto = Number(ventasHoy._sum.Total || 0);
-    const ventasAyerMonto = Number(ventasAyer._sum.Total || 0);
-    const ventasHoyCount = ventasHoy._count.Id;
-    let percepcionVentas = 0;
-    if (ventasAyerMonto > 0) {
-      percepcionVentas =
-        ((ventasHoyMonto - ventasAyerMonto) / ventasAyerMonto) * 100;
-    }
+    const ventasHoyMonto = ventasHoy.ingresos;
+    const ventasHoyCount = ventasHoy.tickets;
+    const percepcionVentas = variacion(ventasHoyMonto, ventasAyer.ingresos);
 
     // 2. Stock Bajo
     const stockBajoArray = stockBajoResult as any[];
     const stockBajoCount =
       stockBajoArray.length > 0 ? Number(stockBajoArray[0].count) : 0;
-
-    // 3. Ingresos del Día
-    const ingresosHoyMonto = Number(ingresosHoy._sum.Total || 0);
-    const ingresosAyerMonto = Number(ingresosAyer._sum.Total || 0);
-    let percepcionIngresos = 0;
-    if (ingresosAyerMonto > 0) {
-      percepcionIngresos =
-        ((ingresosHoyMonto - ingresosAyerMonto) / ingresosAyerMonto) * 100;
-    }
 
     // 4. Clientes del Día
     const clientesHoyCount = clientesHoy.length;
@@ -202,18 +127,18 @@ export async function GET(req: NextRequest) {
       todaySales: {
         amount: ventasHoyMonto,
         transactions: ventasHoyCount,
-        percentage: Number(percepcionVentas.toFixed(2)),
+        percentage: percepcionVentas,
       },
       lowStock: {
         count: stockBajoCount,
       },
       todayRevenue: {
-        amount: ingresosHoyMonto,
-        percentage: Number(percepcionIngresos.toFixed(2)),
+        amount: ventasHoyMonto,
+        percentage: percepcionVentas,
       },
       monthRevenue: {
-        amount: ingresosHoyMonto,
-        percentage: Number(percepcionIngresos.toFixed(2)),
+        amount: ventasMes.ingresos,
+        percentage: variacion(ventasMes.ingresos, ventasMesAnterior.ingresos),
       },
       todayClients: {
         count: clientesHoyCount,

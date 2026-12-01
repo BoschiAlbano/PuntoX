@@ -3,6 +3,7 @@ import prisma from "@/DB/prisma";
 import { handleError } from "@/lib/errors/handler";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { parseFechaDesde, rangoDiaArgentina } from "@/lib/utils/rangoFechas";
 
 export async function GET(req: NextRequest) {
   try {
@@ -22,25 +23,17 @@ export async function GET(req: NextRequest) {
 
     // Obtener parámetros de fecha si vienen, si no usar el día de hoy por defecto como dice "Top 10 del día"
     const searchParams = req.nextUrl.searchParams;
-    let fechaInicioGte: Date;
-    let fechaFinLt: Date;
 
-    const queryDate = searchParams.get("date"); // yyyy-mm-dd
-    if (queryDate) {
-      fechaInicioGte = new Date(queryDate);
-      fechaInicioGte.setHours(0, 0, 0, 0);
-      fechaFinLt = new Date(fechaInicioGte);
-      fechaFinLt.setDate(fechaFinLt.getDate() + 1);
-    } else {
-      const now = new Date();
-      fechaInicioGte = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate(),
-      );
-      fechaFinLt = new Date(fechaInicioGte);
-      fechaFinLt.setDate(fechaFinLt.getDate() + 1);
-    }
+    // Día en hora Argentina ("YYYY-MM-DD" o hoy). Antes "?date=" se corría
+    // al día anterior y "hoy" dependía de la zona del servidor (UTC).
+    const queryDate = searchParams.get("date");
+    const dia = rangoDiaArgentina(
+      queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate)
+        ? parseFechaDesde(queryDate)
+        : new Date(),
+    );
+    const fechaInicioGte = dia.desde;
+    const fechaFinLt = dia.hasta;
 
     const tiposVenta = [
       TIPO_COMPROBANTE_VENTA.FACTURA_A,

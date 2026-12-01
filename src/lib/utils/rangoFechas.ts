@@ -22,3 +22,48 @@ export function parseFechaHasta(valor: string): Date {
     ? new Date(`${valor}T23:59:59.999${OFFSET_AR}`)
     : new Date(valor);
 }
+
+const ZONA_AR = "America/Argentina/Buenos_Aires";
+
+/** Fecha calendario (YYYY-MM-DD) de `fecha` en hora de Argentina. */
+export function fechaArgentina(fecha: Date): string {
+  // en-CA formatea como YYYY-MM-DD
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: ZONA_AR,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(fecha);
+}
+
+/** Suma días a una fecha "YYYY-MM-DD" (sin depender de la zona del servidor). */
+function sumarDias(fecha: string, dias: number): string {
+  const d = new Date(`${fecha}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Un día completo en hora Argentina: `desde` inclusive, `hasta` exclusivo.
+ * `dias` corre el día (−1 = ayer). El servidor (Vercel) está en UTC: sin esto,
+ * "hoy" terminaba a las 21 h de Argentina.
+ */
+export function rangoDiaArgentina(ahora: Date = new Date(), dias = 0) {
+  const fecha = sumarDias(fechaArgentina(ahora), dias);
+  return {
+    fecha,
+    desde: parseFechaDesde(fecha),
+    hasta: parseFechaDesde(sumarDias(fecha, 1)),
+  };
+}
+
+/** Un mes calendario en hora Argentina (`meses` −1 = mes anterior). */
+export function rangoMesArgentina(ahora: Date = new Date(), meses = 0) {
+  const [anio, mes] = fechaArgentina(ahora).split("-").map(Number);
+  const inicio = new Date(Date.UTC(anio, mes - 1 + meses, 1));
+  const fin = new Date(Date.UTC(anio, mes + meses, 1));
+  return {
+    desde: parseFechaDesde(inicio.toISOString().slice(0, 10)),
+    hasta: parseFechaDesde(fin.toISOString().slice(0, 10)),
+  };
+}

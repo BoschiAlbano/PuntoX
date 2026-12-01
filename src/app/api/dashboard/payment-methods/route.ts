@@ -5,7 +5,9 @@ import {
   TIPO_COMPROBANTE_VENTA,
   TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
+import { TIPOS_VENTA_NETA } from "@/lib/analiticas/ventas";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { parseFechaDesde, rangoDiaArgentina } from "@/lib/utils/rangoFechas";
 
 export async function GET(req: NextRequest) {
   try {
@@ -24,75 +26,50 @@ export async function GET(req: NextRequest) {
     const sucursalIdBigInt = BigInt(sucursalId);
 
     const searchParams = req.nextUrl.searchParams;
-    let fechaInicioGte: Date;
-    let fechaFinLt: Date;
 
+    // Día en hora Argentina ("YYYY-MM-DD" o hoy). Antes "?date=" se corría
+    // al día anterior y "hoy" dependía de la zona del servidor (UTC).
     const queryDate = searchParams.get("date");
-    if (queryDate) {
-      fechaInicioGte = new Date(queryDate);
-      fechaInicioGte.setHours(0, 0, 0, 0);
-      fechaFinLt = new Date(fechaInicioGte);
-      fechaFinLt.setDate(fechaFinLt.getDate() + 1);
-    } else {
-      const now = new Date();
-      fechaInicioGte = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate(),
-      );
-      fechaFinLt = new Date(fechaInicioGte);
-      fechaFinLt.setDate(fechaFinLt.getDate() + 1);
-    }
+    const dia = rangoDiaArgentina(
+      queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate)
+        ? parseFechaDesde(queryDate)
+        : new Date(),
+    );
+    const fechaInicioGte = dia.desde;
+    const fechaFinLt = dia.hasta;
 
-    const tiposVenta = [
-      TIPO_COMPROBANTE_VENTA.FACTURA_A,
-      TIPO_COMPROBANTE_VENTA.FACTURA_B,
-      TIPO_COMPROBANTE_VENTA.FACTURA_C,
-      TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-      TIPO_COMPROBANTE_VENTA.REMITO,
-    ];
-
-    const totalPagos = await prisma.formaPago.count({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        ComprobanteId: { not: null },
-        Comprobante: {
-          SucursalId: sucursalIdBigInt,
-          Fecha: { gte: fechaInicioGte, lt: fechaFinLt },
+    // Cobros de ventas (y Notas de Débito); lo devuelto con Notas de Crédito
+    // resta del medio de pago. Ver lib/analiticas/ventas.ts
+    const pagosDe = (tipos: number[]) =>
+      prisma.formaPago.groupBy({
+        by: ["TipoPago"],
+        where: {
+          TenantId: tenantIdBigInt,
           EstaEliminado: false,
-          TipoComprobante: { in: tiposVenta },
+          ComprobanteId: { not: null },
+          Comprobante: {
+            SucursalId: sucursalIdBigInt,
+            Fecha: { gte: fechaInicioGte, lt: fechaFinLt },
+            EstaEliminado: false,
+            TipoComprobante: { in: tipos },
+          },
         },
-      },
-    });
-
-    if (totalPagos === 0) {
-      // Don't return early with empty array, proceed to generate 0% items
-    }
-
-    const pagosAgrupados =
-      totalPagos > 0
-        ? await prisma.formaPago.groupBy({
-            by: ["TipoPago"],
-            where: {
-              TenantId: tenantIdBigInt,
-              EstaEliminado: false,
-              ComprobanteId: { not: null },
-              Comprobante: {
-                SucursalId: sucursalIdBigInt,
-                Fecha: { gte: fechaInicioGte, lt: fechaFinLt },
-                EstaEliminado: false,
-                TipoComprobante: { in: tiposVenta },
-              },
-            },
-            _count: { Id: true },
-            _sum: { Monto: true },
-            orderBy: {
-              _count: { Id: "desc" },
-            },
-            take: 10,
-          })
-        : [];
+        _count: { Id: true },
+        _sum: { Monto: true },
+      });
+    const [cobros, devoluciones] = await Promise.all([
+      pagosDe(TIPOS_VENTA_NETA.filter((t) => t !== TIPO_COMPROBANTE_VENTA.NOTA_CREDITO)),
+      pagosDe([TIPO_COMPROBANTE_VENTA.NOTA_CREDITO]),
+    ]);
+    const devuelto = new Map(
+      devoluciones.map((d) => [d.TipoPago, Number(d._sum.Monto || 0)]),
+    );
+    const pagosAgrupados = cobros.map((c) => ({
+      TipoPago: c.TipoPago,
+      _count: c._count,
+      _sum: { Monto: Number(c._sum.Monto || 0) - (devuelto.get(c.TipoPago) ?? 0) },
+    }));
+    const totalPagos = pagosAgrupados.reduce((s, p) => s + p._count.Id, 0);
 
     const mapTipoPago = Object.entries(TIPO_PAGO).reduce(
       (acc, [key, value]) => {

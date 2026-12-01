@@ -4,7 +4,7 @@ import { parseFechaDesde, parseFechaHasta } from "@/lib/utils/rangoFechas";
 import { handleError } from "@/lib/errors/handler";
 import { TIPO_COMPROBANTE_VENTA, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
-import { PERMISSIONS } from "@/lib/constants/comprobantes";
+import { resumenVentas } from "@/lib/analiticas/ventas";
 
 // Solo comprobantes de venta: los renglones de compras, notas de crédito y cobros de cuenta corriente
 // no son ventas y distorsionan margen, unidades vendidas y rankings.
@@ -56,187 +56,37 @@ export async function GET(req: NextRequest) {
 
     const tenantIdBigInt = BigInt(tenantId);
 
-    // 1. Ingresos netos del período (Total - Descuento)
-    // Nota: Para mejor performance, considerar índices en: TenantId, EstaEliminado, Fecha, TipoComprobante
-    const ingresosActual = await prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesde,
-          lte: fechaHasta,
-        },
-        TipoComprobante: {
-          in: [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-            TIPO_COMPROBANTE_VENTA.REMITO,
-          ],
-        },
-      },
-      _sum: {
-        Total: true,
-        Descuento: true,
-      },
-    });
+    // 1-4. Ventas netas del período y del anterior (ventas + ND − NC; el
+    // Total ya trae el descuento). Ver src/lib/analiticas/ventas.ts
+    const [actual, anterior] = await Promise.all([
+      resumenVentas({
+        tenantId: tenantIdBigInt,
+        fecha: { gte: fechaDesde, lte: fechaHasta },
+      }),
+      resumenVentas({
+        tenantId: tenantIdBigInt,
+        fecha: { gte: fechaDesdeAnterior, lte: fechaHastaAnterior },
+      }),
+    ]);
+    const variacion = (a: number, b: number) => (b > 0 ? ((a - b) / b) * 100 : 0);
 
-    const ingresosAnterior = await prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesdeAnterior,
-          lte: fechaHastaAnterior,
-        },
-        TipoComprobante: {
-          in: [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-            TIPO_COMPROBANTE_VENTA.REMITO,
-          ],
-        },
-      },
-      _sum: {
-        Total: true,
-        Descuento: true,
-      },
-    });
+    const ingresosNetosActual = actual.ingresos;
+    const ingresosNetosAnterior = anterior.ingresos;
+    const variacionIngresos = variacion(ingresosNetosActual, ingresosNetosAnterior);
 
-    const ingresosNetosActual =
-      Number(ingresosActual._sum.Total || 0) -
-      Number(ingresosActual._sum.Descuento || 0);
-    const ingresosNetosAnterior =
-      Number(ingresosAnterior._sum.Total || 0) -
-      Number(ingresosAnterior._sum.Descuento || 0);
-    const variacionIngresos =
-      ingresosNetosAnterior > 0
-        ? ((ingresosNetosActual - ingresosNetosAnterior) /
-            ingresosNetosAnterior) *
-          100
-        : 0;
+    const descuentosActual = actual.descuentos;
+    const descuentosAnterior = anterior.descuentos;
+    const variacionDescuentos = variacion(descuentosActual, descuentosAnterior);
 
-    // 2. Descuentos aplicados
-    const descuentosActual = Number(ingresosActual._sum.Descuento || 0);
-    const descuentosAnterior = Number(ingresosAnterior._sum.Descuento || 0);
-    const variacionDescuentos =
-      descuentosAnterior > 0
-        ? ((descuentosActual - descuentosAnterior) / descuentosAnterior) * 100
-        : 0;
+    const ivaTotalActual = actual.iva;
+    const ivaTotalAnterior = anterior.iva;
+    const variacionIva = variacion(ivaTotalActual, ivaTotalAnterior);
 
-    // 3. IVA facturado (Iva21 + Iva105)
-    const ivaActual = await prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesde,
-          lte: fechaHasta,
-        },
-      },
-      _sum: {
-        Iva21: true,
-        Iva105: true,
-      },
-    });
-
-    const ivaAnterior = await prisma.comprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesdeAnterior,
-          lte: fechaHastaAnterior,
-        },
-      },
-      _sum: {
-        Iva21: true,
-        Iva105: true,
-      },
-    });
-
-    const ivaTotalActual =
-      Number(ivaActual._sum.Iva21 || 0) + Number(ivaActual._sum.Iva105 || 0);
-    const ivaTotalAnterior =
-      Number(ivaAnterior._sum.Iva21 || 0) +
-      Number(ivaAnterior._sum.Iva105 || 0);
-    const variacionIva =
-      ivaTotalAnterior > 0
-        ? ((ivaTotalActual - ivaTotalAnterior) / ivaTotalAnterior) * 100
-        : 0;
-
-    // 4. Tickets vs Notas de crédito
-    const ticketsActual = await prisma.comprobante.count({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesde,
-          lte: fechaHasta,
-        },
-        TipoComprobante: {
-          in: [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-            TIPO_COMPROBANTE_VENTA.REMITO,
-          ],
-        },
-      },
-    });
-
-    const notasCreditoActual = await prisma.comprobante.count({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesde,
-          lte: fechaHasta,
-        },
-        TipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-      },
-    });
-
-    const ticketsAnterior = await prisma.comprobante.count({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesdeAnterior,
-          lte: fechaHastaAnterior,
-        },
-        TipoComprobante: {
-          in: [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-            TIPO_COMPROBANTE_VENTA.REMITO,
-          ],
-        },
-      },
-    });
-
-    const notasCreditoAnterior = await prisma.comprobante.count({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Fecha: {
-          gte: fechaDesdeAnterior,
-          lte: fechaHastaAnterior,
-        },
-        TipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-      },
-    });
-
-    const variacionTickets =
-      ticketsAnterior > 0
-        ? ((ticketsActual - ticketsAnterior) / ticketsAnterior) * 100
-        : 0;
+    const ticketsActual = actual.tickets;
+    const ticketsAnterior = anterior.tickets;
+    const notasCreditoActual = actual.notasCredito;
+    const notasCreditoAnterior = anterior.notasCredito;
+    const variacionTickets = variacion(ticketsActual, ticketsAnterior);
 
     // 5. Estado de caja (última caja abierta/cerrada)
     const ultimaCaja = await prisma.caja.findFirst({
@@ -272,57 +122,11 @@ export async function GET(req: NextRequest) {
         }
       : null;
 
-    // 6. Margen de ganancia (SubTotal - Costo)
-    const margenActual = await prisma.detalleComprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Comprobante: {
-          TipoComprobante: { in: TIPOS_VENTA_ANALITICA },
-          Fecha: {
-            gte: fechaDesde,
-            lte: fechaHasta,
-          },
-          EstaEliminado: false,
-        },
-      },
-      _sum: {
-        SubTotal: true,
-        Costo: true,
-      },
-    });
-
-    const margenAnterior = await prisma.detalleComprobante.aggregate({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        Comprobante: {
-          TipoComprobante: { in: TIPOS_VENTA_ANALITICA },
-          Fecha: {
-            gte: fechaDesdeAnterior,
-            lte: fechaHastaAnterior,
-          },
-          EstaEliminado: false,
-        },
-      },
-      _sum: {
-        SubTotal: true,
-        Costo: true,
-      },
-    });
-
-    const margenGananciaActual =
-      Number(margenActual._sum.SubTotal || 0) -
-      Number(margenActual._sum.Costo || 0);
-    const margenGananciaAnterior =
-      Number(margenAnterior._sum.SubTotal || 0) -
-      Number(margenAnterior._sum.Costo || 0);
-    const variacionMargen =
-      margenGananciaAnterior > 0
-        ? ((margenGananciaActual - margenGananciaAnterior) /
-            margenGananciaAnterior) *
-          100
-        : 0;
+    // 6. Margen de ganancia: ingresos netos − costo de lo vendido (menos lo
+    // devuelto con Notas de Crédito). Incluye el descuento de los comprobantes.
+    const margenGananciaActual = actual.margen;
+    const margenGananciaAnterior = anterior.margen;
+    const variacionMargen = variacion(margenGananciaActual, margenGananciaAnterior);
 
     // 7. Ticket promedio
     const ticketPromedioActual =

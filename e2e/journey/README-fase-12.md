@@ -53,19 +53,19 @@ En todos los tests: sin `pageerror` y sin respuestas `/api/*` con error.
 
 Datos de referencia (comercio E2E, 30/11/2026, una sola sucursal): 11 Facturas B por $29.200 (Total ya neto de $1.800 de descuento), 4 NC por $6.000 (IVA $570,12), 6 ND por $726 (IVA $126), 1 compra por $5.000 pagada en efectivo.
 
-1. **Ingresos Netos resta dos veces el descuento e ignora NC/ND** (`test.fixme`). `Comprobante.Total` ya es `SubTotal − Descuento` (`src/lib/services/comprobantes.ts:166-170`), pero `src/app/api/analiticas/kpis/route.ts:109-111` hace `Total − Descuento` otra vez; lo mismo el gráfico (`src/app/api/analiticas/graficas/route.ts:117`) y por arrastre el Ticket Promedio. Tampoco resta las Notas de Crédito (tipo 6) ni suma las de Débito (tipo 10). Reproducir: `/analiticas` con rango de hoy → Ingresos Netos $27.400; lo esperado es 29.200 − 6.000 + 726 = $23.926 (diferencia observada en la prueba: $3.474).
-2. **IVA Facturado suma el IVA de las NC y de las compras** (`test.fixme`). `kpis/route.ts:131-164` agrega Iva21+Iva105 de todos los comprobantes del período sin filtrar tipo. Con los datos de hoy muestra $3.470,78; lo esperado es 2.774,66 − 570,12 + 126 = $2.330,54 (diferencia = 2 × IVA de las NC).
-3. **Mix de Medios de Pago cuenta pagos de compras y devoluciones de NC como cobros** (`test.fixme`). `graficas/route.ts:136-152` (tipo `pagos`) toma todas las `FormaPago` del período sin filtrar `TipoComprobante`. Hoy "Efectivo" muestra $17.000 de más: $5.000 de la compra + $6.000 de NC sumados en vez de restados.
-4. **"Ventas del día" (dashboard) no refleja NC ni ND** (`test.fixme`). `src/app/api/dashboard/summary/route.ts:51-57` solo suma facturas, presupuestos y remitos; "Neto del día" y "Emitidas" heredan el error. Hoy muestra $29.200; lo esperado es $23.926 (diferencia $5.274 = 6.000 − 726). Lo mismo `payment-methods/route.ts:47` (la "Cobranza del día" no incluye lo cobrado por ND ni descuenta lo devuelto por NC).
+1. ✅ **Corregido (01/12/2026).** **Ingresos Netos resta dos veces el descuento e ignora NC/ND** (era `test.fixme`; ahora activo). `Comprobante.Total` ya es `SubTotal − Descuento` (`src/lib/services/comprobantes.ts:166-170`), pero `src/app/api/analiticas/kpis/route.ts:109-111` hace `Total − Descuento` otra vez; lo mismo el gráfico (`src/app/api/analiticas/graficas/route.ts:117`) y por arrastre el Ticket Promedio. Tampoco resta las Notas de Crédito (tipo 6) ni suma las de Débito (tipo 10). Reproducir: `/analiticas` con rango de hoy → Ingresos Netos $27.400; lo esperado es 29.200 − 6.000 + 726 = $23.926 (diferencia observada en la prueba: $3.474).
+2. ✅ **Corregido (01/12/2026).** **IVA Facturado suma el IVA de las NC y de las compras** (era `test.fixme`; ahora activo). `kpis/route.ts:131-164` agrega Iva21+Iva105 de todos los comprobantes del período sin filtrar tipo. Con los datos de hoy muestra $3.470,78; lo esperado es 2.774,66 − 570,12 + 126 = $2.330,54 (diferencia = 2 × IVA de las NC).
+3. ✅ **Corregido (01/12/2026).** **Mix de Medios de Pago cuenta pagos de compras y devoluciones de NC como cobros** (era `test.fixme`; ahora activo). `graficas/route.ts:136-152` (tipo `pagos`) toma todas las `FormaPago` del período sin filtrar `TipoComprobante`. Hoy "Efectivo" muestra $17.000 de más: $5.000 de la compra + $6.000 de NC sumados en vez de restados.
+4. ✅ **Corregido (01/12/2026).** **"Ventas del día" (dashboard) no refleja NC ni ND** (era `test.fixme`; ahora activo). `src/app/api/dashboard/summary/route.ts:51-57` solo suma facturas, presupuestos y remitos; "Neto del día" y "Emitidas" heredan el error. Hoy muestra $29.200; lo esperado es $23.926 (diferencia $5.274 = 6.000 − 726). Lo mismo `payment-methods/route.ts:47` (la "Cobranza del día" no incluye lo cobrado por ND ni descuenta lo devuelto por NC).
 5. **La lista de alertas de stock no se puede abrir** (`test.fixme`). `src/app/(dashboard)/dashboard/page.tsx:24` usa `useDisclosure()` sin `onOpen` y ningún elemento abre el modal "Alertas de Inventario Crítico" (líneas 397-540): código muerto.
 6. **12.11 — Analíticas sin filtro por sucursal** (`test.fixme`). Las APIs `/api/analiticas/*` agregan todo el comercio (no leen `x-sucursal-id` ni un parámetro), mientras que `/dashboard` es de la sucursal activa: con más de una sucursal, los dos tableros no son comparables.
 
 Sin test (dependen de la hora o no son verificables de forma estable):
 
-7. **Rango por defecto y gráfico en UTC.** `src/app/(dashboard)/analiticas/page.tsx:65-66` arma las fechas por defecto con `toISOString()` (UTC): entre las 21 y las 24 h de Argentina el rango termina "mañana". `graficas/route.ts:104` agrupa los ingresos por día UTC: una venta de las 22 h aparece en el día siguiente.
-8. **Margen de Ganancia ignora el descuento del comprobante**: `kpis/route.ts` (margen) usa `DetalleComprobante.SubTotal − Costo`, y el descuento se aplica al total del comprobante, así que el margen queda inflado en el monto del descuento ($1.800 hoy).
+7. ✅ **Corregido (01/12/2026).** **Rango por defecto y gráfico en UTC.** `src/app/(dashboard)/analiticas/page.tsx:65-66` arma las fechas por defecto con `toISOString()` (UTC): entre las 21 y las 24 h de Argentina el rango termina "mañana". `graficas/route.ts:104` agrupa los ingresos por día UTC: una venta de las 22 h aparece en el día siguiente.
+8. ✅ **Corregido (01/12/2026).** **Margen de Ganancia ignora el descuento del comprobante**: `kpis/route.ts` (margen) usa `DetalleComprobante.SubTotal − Costo`, y el descuento se aplica al total del comprobante, así que el margen queda inflado en el monto del descuento ($1.800 hoy).
 9. **Dashboard: tarjetas fijas o mezcladas.** "Pendientes" y "Rechazadas" valen siempre 0 y "Estado" siempre "OK" (`dashboard/page.tsx` sección Comprobantes). "Gastos del día" y "Neto del día" usan los egresos de la **caja actual**, no los del día; el subtítulo de "Cobranza actual" muestra los pagos **del día**. `summary/route.ts:214` devuelve `monthRevenue` = ingresos de hoy (no se muestra).
-10. **`?date=` de top-products y payment-methods** (`top-products/route.ts`, `payment-methods/route.ts`): `new Date("YYYY-MM-DD")` es medianoche UTC y `setHours(0)` en hora local lo corre al día anterior. Hoy la pantalla no manda ese parámetro.
+10. ✅ **Corregido (01/12/2026).** **`?date=` de top-products y payment-methods** (`top-products/route.ts`, `payment-methods/route.ts`): `new Date("YYYY-MM-DD")` es medianoche UTC y `setHours(0)` en hora local lo corre al día anterior. Hoy la pantalla no manda ese parámetro.
 
 ## Cómo ejecutar
 
@@ -81,5 +81,14 @@ npx playwright test e2e/journey/11-analiticas.spec.ts --project=chromium --worke
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 13 (7 activos + 6 `test.fixme` que documentan errores de la app)
-- **Tests pasando:** 7 / 7 activos (Chromium), dos corridas seguidas
+- **Tests escritos:** 13 (11 activos + 2 `test.fixme`: filtro por sucursal y alertas de stock)
+- **Tests pasando:** 11 / 11 activos (Chromium)
+
+### Corrección (01/12/2026)
+
+Analíticas, Dashboard y el resumen diario usan una sola definición de ventas
+netas (`src/lib/analiticas/ventas.ts`): ventas (Facturas A/B/C, Presupuestos,
+Remitos) + Notas de Débito − Notas de Crédito, con `Total`, que ya trae el
+descuento. No cuentan compras ni cobros de cuenta corriente. Los días y meses
+se calculan en hora Argentina (`rangoDiaArgentina` / `rangoMesArgentina` en
+`src/lib/utils/rangoFechas.ts`).

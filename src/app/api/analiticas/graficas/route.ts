@@ -1,20 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
-import { parseFechaDesde, parseFechaHasta } from "@/lib/utils/rangoFechas";
+import {
+  fechaArgentina,
+  parseFechaDesde,
+  parseFechaHasta,
+} from "@/lib/utils/rangoFechas";
+import {
+  TIPOS_VENTA,
+  TIPOS_VENTA_NETA,
+  signoVenta,
+} from "@/lib/analiticas/ventas";
 import { handleError } from "@/lib/errors/handler";
 import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
-import { PERMISSIONS } from "@/lib/constants/comprobantes";
 
 // Solo comprobantes de venta: los renglones de compras, notas de crédito y cobros de cuenta corriente
 // no son ventas y distorsionan margen, unidades vendidas y rankings.
-const TIPOS_VENTA_ANALITICA = [
-  TIPO_COMPROBANTE_VENTA.FACTURA_A,
-  TIPO_COMPROBANTE_VENTA.FACTURA_B,
-  TIPO_COMPROBANTE_VENTA.FACTURA_C,
-  TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-  TIPO_COMPROBANTE_VENTA.REMITO,
-];
+const TIPOS_VENTA_ANALITICA = TIPOS_VENTA;
 
 /**
  * GET /api/analiticas/graficas
@@ -56,15 +58,8 @@ export async function GET(req: NextRequest) {
               gte: fechaDesde,
               lte: fechaHasta,
             },
-            TipoComprobante: {
-              in: [
-                TIPO_COMPROBANTE_VENTA.FACTURA_A,
-                TIPO_COMPROBANTE_VENTA.FACTURA_B,
-                TIPO_COMPROBANTE_VENTA.FACTURA_C,
-                TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-                TIPO_COMPROBANTE_VENTA.REMITO,
-              ],
-            },
+            // Ventas + Notas de Débito − Notas de Crédito (lib/analiticas/ventas.ts)
+            TipoComprobante: { in: TIPOS_VENTA_NETA },
           },
           select: {
             Fecha: true,
@@ -91,17 +86,18 @@ export async function GET(req: NextRequest) {
 
         comprobantes.forEach((comp) => {
           let key: string;
-          const fecha = new Date(comp.Fecha);
+          // Día de Argentina (no UTC: si no, lo vendido de 21 a 24 h caía
+          // en el día siguiente)
+          const dia = fechaArgentina(new Date(comp.Fecha));
+          const fecha = new Date(`${dia}T12:00:00Z`);
 
           if (agrupacion === "semana") {
             const semana = getWeekNumber(fecha);
-            key = `${fecha.getFullYear()}-W${semana}`;
+            key = `${fecha.getUTCFullYear()}-W${semana}`;
           } else if (agrupacion === "mes") {
-            key = `${fecha.getFullYear()}-${String(
-              fecha.getMonth() + 1,
-            ).padStart(2, "0")}`;
+            key = dia.slice(0, 7);
           } else {
-            key = fecha.toISOString().split("T")[0];
+            key = dia;
           }
 
           if (!datosAgrupados[key]) {
@@ -114,8 +110,10 @@ export async function GET(req: NextRequest) {
             };
           }
 
-          const total = Number(comp.Total) - Number(comp.Descuento);
-          datosAgrupados[key].ingresos += total;
+          // Total ya trae el descuento: no se vuelve a restar
+          datosAgrupados[key].ingresos +=
+            signoVenta(comp.TipoComprobante) * Number(comp.Total);
+          if (!TIPOS_VENTA.includes(comp.TipoComprobante)) return; // notas
           datosAgrupados[key].descuentos += Number(comp.Descuento);
           datosAgrupados[key].todos += 1;
           if (
@@ -145,18 +143,24 @@ export async function GET(req: NextRequest) {
                 gte: fechaDesde,
                 lte: fechaHasta,
               },
+              // Solo cobros de ventas: no compras ni cobros de cuenta corriente
+              TipoComprobante: { in: TIPOS_VENTA_NETA },
             },
           },
           select: {
             TipoPago: true,
             Monto: true,
+            Comprobante: { select: { TipoComprobante: true } },
           },
         });
 
         const pagosAgrupados: Record<number, number> = {};
         formasPago.forEach((fp) => {
           const tipo = fp.TipoPago;
-          pagosAgrupados[tipo] = (pagosAgrupados[tipo] || 0) + Number(fp.Monto);
+          // Lo devuelto con una Nota de Crédito resta
+          const signo = signoVenta(fp.Comprobante?.TipoComprobante ?? 0);
+          pagosAgrupados[tipo] =
+            (pagosAgrupados[tipo] || 0) + signo * Number(fp.Monto);
         });
 
         const tiposPago = [
@@ -447,7 +451,7 @@ export async function GET(req: NextRequest) {
 // Helper para obtener número de semana
 function getWeekNumber(date: Date): number {
   const d = new Date(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
   );
   const dayNum = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() + 4 - dayNum);

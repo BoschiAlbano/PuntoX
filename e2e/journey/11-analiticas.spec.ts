@@ -688,7 +688,7 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
 
   // ── Errores de la app encontrados (ver README-fase-12.md) ──────────────────
 
-  test.fixme("ERROR: Ingresos Netos = ventas − Notas de Crédito + Notas de Débito, sin restar dos veces el descuento", async () => {
+  test("Ingresos Netos = ventas − Notas de Crédito + Notas de Débito, sin restar dos veces el descuento", async () => {
     // Comprobante.Total ya trae el descuento (services/comprobantes.ts:166-170)
     // pero api/analiticas/kpis/route.ts:109-111 vuelve a restar Descuento, y
     // no resta las NC (tipo 6) ni suma las ND (tipo 10).
@@ -710,7 +710,7 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       .toBe(0);
   });
 
-  test.fixme("ERROR: IVA Facturado resta el IVA de las Notas de Crédito", async () => {
+  test("IVA Facturado resta el IVA de las Notas de Crédito", async () => {
     // api/analiticas/kpis/route.ts:131-164 suma Iva21+Iva105 de TODOS los
     // comprobantes (también NC y compras) en vez de ventas − NC + ND.
     const hoy = hoyAR();
@@ -731,7 +731,7 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       .toBe(0);
   });
 
-  test.fixme("ERROR: Mix de Medios de Pago no cuenta pagos de compras ni devoluciones de NC como cobros", async () => {
+  test("Mix de Medios de Pago no cuenta pagos de compras ni devoluciones de NC como cobros", async () => {
     // api/analiticas/graficas/route.ts:136-152 (tipo "pagos") toma todas las
     // FormaPago del período sin filtrar TipoComprobante: suma los pagos a
     // proveedores (compras, tipo 8) y las devoluciones de NC como cobros.
@@ -764,7 +764,7 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       .toEqual(medios.map(([, nombre]) => `${nombre}: 0`));
   });
 
-  test.fixme("ERROR: \"Ventas del día\" del dashboard descuenta las Notas de Crédito y suma las de Débito", async () => {
+  test("\"Ventas del día\" del dashboard descuenta las Notas de Crédito y suma las de Débito", async () => {
     // api/dashboard/summary/route.ts:51-57 solo suma facturas, presupuestos y
     // remitos. El dashboard es de la sucursal activa, que la app manda en el
     // header x-sucursal-id: se toma de la consulta que hace la pantalla.

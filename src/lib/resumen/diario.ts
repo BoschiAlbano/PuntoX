@@ -7,6 +7,7 @@
  * - Notificación in-app (siempre, una por día).
  * - Email a los administradores, solo si hubo ventas.
  */
+import { resumenVentas } from "@/lib/analiticas/ventas";
 import prisma from "@/DB/prisma";
 import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { parseFechaDesde } from "@/lib/utils/rangoFechas";
@@ -17,16 +18,6 @@ import { sendEmail } from "@/lib/email/send";
 
 export const ENTIDAD_TIPO_RESUMEN = "RESUMEN_DIARIO";
 const SITE_URL = "https://www.puntox.com.ar";
-
-/** Comprobantes que cuentan como ventas. */
-const TIPOS_VENTA = [
-  TIPO_COMPROBANTE_VENTA.FACTURA_A,
-  TIPO_COMPROBANTE_VENTA.FACTURA_B,
-  TIPO_COMPROBANTE_VENTA.FACTURA_C,
-  TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-  TIPO_COMPROBANTE_VENTA.REMITO,
-  TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
-];
 
 /** Día anterior en hora Argentina: { fecha: "YYYY-MM-DD", desde, hasta (excl.) }. */
 export function diaAnteriorArgentina(ahora: Date) {
@@ -181,15 +172,12 @@ export async function calcularDatos(
   desde: Date,
   hasta: Date,
 ): Promise<DatosResumen> {
-  const ventas = await prisma.comprobante.aggregate({
-    where: {
-      TenantId: tenantId,
-      EstaEliminado: false,
-      Fecha: { gte: desde, lt: hasta },
-      TipoComprobante: { in: TIPOS_VENTA },
-    },
-    _sum: { Total: true },
-    _count: { Id: true },
+  // Ventas netas (ventas + ND − NC), igual que Analíticas y el Dashboard.
+  // Antes contaba los cobros de cuenta corriente como ventas (una venta a
+  // cuenta corriente aparecía dos veces) e ignoraba las notas.
+  const ventas = await resumenVentas({
+    tenantId,
+    fecha: { gte: desde, lt: hasta },
   });
 
   // Stock bajo: total y los más críticos (menor margen sobre el mínimo).
@@ -281,8 +269,8 @@ export async function calcularDatos(
   });
 
   return {
-    ventasCount: ventas._count.Id,
-    ventasTotal: Number(ventas._sum.Total ?? 0),
+    ventasCount: ventas.tickets,
+    ventasTotal: ventas.ingresos,
     stockBajoCount: stockBajo[0]?.total ?? 0,
     stockBajo: stockBajo.map(({ nombre, sucursal, stock, minimo }) => ({ nombre, sucursal, stock, minimo })),
     clientesSobreLimiteCount: sobreLimite[0]?.total ?? 0,

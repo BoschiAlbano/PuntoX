@@ -1,5 +1,6 @@
 "use client";
 
+import { fechaArgentina } from "@/lib/utils/rangoFechas";
 import { useState, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -59,12 +60,11 @@ function AnaliticasContent() {
   const queryClient = useQueryClient();
 
   const fechasPorDefecto = useMemo(() => {
+    // En hora Argentina: toISOString() es UTC y después de las 21 h el
+    // rango terminaba "mañana"
     const hoy = new Date();
     const desde = new Date(hoy.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return {
-      desde: desde.toISOString().split("T")[0],
-      hasta: hoy.toISOString().split("T")[0],
-    };
+    return { desde: fechaArgentina(desde), hasta: fechaArgentina(hoy) };
   }, []);
 
   const [fechaDesde, setFechaDesde] = useState(fechasPorDefecto.desde);

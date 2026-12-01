@@ -1,0 +1,142 @@
+/**
+ * Ventas netas de un período: la única definición que usan Analíticas, el
+ * Dashboard y el resumen diario, para que muestren los mismos números.
+ *
+ *   ingresos = ventas + Notas de Débito − Notas de Crédito
+ *
+ * - Ventas: Facturas A/B/C, Presupuestos y Remitos.
+ * - `Comprobante.Total` ya trae el descuento aplicado: no se vuelve a restar.
+ * - No cuentan las compras ni los cobros de cuenta corriente (el cobro de una
+ *   venta a cuenta corriente no es otra venta).
+ */
+import prisma from "@/DB/prisma";
+import type { Prisma } from "../../../prisma/generated/prisma";
+import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+
+export const TIPOS_VENTA: number[] = [
+  TIPO_COMPROBANTE_VENTA.FACTURA_A,
+  TIPO_COMPROBANTE_VENTA.FACTURA_B,
+  TIPO_COMPROBANTE_VENTA.FACTURA_C,
+  TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+  TIPO_COMPROBANTE_VENTA.REMITO,
+];
+
+/** Ventas más las notas que las corrigen. */
+export const TIPOS_VENTA_NETA: number[] = [
+  ...TIPOS_VENTA,
+  TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
+  TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+];
+
+/** +1 suma (ventas y Notas de Débito), −1 resta (Notas de Crédito). */
+export const signoVenta = (tipoComprobante: number): 1 | -1 =>
+  tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO ? -1 : 1;
+
+export interface ResumenVentas {
+  /** Ventas + ND − NC (con IVA y con el descuento ya aplicado). */
+  ingresos: number;
+  /** Descuentos de las ventas. */
+  descuentos: number;
+  /** IVA de ventas + ND − NC. */
+  iva: number;
+  /** Cantidad de ventas (sin notas). */
+  tickets: number;
+  notasCredito: number;
+  notasDebito: number;
+  /** Ingresos − (costo de lo vendido − costo de lo devuelto con NC). */
+  margen: number;
+}
+
+export interface TotalesPorTipo {
+  TipoComprobante: number;
+  _sum: {
+    Total: unknown;
+    Descuento: unknown;
+    Iva21: unknown;
+    Iva105: unknown;
+  };
+  _count: { Id: number };
+}
+
+const n = (v: unknown) => Number(v ?? 0);
+const centavos = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+
+/** Combina los totales por tipo de comprobante (sin base de datos). */
+export function combinarResumen(
+  grupos: TotalesPorTipo[],
+  costoVendido: number,
+  costoDevuelto: number,
+): ResumenVentas {
+  let ingresos = 0;
+  let descuentos = 0;
+  let iva = 0;
+  let tickets = 0;
+  let notasCredito = 0;
+  let notasDebito = 0;
+
+  for (const g of grupos) {
+    const tipo = g.TipoComprobante;
+    if (!TIPOS_VENTA_NETA.includes(tipo)) continue;
+    const signo = signoVenta(tipo);
+    ingresos += signo * n(g._sum.Total);
+    iva += signo * (n(g._sum.Iva21) + n(g._sum.Iva105));
+    if (tipo === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
+      notasCredito += g._count.Id;
+    } else if (tipo === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO) {
+      notasDebito += g._count.Id;
+    } else {
+      descuentos += n(g._sum.Descuento);
+      tickets += g._count.Id;
+    }
+  }
+
+  return {
+    ingresos: centavos(ingresos),
+    descuentos: centavos(descuentos),
+    iva: centavos(iva),
+    tickets,
+    notasCredito,
+    notasDebito,
+    margen: centavos(ingresos - (costoVendido - costoDevuelto)),
+  };
+}
+
+/** Resumen de ventas netas del comercio (y sucursal, si se pasa) en `fecha`. */
+export async function resumenVentas(params: {
+  tenantId: bigint;
+  fecha: Prisma.DateTimeFilter;
+  sucursalId?: bigint;
+}): Promise<ResumenVentas> {
+  const comprobante = {
+    TenantId: params.tenantId,
+    EstaEliminado: false,
+    Fecha: params.fecha,
+    ...(params.sucursalId !== undefined && { SucursalId: params.sucursalId }),
+  };
+  const costoDe = (tipos: number[]) =>
+    prisma.detalleComprobante.aggregate({
+      where: {
+        TenantId: params.tenantId,
+        EstaEliminado: false,
+        Comprobante: { ...comprobante, TipoComprobante: { in: tipos } },
+      },
+      _sum: { Costo: true },
+    });
+
+  const [grupos, vendido, devuelto] = await Promise.all([
+    prisma.comprobante.groupBy({
+      by: ["TipoComprobante"],
+      where: { ...comprobante, TipoComprobante: { in: TIPOS_VENTA_NETA } },
+      _sum: { Total: true, Descuento: true, Iva21: true, Iva105: true },
+      _count: { Id: true },
+    }),
+    costoDe(TIPOS_VENTA),
+    costoDe([TIPO_COMPROBANTE_VENTA.NOTA_CREDITO]),
+  ]);
+
+  return combinarResumen(
+    grupos as unknown as TotalesPorTipo[],
+    n(vendido._sum.Costo),
+    n(devuelto._sum.Costo),
+  );
+}

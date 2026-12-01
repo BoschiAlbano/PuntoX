@@ -13,7 +13,7 @@ vi.mock("@/lib/auth/getAuthUser", () => ({
 }));
 vi.mock("@/DB/prisma", () => ({
   default: {
-    comprobante: { aggregate: vi.fn(), count: vi.fn() },
+    comprobante: { aggregate: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
     gasto: { aggregate: vi.fn() },
     articulo: { count: vi.fn() },
     caja: { findFirst: vi.fn() },
@@ -37,6 +37,9 @@ describe("GET /api/analiticas/kpis", () => {
     };
     vi.mocked(prisma.comprobante.aggregate).mockResolvedValue(aggResult as any);
     vi.mocked(prisma.comprobante.count).mockResolvedValue(10);
+    vi.mocked(prisma.comprobante.groupBy).mockResolvedValue([
+      { TipoComprobante: 2, _sum: { Total: 1000, Descuento: 50, Iva21: 100, Iva105: 50 }, _count: { Id: 10 } },
+    ] as any);
     vi.mocked(prisma.gasto.aggregate).mockResolvedValue({
       _sum: { Monto: 200 },
     } as any);
@@ -70,7 +73,9 @@ describe("GET /api/analiticas/kpis", () => {
     const res = await GET(req);
     const data = await res.json();
     expect(res.status).toBe(200);
-    expect(data).toBeDefined();
-    expect(typeof data).toBe("object");
+    // Total ya trae el descuento: no se vuelve a restar
+    expect(data.kpis.ingresosNetos.valor).toBe(1000);
+    expect(data.kpis.ivaFacturado.valor).toBe(150);
+    expect(data.kpis.tickets.valor).toBe(10);
   });
 });
