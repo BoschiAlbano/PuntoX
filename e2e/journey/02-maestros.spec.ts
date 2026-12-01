@@ -103,6 +103,12 @@ async function desactivarFila(
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Las marcas no pueden repetir nombre: la temporal lleva un sufijo único por
+// corrida, así una corrida que falló a mitad de camino no bloquea la próxima.
+const sufijo = Date.now().toString().slice(-6);
+const MARCA_TEMP = `Marca Test E2E ${sufijo}`;
+const MARCA_TEMP_EDITADA = `Marca Test E2E Editada ${sufijo}`;
+
 test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
   test("3.1 /productos/marcas carga con buscador y boton Nuevo", async ({
     e2ePage: page,
@@ -129,7 +135,7 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
       timeout: 8000,
     });
 
-    await page.getByPlaceholder("Nombre de la marca").fill("Marca Test E2E");
+    await page.getByPlaceholder("Nombre de la marca").fill(MARCA_TEMP);
     await page.getByRole("button", { name: "Crear" }).click();
 
     await expect(
@@ -137,11 +143,40 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
     ).toBeVisible({ timeout: 10000 });
 
     // Verificar en tabla
-    await page.getByPlaceholder("Buscar marcas...").fill("Marca Test E2E");
+    await page.getByPlaceholder("Buscar marcas...").fill(MARCA_TEMP);
     await page.waitForTimeout(800);
     await expect(
-      page.getByRole("row").filter({ hasText: "Marca Test E2E" }).first(),
+      page.getByRole("row").filter({ hasText: MARCA_TEMP }).first(),
     ).toBeVisible({ timeout: 8000 });
+  });
+
+  test("3.2b el mismo nombre en minúsculas no se puede repetir", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/productos/marcas");
+    await page.waitForLoadState("networkidle");
+
+    await page.getByRole("button", { name: "Nuevo" }).click();
+    const modal = page.getByRole("dialog");
+    await expect(modal.getByText("Nueva Marca").first()).toBeVisible({
+      timeout: 8000,
+    });
+    await page
+      .getByPlaceholder("Nombre de la marca")
+      .fill(`  ${MARCA_TEMP.toLowerCase()} `);
+
+    const respuesta = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/marcas") && r.request().method() === "POST",
+      { timeout: 15000 },
+    );
+    await page.getByRole("button", { name: "Crear" }).click();
+    expect((await respuesta).status()).toBe(409);
+    await expect(
+      page.getByText(`Ya existe la marca "${MARCA_TEMP}"`).first(),
+    ).toBeVisible({ timeout: 10000 });
+    // El modal sigue abierto para corregir el nombre
+    await expect(modal).toBeVisible();
   });
 
   test("3.3 buscar 'Marca Test E2E' → resultado correcto en tabla", async ({
@@ -150,11 +185,11 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
     await page.goto("/productos/marcas");
     await page.waitForLoadState("networkidle");
 
-    await page.getByPlaceholder("Buscar marcas...").fill("Marca Test E2E");
+    await page.getByPlaceholder("Buscar marcas...").fill(MARCA_TEMP);
     await page.waitForTimeout(1000);
 
     await expect(
-      page.getByRole("row").filter({ hasText: "Marca Test E2E" }).first(),
+      page.getByRole("row").filter({ hasText: MARCA_TEMP }).first(),
     ).toBeVisible({ timeout: 8000 });
   });
 
@@ -164,11 +199,11 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
     await page.goto("/productos/marcas");
     await page.waitForLoadState("networkidle");
 
-    await page.getByPlaceholder("Buscar marcas...").fill("Marca Test E2E");
+    await page.getByPlaceholder("Buscar marcas...").fill(MARCA_TEMP);
     await page.waitForTimeout(800);
 
     // Abrir menu de acciones de la fila — first = lapiz (editar)
-    await clickRowAction(page, "Marca Test E2E", "first");
+    await clickRowAction(page, MARCA_TEMP, "first");
 
     // Esperar modal de edicion
     await expect(page.getByText("Editar Marca").first()).toBeVisible({
@@ -177,7 +212,7 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
 
     const input = page.getByPlaceholder("Nombre de la marca");
     await input.clear();
-    await input.fill("Marca Test E2E Editada");
+    await input.fill(MARCA_TEMP_EDITADA);
     await page.getByRole("button", { name: "Guardar Cambios" }).click();
 
     await expect(
@@ -193,12 +228,12 @@ test.describe.serial("Fase 3 — Marcas (/productos/marcas)", () => {
 
     await page
       .getByPlaceholder("Buscar marcas...")
-      .fill("Marca Test E2E Editada");
+      .fill(MARCA_TEMP_EDITADA);
     await page.waitForTimeout(800);
 
     await desactivarFila(
       page,
-      "Marca Test E2E Editada",
+      MARCA_TEMP_EDITADA,
       /Marca desactivada correctamente/,
     );
   });

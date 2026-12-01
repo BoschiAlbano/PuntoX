@@ -133,6 +133,7 @@ describe("POST /api/marcas", () => {
       isSuperAdmin: false,
       permissions: ["productos"],
     });
+    vi.mocked(prisma.marca.findMany).mockResolvedValue([]);
     vi.mocked(prisma.marca.create).mockResolvedValue({
       Id: 1,
       Descripcion: "Nueva marca",
@@ -195,6 +196,11 @@ describe("PATCH /api/marcas", () => {
       isSuperAdmin: false,
       permissions: ["productos"],
     });
+    vi.mocked(prisma.marca.findUnique).mockResolvedValue({
+      Descripcion: "Marca vieja",
+      EstaEliminado: false,
+    } as any);
+    vi.mocked(prisma.marca.findMany).mockResolvedValue([]);
     vi.mocked(prisma.marca.update).mockResolvedValue({
       Id: 1,
       Descripcion: "Marca editada",
@@ -346,5 +352,117 @@ describe("DELETE /api/marcas", () => {
     const data = await res.json();
     expect(res.status).toBe(409);
     expect(data.error.message).toContain("productos asociados");
+  });
+});
+
+describe("/api/marcas — sin nombres repetidos", () => {
+  const auth = {
+    tenantId: 1,
+    usuarioId: 1,
+    user: {} as any,
+    sucursalId: 0,
+    isSuperAdmin: false,
+    permissions: ["productos"],
+  };
+  const pedido = (method: string, body?: object, query = "") =>
+    new NextRequest(`http://localhost:3000/api/marcas${query}`, {
+      method,
+      ...(body && { body: JSON.stringify(body) }),
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(auth as any);
+  });
+
+  it("POST rechaza una marca activa con el mismo nombre (mayúsculas, acentos y espacios)", async () => {
+    vi.mocked(prisma.marca.findMany).mockResolvedValue([
+      { Descripcion: "Café Marolio", EstaEliminado: false },
+    ] as any);
+    const res = await POST(pedido("POST", { Descripcion: "  cafe   MAROLIO " }));
+    const data = await res.json();
+    expect(res.status).toBe(409);
+    expect(data.error.message).toBe('Ya existe la marca "Café Marolio"');
+    expect(prisma.marca.create).not.toHaveBeenCalled();
+  });
+
+  it("POST sugiere reactivar si la marca con ese nombre está desactivada", async () => {
+    vi.mocked(prisma.marca.findMany).mockResolvedValue([
+      { Descripcion: "Arcor", EstaEliminado: true },
+    ] as any);
+    const res = await POST(pedido("POST", { Descripcion: "arcor" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toContain("reactivala");
+  });
+
+  it("PATCH rechaza renombrar a una marca activa existente", async () => {
+    vi.mocked(prisma.marca.findUnique).mockResolvedValue({
+      Descripcion: "Arcor",
+      EstaEliminado: false,
+    } as any);
+    vi.mocked(prisma.marca.findMany).mockResolvedValue([
+      { Descripcion: "Bagley", EstaEliminado: false },
+    ] as any);
+    const res = await PATCH(pedido("PATCH", { Id: 1, Descripcion: "BAGLEY" }));
+    expect(res.status).toBe(409);
+    expect(prisma.marca.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH deja cambiar solo mayúsculas del propio nombre sin buscar repetidas", async () => {
+    vi.mocked(prisma.marca.findUnique).mockResolvedValue({
+      Descripcion: "arcor",
+      EstaEliminado: false,
+    } as any);
+    vi.mocked(prisma.marca.update).mockResolvedValue({
+      Id: 1,
+      Descripcion: "Arcor",
+      EstaEliminado: false,
+    } as any);
+    const res = await PATCH(pedido("PATCH", { Id: 1, Descripcion: "Arcor" }));
+    expect(res.status).toBe(201);
+    expect(prisma.marca.findMany).not.toHaveBeenCalled();
+  });
+
+  it("PATCH no reactiva una marca si ya hay otra activa con el mismo nombre", async () => {
+    vi.mocked(prisma.marca.findUnique).mockResolvedValue({
+      Descripcion: "Arcor",
+      EstaEliminado: true,
+    } as any);
+    vi.mocked(prisma.marca.findMany).mockResolvedValue([
+      { Descripcion: "ARCOR", EstaEliminado: false },
+    ] as any);
+    const res = await PATCH(pedido("PATCH", { Id: 1, EstaEliminado: false }));
+    expect(res.status).toBe(409);
+    expect(prisma.marca.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH devuelve 404 si la marca no existe", async () => {
+    vi.mocked(prisma.marca.findUnique).mockResolvedValue(null);
+    const res = await PATCH(pedido("PATCH", { Id: 99, Descripcion: "X" }));
+    expect(res.status).toBe(404);
+  });
+
+  it("DELETE (toggle) no reactiva si ya hay otra activa con el mismo nombre", async () => {
+    vi.mocked(prisma.marca.findUnique).mockResolvedValue({
+      Descripcion: "Arcor",
+      EstaEliminado: true,
+    } as any);
+    vi.mocked(prisma.marca.findMany).mockResolvedValue([
+      { Descripcion: "Arcor", EstaEliminado: false },
+    ] as any);
+    const res = await DELETE(pedido("DELETE", undefined, "?Id=1"));
+    expect(res.status).toBe(409);
+    expect(prisma.marca.update).not.toHaveBeenCalled();
+  });
+
+  it("DELETE (toggle) desactiva sin buscar repetidas", async () => {
+    vi.mocked(prisma.marca.findUnique).mockResolvedValue({
+      Descripcion: "Arcor",
+      EstaEliminado: false,
+    } as any);
+    vi.mocked(prisma.marca.update).mockResolvedValue({ Id: 1 } as any);
+    const res = await DELETE(pedido("DELETE", undefined, "?Id=1"));
+    expect(res.status).toBe(200);
+    expect(prisma.marca.findMany).not.toHaveBeenCalled();
   });
 });

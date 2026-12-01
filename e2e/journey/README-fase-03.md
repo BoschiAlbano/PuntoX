@@ -18,6 +18,7 @@ Crear y gestionar los datos maestros del catálogo que serán usados como prerre
 
 - [ ] **3.1** Tab "Marcas" visible en `/productos`
 - [ ] **3.2** Crear marca `"Marca Test E2E"` → guardar → aparece en tabla
+- [x] **3.2b** Crear otra con el mismo nombre en minúsculas y con espacios → 409 `Ya existe la marca "…"`, el modal sigue abierto (01/12/2026)
 - [ ] **3.3** Buscar `"Marca Test E2E"` en buscador → resultado correcto
 - [ ] **3.4** Editar marca → cambiar nombre a `"Marca Test E2E Editada"` → guardar → verificar cambio
 - [ ] **3.5** Eliminar la marca editada → confirmación → desaparece de tabla
@@ -52,7 +53,7 @@ Crear y gestionar los datos maestros del catálogo que serán usados como prerre
 ## Datos de prueba
 
 ```
-Marca temporal:    "Marca Test E2E" → renombrar/eliminar
+Marca temporal:    "Marca Test E2E <sufijo>" → renombrar/desactivar (sufijo único por corrida: las marcas no repiten nombre)
 Rubro temporal:    "Rubro Test E2E" → renombrar/eliminar
 Unidad temporal:   "Temporal" → eliminar
 
@@ -76,8 +77,8 @@ pnpm test:e2e -- e2e/journey/02-maestros.spec.ts --project=chromium
 ## Estado
 
 - **Implementación:** ✅ Completada
-- **Tests escritos:** 17 / 17
-- **Tests pasando:** 17 / 17
+- **Tests escritos:** 18 / 18
+- **Tests pasando:** 18 / 18 (bloque Marcas: 7/7 el 01/12/2026)
 
 ## Descubrimientos clave
 

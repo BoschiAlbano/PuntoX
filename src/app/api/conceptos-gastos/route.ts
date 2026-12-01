@@ -5,6 +5,7 @@ import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/c
 import { z } from "zod";
 import { ZodError } from "zod";
 import { handleError } from "@/lib/errors/handler";
+import { normalizarTexto } from "@/lib/utils/normalizarTexto";
 import { createError } from "@/lib/errors/types";
 
 const createConceptoGastoSchema = z.object({
@@ -14,16 +15,6 @@ const createConceptoGastoSchema = z.object({
     .min(1, "La descripción es requerida"),
   EstaEliminado: z.boolean().optional().default(false),
 });
-
-/** "  Librería " y "libreria" son el mismo concepto. */
-function normalizar(texto: string): string {
-  return texto
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLowerCase();
-}
 
 export async function GET(req: NextRequest) {
   const { tenantId } = await getAuthContext({
@@ -76,8 +67,8 @@ export async function POST(req: NextRequest) {
       where: { TenantId: BigInt(tenantId), EstaEliminado: false },
       select: { Descripcion: true },
     });
-    const nuevo = normalizar(validatedData.Descripcion);
-    const repetido = existentes.find((c) => normalizar(c.Descripcion) === nuevo);
+    const nuevo = normalizarTexto(validatedData.Descripcion);
+    const repetido = existentes.find((c) => normalizarTexto(c.Descripcion) === nuevo);
     if (repetido) {
       throw createError.conflict(
         `Ya existe el concepto "${repetido.Descripcion}"`,

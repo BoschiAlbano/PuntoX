@@ -1,4 +1,5 @@
 import { modalMotionProps } from "@/lib/motionConfig";
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import { useState, useEffect, useRef } from "react";
 import {
   Modal,
@@ -329,8 +330,8 @@ export default function ProductoForm({
         body: JSON.stringify(data),
       });
       if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Error al crear marca");
+        const error = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(error, "Error al crear marca"));
       }
       return res.json();
     },

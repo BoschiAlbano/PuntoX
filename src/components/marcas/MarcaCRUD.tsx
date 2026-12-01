@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { addToast } from "@heroui/react";
 import GenericCrud from "@/components/shared/GenericCrud";
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import MarcaForm, { Marca } from "./MarcaForm";
 import StatusBadge from "@/components/shared/StatusBadge";
 import DetailField from "@/components/shared/DetailField";
@@ -23,7 +24,7 @@ async function bulkPatchMarcas(
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error || err?.message || "Error al actualizar");
+      throw new Error(extractErrorMessage(err, "Error al actualizar"));
     }
   }
 }
