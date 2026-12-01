@@ -124,7 +124,6 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): las 14 fases escrit
 - [x] Fase 11 — Sucursales
 - [x] Fases 12, 13 — Analytics y Viaje completo
 - [ ] **Errores encontrados por las fases 11–13** (detalle en `e2e/journey/README-fase-11.md`, `-12.md` y `-13.md`):
-  - Analíticas: sin filtro por sucursal (suma todo el comercio; el Dashboard usa la sucursal activa).
   - Dashboard: modal de inventario crítico inaccesible; "Pendientes"/"Rechazadas"/"Estado" fijos.
   - Sucursales: sin acciones en la tabla; una sucursal desactivada no se puede ver ni reactivar y sigue contando para el plan.
   - Marcas duplicadas permitidas; el perfil del negocio puede guardarse a medias.
@@ -134,6 +133,7 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): las 14 fases escrit
 - [x] **Nota de Crédito desde la factura** (30/11/2026) — se quitó del punto de venta, donde la factura se indicaba solo por número (cada tipo numera aparte y podía quedar asociada a otra). Botón en el detalle de la factura: productos y cantidades a devolver, con precios, descuento y letra de la factura; no se puede acreditar más de lo facturado (`POST /api/comprobantes/nota-credito`, cálculo en `src/lib/comprobantes/notaCredito.ts`).
 - [x] **Aviso de gasto o compra mayor al efectivo en caja** (30/11/2026; compras 01/12/2026) — informa y deja confirmar.
 - [x] **Edición de clientes y proveedores** (30/11/2026) — la pantalla de edición mostraba el primer registro de la lista (la API ignoraba `?Id=`); en clientes además no cargaba condición de IVA, ubicación ni cuenta corriente.
+- [x] **Filtro por sucursal en Analíticas** (01/12/2026) — selector "Sucursal" (con "Todas las sucursales"); un administrador elige cualquiera del comercio y un empleado las asignadas. Se aplica a KPIs, gráficos y datos complementarios (`?sucursal=<Id>`, `src/lib/analiticas/filtroSucursal.ts`).
 - [x] **Números de Analíticas, Dashboard y resumen diario** (01/12/2026) — una sola definición de ventas netas (`src/lib/analiticas/ventas.ts`): ventas + ND − NC, sin volver a restar el descuento, sin compras ni cobros de cuenta corriente. Corrige Ingresos Netos, IVA Facturado, Margen, medios de pago, "Ventas del día" y el resumen diario por email (contaba dos veces las ventas a cuenta corriente). Días y meses en hora Argentina (antes, después de las 21 h las ventas caían en el día siguiente).
 - [x] **Método de pago al quitar un pago** (01/12/2026) — en Ventas y Compras, quitar el único pago dejaba el selector en "Tarjeta" y el siguiente cobro se registraba como tarjeta aunque fuera efectivo. Ahora vuelve al método del pago quitado.
 - [x] **Mismo producto en dos renglones** (30/11/2026) — en Ventas y Compras fallaba al guardar ("Uno o más productos no fueron encontrados"): pasaba con precio especial (`código*precio`) o con "unificar renglones" desactivado.

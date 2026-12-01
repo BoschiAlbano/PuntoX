@@ -3,6 +3,7 @@ import prisma from "@/DB/prisma";
 import { parseFechaDesde, parseFechaHasta } from "@/lib/utils/rangoFechas";
 import { handleError } from "@/lib/errors/handler";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { sucursalDeAnaliticas } from "@/lib/analiticas/filtroSucursal";
 import { PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 
 /**
@@ -16,10 +17,15 @@ import { PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
  */
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const ctx = await getAuthContext({
       req,
       permission: GET_PERMISSIONS.ANALITICAS, // Mismo permiso que productos por coherencia
     });
+    const { tenantId } = ctx;
+    // Filtro de sucursal de la pantalla (no la sucursal activa del header)
+    const sucursalId = await sucursalDeAnaliticas(req, ctx);
+    /** Para comprobantes, cajas, gastos y movimientos (todos tienen SucursalId). */
+    const porSucursal = sucursalId !== undefined ? { SucursalId: sucursalId } : {};
     const searchParams = req.nextUrl.searchParams;
     const tipo = searchParams.get("tipo") || "todos";
 
@@ -40,6 +46,7 @@ export async function GET(req: NextRequest) {
         where: {
           TenantId: tenantIdBigInt,
           EstaEliminado: false,
+          ...(sucursalId !== undefined && { Caja: { SucursalId: sucursalId } }),
           Fecha: {
             gte: fechaDesde,
             lte: fechaHasta,
@@ -72,6 +79,7 @@ export async function GET(req: NextRequest) {
       const cajas = await prisma.caja.findMany({
         where: {
           TenantId: tenantIdBigInt,
+          ...porSucursal,
           EstaEliminado: false,
           FechaApertura: {
             gte: fechaDesde,

@@ -4,6 +4,7 @@ import { parseFechaDesde, parseFechaHasta } from "@/lib/utils/rangoFechas";
 import { handleError } from "@/lib/errors/handler";
 import { TIPO_COMPROBANTE_VENTA, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { sucursalDeAnaliticas } from "@/lib/analiticas/filtroSucursal";
 import { resumenVentas } from "@/lib/analiticas/ventas";
 
 // Solo comprobantes de venta: los renglones de compras, notas de crédito y cobros de cuenta corriente
@@ -27,10 +28,15 @@ const TIPOS_VENTA_ANALITICA = [
  */
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const ctx = await getAuthContext({
       req,
       permission: GET_PERMISSIONS.ANALITICAS, // Mismo permiso que productos por coherencia
     });
+    const { tenantId } = ctx;
+    // Filtro de sucursal de la pantalla (no la sucursal activa del header)
+    const sucursalId = await sucursalDeAnaliticas(req, ctx);
+    /** Para comprobantes, cajas, gastos y movimientos (todos tienen SucursalId). */
+    const porSucursal = sucursalId !== undefined ? { SucursalId: sucursalId } : {};
 
     const searchParams = req.nextUrl.searchParams;
 
@@ -61,10 +67,12 @@ export async function GET(req: NextRequest) {
     const [actual, anterior] = await Promise.all([
       resumenVentas({
         tenantId: tenantIdBigInt,
+        sucursalId,
         fecha: { gte: fechaDesde, lte: fechaHasta },
       }),
       resumenVentas({
         tenantId: tenantIdBigInt,
+        sucursalId,
         fecha: { gte: fechaDesdeAnterior, lte: fechaHastaAnterior },
       }),
     ]);
@@ -93,6 +101,7 @@ export async function GET(req: NextRequest) {
       where: {
         TenantId: tenantIdBigInt,
         EstaEliminado: false,
+        ...porSucursal,
       },
       orderBy: {
         FechaApertura: "desc",
@@ -147,6 +156,7 @@ export async function GET(req: NextRequest) {
         EstaEliminado: false,
         Comprobante: {
           TipoComprobante: { in: TIPOS_VENTA_ANALITICA },
+          ...porSucursal,
           Fecha: {
             gte: fechaDesde,
             lte: fechaHasta,
@@ -166,6 +176,7 @@ export async function GET(req: NextRequest) {
           EstaEliminado: false,
           Comprobante: {
             TipoComprobante: { in: TIPOS_VENTA_ANALITICA },
+            ...porSucursal,
             Fecha: {
               gte: fechaDesdeAnterior,
               lte: fechaHastaAnterior,
@@ -199,6 +210,7 @@ export async function GET(req: NextRequest) {
         Comprobante: {
           TenantId: tenantIdBigInt,
           EstaEliminado: false,
+          ...porSucursal,
           Fecha: {
             gte: fechaDesde,
             lte: fechaHasta,
@@ -213,6 +225,7 @@ export async function GET(req: NextRequest) {
         Comprobante: {
           TenantId: tenantIdBigInt,
           EstaEliminado: false,
+          ...porSucursal,
           Fecha: {
             gte: fechaDesdeAnterior,
             lte: fechaHastaAnterior,

@@ -4,7 +4,9 @@ import { fechaArgentina } from "@/lib/utils/rangoFechas";
 import { useState, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { DateRangePicker, Button } from "@heroui/react";
+import { DateRangePicker, Button, Select, SelectItem } from "@heroui/react";
+import { useSucursales } from "@/hooks/useSucursales";
+import { useUserStore } from "@/store/useUserStore";
 import { parseDate, type CalendarDate } from "@internationalized/date";
 import {
   DollarSign,
@@ -75,6 +77,25 @@ function AnaliticasContent() {
     fechaHasta: fechasPorDefecto.hasta,
   });
 
+  // Filtro de sucursal ("todas" = todo el comercio). Se aplica al elegirla.
+  // Los administradores ven todas las sucursales del comercio; un empleado,
+  // las que tiene asignadas (el servidor lo controla igual).
+  const [sucursal, setSucursal] = useState("todas");
+  const { isAdministrador, isSuperAdmin, branches } = useUserStore();
+  const { data: sucursalesComercio = [] } = useSucursales();
+  const opcionesSucursal = useMemo(
+    () =>
+      (isAdministrador || isSuperAdmin
+        ? sucursalesComercio.map((s) => ({ id: String(s.Id), nombre: s.nombre }))
+        : branches.map((b) => ({ id: String(b.Id), nombre: b.Nombre }))
+      ).filter((o) => o.id && o.nombre),
+    [isAdministrador, isSuperAdmin, sucursalesComercio, branches],
+  );
+  const nombreSucursal =
+    sucursal === "todas"
+      ? "Todas las sucursales"
+      : (opcionesSucursal.find((o) => o.id === sucursal)?.nombre ?? "");
+
   const dateRangeValue = useMemo(
     () => ({ start: parseDate(fechaDesde), end: parseDate(fechaHasta) }),
     [fechaDesde, fechaHasta],
@@ -98,25 +119,30 @@ function AnaliticasContent() {
   const { data: kpisData, isLoading: kpisLoading } = useKPIs({
     fechaDesde: filtrosActivos.fechaDesde,
     fechaHasta: filtrosActivos.fechaHasta,
+    sucursal,
   });
   const { data: graficasIngresos, isLoading: ingresosLoading } = useGraficas({
     tipo: "ingresos",
     fechaDesde: filtrosActivos.fechaDesde,
     fechaHasta: filtrosActivos.fechaHasta,
+    sucursal,
   });
   const { data: graficasPagos, isLoading: pagosLoading } = useGraficas({
     tipo: "pagos",
     fechaDesde: filtrosActivos.fechaDesde,
     fechaHasta: filtrosActivos.fechaHasta,
+    sucursal,
   });
   const { data: graficasProductos, isLoading: productosLoading } = useGraficas({
     tipo: "productos",
     fechaDesde: filtrosActivos.fechaDesde,
     fechaHasta: filtrosActivos.fechaHasta,
+    sucursal,
   });
   const { data: complementariosData } = useComplementarios({
     fechaDesde: filtrosActivos.fechaDesde,
     fechaHasta: filtrosActivos.fechaHasta,
+    sucursal,
   });
 
   const isRefreshing =
@@ -129,7 +155,8 @@ function AnaliticasContent() {
           Resumen de Analíticas
         </h1>
         <p className="text-slate-500">
-          Período: {filtrosActivos.fechaDesde} al {filtrosActivos.fechaHasta}
+          Período: {filtrosActivos.fechaDesde} al {filtrosActivos.fechaHasta} ·{" "}
+          {nombreSucursal}
         </p>
       </div>
 
@@ -161,6 +188,31 @@ function AnaliticasContent() {
                 onChange={handleDateRangeChange}
                 className="w-full lg:w-auto lg:min-w-[300px]"
               />
+
+              {opcionesSucursal.length > 1 && (
+                <Select
+                  aria-label="Sucursal"
+                  size="sm"
+                  variant="bordered"
+                  selectedKeys={[sucursal]}
+                  disallowEmptySelection
+                  onChange={(e) => e.target.value && setSucursal(e.target.value)}
+                  className="w-full lg:w-56"
+                  classNames={{ trigger: dateRangeCls.inputWrapper }}
+                  startContent={<Store size={14} className="text-[#67afc3] shrink-0" />}
+                >
+                  {[
+                    <SelectItem key="todas" textValue="Todas las sucursales">
+                      Todas las sucursales
+                    </SelectItem>,
+                    ...opcionesSucursal.map((o) => (
+                      <SelectItem key={o.id} textValue={o.nombre}>
+                        {o.nombre}
+                      </SelectItem>
+                    )),
+                  ]}
+                </Select>
+              )}
 
               <div className="flex gap-2 w-full lg:w-auto lg:ml-auto">
                 <Button

@@ -89,13 +89,16 @@ const fetchKPIs = async ({
   fechaHasta,
   periodo,
   signal,
+  sucursal,
 }: {
   fechaDesde?: string;
   fechaHasta?: string;
   periodo?: "semanal" | "mensual";
+  sucursal?: string;
   signal?: AbortSignal;
 }): Promise<KPIData> => {
   const params = new URLSearchParams();
+  if (sucursal && sucursal !== "todas") params.append("sucursal", sucursal);
   if (fechaDesde) params.append("fechaDesde", fechaDesde);
   if (fechaHasta) params.append("fechaHasta", fechaHasta);
   if (periodo) params.append("periodo", periodo);
@@ -120,14 +123,17 @@ const fetchGraficas = async ({
   fechaHasta,
   agrupacion,
   signal,
+  sucursal,
 }: {
   tipo: string;
   fechaDesde?: string;
   fechaHasta?: string;
   agrupacion?: "dia" | "semana" | "mes";
+  sucursal?: string;
   signal?: AbortSignal;
 }): Promise<GraficaData> => {
   const params = new URLSearchParams();
+  if (sucursal && sucursal !== "todas") params.append("sucursal", sucursal);
   params.append("tipo", tipo);
   if (fechaDesde) params.append("fechaDesde", fechaDesde);
   if (fechaHasta) params.append("fechaHasta", fechaHasta);
@@ -155,13 +161,16 @@ const fetchComplementarios = async ({
   fechaDesde,
   fechaHasta,
   signal,
+  sucursal,
 }: {
   tipo?: string;
   fechaDesde?: string;
   fechaHasta?: string;
+  sucursal?: string;
   signal?: AbortSignal;
 }): Promise<ComplementariosData> => {
   const params = new URLSearchParams();
+  if (sucursal && sucursal !== "todas") params.append("sucursal", sucursal);
   if (tipo) params.append("tipo", tipo);
   if (fechaDesde) params.append("fechaDesde", fechaDesde);
   if (fechaHasta) params.append("fechaHasta", fechaHasta);
@@ -187,17 +196,20 @@ export function useKPIs({
   fechaDesde,
   fechaHasta,
   periodo = "mensual",
+  sucursal,
   enabled = true,
 }: {
   fechaDesde?: string;
   fechaHasta?: string;
+  /** Id de sucursal, o "todas" / vacío para todo el comercio. */
+  sucursal?: string;
   periodo?: "semanal" | "mensual";
   enabled?: boolean;
 }) {
   return useQuery({
-    queryKey: ["analiticas", "kpis", fechaDesde, fechaHasta, periodo],
+    queryKey: ["analiticas", "kpis", fechaDesde, fechaHasta, periodo, sucursal],
     queryFn: ({ signal }) =>
-      fetchKPIs({ fechaDesde, fechaHasta, periodo, signal }),
+      fetchKPIs({ fechaDesde, fechaHasta, periodo, sucursal, signal }),
     enabled: enabled && !!fechaDesde && !!fechaHasta, // Solo ejecutar si las fechas están definidas
     refetchInterval: 120000, // 2 minutos
     ...analyticsQueryOptions,
@@ -209,12 +221,14 @@ export function useGraficas({
   fechaDesde,
   fechaHasta,
   agrupacion = "dia",
+  sucursal,
   enabled = true,
 }: {
   tipo: string;
   fechaDesde?: string;
   fechaHasta?: string;
   agrupacion?: "dia" | "semana" | "mes";
+  sucursal?: string;
   enabled?: boolean;
 }) {
   return useQuery({
@@ -225,9 +239,10 @@ export function useGraficas({
       fechaDesde,
       fechaHasta,
       agrupacion,
+      sucursal,
     ],
     queryFn: ({ signal }) =>
-      fetchGraficas({ tipo, fechaDesde, fechaHasta, agrupacion, signal }),
+      fetchGraficas({ tipo, fechaDesde, fechaHasta, agrupacion, sucursal, signal }),
     enabled: enabled && !!fechaDesde && !!fechaHasta, // Solo ejecutar si las fechas están definidas
     ...analyticsQueryOptions,
   });
@@ -237,17 +252,19 @@ export function useComplementarios({
   tipo,
   fechaDesde,
   fechaHasta,
+  sucursal,
   enabled = true,
 }: {
   tipo?: string;
   fechaDesde?: string;
   fechaHasta?: string;
+  sucursal?: string;
   enabled?: boolean;
 }) {
   return useQuery({
-    queryKey: ["analiticas", "complementarios", tipo, fechaDesde, fechaHasta],
+    queryKey: ["analiticas", "complementarios", tipo, fechaDesde, fechaHasta, sucursal],
     queryFn: ({ signal }) =>
-      fetchComplementarios({ tipo, fechaDesde, fechaHasta, signal }),
+      fetchComplementarios({ tipo, fechaDesde, fechaHasta, sucursal, signal }),
     enabled: enabled && !!fechaDesde && !!fechaHasta, // Solo ejecutar si las fechas están definidas
     ...analyticsQueryOptions,
   });

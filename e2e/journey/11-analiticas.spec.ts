@@ -673,17 +673,55 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
     await verificarGraficos(page, carga);
   });
 
-  test.fixme("12.11 filtro por sucursal en /analiticas", async () => {
-    // ERROR/FALTANTE DE LA APP: /analiticas no tiene filtro por sucursal y las
-    // APIs /api/analiticas/* agregan TODO el comercio (no filtran SucursalId
-    // ni aceptan un parámetro de sucursal), mientras que /dashboard sí usa la
-    // sucursal activa. Cuando exista el filtro, completar este test: elegirlo
-    // en la pantalla (no en el selector global del header) y verificar que
-    // las 5 consultas lleven el parámetro y que los KPIs cambien.
+  test("12.11 filtro por sucursal en /analiticas", async () => {
+    // El filtro va como ?sucursal=<Id> (independiente de la sucursal activa
+    // del header). La sucursal activa del usuario se toma del dashboard.
+    const hoy = hoyAR();
+    const consulta = esperarApi(page, "/api/dashboard/summary");
+    await page.goto("/dashboard");
+    const sucursal = (await consulta).request().headers()["x-sucursal-id"];
+    expect(sucursal, "header x-sucursal-id").toMatch(/^\d+$/);
+
+    // Con sucursal: ventas netas de esa sucursal según la base
+    await expect
+      .poll(
+        async () => {
+          const kpis = await pedir<Kpis>(page, "/api/analiticas/kpis", {
+            fechaDesde: hoy,
+            fechaHasta: hoy,
+            sucursal,
+          });
+          const base = await totalesEnBase(
+            inicioDelDia(hoy),
+            finDelDia(hoy),
+            Number(sucursal),
+          );
+          const esperado =
+            base.total(VENTAS) - base.total(NOTA_CREDITO) + base.total(NOTA_DEBITO);
+          return centavos(kpis.kpis.ingresosNetos.valor) - centavos(esperado);
+        },
+        { timeout: 60_000, intervals: [2_000, 5_000] },
+      )
+      .toBe(0);
+
+    // Una sucursal que no es del comercio se rechaza
+    const ajena = await page.request.get(
+      "/api/analiticas/kpis?sucursal=999999999",
+    );
+    expect(ajena.status()).toBe(404);
+
+    // El selector aparece solo si el comercio tiene más de una sucursal
+    const sucursales = await pedir<{ data: unknown[] }>(page, "/api/sucursales", {});
     await page.goto("/analiticas");
-    await expect(page.getByLabel(/Sucursal/i).filter({ visible: true })).toBeVisible({
+    await expect(page.getByLabel("Rango de fechas").filter({ visible: true })).toBeVisible({
       timeout: 30_000,
     });
+    const selector = page.getByLabel("Sucursal", { exact: true }).filter({ visible: true });
+    if (sucursales.data.length > 1) {
+      await expect(selector).toBeVisible();
+    } else {
+      await expect(selector).toHaveCount(0);
+    }
   });
 
   // ── Errores de la app encontrados (ver README-fase-12.md) ──────────────────

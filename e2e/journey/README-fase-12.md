@@ -58,7 +58,7 @@ Datos de referencia (comercio E2E, 30/11/2026, una sola sucursal): 11 Facturas B
 3. ✅ **Corregido (01/12/2026).** **Mix de Medios de Pago cuenta pagos de compras y devoluciones de NC como cobros** (era `test.fixme`; ahora activo). `graficas/route.ts:136-152` (tipo `pagos`) toma todas las `FormaPago` del período sin filtrar `TipoComprobante`. Hoy "Efectivo" muestra $17.000 de más: $5.000 de la compra + $6.000 de NC sumados en vez de restados.
 4. ✅ **Corregido (01/12/2026).** **"Ventas del día" (dashboard) no refleja NC ni ND** (era `test.fixme`; ahora activo). `src/app/api/dashboard/summary/route.ts:51-57` solo suma facturas, presupuestos y remitos; "Neto del día" y "Emitidas" heredan el error. Hoy muestra $29.200; lo esperado es $23.926 (diferencia $5.274 = 6.000 − 726). Lo mismo `payment-methods/route.ts:47` (la "Cobranza del día" no incluye lo cobrado por ND ni descuenta lo devuelto por NC).
 5. **La lista de alertas de stock no se puede abrir** (`test.fixme`). `src/app/(dashboard)/dashboard/page.tsx:24` usa `useDisclosure()` sin `onOpen` y ningún elemento abre el modal "Alertas de Inventario Crítico" (líneas 397-540): código muerto.
-6. **12.11 — Analíticas sin filtro por sucursal** (`test.fixme`). Las APIs `/api/analiticas/*` agregan todo el comercio (no leen `x-sucursal-id` ni un parámetro), mientras que `/dashboard` es de la sucursal activa: con más de una sucursal, los dos tableros no son comparables.
+6. ✅ **Agregado (01/12/2026): filtro por sucursal** (era `test.fixme`; ahora activo). Selector "Sucursal" en `/analiticas` (solo si el comercio tiene más de una) que manda `?sucursal=<Id>` a las tres APIs (`src/lib/analiticas/filtroSucursal.ts`): un administrador elige cualquier sucursal del comercio; un empleado, las asignadas. Antes: Las APIs `/api/analiticas/*` agregan todo el comercio (no leen `x-sucursal-id` ni un parámetro), mientras que `/dashboard` es de la sucursal activa: con más de una sucursal, los dos tableros no son comparables.
 
 Sin test (dependen de la hora o no son verificables de forma estable):
 
@@ -81,8 +81,8 @@ npx playwright test e2e/journey/11-analiticas.spec.ts --project=chromium --worke
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 13 (11 activos + 2 `test.fixme`: filtro por sucursal y alertas de stock)
-- **Tests pasando:** 11 / 11 activos (Chromium)
+- **Tests escritos:** 13 (12 activos + 1 `test.fixme`: alertas de stock)
+- **Tests pasando:** 12 / 12 activos (Chromium)
 
 ### Corrección (01/12/2026)
 
