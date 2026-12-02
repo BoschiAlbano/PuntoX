@@ -53,7 +53,7 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja |
 | `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto (sin nombres repetidos) |
 | `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro (modo "puesto de caja separado"), de la más vieja a la más nueva |
-| `/api/cobros/[id]` | POST | `caja:set` | Cobrar en la caja una factura pendiente |
+| `/api/cobros/[id]` | POST | `caja:set` | Cobrar en la caja una factura pendiente y autorizarla en ARCA |
 
 ## Clientes
 

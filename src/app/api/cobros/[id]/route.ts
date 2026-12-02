@@ -10,6 +10,11 @@ import {
   TIPO_MOVIMIENTO,
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
+import { requiereAutorizacionAfip } from "@/lib/constants/afip";
+import {
+  autorizarComprobante,
+  isFacturacionElectronicaHabilitada,
+} from "@/lib/services/facturacion.service";
 
 const formaPagoSchema = z.object({
   tipoPago: z.number().int().min(1).max(5),
@@ -348,7 +353,19 @@ export async function POST(
       };
     });
 
-    return NextResponse.json({ cobro: result });
+    // ARCA: con "puesto de caja separado" la factura se emite en el mostrador
+    // sin cobrar y recién se autoriza acá, al cobrarla (así no se pide CAE de
+    // una venta que puede no cobrarse). Antes nunca se enviaba y quedaba sin
+    // CAE. Igual que en una venta común: si ARCA falla, el cobro queda hecho
+    // y la factura se reprocesa desde Caja.
+    const arca = await autorizarCobroEnArca({
+      comprobanteId,
+      tenantId: BigInt(tenantId),
+      tipoComprobante: nuevoTipo ?? comprobante.TipoComprobante,
+      sucursalId: comprobante.SucursalId ?? caja.SucursalId,
+    });
+
+    return NextResponse.json({ cobro: { ...result, ...arca } });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
@@ -357,5 +374,81 @@ export async function POST(
       );
     }
     return handleError(error);
+  }
+}
+
+/** Lo que el ticket necesita de ARCA (todo vacío si no corresponde facturar). */
+type ArcaCobro = {
+  arcaStatus: "AUTORIZADO" | "RECHAZADO" | null;
+  cae?: string;
+  caeFchVto?: string;
+  cbteNumero?: number;
+  puntoVenta?: number;
+  arcaErrores?: string;
+};
+
+/**
+ * Autoriza en ARCA la factura recién cobrada, si es un comprobante fiscal y el
+ * comercio tiene la facturación electrónica habilitada. Usa el punto de venta
+ * de la sucursal donde se emitió la factura. Nunca lanza: un error de ARCA no
+ * deshace el cobro.
+ */
+async function autorizarCobroEnArca({
+  comprobanteId,
+  tenantId,
+  tipoComprobante,
+  sucursalId,
+}: {
+  comprobanteId: bigint;
+  tenantId: bigint;
+  tipoComprobante: number;
+  sucursalId: bigint | null;
+}): Promise<ArcaCobro> {
+  if (!requiereAutorizacionAfip(tipoComprobante)) return { arcaStatus: null };
+
+  try {
+    if (!(await isFacturacionElectronicaHabilitada(tenantId))) {
+      return { arcaStatus: null };
+    }
+    if (!sucursalId) {
+      return {
+        arcaStatus: "RECHAZADO",
+        arcaErrores:
+          "No se pudo determinar la sucursal de la factura para elegir el punto de venta de ARCA.",
+      };
+    }
+
+    const arca = await autorizarComprobante(comprobanteId, tenantId, sucursalId);
+    if (!arca.success) {
+      console.warn(
+        `[ARCA] Cobro diferido: comprobante ${comprobanteId} rechazado:`,
+        arca.errores,
+      );
+      return {
+        arcaStatus: "RECHAZADO",
+        arcaErrores:
+          [arca.errores, arca.observaciones].filter(Boolean).join(" | ") ||
+          undefined,
+      };
+    }
+
+    const fe = await prisma.facturaElectronica.findUnique({
+      where: { ComprobanteId: comprobanteId },
+      select: { PuntoVenta: true },
+    });
+    return {
+      arcaStatus: "AUTORIZADO",
+      cae: arca.cae,
+      caeFchVto: arca.caeFchVto,
+      cbteNumero: arca.cbteNumero,
+      puntoVenta: fe?.PuntoVenta,
+    };
+  } catch (err) {
+    console.error("[ARCA] Error no manejado al autorizar un cobro diferido:", err);
+    return {
+      arcaStatus: "RECHAZADO",
+      arcaErrores:
+        "No se pudo conectar con ARCA. La factura quedó cobrada: reintentala desde Caja.",
+    };
   }
 }

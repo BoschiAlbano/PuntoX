@@ -84,7 +84,10 @@ export function CobrarModal({
   comprobante,
 }: CobrarModalProps) {
   const queryClient = useQueryClient();
-  const { configuracion } = useConfiguracion({ enableConfiguracion: true });
+  const { configuracion, fiscal } = useConfiguracion({
+    enableConfiguracion: true,
+    enableFiscal: true,
+  });
 
   // Formas de pago
   const [pagos, setPagos] = useState<Pago[]>([]);
@@ -260,16 +263,37 @@ export function CobrarModal({
         tipoComprobante: tipoLabel,
         formasPago: cobro.formasPago,
         pie: configuracion?.observacionPieFactura ?? "",
+        // ARCA (la factura se autoriza al cobrarla): con CAE el ticket lleva
+        // el número que autorizó ARCA y el QR fiscal.
+        arcaStatus: cobro.arcaStatus ?? undefined,
+        cae: cobro.cae,
+        caeFchVto: cobro.caeFchVto,
+        cuitEmisor: fiscal?.cuit || configuracion?.cuit || "",
+        puntoVentaNum: cobro.puntoVenta,
+        cbteNro: cobro.cbteNumero ?? cobro.numero,
       };
 
       setLastTicketData(ticketData);
       queryClient.invalidateQueries({ queryKey: ["cobros-pendientes"] });
       queryClient.invalidateQueries({ queryKey: ["caja"] });
 
-      addToast({
-        title: "Cobro registrado",
-        description: `${tipoLabel} #${cobro.numero} cobrada con éxito.`,
-      });
+      if (cobro.arcaStatus === "RECHAZADO") {
+        addToast({
+          title: "⚠️ Cobro registrado, pero ARCA no autorizó la factura",
+          description: cobro.arcaErrores
+            ? `${cobro.arcaErrores}. El ticket se imprime sin QR; reintentala desde Caja.`
+            : "El ticket se imprime sin QR; reintentala desde Caja.",
+          color: "warning",
+          timeout: 12000,
+        });
+      } else {
+        addToast({
+          title: "Cobro registrado",
+          description: cobro.cae
+            ? `${tipoLabel} #${cobro.numero} cobrada y autorizada por ARCA. CAE: ${cobro.cae}`
+            : `${tipoLabel} #${cobro.numero} cobrada con éxito.`,
+        });
+      }
 
       setTimeout(() => {
         handlePrint();

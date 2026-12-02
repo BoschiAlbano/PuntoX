@@ -11,7 +11,7 @@ La foto de hoy: qué está terminado, cómo está la calidad y qué falta. Lo pe
 
 | Chequeo | Resultado |
 |---|---|
-| Tests unitarios (Vitest) | 🟢 **932/932** en 186 archivos (~2 min) |
+| Tests unitarios (Vitest) | 🟢 **940/940** en 187 archivos (~2 min) |
 | E2E fases 0–13 (Playwright, Chromium, 1 worker) | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (32 min) |
 | TypeScript (`npx tsc --noEmit`) | 🟢 0 errores |
 | ESLint (`npx eslint src --quiet`) | 🟢 0 errores (quedan ~1100 warnings, ver roadmap) |
@@ -38,7 +38,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 |---|---|---|---|
 | Ventas (POS) | 🟢 | Carrito con búsqueda en pestañas, atajos, precio especial (`código*precio`), descuentos, varias formas de pago, unificar renglones, ticket impreso | [modules/ventas.md](modules/ventas.md) |
 | Notas de Crédito y Débito | 🟢 | NC desde el detalle de la factura (productos y cantidades, sin superar lo facturado); ND con importe libre; ambas A/B/C con ARCA | [modules/ventas.md](modules/ventas.md) |
-| Facturación electrónica (ARCA) | 🟡 | CAE de Facturas, NC y ND A/B/C; punto de venta por sucursal; reproceso individual y en lote; certificados cifrados. **Falta probar en homologación** el descuento global en A/B y **verificar** el modo "puesto de caja separado" (sus facturas no se enviarían a ARCA) | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
+| Facturación electrónica (ARCA) | 🟡 | CAE de Facturas, NC y ND A/B/C; punto de venta por sucursal; reproceso individual y en lote; certificados cifrados. Las facturas del "puesto de caja separado" se autorizan al cobrarlas. **Falta probar en homologación** el descuento global en A/B y el cobro de una factura del puesto de caja separado | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
 | Caja y gastos | 🟢 | Una caja por sucursal, arqueo con efectivo contado obligatorio, gastos por concepto, aviso si un gasto supera el efectivo, email de cierre | [modules/caja.md](modules/caja.md) |
 | Clientes y cuenta corriente | 🟢 | DNI o CUIT validado, condición de IVA, límite de crédito, cobros | [modules/clientes.md](modules/clientes.md) |
 | Proveedores y compras | 🟢 | CUIT validado, cuenta corriente, compras que suben stock y costos y recalculan precios | [modules/proveedores.md](modules/proveedores.md), [modules/compras.md](modules/compras.md) |
@@ -52,7 +52,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Notificaciones y emails | 🟢 | In-app (stock, crédito, seguridad, límite de plan, vencimiento); emails de resumen diario, cierre de caja y vencimiento | [features/notificaciones.md](features/notificaciones.md) |
 | Planes y suscripción | 🟢 | Básico / Intermedio / Pro con límites, avisos de vencimiento, 7 días de gracia y bloqueo | [saas/README.md](saas/README.md) |
 | Panel del superadmin | 🟢 | Comercios, planes, renovación, reset de tienda, transferir propiedad, cache de imágenes | [saas/README.md](saas/README.md) |
-| Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos. **Falta** quitar la calificación inventada del JSON-LD y verificar el dominio en Search Console | [SEO-GUIA.md](SEO-GUIA.md) |
+| Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos, JSON-LD sin calificaciones inventadas. **Falta** verificar el dominio en Search Console | [SEO-GUIA.md](SEO-GUIA.md) |
 | Portal de Proveedores / Marketplace B2B | ⚪ | Spec `SPEC-PROV-001` escrita, sin código | [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) |
 
 **Descartado:** Factura E / Factura M (30/11/2026), desbloqueo automático por intentos (27/11/2026), cambio de email del usuario, envío de comprobantes y estados de cuenta por email (por ahora).
@@ -63,7 +63,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 
 | Suite | Dónde | Estado |
 |---|---|---|
-| Unitarios y de integración | `src/**/*.test.ts(x)` — 67 de API, 47 de `lib`, 43 de componentes, 14 de hooks, 10 de validación de fronteras, 5 otros | 🟢 932/932 |
+| Unitarios y de integración | `src/**/*.test.ts(x)` — 68 de API, 47 de `lib`, 43 de componentes, 14 de hooks, 10 de validación de fronteras, 5 otros | 🟢 940/940 |
 | E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 153 tests | 🟢 152 + 1 salteado |
 | E2E sueltos | `e2e/{caja,ventas,clientes,...}/*.spec.ts` — smoke tests viejos con el usuario `E2E_USER` | ⚪ no se corrieron en la verificación |
 
@@ -73,7 +73,7 @@ Cómo correrlos y convenciones: [TESTING.md](TESTING.md).
 
 ## 5. Pendientes en una línea
 
-- **Antes de producción:** definir precios y límites finales de los planes; probar en homologación una factura A/B con descuento global; verificar que las facturas del modo "puesto de caja separado" lleguen a ARCA; quitar la calificación inventada del JSON-LD de la landing.
+- **Antes de producción:** definir precios y límites finales de los planes; probar en homologación una factura A/B con descuento global y el cobro de una factura del "puesto de caja separado".
 - **Seguridad (decisiones):** pedir cambio de contraseña a los usuarios y evaluar el aviso de la Ley 25.326 por el incidente del 26/11/2026.
 - **Calidad:** ~1100 warnings de ESLint, refactor de pantallas largas, optimización de consultas.
 - **Infraestructura:** Sentry, logging estructurado, caché distribuido, documentación OpenAPI.

@@ -8,6 +8,10 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Correcciones encontradas al revisar la documentación (02/12/2026)
+- **Facturas del "puesto de caja separado" sin CAE** — con ese modo, las facturas A/B/C se emiten en el mostrador sin cobrar y no se enviaban a ARCA ni al emitirlas ni al cobrarlas en Caja › Cobros: quedaban sin CAE salvo un reproceso manual. Ahora `POST /api/cobros/[id]` las autoriza al cobrarlas, con el punto de venta de la sucursal donde se emitieron (o la de la caja si no tiene). Si ARCA rechaza o no responde, el cobro queda hecho, el ticket sale sin QR y avisa para reintentar desde Caja. El ticket del cobro lleva CAE, número de ARCA y QR. Tests nuevos: `src/app/api/cobros/[id]/route.test.ts` (8).
+- **Calificación inventada en la landing** — se quitó el `aggregateRating` (4,8 / 127) del JSON-LD de `src/app/page.tsx`: no había reseñas reales y Google penaliza los datos estructurados falsos.
+
 ### Documentación (02/12/2026)
 - Documentación reorganizada: `ESTADO_ACTUAL`, `ARCHITECTURE` y `SECURITY` reescritos contra el código; nuevo inventario de la API ([API.md](API.md)); `ROADMAP` solo con pendientes; documentos obsoletos a [archivo/](archivo/README.md).
 - Verificación completa: 932/932 tests unitarios, E2E fases 0–13 con 152 en verde y 1 salteado, `tsc` y ESLint sin errores.

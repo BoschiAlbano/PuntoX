@@ -2,7 +2,7 @@
 
 **PuntoX** es un SaaS de gestión comercial y punto de venta para comercios argentinos: ventas con facturación electrónica de ARCA, stock por sucursal, caja, cuentas corrientes de clientes y proveedores, compras, empleados con permisos y analíticas. Cada comercio tiene sus datos aislados y puede tener varias sucursales.
 
-**Estado (02/12/2026):** pre-producción. 932/932 tests unitarios y las 14 fases E2E en verde. Ver [docs/ESTADO_ACTUAL.md](docs/ESTADO_ACTUAL.md).
+**Estado (02/12/2026):** pre-producción. 940/940 tests unitarios y las 14 fases E2E en verde. Ver [docs/ESTADO_ACTUAL.md](docs/ESTADO_ACTUAL.md).
 
 ## Stack
 

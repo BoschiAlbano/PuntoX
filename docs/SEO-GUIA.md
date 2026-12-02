@@ -15,13 +15,12 @@ Qué está hecho para que los buscadores y las redes lean bien la landing, y qu�
 | `robots.txt` | `src/app/robots.ts` | Excluye las rutas reales de la app; apunta al sitemap. Se borró el `public/robots.txt` duplicado |
 | `sitemap.xml` | `src/app/sitemap.ts` | Solo páginas públicas (ya no lista `/login` ni `/register`, que no existen) |
 | Acceso sin sesión | `src/proxy.ts` | `robots.txt`, `sitemap.xml`, `opengraph-image` y `twitter-image` son públicos (antes redirigían al login, también en producción) |
-| JSON-LD | `src/app/page.tsx` | `SoftwareApplication` (con oferta) y `Organization` (con contacto) |
+| JSON-LD | `src/app/page.tsx` | `SoftwareApplication` (con la oferta de 30 días de prueba) y `Organization` (con contacto). Sin `aggregateRating`: se quitó una calificación inventada (4,8 / 127) el 02/12/2026; agregarlo solo con calificaciones reales |
 | PWA | `public/manifest.json`, `public/icon-192.png`, `icon-512.png`, `logo.png` | |
 | Página de pruebas | — | Se borró `/pruebas` |
 
 ## 2. Pendiente
 
-- [ ] **Quitar el `aggregateRating` del JSON-LD** (`src/app/page.tsx`): declara 4,8 estrellas y 127 calificaciones que no existen. Google prohíbe reseñas inventadas en los datos estructurados y puede penalizar el sitio; agregarlo solo cuando haya calificaciones reales.
 - [ ] Redes sociales reales: agregarlas en `sameAs` del JSON-LD (`src/app/page.tsx`) y el `creator` de Twitter en `layout.tsx` cuando existan las cuentas.
 - [ ] Google Search Console: verificar el dominio (hoy no hay `verification.google` en `layout.tsx`), enviar el `sitemap.xml` y pedir la indexación.
 - [ ] Contenido adicional para posicionar (preguntas frecuentes, contacto, casos de uso).

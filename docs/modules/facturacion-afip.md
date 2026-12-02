@@ -13,7 +13,7 @@ Un comprobante va a ARCA si se cumplen **todas** estas condiciones (`isFacturaci
 1. Es un tipo fiscal: Factura A/B/C, Nota de Crédito o Nota de Débito (`TIPOS_COMPROBANTE_FISCAL = [1, 2, 3, 6, 10]`). Presupuestos y remitos nunca van.
 2. El plan del comercio incluye ARCA (`planIncluyeAFIP`; hoy **todos** los planes lo incluyen).
 3. El comercio tiene el interruptor encendido (`Configuracion.AfipHabilitado`) y cargó certificado y clave.
-4. No es una factura diferida del modo "puesto de caja separado" (ver el pendiente en el [ROADMAP](../ROADMAP.md)).
+4. **Cuándo**: al emitir el comprobante; las facturas del modo "puesto de caja separado" se emiten sin cobrar y se autorizan **al cobrarlas** en Caja › Cobros (`POST /api/cobros/[id]`), con el punto de venta de la sucursal donde se emitieron.
 
 Si ARCA rechaza o no responde, el comprobante **igual queda guardado** y se puede reprocesar.
 
@@ -78,7 +78,7 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 
 ## 7. Tests
 
-- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/lib/comprobantes/notaCredito.test.ts`.
+- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/app/api/cobros/[id]/route.test.ts` (autorización al cobrar), `src/lib/comprobantes/notaCredito.test.ts`.
 - **E2E**: el comercio E2E **no usa ARCA**; las fases 8 y 13 prueban NC y ND sin CAE. Las pruebas con ARCA se hacen a mano en homologación.
 
 ## 8. Documentación relacionada

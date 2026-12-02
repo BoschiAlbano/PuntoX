@@ -10,7 +10,7 @@ El turno de caja de cada sucursal: apertura con fondo inicial, todo el dinero qu
 
 1. **Una caja abierta por sucursal.** Si ya hay una abierta (de cualquier usuario), no se puede abrir otra: la API responde con quién la dejó abierta y crea la notificación "Caja abierta sin cerrar" (una sola mientras no se lea).
 2. **Para vender, gastar o comprar hay que tener la caja abierta**: ventas, gastos y compras buscan la caja abierta **por el propio usuario**; sin ella responden "No tienes una caja abierta".
-3. **Puesto de caja separado** (`Configuracion.PuestoCajaSeparado`, en Configuración › Ventas › Caja y pagos): las facturas A/B/C se emiten en el mostrador sin cobrar y quedan **pendientes**; el cajero las cobra en **Caja › Cobros**, de la más vieja a la más nueva. Ver el pendiente sobre ARCA en el [ROADMAP](../ROADMAP.md).
+3. **Puesto de caja separado** (`Configuracion.PuestoCajaSeparado`, en Configuración › Ventas › Caja y pagos): las facturas A/B/C se emiten en el mostrador sin cobrar y quedan **pendientes**; el cajero las cobra en **Caja › Cobros**, de la más vieja a la más nueva. **Al cobrarlas se autorizan en ARCA** (si el comercio la tiene habilitada), con el punto de venta de la sucursal donde se emitieron; si ARCA falla, el cobro queda hecho y se reintenta desde Caja.
 4. **Cierre con monto obligatorio**: hay que escribir el efectivo contado (0 si no quedó). El arqueo compara el efectivo esperado con el contado.
 5. **Aviso de efectivo insuficiente**: si un gasto o una compra en efectivo supera el efectivo de la caja, avisa y deja confirmar.
 6. **Montos máximos** de apertura, cierre y gastos: 999.999.999.999 (`MONTO_CAJA_MAX`).
@@ -42,7 +42,7 @@ El turno de caja de cada sucursal: apertura con fondo inicial, todo el dinero qu
 | `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos |
 | `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto |
 | `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro (puesto de caja separado) |
-| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente |
+| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente (y autorizarla en ARCA) |
 | `/api/tarjetas` | GET | `caja:get` | Tarjetas para los pagos |
 
 ## 4. Pantallas y componentes
@@ -58,5 +58,5 @@ Hooks: `useCaja`, `useCajasQuery`, `useGastos`.
 
 ## 5. Tests
 
-- **Unitarios**: `src/app/api/{caja,cajas,gastos,conceptos-gastos,tarjetas}/route.test.ts`, `src/components/caja/{CajaActual,Cajas}.test.tsx`, `src/lib/caja/emailCierre.test.ts`, `src/test/validation/{caja,gastos}-validation.test.ts`, hooks `useCaja`, `useCajasQuery`, `useGastos`.
+- **Unitarios**: `src/app/api/{caja,cajas,gastos,conceptos-gastos,tarjetas,cobros/[id]}/route.test.ts`, `src/components/caja/{CajaActual,Cajas}.test.tsx`, `src/lib/caja/emailCierre.test.ts`, `src/test/validation/{caja,gastos}-validation.test.ts`, hooks `useCaja`, `useCajasQuery`, `useGastos`.
 - **E2E**: Fase 7 — `e2e/journey/06-caja.spec.ts` (abrir, gastos, cobros, cierre con monto obligatorio, historial); el cierre con el efectivo contado y la reapertura también en la Fase 13.

@@ -4,16 +4,16 @@
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
-**Punto de partida:** todo lo construido está terminado y probado (932/932 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 02/12/2026).
+**Punto de partida:** todo lo construido está terminado y probado (940/940 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 02/12/2026).
 
 ---
 
 ## 🔴 1. Antes de salir a producción
 
 - [ ] **Definir límites y precios de cada plan.** Hoy son de ejemplo: $25.000 / $40.000 / $60.000; el Intermedio tiene 1 sucursal a propósito. Ver [saas/planes-saas.md](saas/planes-saas.md).
-- [ ] **Probar en homologación de ARCA una factura A y una B con descuento global.** El cálculo de neto e IVA está cubierto por tests, pero nunca se envió a ARCA.
-- [ ] **Verificar el modo "puesto de caja separado" con ARCA.** Según el código, las facturas diferidas no se autorizan al emitirse (`!esDiferido` en `POST /api/comprobantes`) y `POST /api/cobros/[id]` no llama a ARCA al cobrarlas: quedarían sin CAE salvo que se reprocesen a mano. El modo lo activa cada comercio en Configuración › Ventas › Caja y pagos (detectado al revisar la documentación, 02/12/2026).
-- [ ] **Quitar la calificación inventada del JSON-LD de la landing** (`aggregateRating` 4,8 / 127 en `src/app/page.tsx`): no hay reseñas reales y Google penaliza los datos estructurados falsos (detectado al revisar la documentación, 02/12/2026).
+- [ ] **Probar en homologación de ARCA**, que nunca se probaron contra ARCA real (sí con tests):
+  - una factura A y una B con descuento global;
+  - una factura del modo "puesto de caja separado" cobrada en Caja › Cobros (desde el 02/12/2026 se autoriza al cobrarla), incluido el caso de cobrarla otro día que el de emisión.
 - [ ] Agregar las redes reales (X, Instagram, LinkedIn) a la metadata y al JSON-LD de la landing cuando existan.
 
 ## 🔴 2. Seguridad — decisiones pendientes

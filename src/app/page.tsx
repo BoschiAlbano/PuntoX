@@ -98,11 +98,8 @@ export default function LandingPage() {
       priceCurrency: "ARS",
       description: "Prueba gratuita de 30 días",
     },
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: "4.8",
-      ratingCount: "127",
-    },
+    // Sin aggregateRating: solo agregarlo con calificaciones reales y
+    // verificables (Google penaliza las reseñas inventadas en el JSON-LD).
     description:
       "Sistema de gestión empresarial completo con control de inventario, punto de venta, facturación electrónica y CRM.",
   };

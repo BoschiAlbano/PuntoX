@@ -24,7 +24,7 @@ Hook: `useConfiguracion` (`src/hooks/useConfiguracion.ts`). Cada pantalla guarda
 2. **Dominio repetido** entre comercios → mensaje claro.
 3. **Permisos**: leer pide `configuracion:get` y modificar `configuracion:set` (cambiar el nombre del comercio también; antes cualquier empleado podía).
 4. **Certificados de ARCA** cifrados con AES-256-GCM; se guarda la fecha de vencimiento.
-5. **Puesto de caja separado**: ver [caja.md](caja.md) y el pendiente con ARCA en el [ROADMAP](../ROADMAP.md).
+5. **Puesto de caja separado**: las facturas se cobran en Caja › Cobros y se autorizan en ARCA al cobrarlas (ver [caja.md](caja.md)).
 
 ## 3. Datos (`Configuracion`)
 

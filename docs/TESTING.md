@@ -6,7 +6,7 @@ PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código)
 
 | Suite | Estado (02/12/2026) | Dónde |
 |---|---|---|
-| Vitest | 🟢 **932/932** en 186 archivos (~2 min) | `src/**/*.test.ts(x)` |
+| Vitest | 🟢 **940/940** en 187 archivos (~2 min) | `src/**/*.test.ts(x)` |
 | Playwright — fases 0 a 13 | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (32 min) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
 
 ---
