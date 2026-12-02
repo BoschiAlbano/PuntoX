@@ -21,9 +21,17 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 
-**Total tests estimados: ~172**
+**Total: 153 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`).
 
-**Última corrida completa** (01/12/2026, Chromium, un worker, fases 0–13 en orden): 147 pasaron, 1 salteado (Fase 5, documentado), 1 falló (2.11, supuesto de datos) y 4 no corrieron por estar en serie detrás. Corregidos 2.11 y 2.12, la Fase 2 pasa 15/15.
+**Última corrida completa** (02/12/2026, Chromium, un worker, fases 0–13 en orden, 32 min): **152 pasaron, 1 salteado, 0 fallaron**. El salteado es el 5.10 (paginación de clientes): se saltea solo si el comercio de prueba tiene una sola página de clientes.
+
+Comando de esa corrida:
+
+```bash
+npx playwright test e2e/auth/login-completo.spec.ts e2e/journey/ --project=chromium --workers=1 --reporter=list
+```
+
+Corrida anterior (01/12/2026): 147 pasaron, 1 salteado, 1 falló (2.11, supuesto de datos) y 4 no corrieron por estar en serie detrás; se corrigieron 2.11 y 2.12.
 
 > Antes de correr la suite, el puerto 3000 tiene que estar libre o con el servidor de **este** repo: con `reuseExistingServer`, Playwright usa cualquier servidor que encuentre ahí.
 
@@ -52,8 +60,10 @@ pnpm test:e2e -- e2e/journey/02-maestros.spec.ts --project=chromium
 
 ### Ejecutar toda la suite journey
 
+Con **un solo worker**: varias fases usan datos que deja la fase anterior (producto, cliente, caja abierta).
+
 ```bash
-pnpm test:e2e -- e2e/journey/ --project=chromium
+pnpm test:e2e -- e2e/auth/login-completo.spec.ts e2e/journey/ --project=chromium --workers=1
 ```
 
 ### Ver el reporte de la última ejecución
@@ -62,15 +72,13 @@ pnpm test:e2e -- e2e/journey/ --project=chromium
 npx playwright show-report
 ```
 
-### Orden de implementación sugerido
+### Al agregar una fase nueva
 
-```
-Semana 1: Fases 1 → 3 → 4    (auth, maestros, productos)
-Semana 2: Fases 5 → 6 → 2    (clientes, proveedores, configuración)
-Semana 3: Fases 7 → 8         (caja + ventas — núcleo del negocio)
-Semana 4: Fases 9 → 10 → 11  (compras, empleados, sucursales)
-Semana 5: Fases 12 → 13       (analytics + viaje integral)
-```
+1. Spec en `e2e/journey/NN-nombre.spec.ts` (el número define el orden de ejecución) y checklist en `README-fase-NN.md`.
+2. Sumarla a la tabla de arriba y actualizar el total.
+3. Si deja datos para otras fases, marcarlos con ⚠️ en su README.
+
+El plan original de las 14 fases está en [testing/PLAN-E2E-USUARIO-COMPLETO.md](../../testing/PLAN-E2E-USUARIO-COMPLETO.md).
 
 ---
 

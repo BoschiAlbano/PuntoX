@@ -1,150 +1,129 @@
-# 📚 Centro de Documentación — PuntoX
+# 📚 Documentación — PuntoX
 
-Bienvenido al índice maestro de documentación de **PuntoX**. Esta guía organiza y referencia toda la información técnica, funcional, de arquitectura, diseño y pruebas del sistema para que cualquier desarrollador, usuario o agente de IA pueda entender rápidamente el estado del proyecto y ubicar cualquier recurso.
+**Actualizado:** 2 de diciembre de 2026
 
----
-
-## 🚀 Acceso Rápido y Estado Global
-
-| Documento | Descripción | Estado |
-|---|---|---|
-| 📍 **[ESTADO_ACTUAL.md](ESTADO_ACTUAL.md)** | **Estado general del sistema**, módulos terminados, pendientes, métricas y tecnologías | 🟢 Actualizado |
-| 🏗️ **[ARCHITECTURE.md](ARCHITECTURE.md)** | **Arquitectura técnica**, modelos Prisma, multi-tenancy, flujo de datos y dependencias | 🟢 Completo |
-| 🗺️ **[ROADMAP.md](ROADMAP.md)** | **Prioridades de desarrollo**, sprints, mejoras recomendadas y backlog de ideas | 🟢 Activo |
-| 📝 **[CHANGELOG.md](CHANGELOG.md)** | **Historial de cambios**, versiones y registros de sesiones | 🟢 Mantenido |
-| 🛡️ **[SECURITY.md](SECURITY.md)** | **Políticas de seguridad**, multi-tenant, CSRF tokens, 2FA y manejo de sesiones | 🟢 Estable |
-| 🧪 **[TESTING.md](TESTING.md)** | **Estrategia unificada de testing** (Vitest unitarios + 14 fases E2E con Playwright) | 🟢 19+ suites |
-| 🤖 **[AGENTS.md](../AGENTS.md)** | **Guía para desarrolladores y Agentes IA** (convenciones, CRUD, hooks y reglas) | 🟢 Esencial |
-| 🎨 **[DESIGN.md](../DESIGN.md)** | **Sistema de diseño maestro Kinetic Retail Ops** (colores, tipografía y componentes) | 🟢 Estandarizado |
+Punto de entrada a toda la documentación. Si es la primera vez: leer **Estado actual → Arquitectura → AGENTS.md**, y después el módulo en el que vayas a trabajar.
 
 ---
 
-## 📂 Navegación por Categorías
+## 🚀 Empezar acá
+
+| Documento | Para qué |
+|---|---|
+| 📍 [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md) | Qué está terminado, cómo están los tests y qué falta (foto de hoy) |
+| 🗺️ [ROADMAP.md](ROADMAP.md) | Solo lo pendiente, por prioridad, y lo descartado |
+| 📝 [CHANGELOG.md](CHANGELOG.md) | Historial de cambios, del más reciente al más viejo |
+| 🏗️ [ARCHITECTURE.md](ARCHITECTURE.md) | Capas, flujo de una petición, multi-tenancy, multi-sucursal, datos y servicios externos |
+| 🔌 [API.md](API.md) | Las 99 rutas / 168 operaciones de la API con su permiso |
+| 🔒 [SECURITY.md](SECURITY.md) | Controles de seguridad vigentes, reglas al programar e incidente del 26/11/2026 |
+| 🧪 [TESTING.md](TESTING.md) | Vitest + las 14 fases E2E de Playwright: estado y cómo correrlas |
+| 🤖 [AGENTS.md](../AGENTS.md) | Convenciones obligatorias para escribir código (personas y agentes de IA) |
+| 🎨 [DESIGN.md](../DESIGN.md) | Sistema de diseño Kinetic Retail Ops (colores, tipografía, componentes) |
+
+---
+
+## 📂 Carpetas
 
 ```
 docs/
-├── modules/           # 📦 Módulos de dominio y lógica de negocio
-├── productos/         # 🏷️ Catálogo, control de existencias e imágenes
-├── multi-sucursal/    # 🏢 Arquitectura y gestión multi-sucursal
-├── ui/                # 🎨 UI, GenericCrud, componentes y tablas HeroUI
-├── saas/              # 💎 Planes de suscripción, límites y feature gating
-├── features/          # 🚀 Especificaciones técnicas de funcionalidades
-├── optimizaciones/    # ⚡ Rendimiento, caching React Query y optimización de Auth
-└── testing/           # 🧪 Guías, reportes de validaciones y suites de prueba
+├── modules/          📦 Un documento por módulo de negocio (ventas, caja, clientes, ...)
+├── productos/        🏷️ Catálogo, stock por sucursal e imágenes
+├── multi-sucursal/   🏢 Sucursal activa, asignación y aislamiento
+├── saas/             💎 Planes, suscripción y panel del superadmin
+├── features/         🚀 Specs de funcionalidades (incluido el Portal de Proveedores)
+├── ui/               🎨 GenericCrud/GenericTable, modales, tablas HeroUI
+├── optimizaciones/   ⚡ React Query, caching de auth y permisos
+├── email-templates/  📧 Plantillas de Supabase Auth
+└── archivo/          🗄️ Documentos históricos que ya no reflejan el código
+testing/              🧪 Documentación de los tests unitarios (en la raíz del repo)
+e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz del repo)
 ```
 
 ---
 
-### 1. 📦 Módulos de Negocio ([Ver Índice](modules/README.md))
+## 1. 📦 Módulos de negocio ([índice](modules/README.md))
 
-Documentación técnica y funcional de cada módulo del sistema:
-
-| Módulo | Documento | Alcance y Funcionalidades |
-|---|---|---|
-| 🛒 **Ventas y POS** | [modules/ventas.md](modules/ventas.md) | Punto de venta rápido, carrito, atajos `Ctrl+K`, múltiples formas de pago, cálculo de IVA y comprobantes. |
-| 👥 **Clientes** | [modules/clientes.md](modules/clientes.md) | CRUD de clientes, condición fiscal, cuentas corrientes, límites de crédito y cobranzas FIFO. |
-| 🚚 **Proveedores** | [modules/proveedores.md](modules/proveedores.md) | Directorio de proveedores, datos fiscales CUIT, cuentas corrientes y pagos. |
-| 📦 **Compras** | [modules/compras.md](modules/compras.md) | Recepción de mercadería, incremento de stock en sucursal, actualización de costos y recalculo de precios de venta. |
-| 💰 **Caja y Gastos** | [modules/caja.md](modules/caja.md) | Apertura/cierre de turnos por sucursal, arqueo de fondos, cálculo de ganancias y gastos operativos clasificados por conceptos. |
-| ⚡ **Facturación AFIP** | [modules/facturacion-afip.md](modules/facturacion-afip.md) | Facturas A/B/C, Notas de Crédito A/B/C con CAE vía Web Services ARCA, gestión de certificados y reprocesamiento en lote. |
-| 🔐 **Autenticación & 2FA** | [modules/autenticacion.md](modules/autenticacion.md) | Supabase Auth, middleware de sesión, doble factor TOTP, códigos de backup y dispositivos confiables. |
-| 🛡️ **Permisos y Roles** | [modules/permisos.md](modules/permisos.md) | Validación con `requirePermiso()`, matriz de permisos por funcionalidad y roles predefinidos (SuperAdmin, Admin, Empleado). |
-| 👔 **Empleados & Auditoría** | [modules/empleados-roles.md](modules/empleados-roles.md) | Empleados, vinculación con usuarios, control de accesos y bitácora de auditoría administrativa. |
-| ⚙️ **Configuración** | [modules/configuracion.md](modules/configuracion.md) | Perfil del comercio, datos fiscales, preferencias de venta (stock negativo, venta sin caja), branding y seguridad. |
-| 📊 **Analíticas y KPIs** | [modules/analiticas.md](modules/analiticas.md) | Dashboard ejecutivo, métricas de facturación diaria/mensual, alertas financieras y gráficos interactivos. |
-
----
-
-### 2. 🏷️ Catálogo y Stock ([Ver Índice](productos/README.md))
-
-| Documento | Descripción |
+| Módulo | Documento |
 |---|---|
-| [productos/stock-por-sucursal.md](productos/stock-por-sucursal.md) | Control de stock independiente por local físico (`ArticuloStock`), alertas de stock mínimo y reposición. |
-| [productos/cache-imagenes-plan.md](productos/cache-imagenes-plan.md) | Catálogo global compartido de fotos por código de barras (EAN) para agilizar el alta de productos. |
-| [productos/optimizacion-imagenes.md](productos/optimizacion-imagenes.md) | Redimensionamiento y conversión a WebP en el navegador previo a la subida a Supabase Storage. |
+| 🛒 Ventas, Notas de Crédito y Débito | [modules/ventas.md](modules/ventas.md) |
+| ⚡ Facturación electrónica (ARCA) | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
+| 💰 Caja, gastos y cobros | [modules/caja.md](modules/caja.md) |
+| 👥 Clientes y cuenta corriente | [modules/clientes.md](modules/clientes.md) |
+| 🚚 Proveedores y cuenta corriente | [modules/proveedores.md](modules/proveedores.md) |
+| 📦 Compras | [modules/compras.md](modules/compras.md) |
+| 👔 Empleados, roles y auditoría | [modules/empleados-roles.md](modules/empleados-roles.md) |
+| 🛡️ Permisos | [modules/permisos.md](modules/permisos.md) |
+| 🔐 Autenticación y sesiones | [modules/autenticacion.md](modules/autenticacion.md) |
+| ⚙️ Configuración del comercio | [modules/configuracion.md](modules/configuracion.md) |
+| 📊 Dashboard y analíticas | [modules/analiticas.md](modules/analiticas.md) |
 
----
+## 2. 🏷️ Catálogo y stock ([índice](productos/README.md))
 
-### 3. 🏢 Arquitectura Multi-Sucursal ([Ver Índice](multi-sucursal/README.md))
-
-| Documento | Descripción |
+| Documento | Qué cubre |
 |---|---|
-| [multi-sucursal/README.md](multi-sucursal/README.md) | Visión global del aislamiento de sucursales, numeración de comprobantes y stock por local. |
-| [multi-sucursal/FLUJO-SELECCION-SUCURSAL.md](multi-sucursal/FLUJO-SELECCION-SUCURSAL.md) | Selector de sucursal activa en topbar, cookies seguras y sincronización de contexto. |
-| [multi-sucursal/IMPLEMENTACION-COMPLETADA.md](multi-sucursal/IMPLEMENTACION-COMPLETADA.md) | Registro histórico y checklist técnico de la implementación multi-sucursal completada. |
+| [productos/stock-por-sucursal.md](productos/stock-por-sucursal.md) | Artículo compartido, cantidad por sucursal (`ArticuloStock`) |
+| [productos/cache-imagenes-plan.md](productos/cache-imagenes-plan.md) | Fotos por código de barras compartidas entre comercios |
+| [productos/optimizacion-imagenes.md](productos/optimizacion-imagenes.md) | WebP en el navegador antes de subir a Supabase Storage |
 
----
+## 3. 🏢 Multi-sucursal
 
-### 4. 🎨 UI, UX y Componentes ([Ver Índice](ui/README.md))
+[multi-sucursal/README.md](multi-sucursal/README.md) — qué es de cada sucursal, sucursal activa (`x-sucursal-id`), administración y límites del plan.
 
-| Documento | Descripción |
+## 4. 💎 SaaS ([índice](saas/README.md))
+
+| Documento | Qué cubre |
 |---|---|
-| [ui/crud-tablas-genericas.md](ui/crud-tablas-genericas.md) | **Patrón CRUD Maestro**: Componentes `GenericCrud` y `GenericTable`, exportación CSV/XLS y acciones masivas. |
-| [ui/formato-crud.md](ui/formato-crud.md) | Estándar visual de modales (`placement="center"`), inputs, botones y esquema de colores. |
-| [ui/consistencia-formato-paginas.md](ui/consistencia-formato-paginas.md) | Envoltura estándar de páginas del dashboard, tarjetas, pestañas y layouts responsivos. |
-| [ui/heroui-table-overrides.md](ui/heroui-table-overrides.md) | Overrides de clases y slots para tablas HeroUI (checkboxes, bordes, estados hover). |
-| [ui/configuracion-colores-hero-ui.md](ui/configuracion-colores-hero-ui.md) | Tokens de temas claro/oscuro y variables CSS globales. |
-| [ui/seleccion-masiva-cross-page.md](ui/seleccion-masiva-cross-page.md) | Nota técnica sobre selección masiva de filas y deselección automática al aplicar filtros o paginar. |
-| [ui/ux-improvements.md](ui/ux-improvements.md) | Registro de mejoras de experiencia, micro-animaciones Framer Motion y optimizaciones de densidad. |
+| [saas/planes-saas.md](saas/planes-saas.md) | Planes Básico / Intermedio / Pro y sus límites |
+| [saas/planes-saas-implementacion.md](saas/planes-saas-implementacion.md) | Implementación del enforcement (completa) |
+| [saas/avisos-vencimiento.md](saas/avisos-vencimiento.md) | Avisos, gracia y bloqueo de la suscripción |
 
----
+## 5. 🚀 Features ([índice](features/README.md))
 
-### 5. 💎 Planes SaaS y Feature Gating ([Ver Índice](saas/README.md))
-
-| Documento | Descripción |
+| Documento | Estado |
 |---|---|
-| [saas/planes-saas.md](saas/planes-saas.md) | Definición de los planes (Básico, Intermedio, Pro e Ilimitado interno), límites de sucursales, usuarios, artículos y ARCA. |
-| [saas/planes-saas-implementacion.md](saas/planes-saas-implementacion.md) | Plan técnico de implementación del enforcement en backend (`PlanFeatures`) y bloqueos visuales en UI. |
+| [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) | ⚪ Spec escrita, sin código — **próxima funcionalidad** |
+| [features/notificaciones.md](features/notificaciones.md) | 🟢 Notificaciones in-app y emails |
+| [features/nota-credito-afip.md](features/nota-credito-afip.md) | 🟢 Spec original de las Notas de Crédito |
+| [features/ventas-busqueda-tabs.md](features/ventas-busqueda-tabs.md) | 🟢 Pestañas Carrito / Buscar en ventas |
 
----
+## 6. 🎨 UI ([índice](ui/README.md))
 
-### 6. 🚀 Especificaciones y Features ([Ver Índice](features/README.md))
-
-| Documento | Descripción |
+| Documento | Qué cubre |
 |---|---|
-| [features/notificaciones.md](features/notificaciones.md) | Alertas internas en tiempo real para stock crítico, límites de crédito superados y auto-resolución. |
-| [features/nota-credito-afip.md](features/nota-credito-afip.md) | Especificación de Notas de Crédito electrónicas ARCA con comprobantes asociados (`CbtesAsoc`). |
-| [features/ventas-busqueda-tabs.md](features/ventas-busqueda-tabs.md) | Plan de unificación en pestañas alternables ("Carrito" / "Buscar productos") para la pantalla de ventas. |
-| [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) | **Spec SDD**: Portal B2B para proveedores, catálogos públicos/privados, seguidores y pedidos a compras. |
+| [ui/crud-tablas-genericas.md](ui/crud-tablas-genericas.md) | `GenericCrud` + `GenericTable`: exportación, acciones masivas, paginación |
+| [ui/formato-crud.md](ui/formato-crud.md) | Modales, formularios y colores de los CRUD |
+| [ui/consistencia-formato-paginas.md](ui/consistencia-formato-paginas.md) | Estructura de las páginas del panel |
+| [ui/heroui-table-overrides.md](ui/heroui-table-overrides.md) | Clases y slots de la tabla de HeroUI |
+| [ui/configuracion-colores-hero-ui.md](ui/configuracion-colores-hero-ui.md) | Tokens de HeroUI para claro y oscuro |
+| [ui/seleccion-masiva-cross-page.md](ui/seleccion-masiva-cross-page.md) | Selección masiva y su reinicio al filtrar o paginar |
+| [ui/ux-improvements.md](ui/ux-improvements.md) | Bitácora de mejoras de UX |
 
----
+## 7. ⚡ Rendimiento ([índice](optimizaciones/README.md))
 
-### 7. ⚡ Rendimiento y Optimizaciones ([Ver Índice](optimizaciones/README.md))
+[optimizaciones/peticiones-http.md](optimizaciones/peticiones-http.md) · [optimizaciones/auth-optimizacion.md](optimizaciones/auth-optimizacion.md) · [optimizaciones/auth-resumen.md](optimizaciones/auth-resumen.md) · [optimizaciones/permisos-rendimiento.md](optimizaciones/permisos-rendimiento.md) · [optimizaciones/optimizaciones-generales.md](optimizaciones/optimizaciones-generales.md)
 
-| Documento | Descripción |
+## 8. 🧪 Testing
+
+| Documento | Qué cubre |
 |---|---|
-| [optimizaciones/peticiones-http.md](optimizaciones/peticiones-http.md) | Configuración de React Query (`staleTime: 60s`), debounce de 400ms y `keepPreviousData`. |
-| [optimizaciones/auth-optimizacion.md](optimizaciones/auth-optimizacion.md) | Optimización del middleware de autenticación y reducción de latencia en tokens Supabase. |
-| [optimizaciones/auth-resumen.md](optimizaciones/auth-resumen.md) | Métricas comparativas de rendimiento en tiempos de respuesta de autenticación. |
-| [optimizaciones/permisos-rendimiento.md](optimizaciones/permisos-rendimiento.md) | Cacheo en memoria de permisos de usuario para verificación instantánea sin sobrecargar la base de datos. |
-| [optimizaciones/optimizaciones-generales.md](optimizaciones/optimizaciones-generales.md) | Code splitting, lazy loading de modales y optimización del bundle size. |
+| [TESTING.md](TESTING.md) | Panorama y comandos |
+| [../testing/README.md](../testing/README.md) | Documentación de Vitest (guía, plan, informes) |
+| [../e2e/journey/README.md](../e2e/journey/README.md) | Estado de las 14 fases E2E |
 
----
+## 9. Otros
 
-### 8. 🧪 Testing y Calidad ([Ver Índice](TESTING.md))
-
-| Documento | Descripción |
+| Documento | Qué cubre |
 |---|---|
-| [../testing/README.md](../testing/README.md) | Índice central de pruebas unitarias y de integración con Vitest. |
-| [../testing/GUIA.md](../testing/GUIA.md) | Guía de comandos, cobertura por módulo y configuración de infraestructura de tests. |
-| [../testing/PLAN-TESTING.md](../testing/PLAN-TESTING.md) | Plan maestro y principios de pruebas para backend, componentes y validaciones. |
-| [../testing/INFORME-VALIDACIONES.md](../testing/INFORME-VALIDACIONES.md) | Casos de prueba de frontera y validaciones de schemas Zod. |
-| [../e2e/journey/README.md](../e2e/journey/README.md) | **Matriz de 14 Fases E2E (Playwright)** con ~172 tests del flujo integral de usuario. |
+| [SEO-GUIA.md](SEO-GUIA.md) | Metadata, imagen para compartir, robots, sitemap y pendientes de la landing |
+| [email-templates/README.md](email-templates/README.md) | Plantillas de email de Supabase Auth (recuperar contraseña, invitaciones) |
+| [archivo/README.md](archivo/README.md) | Documentos históricos y por qué se archivaron |
 
 ---
 
-### 9. 🌐 SEO y Metadatos
+## 🛠️ Mantener la documentación al día
 
-| Documento | Descripción |
-|---|---|
-| [SEO-GUIA.md](SEO-GUIA.md) | Guía de SEO, OpenGraph, Twitter Cards, robots.txt y sitemap dinámico para la plataforma. |
-
----
-
-## 🛠️ Guía Rápida para Desarrolladores y Agentes IA
-
-1. **Visión General**: Comenzar leyendo [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md) y [ARCHITECTURE.md](ARCHITECTURE.md).
-2. **Patrones de Código**: Consultar [AGENTS.md](../AGENTS.md) y [ui/crud-tablas-genericas.md](ui/crud-tablas-genericas.md) antes de crear o editar componentes.
-3. **Módulos de Dominio**: Revisar el documento correspondiente en [modules/](modules/README.md) para conocer las tablas Prisma, schemas Zod y endpoints.
-4. **Sistema Visual**: Seguir la guía de tokens y estilos en [DESIGN.md](../DESIGN.md).
-5. **Testing**: Comprobar validaciones y ejecutar la suite con `pnpm test` y `pnpm test:e2e`.
+1. **Al terminar una funcionalidad o corrección**: tachar el ítem del [ROADMAP](ROADMAP.md), pasarlo al [CHANGELOG](CHANGELOG.md) con la fecha y actualizar el documento del módulo.
+2. **Al agregar o cambiar una ruta de API**: actualizar [API.md](API.md) y la tabla de API del módulo.
+3. **Al cambiar el estado de un módulo o de los tests**: actualizar [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
+4. **Si un documento queda viejo** y no vale la pena actualizarlo: moverlo a [archivo/](archivo/README.md) con una línea que explique por qué.
+5. Fechas siempre completas (`02/12/2026`) y en hora Argentina.

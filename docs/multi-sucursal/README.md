@@ -1,273 +1,65 @@
-# 🏢 Multi-Sucursal en PuntoX
+# 🏢 Multi-sucursal — PuntoX
 
-## Resumen
+**Actualizado:** 2 de diciembre de 2026
 
-Este documento describe la implementación del sistema multi-sucursal en PuntoX, permitiendo que un Tenant (comercio) tenga múltiples sucursales/locales.
+Un comercio puede tener varios locales. El catálogo, los clientes y los proveedores son del comercio; el **stock, la caja, los comprobantes y el punto de venta de ARCA son de cada sucursal**. La historia de la implementación inicial está en [archivo/](../archivo/README.md).
 
-## Arquitectura
+---
 
-```
-Tenant (Comercio)
-├── Sucursal 1 (Casa Central) ★ Principal
-│   ├── Usuarios asignados
-│   ├── Stock propio
-│   ├── Cajas
-│   ├── Comprobantes
-│   └── Movimientos
-├── Sucursal 2 (Sucursal Norte)
-│   ├── Usuarios asignados
-│   ├── Stock propio
-│   └── ...
-└── Sucursal N
-```
+## 1. Qué es de la sucursal y qué es del comercio
 
-## Modelos de Datos
+| De cada sucursal (`SucursalId`) | Del comercio (sin `SucursalId`) |
+|---|---|
+| `ArticuloStock` (stock por artículo) | `Articulo`, combos, marcas, rubros, unidades, listas de precios |
+| `Caja`, `Movimiento`, `Gasto` | `Persona` / `Persona_Cliente` (clientes) |
+| `Comprobante`, `FacturaElectronica`, `Contador` (numeración) | `Proveedor` |
+| `Cheque`, `DepositoCheques`, `BajaArticulo` | `Configuracion`, roles y permisos |
+| `AuditoriaEmpleado` (opcional) | `Usuario` (se asigna a sucursales con `UsuarioSucursal`) |
 
-### Nuevas Tablas
+## 2. Modelos
 
-| Tabla | Descripción |
-|-------|-------------|
-| `Sucursal` | Sucursales del tenant |
-| `UsuarioSucursal` | Relación Usuario ↔ Sucursal (M:N) |
-| `ArticuloStock` | Stock por sucursal |
+- **`Sucursal`**: nombre, dirección, teléfono, `EsPrincipal` (una por comercio), `EstaActiva`, `PuntoVentaAfip` (1–9998) y `DomicilioFiscal`.
+- **`UsuarioSucursal`**: qué sucursales puede usar cada usuario y cuál es la suya por defecto (`EsDefault`).
 
-### Tablas Modificadas (con SucursalId)
+## 3. Sucursal activa
 
-| Tabla | Motivo |
-|-------|--------|
-| `Caja` | Cada caja pertenece a una sucursal |
-| `Gasto` | Gastos por sucursal |
-| `Movimiento` | Movimientos de caja por sucursal |
-| `Comprobante` | Ventas emitidas en sucursal |
-| `BajaArticulo` | Ajustes de stock por sucursal |
-| `Cheque` | Cheques recibidos en sucursal |
-| `DepositoCheques` | Depósitos desde sucursal |
-| `Contador` | Numeración por sucursal |
-| `AuditoriaEmpleado` | Auditoría con sucursal (opcional) |
+1. Al iniciar sesión, el usuario trabaja en su sucursal por defecto. Un empleado **sin sucursales asignadas** va a `/not-branches`.
+2. El selector del header (`components/sucursal/SucursalSelector.tsx`) cambia la sucursal activa con `POST /api/sucursales/cambiar`, que verifica el acceso y la guarda como `EsDefault`.
+3. El cliente agrega el header **`x-sucursal-id`** a cada `fetch` (`components/auth/sessionProvider.tsx`).
+4. `getAuthContext` valida el header y devuelve `sucursalId`:
+   - **Administrador y superadmin**: cualquier sucursal de **su** comercio (antes no se verificaba el comercio).
+   - **Empleado**: solo las asignadas (`verifyUserBranchAccess`, `src/lib/sucursal/verifyUserBranch.ts`).
+   - Si no corresponde: 403 "No tienes acceso a la sucursal solicitada".
+5. Las rutas filtran por ese `sucursalId` lo que es de la sucursal (stock, caja, comprobantes, dashboard).
 
-### Tablas SIN SucursalId (Globales del Tenant)
+## 4. Administración de sucursales (`/sucursales`)
 
-| Tabla | Motivo |
-|-------|--------|
-| `Articulo` | Catálogo de productos global |
-| `Marca`, `Rubro`, `UnidadMedida` | Catálogos globales |
-| `Persona`, `Persona_Cliente` | Clientes del tenant |
-| `Proveedor` | Proveedores del tenant |
-| `Perfiles`, `Permiso` | Permisos globales |
-| `Configuracion` | Config del tenant |
-| `Usuario` | Usuarios globales |
+- Tabla con **Ver** (perfil con el equipo asignado), **Editar** y **Activar / Desactivar**; "Mostrar inactivos" permite reactivarlas. Formulario: `components/sucursales/SucursalForm.tsx`.
+- **No se puede desactivar** la sucursal principal ni una con la caja abierta.
+- **Nombre repetido**: avisa si coincide con otra activa, inactiva o eliminada (`src/lib/sucursal/nombreDuplicado.ts`).
+- **Límite del plan**: crear una sucursal o reactivar una inactiva controla el máximo del plan; las inactivas no cuentan.
+- **Punto de venta de ARCA** por sucursal en Configuración › Fiscal.
 
-## Migración
+## 5. Analíticas por sucursal
 
-### Orden de Ejecución
+El Dashboard muestra siempre la sucursal activa. Analíticas tiene un selector "Sucursal" con "Todas las sucursales" (ver [modules/analiticas.md](../modules/analiticas.md)).
 
-```bash
-# 1. Crear tablas nuevas
-psql -f prisma/migrations/multi_sucursal/01_create_sucursal_tables.sql
+## 6. API
 
-# 2. Agregar columnas SucursalId (nullable)
-psql -f prisma/migrations/multi_sucursal/02_add_sucursal_columns.sql
+| Ruta | Métodos | Acceso | Para qué |
+|---|---|---|---|
+| `/api/sucursales` | GET · POST · DELETE | `sucursales:get` / `sucursales:set` | Listar (`?q=`, `?incluirInactivos=true`, `?incluirEliminadas=true`), crear, dar de baja (`?Id=`) |
+| `/api/sucursales/[id]` | GET · PATCH · DELETE | `sucursales:get` / `sucursales:set` | Ver con su equipo, editar, activar/desactivar |
+| `/api/sucursales/cambiar` | POST | Sesión | Cambiar la sucursal activa |
 
-# 3. Backfill: crear sucursales y migrar datos
-psql -f prisma/migrations/multi_sucursal/03_backfill_sucursales.sql
+## 7. Problemas comunes
 
-# 4. (Opcional) Hacer SucursalId NOT NULL
-psql -f prisma/migrations/multi_sucursal/04_make_sucursal_required.sql
+| Síntoma | Qué revisar |
+|---|---|
+| El empleado entra y va a `/not-branches` | No tiene filas en `UsuarioSucursal`: asignarle una sucursal desde Empleados |
+| 403 "No tienes acceso a la sucursal solicitada" | El header `x-sucursal-id` apunta a una sucursal no asignada (o de otro comercio) |
+| No aparece stock de un artículo | No tiene registro en `ArticuloStock` para esa sucursal (se crea con la primera compra o al cargar stock) |
 
-# 5. (Opcional) Aplicar políticas RLS
-psql -f prisma/migrations/multi_sucursal/05_rls_policies.sql
-```
+## 8. Tests
 
-### Verificación Post-Migración
-
-```sql
-SELECT 'Tenants' as tabla, COUNT(*) as total FROM "Tenant" WHERE "EstaEliminado" = false
-UNION ALL
-SELECT 'Sucursales', COUNT(*) FROM "Sucursal"
-UNION ALL
-SELECT 'UsuarioSucursal', COUNT(*) FROM "UsuarioSucursal"
-UNION ALL
-SELECT 'ArticuloStock', COUNT(*) FROM "ArticuloStock"
-UNION ALL
-SELECT 'Cajas sin sucursal', COUNT(*) FROM "Caja" WHERE "SucursalId" IS NULL;
-```
-
-## API Endpoints
-
-### Sucursales
-
-| Método | Endpoint | Descripción |
-|--------|----------|-------------|
-| GET | `/api/sucursales` | Listar sucursales del tenant |
-| POST | `/api/sucursales` | Crear sucursal |
-| GET | `/api/sucursales/[id]` | Obtener sucursal |
-| PATCH | `/api/sucursales/[id]` | Actualizar sucursal |
-| DELETE | `/api/sucursales/[id]` | Eliminar sucursal |
-| GET | `/api/sucursales/mis-sucursales` | Sucursales del usuario |
-| POST | `/api/sucursales/cambiar` | Cambiar sucursal activa |
-
-## Uso en Código
-
-### Obtener Contexto de Sucursal
-
-```typescript
-import { getAuthWithBranch } from "@/lib/sucursal";
-
-export async function GET(req: NextRequest) {
-  const { tenantId, sucursalId, error } = await getAuthWithBranch();
-  
-  if (error) return error;
-  
-  // Usar tenantId y sucursalId para filtrar queries
-}
-```
-
-### Queries con Scope
-
-```typescript
-import { withScope } from "@/lib/sucursal";
-
-export async function GET(req: NextRequest) {
-  const { tenantId, sucursalId, error } = await getAuthWithBranch();
-  
-  if (error) return error;
-  
-  // Crear cliente con scope
-  const scoped = withScope({ tenantId, sucursalId });
-  
-  // Queries automáticamente filtradas
-  const cajaAbierta = await scoped.caja.findOpen();
-  const comprobantes = await scoped.comprobante.findMany();
-  const stock = await scoped.articuloStock.findByArticulo(articuloId);
-}
-```
-
-### Componente Selector
-
-```tsx
-import { SucursalSelector } from "@/components/sucursal";
-
-// En el Navbar
-<SucursalSelector 
-  hideIfSingle={true}
-  onBranchChange={(id) => console.log("Cambió a:", id)}
-/>
-```
-
-## Permisos
-
-### Actual (Nivel Tenant)
-
-Los permisos actuales se mantienen a nivel tenant. Un usuario con permiso "ventas:crear" puede crear ventas en cualquier sucursal a la que tenga acceso.
-
-### Futuro (Nivel Sucursal)
-
-Para implementar permisos por sucursal:
-
-1. Agregar tabla `PermisoSucursal`:
-```prisma
-model PermisoSucursal {
-  UsuarioId   BigInt
-  SucursalId  BigInt
-  PermisoId   BigInt
-  // ...
-}
-```
-
-2. Modificar helpers de permisos para verificar por sucursal.
-
-## Checklist de Pruebas
-
-### Funcionales
-
-- [ ] Tenant con 1 sucursal: autoselección funciona
-- [ ] Tenant con N sucursales: selector aparece
-- [ ] Cambio de sucursal: datos se actualizan
-- [ ] Caja: solo ve/opera en su sucursal
-- [ ] Ventas: se crean en la sucursal activa
-- [ ] Stock: se descuenta de la sucursal correcta
-- [ ] Comprobantes: numeración por sucursal
-
-### Seguridad
-
-- [ ] No puede ver datos de otra sucursal (aunque manipule front)
-- [ ] No puede cambiar a sucursal sin acceso
-- [ ] Cookie HttpOnly para sucursal activa
-- [ ] RLS bloquea acceso cross-tenant y cross-branch
-
-### Migración
-
-- [ ] Todos los tenants tienen sucursal "Casa Central"
-- [ ] Todos los usuarios asignados a sucursal principal
-- [ ] Stock migrado a ArticuloStock
-- [ ] Registros existentes con SucursalId correcto
-- [ ] Contadores duplicados por sucursal
-
-## Troubleshooting
-
-### Usuario sin sucursal asignada
-
-```sql
--- Verificar usuarios sin sucursal
-SELECT u."Id", u."Nombre", u."TenantId"
-FROM "Usuario" u
-WHERE u."EstaEliminado" = false
-AND NOT EXISTS (
-  SELECT 1 FROM "UsuarioSucursal" us
-  WHERE us."UsuarioId" = u."Id"
-);
-
--- Asignar a sucursal principal
-INSERT INTO "UsuarioSucursal" ("UsuarioId", "SucursalId", "TenantId", "EsDefault")
-SELECT u."Id", s."Id", u."TenantId", true
-FROM "Usuario" u
-JOIN "Sucursal" s ON s."TenantId" = u."TenantId" AND s."EsPrincipal" = true
-WHERE u."EstaEliminado" = false
-AND NOT EXISTS (
-  SELECT 1 FROM "UsuarioSucursal" us
-  WHERE us."UsuarioId" = u."Id"
-);
-```
-
-### Tenant sin sucursal
-
-```sql
--- Crear sucursal para tenants sin una
-INSERT INTO "Sucursal" ("TenantId", "Nombre", "EsPrincipal", "EstaActiva", "EstaEliminado")
-SELECT t."Id", 'Casa Central', true, true, false
-FROM "Tenant" t
-WHERE t."EstaEliminado" = false
-AND NOT EXISTS (
-  SELECT 1 FROM "Sucursal" s WHERE s."TenantId" = t."Id"
-);
-```
-
-## Archivos Clave
-
-```
-prisma/
-├── schema.prisma                          # Modelos actualizados
-└── migrations/multi_sucursal/
-    ├── 01_create_sucursal_tables.sql      # Crear tablas
-    ├── 02_add_sucursal_columns.sql        # Agregar columnas
-    ├── 03_backfill_sucursales.sql         # Migrar datos
-    ├── 04_make_sucursal_required.sql      # NOT NULL (opcional)
-    └── 05_rls_policies.sql                # Políticas RLS
-
-src/lib/sucursal/
-├── index.ts                               # Exports
-├── context.ts                             # Contexto de sucursal
-├── getAuthWithBranch.ts                   # Helper de auth + sucursal
-└── scopedPrisma.ts                        # Wrapper Prisma con scope
-
-src/app/api/sucursales/
-├── route.ts                               # GET/POST sucursales
-├── [id]/route.ts                          # CRUD individual
-├── cambiar/route.ts                       # Cambiar sucursal activa
-└── mis-sucursales/route.ts                # Sucursales del usuario
-
-src/components/sucursal/
-├── index.ts                               # Exports
-└── SucursalSelector.tsx                   # Selector en navbar
-```
-
+`src/app/api/sucursales/**/route.test.ts`, `src/lib/sucursal/{verifyUserBranch,nombreDuplicado}.test.ts`, `src/lib/auth/getAuthContext.sucursal.test.ts`, `src/lib/analiticas/filtroSucursal.test.ts`, `src/components/sucursal/SucursalSelector.test.tsx`, hook `useSucursales`. E2E: Fase 11 — `e2e/journey/10-sucursales.spec.ts`.

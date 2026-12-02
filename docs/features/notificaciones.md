@@ -4,7 +4,7 @@ Este documento detalla el funcionamiento del sistema de notificaciones en tiempo
 
 ## 1. Arquitectura Técnica
 
-El sistema está construido bajo una arquitectura de "erver State Management" apoyándose fuertemente en las capacidades asíncronas de la DB y del cliente:
+El sistema está construido bajo una arquitectura de "Server State Management" apoyándose fuertemente en las capacidades asíncronas de la DB y del cliente:
 
 - **Base de Datos:** Prisma ORM (`model Notificacion`).
 - **Backend:** Next.js Route Handlers (`/api/notificaciones`) - GET (listar), PATCH (marcar leído) y POST (crear evento).
@@ -75,7 +75,7 @@ await prisma.notificacion.updateMany({
 ## 4. Consumo en Frontend
 
 El archivo principal que orquesta el sistema es el Hook personalizado `useNotificaciones.ts`.
-* Configuración actual: **Polling cada 2 minutos (`refetchInterval: 120000`)**.
+* Configuración actual: **polling cada 30 segundos (`refetchInterval: 30_000`)**, pausado con la pestaña en segundo plano.
 
 Si un usuario marca una alerta como leída, `React Query` invalida automática y localmente la caché utilizando `onSuccess: () => queryClient.invalidateQueries(["notificaciones"])`, actualizando el listado instantáneamente para dar la mejor percepción de velocidad.
 
@@ -84,3 +84,27 @@ Si un usuario marca una alerta como leída, `React Query` invalida automática y
 Para el futuro, este modelo se puede extender agregando:
 - **Websockets (Socket.io) / Server-Sent Events (SSE):** Si en el futuro se necesita que las notificaciones salten en menos de 1 segundo (ej: "Han abierto tu turno de caja en otra PC"), el polling podría reemplazarse por una suscripción constante a Supabase Realtime o Pusher.
 - **Canales de envío:** Agregar campos booleanos `SendEmail`, `SendWhatsApp` configurables por el usuario.
+
+## 6. Qué se notifica hoy (actualizado 02/12/2026)
+
+### In-app (`Notificacion`)
+
+| Evento | Para quién | Dónde se genera | `EntidadTipo` |
+|---|---|---|---|
+| Stock bajo (en o por debajo del mínimo); se resuelve sola al reponer | Comercio | `triggerStockBajoNotifications` / `resolveStockNotifications` (`src/lib/services/notificaciones.ts`) | `ARTICULO_STOCK` |
+| Caja abierta sin cerrar (al intentar abrir otra en la sucursal) | Comercio | `POST /api/caja` | `CAJA` |
+| Límite del plan alcanzado (sucursales, usuarios o artículos); no se repite mientras esté sin leer | Administradores | `notificarSiAlcanzoLimite` (`src/lib/planes/features.ts`) | `PLAN_LIMITE` |
+| Vencimiento de la suscripción (7 días, 1 día, vencido, último día de gracia, bloqueo) | Administradores | `src/lib/suscripcion/avisos.ts` | `SUSCRIPCION_VENCIMIENTO` |
+| Resumen diario (ventas del día anterior, stock bajo, clientes sobre su límite de crédito, cajas con diferencia) | Administradores | `src/lib/resumen/diario.ts` | resumen diario |
+| Seguridad: dispositivo nuevo, cuenta bloqueada por intentos, contraseña cambiada por un admin, 2FA activado/desactivado | Usuario afectado y/o administradores | `src/lib/notificaciones/seguridad.ts` | — |
+| Reset de tienda hecho por el superadmin | Administradores | `src/lib/tenant/reset.ts` | — |
+
+### Emails (Resend, `src/lib/email/`)
+
+| Email | Cuándo | Interruptor |
+|---|---|---|
+| Resumen diario | 07:00 (Argentina), solo si hubo ventas el día anterior | `Configuracion.NotificacionesResumenDiario` |
+| Cierre de caja (arqueo, ventas por medio de pago, salidas, ganancia) | Al cerrar una caja, en segundo plano | `Configuracion.NotificacionesCierreCaja` |
+| Vencimiento de la suscripción | Mismas etapas que la notificación | Siempre |
+
+Los emails de cuenta (recuperar contraseña, invitaciones) los envía Supabase Auth: ver [email-templates/](../email-templates/README.md).

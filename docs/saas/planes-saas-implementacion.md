@@ -1,10 +1,11 @@
 # Planes SaaS — Plan de implementación y progreso
 
-> Documento de trabajo del enforcement de planes definido en `PLANES-SAAS.md`.
-> Se actualiza a medida que avanzamos: marcar cada paso al completarlo y
-> registrar decisiones/hallazgos en la bitácora del final.
+> Documento de trabajo del enforcement de planes definido en [planes-saas.md](planes-saas.md).
+> Registro histórico: algunas rutas que nombra ya no existen (por ejemplo
+> `POST /api/auth/register`, eliminada el 26/11/2026). El estado vigente está
+> en [README.md](README.md).
 
-**Estado general: 🟡 En progreso** (pasos 1-7/8 completos + verificación automática del paso 8 — falta la prueba manual del usuario)
+**Estado general: 🟢 Completo** (pasos 1 a 8, incluida la prueba manual del 30/11/2026). Queda definir los precios y límites finales antes de salir a producción ([ROADMAP](../ROADMAP.md)).
 
 ---
 
@@ -181,7 +182,7 @@
   previos para estos archivos. `comprobantes/route.test.ts` (pre-existente)
   sigue en 6/6 sin cambios.
 
-### 🟡 8. Verificación final — automático completo, falta la prueba manual
+### ☑ 8. Verificación final — **Completo** (prueba manual el 30/11/2026)
 
 - [x] `npx tsc --noEmit` limpio (verificado después de cada paso, 1-7).
 - [x] Tests dirigidos de todos los endpoints tocados (sucursales, empleados,
@@ -193,7 +194,10 @@
   respuesta ya rotos antes de tocar nada de planes.
 - [x] Build de producción (`npm run build`): exit 0, 134 rutas generadas
   sin errores.
-- [ ] **Prueba manual (pendiente, requiere al usuario)**: con un tenant en
+- [x] **Prueba manual** (30/11/2026, en "Test Plan Basico": se bloquean la 2da
+  sucursal, el 4to usuario y los artículos, probado bajando el límite a 1 y
+  restaurándolo a 1.000; el botón "Nuevo" muestra un candado y avisa "Llegaste
+  al límite de tu plan"). Checklist original: con un tenant en
   Plan Básico → intentar crear una 2da sucursal, un 4to usuario, un artículo
   101 y emitir una FA → los 4 deben bloquearse con mensaje claro tanto en
   el botón (deshabilitado) como si se fuerza la acción. Con un tenant en
@@ -259,3 +263,5 @@
 | 2026-07-22 | 7 | AFIP gateado de punta a punta: `isFacturacionElectronicaHabilitada` ahora factoriza el plan (protege gratis el alta inline de venta), reprocesar individual/bulk con mensaje y status (403) distintos de "faltan certificados", `ComprobanteSelector` excluye Factura A/B/C + auto-corrige el tipo seleccionado, Caja Actual oculta emisión (fila/masiva/filtro) sin AFIP, y `ArcaSettings` bloquea el switch con aviso de upgrade. Sin tests previos para `facturacion.service.ts` ni los reprocesar — se agregaron desde cero (3 + 1 + 1 tests). `CajaActual.test.tsx` falla igual que en baseline (QueryClientProvider faltante en el test, no relacionado). `FiscalTab.test.tsx` tarda/cuelga igual que ya estaba documentado como preexistente antes de este trabajo. |
 | 2026-07-22 | 8 | Verificación automática completa: 48/53 tests dirigidos ✓ (5 fallas, todas preexistentes y confirmadas por archivo con `git stash`), `tsc --noEmit` limpio, build de producción exit 0 con las 134 rutas. Queda pendiente la prueba manual del usuario (checklist en el paso 8) antes de dar por cerrada toda la implementación. |
 | 2026-11-27 | 9 | Límites verificados contra la base real con `assertDentroDeLimite` (Test Plan Basico bloquea usuarios 3/3 y sucursales 1/1). `/admin/planes` con campos reales + Zod (antes un JSON mal escrito dejaba el plan sin límites). Planes nuevos: Básico 1/3/1.000/ARCA, Intermedio 1/8/5.000/ARCA, Pro (ex Premium) todo ilimitado; ver `planes-saas.md`. |
+| 2026-11-30 | 8 | Prueba manual hecha en "Test Plan Basico". El botón "Nuevo" pasa a verse con candado al llegar al límite (antes quedaba apagado sin fondo). |
+| 2026-12-01 | — | Sucursales inactivas dejan de contar para el límite; reactivar una sí lo controla. |

@@ -1,14 +1,135 @@
-# 📝 Changelog - PuntoX
+# 📝 Changelog — PuntoX
 
-Historial completo de cambios, mejoras y correcciones del proyecto.
+Historial de cambios, del más reciente al más viejo. Lo pendiente está en [ROADMAP.md](ROADMAP.md).
+
+> Hasta febrero de 2026 el registro es por sesión de trabajo; desde marzo, por mes y por tema, armado con el historial de git y los ítems cerrados del roadmap. Los encabezados de diciembre de 2025 a febrero de 2026 decían por error 2024 y 2025: se corrigieron el 02/12/2026 contra las fechas de los commits.
 
 ---
 
-## Febrero 2025
+## Diciembre 2026
+
+### Documentación (02/12/2026)
+- Documentación reorganizada: `ESTADO_ACTUAL`, `ARCHITECTURE` y `SECURITY` reescritos contra el código; nuevo inventario de la API ([API.md](API.md)); `ROADMAP` solo con pendientes; documentos obsoletos a [archivo/](archivo/README.md).
+- Verificación completa: 932/932 tests unitarios, E2E fases 0–13 con 152 en verde y 1 salteado, `tsc` y ESLint sin errores.
+
+### Correcciones encontradas por las fases E2E 11–13 (01/12/2026)
+- **Analíticas, Dashboard y resumen diario con los mismos números** — una sola definición de ventas netas (`src/lib/analiticas/ventas.ts`): ventas + ND − NC, sin volver a restar el descuento, sin compras ni cobros de cuenta corriente. Corrige Ingresos Netos, IVA Facturado, Margen, medios de pago, "Ventas del día" y el resumen diario (contaba dos veces las ventas a cuenta corriente). Días y meses en hora Argentina (antes, después de las 21 h las ventas caían en el día siguiente).
+- **Filtro por sucursal en Analíticas** — selector "Sucursal" (con "Todas"); un administrador elige cualquiera del comercio y un empleado las asignadas. Se aplica a KPIs, gráficos y datos complementarios (`?sucursal=<Id>`, `src/lib/analiticas/filtroSucursal.ts`).
+- **Dashboard: alertas de stock y tarjetas de ARCA** — la tarjeta "Alertas" abre la lista de inventario crítico. "Pendientes" y "Rechazadas" cuentan facturas, NC y ND de la sucursal sin autorizar o con error de ARCA en los últimos 5 días y llevan a Caja; "Estado" muestra la configuración de la facturación electrónica (`/api/dashboard/arca`). "Gastos del día" y "Neto del día" usan los gastos de todas las cajas del día.
+- **Sucursales: acciones e inactivas** — la tabla tiene Ver, Editar y Activar/Desactivar; "Mostrar inactivos" permite reactivarlas. Una sucursal inactiva no cuenta para el límite del plan (reactivarla sí); no se puede desactivar la principal ni una con la caja abierta (`src/lib/sucursal/nombreDuplicado.ts`).
+- **Marcas, rubros y unidades sin nombres repetidos** — alta, edición y reactivación rechazan el nombre de otro registro activo (sin distinguir mayúsculas, acentos ni espacios); si coincide con uno desactivado, sugiere reactivarlo. Los errores se ven también al crearlos desde Productos y Combos (antes "[object Object]"). `src/lib/catalogos/descripcionRepetida.ts`.
+- **Perfil del negocio sin guardados a medias** — nombre y dominio del comercio se guardan en la misma transacción que la configuración (`PUT /api/configuracion` con `tenant`). El logo se sube después y, si falla, avisa que los datos sí se guardaron.
+- **Auditoría de empleados eliminados** — se auditaba apuntando al empleado ya borrado y la clave foránea rechazaba el registro; ahora queda con nombre, mail e ids en el detalle.
+- **Método de pago al quitar un pago** — en Ventas y Compras, quitar el único pago dejaba el selector en "Tarjeta"; ahora vuelve al método del pago quitado.
+- Fase 2 de E2E independiente de los datos de corridas anteriores.
+
+---
+
+## Noviembre 2026
+
+### Ventas y facturación
+- **Notas de Débito A/B/C con ARCA** (30/11) — botón en el detalle de una factura ya cobrada (y autorizada, si el comercio usa ARCA). Importe libre con concepto, alícuota (21 / 10,5 / 27; la C no discrimina) y forma de cobro (cuenta corriente, efectivo o transferencia). Va a ARCA con la factura asociada (códigos 2/7/12); suma a la caja y a la cuenta corriente; no mueve stock. Tipo local `NOTA_DEBITO = 10`, tabla `Comprobante_NotaDebito`, renglones sin artículo (`DetalleComprobante.ArticuloId` opcional), migración `20261130120000_nota_debito`.
+- **Nota de Crédito desde la factura** (30/11) — se quitó del punto de venta (la factura se indicaba solo por número y podía asociarse a otra). Ahora desde el detalle de la factura: productos y cantidades a devolver con los precios, descuento y letra de la factura, sin superar lo facturado (`POST /api/comprobantes/nota-credito`, `src/lib/comprobantes/notaCredito.ts`).
+- **Ticket de NC y ND** con letra y con el número que autorizó ARCA (antes el interno); QR con el código correcto.
+- **CUIT de clientes** (30/11) — DNI (7-8 dígitos) o CUIT (11, con dígito verificador), guardado solo con números (`src/lib/validations/documento.ts`, migración `20261130180000_documento_cuit`). Un comprobante A sin CUIT no se envía a ARCA y avisa.
+- **ARCA con descuento global (A/B)** (30/11) — neto e IVA se calculan con el descuento y cierran al centavo con el total (verificado con tests; falta probarlo en homologación).
+- **Mismo producto en dos renglones** (30/11) — en Ventas y Compras fallaba al guardar con precio especial (`código*precio`) o con "unificar renglones" desactivado.
+- **Código de barras único** (30/11) entre productos activos del comercio (`src/lib/productos/codigos.ts`).
+
+### Caja, clientes y proveedores
+- **Cierre de caja con monto obligatorio** (30/11) — hay que escribir el efectivo contado (0 si no quedó); antes un campo vacío cerraba como $0.
+- **Aviso de gasto o compra mayor al efectivo en caja** (30/11 y 01/12) — informa y deja confirmar.
+- **Conceptos de gasto sin repetir** (30/11).
+- **Edición de clientes y proveedores** (30/11) — la pantalla de edición mostraba el primer registro de la lista (la API ignoraba `?Id=`); en clientes además no cargaba condición de IVA, ubicación ni cuenta corriente.
+- **CUIT de proveedores** (30/11) — 11 dígitos con dígito verificador; los ya cargados no cambian hasta editarlos.
+
+### Seguridad
+- **Incidente del 26/11** — `.env` con credenciales en el repo público: credenciales rotadas, `.env` fuera del repo, base revisada (detalle en [SECURITY.md](SECURITY.md#3-incidente-del-26112026)).
+- **Eliminada `POST /api/auth/register`** (26/11): era pública y permitía crear un empleado confirmado en cualquier comercio. Registro público de Supabase desactivado.
+- **Límites de pedidos en `/api/auth`** (26/11) — login 20/min por IP y 10/15 min por usuario; recuperar contraseña 5/h por IP y 3/h por usuario (`src/lib/rateLimit.ts`, tabla `RateLimit`). Respuesta 429 con `Retry-After`.
+- **Login del lado del servidor** (27/11, `POST /api/auth/login`) — el bloqueo por intentos se aplica de verdad y el email no sale del servidor. Se eliminaron `get-email-by-username` y `registrar-intento-fallido`. IP real a Supabase con `Sb-Forwarded-For`.
+- **Revisión de permisos de toda la API** (27/11) — un administrador podía cambiar un rol a tipo SUPERADMIN (crítico; nadie lo usó); `x-sucursal-id` sin validar para administradores; tasas de IVA editables por cualquier comercio; venta, cobro y empleado aceptaban ids de otro comercio (`src/lib/tenant/pertenencia.ts`); permisos faltantes en ARCA, onboarding y nombre del comercio. Eliminados `POST /api/auditoria-empleados` y `/api/test`. Test: `src/app/api/permisos-rutas.test.ts`.
+- **`/api/admin/*` solo para superadmin** (27/11), incluidas `configuracion/perfil` y `preferencias-venta`, que tomaban el comercio de `user_metadata`.
+- **Dueño del comercio** (27/11) — `Tenant.UsuarioDuenoId` (migración `20261127200000_tenant_dueno`); otros administradores no pueden bloquearlo, editarlo ni eliminarlo. Insignia "Dueño" y transferencia de propiedad solo por el superadmin (`TRANSFERIR_PROPIEDAD`).
+- **Límite de pedidos en las APIs con sesión** (30/11) — escrituras 120/min por usuario; invitaciones 20/h por comercio; fotos 30/min; ARCA 30/min y reproceso en lote 5 cada 5 min.
+- **Sesiones**: cerrar sesión solo cierra el dispositivo actual; aviso de dispositivo nuevo en los otros; interruptor "Alertar nuevo dispositivo" de vuelta en Configuración › Seguridad; `cerrar-otras` ya no cierra la propia si no la identifica (409).
+- `console.log` de ARCA eliminados (volcaban datos del cliente).
+
+### Emails y notificaciones
+- **Plantillas de Supabase Auth en castellano** (25/11) y dominio `mail.puntox.com.ar` en Resend como SMTP ([email-templates/](email-templates/README.md)).
+- **Recuperar contraseña** (25/11) — `/recuperar-contrasena` → email → `/auth/confirm` → `/restablecer-contrasena` (pide 2FA y cierra todas las sesiones).
+- **Invitación de empleados por email** (26/11) con "Reenviar invitación"; **alta de comercio por invitación** (27/11).
+- **Resumen diario por email** a las 07:00 con el día anterior completo, stock bajo, clientes sobre su límite y cajas con diferencia; **email al cerrar caja** con el arqueo (26/11, interruptor `NotificacionesCierreCaja`).
+- **Notificaciones de seguridad** in-app (27/11): dispositivo nuevo, cuenta bloqueada, contraseña cambiada por un admin, 2FA activado o desactivado.
+- **Aviso de límite de plan alcanzado** (27/11) a los administradores.
+
+### Suscripción, planes y superadmin
+- **Avisos de vencimiento** (26/11) — email, notificación y banner a 7 días, 1 día y al vencer, con botón "Renovar por WhatsApp".
+- **Gracia y bloqueo** (27/11) — 7 días de gracia; al día 8 bloqueo total (API 403, login rechazado, `/suscripcion-vencida`). Desactivar a mano también bloquea. Renovar suma 30 días.
+- **Planes Básico / Intermedio / Pro** (27/11) — límites como campos validados en `/admin/planes`; ARCA en todos; Premium renombrado a Pro. Prueba manual del bloqueo (30/11) y botón "Nuevo" con candado al llegar al límite.
+- **Reset de tienda** (27/11) — solo superadmin, confirmando con el nombre del comercio; borra movimientos y deja el stock en cero; conserva catálogo, clientes, proveedores, empleados y configuración (`src/lib/tenant/reset.ts`).
+- Panel del superadmin con el mismo aspecto que el de tiendas; cambiar la contraseña de un usuario de otro comercio desde el panel.
+
+### Landing y SEO (27/11)
+- Imagen para compartir generada por código (`opengraph-image.tsx`, `twitter-image.tsx`); `robots.txt` y `sitemap.xml` públicos en el proxy (antes redirigían al login); sin rutas inexistentes en el sitemap; se borró `/pruebas`.
+
+### Testing
+- **Suite unitaria reparada** (25/11) — 596/596 (tests de API con el `handleError` real, suite colgada, errores de ESLint de 13 a 0). Destapó que un Administrador no podía cambiar contraseñas de otros empleados.
+- **E2E fases 0 a 13** (30/11) — las 14 fases del viaje del usuario escritas y en verde; contraseñas fuera del código (`.env.e2e`).
+
+---
+
+## Octubre 2026
+
+- Cambio de logo y paleta de colores en todo el sistema (sistema de diseño Kinetic Retail Ops, [DESIGN.md](../DESIGN.md)); spinner con el logo.
+- Documentación organizada para trabajar con specs (SDD) y spec del Portal de Proveedores (sin código).
+- Correcciones de paginación, actualización de precios y modales.
+
+## Septiembre 2026
+
+- Nuevo diseño del login y carga de autenticación unificada; rediseño de la barra y el hero de la landing.
+- Build sin warnings de Prisma y HeroUI.
+
+## Agosto 2026
+
+- Fotos optimizadas a WebP en el navegador antes de subirlas.
+- Cache compartido de fotos de productos por código de barras (`ImagenProductoCache`).
+- Filtros en la URL para no perder la página filtrada al navegar; íconos de PWA.
+
+## Julio 2026
+
+- **Planes SaaS con límites** que bloquean sucursales, usuarios y artículos según el plan.
+- Correcciones de Nota de Crédito con ARCA y del mensaje de certificados de homologación en producción.
+- Usuarios únicos entre comercios; búsqueda de productos en ventas y compras; primeros tests de la lista de errores.
+
+## Junio 2026
+
+- **ARCA**: facturación electrónica, reproceso de comprobantes en lote y pantalla de detalle del comprobante.
+- Panel del superadmin, planes y alta de comercio; onboarding inicial de la tienda.
+- Combos separados de artículos; promociones por cantidad; módulo de caja con reportes.
+- CRUD y pantallas de edición de clientes, proveedores, productos, empleados y roles; PWA y splash screen.
+
+## Mayo 2026
+
+- Primera integración con AFIP/ARCA; código de barras para artículos por peso y por unidad (balanza).
+- Cobro diferido; unificar renglones al ingresar el mismo artículo en ventas y compras.
+- Seguridad: bloqueo por intentos fallidos y dispositivos de confianza.
+- Resumen diario como notificación; fotos de productos y empleados; migración de npm a pnpm.
+
+## Abril 2026
+
+- **2FA** con Google Authenticator, cierre remoto de sesiones y tarjetas de seguridad.
+- Proveedores y compras; cuentas corrientes de proveedores.
+- Listas de precios y actualización de precios por porcentaje; acciones masivas en ventas.
+- Una única caja abierta y aviso si queda abierta para el turno siguiente; permisos por ruta.
+
+## Marzo 2026
+
+- Rediseño de colores, logo y páginas; UI de analíticas y configuración.
 
 ### Sesión: Acciones masivas, filtros, paginación y optimizaciones React Query
 
-**Fecha:** Febrero 2025  
+**Fecha:** Febrero 2026  
 **Rama:** `Varela-features-v1`
 
 #### Acciones masivas en tablas
@@ -66,7 +187,7 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ### Sesión: Unificación de formato CRUD y corrección de bugs
 
-**Fecha:** Febrero 2025  
+**Fecha:** Febrero 2026  
 **Rama:** `Varela-features-v1`
 
 #### Formato unificado en formularios CRUD
@@ -136,11 +257,11 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ---
 
-## Enero 2025
+## Enero 2026
 
 ### Sesión: Implementación de Login por Username y Mejoras en Configuración
 
-**Fecha:** Enero 2025  
+**Fecha:** Enero 2026  
 **Rama:** `agustin-v1`
 
 #### Sistema de Autenticación por Username
@@ -221,11 +342,11 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ---
 
-## Diciembre 2024
+## Diciembre 2025
 
 ### Sesión 6: Implementación Completa del Módulo de Analíticas
 
-**Fecha:** Diciembre 2024  
+**Fecha:** Diciembre 2025  
 **Rama:** `agustin-V1`  
 **Commit:** `8595f2e`
 
@@ -330,7 +451,7 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ### Sesión 5: Mejoras de UI/UX en Empleados, Login y Dashboard
 
-**Fecha:** Diciembre 2024  
+**Fecha:** Diciembre 2025  
 **Rama:** `agustin-V1`  
 **Commit:** `8595f2e` (y anteriores)
 
@@ -428,7 +549,7 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ### Sesión 4: Correcciones en Configuración Fiscal y Unificación de Documentación
 
-**Fecha:** 29 de Diciembre 2024  
+**Fecha:** 29 de diciembre de 2025  
 **Rama:** `agustin-V1`  
 **Commit:** Pendiente
 
@@ -484,11 +605,10 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ---
 
-## Diciembre 2024
 
 ### Sesión 1: Mejoras en Configuración Fiscal y Sistema de Permisos
 
-**Fecha:** Diciembre 2024  
+**Fecha:** Diciembre 2025  
 **Rama:** `agustin-V1`  
 **Commit:** `7792b2b`
 
@@ -524,7 +644,7 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ### Sesión 2: Sistema de Permisos Opción B
 
-**Fecha:** Diciembre 2024  
+**Fecha:** Diciembre 2025  
 **Rama:** `agustin-V1`  
 **Commit:** `d9c479b`
 
@@ -552,7 +672,7 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ### Sesión 3: Correcciones Críticas de Seguridad
 
-**Fecha:** Diciembre 2024  
+**Fecha:** Diciembre 2025  
 **Rama:** `agustin-V1`  
 **Commit:** `9736124`
 
@@ -585,36 +705,32 @@ Historial completo de cambios, mejoras y correcciones del proyecto.
 
 ---
 
-## Estadísticas Generales
+### Estadísticas de diciembre de 2025
 
-### Archivos Modificados
+#### Archivos Modificados
 - **Total:** 42+ archivos
 - **API Routes:** 15+ archivos
 - **Frontend:** 10+ archivos
 - **Librerías:** 5+ archivos
 
-### Código
+#### Código
 - **Líneas agregadas:** 3,617+
 - **Líneas eliminadas:** 920+
 - **Neto:** +2,697 líneas
 
-### Tests
+#### Tests
 - **Total:** 19 tests
 - **Cobertura:** ~5-10%
 - **Estado:** ✅ Todos pasando
 
-### Seguridad
+#### Seguridad
 - **Vulnerabilidades críticas corregidas:** 4
 - **Endpoints con validación mejorada:** 9+
 - **Manejo de errores centralizado:** ✅
 
 ---
 
-## Próximos Pasos
+## Agosto 2025
 
-Ver [ROADMAP.md](./ROADMAP.md) para plan detallado de mejoras futuras.
-
----
-
-**Última actualización:** Febrero 2025
+- Proyecto creado con Create Next App; primeros pasos con Prisma y autenticación.
 

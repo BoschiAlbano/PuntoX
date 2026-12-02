@@ -1,341 +1,92 @@
-# Documentación del Sistema de Permisos
+# Módulo: Permisos y roles
 
-## 📋 Resumen
+**Actualizado:** 2 de diciembre de 2026
 
-El sistema de permisos de PuntoX utiliza una arquitectura granular basada en roles y permisos explícitos. Se implementó la **Opción B**: solo SuperAdmin tiene acceso automático a todo, mientras que Administradores y Empleados requieren permisos explícitos asignados.
-
----
-
-## 🎯 Arquitectura del Sistema
-
-### Jerarquía de Acceso
-
-1. **SuperAdmin** → Acceso completo automático (bypass de permisos)
-2. **Administrador** → Requiere permisos explícitos asignados
-3. **Empleado** → Requiere permisos explícitos asignados
-
-### Componentes del Sistema
-
-#### 1. Modelos de Base de Datos
-
-- **`Perfiles`**: Roles del sistema (Administrador, Empleado, etc.)
-  - Campo `Tipo`: `ADMINISTRADOR` o `EMPLEADO`
-  - Campo `Descripcion`: Nombre del perfil (ej: "SuperAdmin", "Vendedor")
-  
-- **`Permiso`**: Permisos funcionales disponibles
-  - Campo `Clave`: Identificador único del permiso (ej: "empleados:admin")
-  - Campo `Descripcion`: Descripción legible del permiso
-  
-- **`PerfilPermiso`**: Relación muchos-a-muchos entre perfiles y permisos
-  - Asigna permisos específicos a roles
-
-- **`PerfilUsuario`**: Relación muchos-a-muchos entre usuarios y perfiles
-  - Asigna roles a usuarios
-
-#### 2. Helpers de Backend
-
-**`src/lib/requirePermiso.ts`**
-- Función `requirePermiso(clavePermiso)`: Verifica permisos en API routes
-- Bypass automático para SuperAdmin
-- Lanza `PermisoError` si no tiene permisos
-
-**`src/app/api/permisos/route.ts`**
-- Endpoint GET que retorna permisos del usuario actual
-- Retorna `isSuperAdmin`, `esAdministrador`, `permisos`, `roles`
+Quién puede ver y hacer qué. Los roles se administran desde Empleados ([empleados-roles.md](empleados-roles.md)); acá está el modelo de permisos y cómo se verifica.
 
 ---
 
-## 🔐 Uso del Sistema
+## 1. Modelo
 
-### En API Routes (Backend)
+### Tres niveles por módulo
+Definidos en **un solo lugar**: `PERMISSION_DEFINITIONS` en `src/lib/constants/permissions.ts`. De ahí salen `PAGE_PERMISSIONS`, `GET_PERMISSIONS` y `SET_PERMISSIONS` (re-exportados también desde `src/lib/constants/comprobantes.ts`).
 
-```typescript
-import { requirePermiso, PermisoError } from "@/lib/requirePermiso";
+| Nivel | Clave | Qué habilita |
+|---|---|---|
+| Página | `modulo:page` | Ver la pantalla y su entrada en el menú |
+| Lectura | `modulo:get` | Los GET de la API del módulo |
+| Escritura | `modulo:set` | POST / PUT / PATCH / DELETE |
+
+| Módulo | page | get | set |
+|---|---|---|---|
+| `ventas`, `caja`, `productos`, `proveedores`, `compras`, `empleados`, `clientes`, `configuracion`, `sucursales` | ✅ | ✅ | ✅ |
+| `reportes`, `auditoria`, `analiticas` | ✅ | ✅ | — (solo lectura) |
+
+### Roles (`Perfiles.Tipo`)
+| Tipo | Permisos |
+|---|---|
+| `SUPERADMIN` | Todo, en todos los comercios, más el panel `/admin`. Rol de plataforma |
+| `ADMINISTRADOR` | Todos los permisos de su comercio (no necesita tenerlos asignados) |
+| `EMPLEADO` | Solo los marcados en su rol (`PerfilPermiso`) |
+
+Tablas: `Perfiles` (roles), `Permiso` (catálogo de claves), `PerfilPermiso` (permisos de cada rol), `PerfilUsuario` (rol de cada usuario).
+
+## 2. Verificación en la API
+
+```ts
+import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/permissions";
 
 export async function GET(req: NextRequest) {
   try {
-    // Verificar permiso específico
-    // SuperAdmin pasa automáticamente, otros necesitan el permiso
-    const { tenantId, usuarioId } = await requirePermiso("empleados:admin");
-    
-    // Continuar con la lógica del endpoint
+    const { tenantId, sucursalId } = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.CLIENTES,
+    });
     // ...
-    
   } catch (error) {
-    if (error instanceof PermisoError) {
-      return NextResponse.json(
-        { error: error.message },
-        { status: error.status }
-      );
-    }
     return handleError(error);
   }
 }
 ```
 
-### En Páginas (Frontend)
+`getAuthContext` (ver [ARCHITECTURE.md](../ARCHITECTURE.md#4-flujo-de-una-petición)):
+1. Superadmin y administrador pasan siempre.
+2. Para el resto busca el permiso en el JWT (`app_metadata.permissions`).
+3. Si no está, **recalcula desde la base** (`calcularPermisosUsuario`) por si el token quedó viejo después de un cambio de rol; si tampoco está, 403.
 
-```typescript
-const loadData = async () => {
-  try {
-    const permisosRes = await fetch("/api/permisos", {
-      cache: "no-store",
-    });
-    
-    if (!permisosRes.ok) {
-      // Manejar error de permisos
-      return;
-    }
-    
-    const permisosJson = await permisosRes.json();
-    
-    // Verificar acceso
-    const esSuperAdmin = permisosJson?.isSuperAdmin === true;
-    const tienePermiso = esSuperAdmin || 
-      permisosJson?.permisos?.includes("empleados:admin");
-    
-    if (!tienePermiso) {
-      // Bloquear acceso
-      setIsAuthorized(false);
-      return;
-    }
-    
-    // Continuar cargando datos
-    // ...
-    
-  } catch (error) {
-    // Manejar error
-  }
-};
-```
+`requirePermiso()` (`src/lib/requirePermiso.ts`) es el helper anterior; las rutas nuevas usan `getAuthContext`.
 
----
+### Permisos en el JWT
+- `actualizarPermisosEnJWT` (`src/lib/auth/updateUserPermissions.ts`) guarda las claves en `app_metadata.permissions`. Se llama al crear un comercio o un empleado, al cambiarle el rol, al editar un rol (a todos sus usuarios) y desde `POST /api/auth/sync-permissions`.
+- `GET /api/permisos` devuelve los permisos del usuario actual (primero del JWT).
 
-## 📝 Convenciones de Nomenclatura de Permisos
+## 3. Verificación en el frontend
 
-### Formato
-Los permisos siguen el formato: `{modulo}:{accion}`
+- `useUserStore` (`src/store/useUserStore.ts`) guarda permisos y roles del usuario.
+- `canAccessRoute(ruta)` / `hasPermission(ruta)` usan `tienePermisoParaRuta` de `src/lib/permissions/routePermissions.ts`, que mapea cada ruta a su `modulo:page`.
+- `components/auth/ProtectRoute.tsx` redirige si la página no está permitida; `Sidebar` oculta lo que no se puede ver.
 
-### Ejemplos de Permisos
+El frontend **solo oculta**: la seguridad real está en la API.
 
-| Permiso | Descripción |
-|---------|-------------|
-| `empleados:admin` | Acceso completo a gestión de empleados |
-| `empleados:read` | Solo lectura de empleados |
-| `productos:admin` | Acceso completo a gestión de productos |
-| `productos:create` | Crear productos |
-| `productos:update` | Actualizar productos |
-| `productos:delete` | Eliminar productos |
-| `ventas:admin` | Acceso completo a módulo de ventas |
-| `caja:admin` | Acceso completo a gestión de caja |
-| `clientes:admin` | Acceso completo a gestión de clientes |
-| `configuracion:admin` | Acceso a configuración del sistema |
-| `analiticas:view` | Ver analíticas y reportes |
+## 4. Reglas de seguridad
 
-### Reglas de Nomenclatura
+- Un administrador de comercio no puede crear ni cambiar un rol a tipo `SUPERADMIN` (corregido el 27/11/2026).
+- Las rutas `/api/admin/*` son solo para superadmin.
+- Las tasas de IVA (catálogo global) solo las modifica el superadmin.
+- El dashboard (`/api/dashboard/*`) es visible para cualquier usuario con sesión (decisión del 27/11/2026).
+- `src/app/api/permisos-rutas.test.ts` fija el permiso exigido por las rutas sensibles: si se cambia uno sin querer, falla.
 
-1. **Usar minúsculas** para módulos y acciones
-2. **Separar con dos puntos** (`:`) entre módulo y acción
-3. **Usar verbos** para acciones (admin, read, create, update, delete, view)
-4. **Usar singular** para módulos (empleado, producto, cliente)
+El permiso de cada una de las 168 operaciones está en [API.md](../API.md).
 
----
+## 5. Problemas comunes
 
-## 🔧 Configuración de Permisos
+| Síntoma | Causa probable |
+|---|---|
+| Un empleado no ve una pantalla aunque se le asignó el permiso | El menú usa los permisos del store: recargar o volver a iniciar sesión (`sync-permissions`) |
+| La API responde 403 con el permiso asignado | Falta `modulo:get` o `modulo:set` (el `:page` solo habilita la pantalla) |
+| Responde 403 "No tienes acceso a la sucursal solicitada" | El header `x-sucursal-id` es de una sucursal no asignada al empleado |
 
-### Asignar Permiso a un Rol
+## 6. Tests
 
-Los permisos se asignan a roles (perfiles), no directamente a usuarios. Los usuarios heredan los permisos de sus roles asignados.
-
-**Ejemplo en código:**
-```typescript
-// Crear permiso
-await prisma.permiso.create({
-  data: {
-    Clave: "empleados:admin",
-    Descripcion: "Administración completa de empleados",
-    TenantId: tenantIdBigInt,
-  },
-});
-
-// Asignar permiso a un perfil
-await prisma.perfilPermiso.create({
-  data: {
-    PerfilId: perfilIdBigInt,
-    PermisoId: permisoIdBigInt,
-    TenantId: tenantIdBigInt,
-  },
-});
-```
-
-### Asignar Rol a un Usuario
-
-```typescript
-await prisma.perfilUsuario.create({
-  data: {
-    Perfil_Id: perfilIdBigInt,
-    Usuario_Id: usuarioIdBigInt,
-    TenantId: tenantIdBigInt,
-  },
-});
-```
-
----
-
-## 🚨 SuperAdmin: Caso Especial
-
-### Identificación
-
-SuperAdmin se identifica por el nombre del perfil:
-- Nombre exacto: `"SuperAdmin"`
-- Case-insensitive: `"superadmin"` también es válido
-
-### Características
-
-- ✅ **Bypass automático:** No necesita verificar permisos específicos
-- ✅ **Acceso completo:** Tiene acceso a todas las funcionalidades
-- ✅ **Sin configuración:** No requiere asignación de permisos
-
-### Verificación en Código
-
-```typescript
-// Backend
-const esSuperAdmin = usuario.PerfilUsuario.some(
-  (pu) => {
-    const descripcion = pu.Perfiles.Descripcion?.trim() || "";
-    return descripcion === "SuperAdmin" || 
-           descripcion.toLowerCase() === "superadmin";
-  }
-);
-
-// Frontend
-const esSuperAdmin = permisosJson?.isSuperAdmin === true;
-```
-
----
-
-## 📊 Flujo de Verificación de Permisos
-
-### 1. Usuario hace una petición
-
-### 2. Backend verifica autenticación
-```typescript
-const supabase = await getSupabaseServerClient();
-const { data: { user } } = await supabase.auth.getUser();
-if (!user) throw new PermisoError("No autenticado", 401);
-```
-
-### 3. Se busca usuario en BD y sus roles/permisos
-```typescript
-const usuario = await prisma.usuario.findFirst({
-  where: { AuthUserId: user.id, EstaEliminado: false },
-  select: {
-    PerfilUsuario: {
-      select: {
-        Perfiles: {
-          select: {
-            Descripcion: true,
-            Tipo: true,
-            PerfilPermiso: {
-              select: {
-                Permiso: { select: { Clave: true } }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-});
-```
-
-### 4. Verificación de SuperAdmin (bypass)
-```typescript
-if (esSuperAdmin) {
-  return { permisos: ["*"] }; // Acceso completo
-}
-```
-
-### 5. Verificación de permiso específico
-```typescript
-const tienePermiso = permisos.includes(clavePermiso);
-if (!tienePermiso) {
-  throw new PermisoError("Sin permisos", 403);
-}
-```
-
----
-
-## 🔍 Troubleshooting
-
-### Problema: Usuario no puede acceder aunque tiene el rol
-
-**Causas posibles:**
-1. El rol no tiene el permiso asignado
-2. El permiso está eliminado (`EstaEliminado: true`)
-3. El usuario no tiene el rol asignado
-
-**Solución:**
-- Verificar en BD la tabla `PerfilPermiso`
-- Verificar que `Permiso.EstaEliminado = false`
-- Verificar que el usuario tenga el rol en `PerfilUsuario`
-
-### Problema: SuperAdmin no tiene acceso
-
-**Causas posibles:**
-1. El perfil no se llama exactamente "SuperAdmin" (case-sensitive)
-2. El usuario no tiene el perfil SuperAdmin asignado
-
-**Solución:**
-- Verificar nombre del perfil en tabla `Perfiles`
-- Verificar que el usuario tenga el perfil en `PerfilUsuario`
-- Usar nombre exacto "SuperAdmin" (case-insensitive en código)
-
-### Problema: Administrador no tiene acceso aunque debería
-
-**Causa:** Con la Opción B, los administradores necesitan permisos explícitos.
-
-**Solución:**
-- Asignar el permiso específico al rol Administrador
-- O asignar el permiso directamente al usuario (si se implementa)
-
----
-
-## 📈 Mejoras Futuras Sugeridas
-
-1. **UI para gestión de permisos:**
-   - Página para asignar permisos a roles
-   - Página para asignar roles a usuarios
-   - Visualización de permisos del usuario actual
-
-2. **Permisos granulares:**
-   - Expandir permisos a nivel de acciones (read, create, update, delete)
-   - Implementar permisos por recurso (ej: productos:create, productos:update)
-
-3. **Auditoría:**
-   - Log de cambios en permisos
-   - Historial de accesos denegados
-
-4. **Helpers adicionales:**
-   - `requireAnyPermiso([...permisos])` - Requiere uno de varios permisos
-   - `requireAllPermisos([...permisos])` - Requiere todos los permisos
-   - Hook de React `usePermiso(permiso)` para verificación en frontend
-
----
-
-## 📚 Referencias
-
-- `src/lib/requirePermiso.ts` - Implementación principal
-- `src/app/api/permisos/route.ts` - API de permisos
-- `CHANGELOG_SESION_2024-12.md` - Changelog de la implementación
-
----
-
-**Última actualización:** Diciembre 2024
-
-
-
-
-
-
-
+`src/lib/requirePermiso.test.ts`, `src/lib/auth/{permissions,updateUserPermissions}.test.ts`, `src/lib/permissions/routePermissions.test.ts`, `src/app/api/permisos/route.test.ts`, `src/app/api/permisos-rutas.test.ts`, `src/test/validation/roles-validation.test.ts`. E2E: Fase 10.

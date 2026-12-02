@@ -1,5 +1,7 @@
 # Optimizaciones de Permisos y Rendimiento - Enero 2026
 
+> **Registro histórico.** `usePagePermission` y la página `/test` ya no existen: hoy la protección de páginas la hace `components/auth/ProtectRoute.tsx` con `useUserStore.canAccessRoute` (ver [modules/permisos.md](../modules/permisos.md)). Las ideas sobre reglas de hooks y peticiones canceladas siguen valiendo.
+
 ## Resumen Ejecutivo
 
 Este documento detalla las optimizaciones implementadas para mejorar el rendimiento de las peticiones HTTP, la gestión de permisos y la experiencia de usuario en todas las páginas del dashboard. Las mejoras incluyen:

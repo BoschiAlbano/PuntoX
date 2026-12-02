@@ -1,119 +1,82 @@
-# 📍 Estado Actual del Proyecto — PuntoX
+# 📍 Estado actual — PuntoX
 
-**Última actualización:** 25 de noviembre de 2026 (último commit: `fbbd8d2`, 24/10/2026)
-**Versión:** `0.1.0` (Pre-producción avanzada)
-**Calificación general:** 🟢 **9.0 / 10**
+**Actualizado:** 2 de diciembre de 2026 (último commit: `ce8703b`, 01/12/2026)
+**Versión:** `0.1.0` — pre-producción
 
-> Estado verificado contra el código, no solo contra la documentación:
-> `npx tsc --noEmit` limpio (exit 0) al 25/11/2026.
+La foto de hoy: qué está terminado, cómo está la calidad y qué falta. Lo pendiente, ordenado por prioridad, está en [ROADMAP.md](ROADMAP.md); lo ya hecho, con fecha, en [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## 1. Resumen Ejecutivo y Stack
+## 1. Verificación (02/12/2026)
 
-**PuntoX** es una plataforma SaaS multi-tenant y multi-sucursal de gestión comercial y punto de venta (POS / ERP liviano) desarrollada para comercios minoristas y mayoristas. Proporciona aislamiento estricto de datos por tenant, facturación electrónica integrada con ARCA (ex AFIP), control de stock por local físico, cuentas corrientes y analíticas financieras en tiempo real.
+| Chequeo | Resultado |
+|---|---|
+| Tests unitarios (Vitest) | 🟢 **932/932** en 186 archivos (~2 min) |
+| E2E fases 0–13 (Playwright, Chromium, 1 worker) | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (32 min) |
+| TypeScript (`npx tsc --noEmit`) | 🟢 0 errores |
+| ESLint (`npx eslint src --quiet`) | 🟢 0 errores (quedan ~1100 warnings, ver roadmap) |
 
-| Capa | Tecnología | Versión | Estado |
+El test salteado es el 5.10 (paginación de clientes): se saltea solo cuando el comercio de prueba tiene una sola página de clientes.
+
+---
+
+## 2. Qué es PuntoX
+
+SaaS de gestión comercial y punto de venta para comercios argentinos: ventas con facturación electrónica de ARCA, stock por sucursal, caja, cuentas corrientes de clientes y proveedores, compras, empleados con permisos y analíticas. Cada comercio (tenant) tiene sus datos aislados y puede tener varias sucursales.
+
+Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prisma 6 · PostgreSQL (Supabase) · Supabase Auth · ARCA (`@arcasdk/core`) · Resend · Vercel. Detalle en [ARCHITECTURE.md](ARCHITECTURE.md).
+
+**Tamaño:** 59 páginas, 99 rutas de API (168 operaciones, ver [API.md](API.md)), 69 modelos de Prisma, 25 migraciones.
+
+---
+
+## 3. Estado por módulo
+
+🟢 terminado y probado · 🟡 terminado con algo por verificar · ⚪ no empezado
+
+| Módulo | Estado | Qué incluye | Doc |
 |---|---|---|---|
-| **Framework Web** | Next.js (App Router) | `16.1.6` | 🟢 Moderno y optimizado |
-| **Librería UI** | React | `19.1.0` | 🟢 Estable |
-| **Componentes** | HeroUI (NextUI) | `2.8.5` | 🟢 Estandarizado con slots y overrides |
-| **Estilos & CSS** | TailwindCSS + Vanilla CSS tokens | `v4` | 🟢 Sistema Kinetic Retail Ops |
-| **Estado & Caching** | TanStack Query (React Query) + Zustand | `5.90.12` | 🟢 Configurado con staleTime y debounce |
-| **Base de Datos** | PostgreSQL (Supabase) + Prisma ORM | `6.14.0` | 🟢 67 modelos, índices y soft deletes |
-| **Autenticación** | Supabase Auth + JWT + TOTP (2FA) | `@supabase/ssr 0.8` | 🟢 Sesiones seguras, cookies HttpOnly |
-| **Facturación Fiscal** | ARCA / AFIP WSFE SDK | `@arcasdk/core 1.3.1` | 🟢 Facturas A/B/C y Notas de Crédito A/B/C |
-| **Validaciones** | Zod | `4.1.13` | 🟢 Schemas en todos los endpoints clave |
-| **Testing** | Vitest + Playwright | `Vitest 4` / `Playwright 1.58` | 🟢 Unitarios 596/596; 🟡 E2E 5 de 14 fases |
+| Ventas (POS) | 🟢 | Carrito con búsqueda en pestañas, atajos, precio especial (`código*precio`), descuentos, varias formas de pago, unificar renglones, ticket impreso | [modules/ventas.md](modules/ventas.md) |
+| Notas de Crédito y Débito | 🟢 | NC desde el detalle de la factura (productos y cantidades, sin superar lo facturado); ND con importe libre; ambas A/B/C con ARCA | [modules/ventas.md](modules/ventas.md) |
+| Facturación electrónica (ARCA) | 🟡 | CAE de Facturas, NC y ND A/B/C; punto de venta por sucursal; reproceso individual y en lote; certificados cifrados. **Falta probar en homologación** el descuento global en A/B y **verificar** el modo "puesto de caja separado" (sus facturas no se enviarían a ARCA) | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
+| Caja y gastos | 🟢 | Una caja por sucursal, arqueo con efectivo contado obligatorio, gastos por concepto, aviso si un gasto supera el efectivo, email de cierre | [modules/caja.md](modules/caja.md) |
+| Clientes y cuenta corriente | 🟢 | DNI o CUIT validado, condición de IVA, límite de crédito, cobros | [modules/clientes.md](modules/clientes.md) |
+| Proveedores y compras | 🟢 | CUIT validado, cuenta corriente, compras que suben stock y costos y recalculan precios | [modules/proveedores.md](modules/proveedores.md), [modules/compras.md](modules/compras.md) |
+| Catálogo y stock | 🟢 | Artículos y combos, códigos únicos, marcas/rubros/unidades sin repetidos, listas de precios, actualización masiva, stock por sucursal, fotos WebP y cache por código de barras | [productos/README.md](productos/README.md) |
+| Multi-sucursal | 🟢 | Sucursal activa por usuario, activar/desactivar, punto de venta propio, filtro en analíticas | [multi-sucursal/README.md](multi-sucursal/README.md) |
+| Empleados, roles y auditoría | 🟢 | Alta con contraseña o invitación por email, dueño del comercio protegido, roles con permisos, auditoría (también de eliminaciones) | [modules/empleados-roles.md](modules/empleados-roles.md) |
+| Permisos | 🟢 | Tres niveles por módulo; revisión de permisos de toda la API (27/11/2026) | [modules/permisos.md](modules/permisos.md) |
+| Autenticación y seguridad | 🟢 | Login del lado del servidor, límites de pedidos, bloqueo por intentos, 2FA, sesiones y dispositivos, recuperar contraseña | [modules/autenticacion.md](modules/autenticacion.md), [SECURITY.md](SECURITY.md) |
+| Configuración | 🟢 | Perfil del negocio (guardado atómico), preferencias de venta, datos fiscales, branding, seguridad, notificaciones | [modules/configuracion.md](modules/configuracion.md) |
+| Dashboard y analíticas | 🟢 | Ventas netas con NC y ND, hora Argentina, filtro por sucursal, alertas de stock, tarjetas de ARCA | [modules/analiticas.md](modules/analiticas.md) |
+| Notificaciones y emails | 🟢 | In-app (stock, crédito, seguridad, límite de plan, vencimiento); emails de resumen diario, cierre de caja y vencimiento | [features/notificaciones.md](features/notificaciones.md) |
+| Planes y suscripción | 🟢 | Básico / Intermedio / Pro con límites, avisos de vencimiento, 7 días de gracia y bloqueo | [saas/README.md](saas/README.md) |
+| Panel del superadmin | 🟢 | Comercios, planes, renovación, reset de tienda, transferir propiedad, cache de imágenes | [saas/README.md](saas/README.md) |
+| Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos. **Falta** quitar la calificación inventada del JSON-LD y verificar el dominio en Search Console | [SEO-GUIA.md](SEO-GUIA.md) |
+| Portal de Proveedores / Marketplace B2B | ⚪ | Spec `SPEC-PROV-001` escrita, sin código | [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) |
+
+**Descartado:** Factura E / Factura M (30/11/2026), desbloqueo automático por intentos (27/11/2026), cambio de email del usuario, envío de comprobantes y estados de cuenta por email (por ahora).
 
 ---
 
-## 2. Matriz de Estado por Módulo
+## 4. Testing
 
-| Módulo | Documentación | Estado | Funcionalidades Clave |
-|---|---|---|---|
-| 🛒 **Ventas y POS** | [modules/ventas.md](modules/ventas.md) | 🟢 **100%** | Carrito rápido, atajos de teclado, descuentos, cálculo de IVA, múltiples formas de pago simultáneas, numeración correlativa por punto de venta, pestañas "Carrito / Buscar productos" en desktop y mobile. |
-| 👥 **Clientes** | [modules/clientes.md](modules/clientes.md) | 🟢 **100%** | CRUD con `GenericCrud`, cascada de localidades/provincias, cuenta corriente, límites de crédito, registro de cobros e imputación de saldos. |
-| 🚚 **Proveedores** | [modules/proveedores.md](modules/proveedores.md) | 🟢 **100%** | Directorio de proveedores, CUIT validado, cuenta corriente de compras a plazo y registro de pagos. *(El Portal de Proveedores B2B es una feature aparte, no iniciada — ver §5.)* |
-| 📦 **Compras** | [modules/compras.md](modules/compras.md) | 🟢 **100%** | Recepción de mercaderías, búsqueda de productos, incremento de stock por sucursal, actualización automática de costos y recálculo de listas de precios. |
-| 💰 **Caja y Gastos** | [modules/caja.md](modules/caja.md) | 🟢 **100%** | Apertura/cierre por sucursal, arqueo físico vs. teórico, desglose por medio de pago, cálculo de ganancias y gastos clasificados por conceptos. |
-| 🏷️ **Catálogo y Stock** | [productos/README.md](productos/README.md) | 🟢 **95%** | Artículos, combos, marcas, rubros, unidades de medida, stock por sucursal (`ArticuloStock`), optimización WebP y caché de imágenes compartido por código de barras. |
-| 🏢 **Multi-Sucursal** | [multi-sucursal/README.md](multi-sucursal/README.md) | 🟢 **100%** | Aislamiento por sucursal, selector de sucursal activa en topbar, cajas independientes y asignación de empleados por sucursal. |
-| ⚡ **Facturación AFIP/ARCA** | [modules/facturacion-afip.md](modules/facturacion-afip.md) | 🟢 **95%** | Facturas A/B/C, Notas de Crédito A/B/C con comprobante asociado, obtención de CAE, reintentos en lote (`bulk-reprocesar`) y gating por plan. **Falta:** Notas de Débito, Factura E y M. |
-| 🔐 **Auth & Seguridad** | [modules/autenticacion.md](modules/autenticacion.md) | 🟢 **95%** | Supabase Auth, login/registro, 2FA con TOTP y códigos de backup, dispositivos confiables, CSRF tokens y auditoría administrativa. **Falta:** rate limiting. |
-| 🛡️ **Permisos y Roles** | [modules/permisos.md](modules/permisos.md) | 🟢 **100%** | `requirePermiso()` en backend, matriz de permisos granulares por módulo, rol SuperAdmin, Administrador y Empleado. |
-| 👔 **Empleados & Auditoría** | [modules/empleados-roles.md](modules/empleados-roles.md) | 🟢 **95%** | CRUD de empleados, vinculación a cuentas de usuario, asignación de roles y bitácora de auditoría. **Falta:** el reenvío de invitación no envía email real (solo audita). |
-| ⚙️ **Configuración** | [modules/configuracion.md](modules/configuracion.md) | 🟢 **100%** | Perfil comercial, preferencias de venta (stock negativo, venta sin caja), certificados fiscales (.crt/.key), branding y políticas de seguridad. |
-| 📊 **Analíticas** | [modules/analiticas.md](modules/analiticas.md) | 🟢 **90%** | Dashboard con KPIs ejecutivos, gráficos de facturación diaria/mensual, alertas de stock y métricas financieras. |
-| 💎 **Planes SaaS** | [saas/planes-saas-implementacion.md](saas/planes-saas-implementacion.md) | 🟢 **95%** | Tiers Básico / Intermedio / Pro (+ Ilimitado interno). Enforcement en API y UI de sucursales, usuarios, artículos/combos y facturación ARCA, verificado contra los datos reales (27/11/2026). Límites editables desde `/admin/planes` con campos validados. **Falta:** prueba manual en la app y definir precios. |
-| 🔔 **Notificaciones** | [features/notificaciones.md](features/notificaciones.md) | 🟢 **100%** | Polling liviano, alertas de stock bajo y límites de crédito con auto-resolución al corregir condición. |
-
----
-
-## 3. Estado de la Suite de Pruebas
-
-### Pruebas Unitarias y de Integración (Vitest)
-- **Suite**: 146 archivos `*.test.ts(x)` dentro de `src/` (co-ubicados junto al código y en `src/test/`), 591 tests. Corre completa en ~100 s.
-- **Estado (25/11/2026)**: 🟢 **596/596 en verde** (146 archivos).
-  - Los tests de API usan el `handleError` real (antes lo mockeaban con un stub que devolvía siempre 500 y ocultaba errores).
-  - `next/navigation` está mockeado globalmente en `src/test/setup.ts`; `src/test/render.tsx` provee `renderWithQueryClient()` para componentes que usan React Query.
-- **Áreas Cubiertas**:
-  - Validaciones de schemas Zod (Caja, Gastos, Comprobantes, Clientes, Productos, Proveedores).
-  - Endpoints de API (sucursales, empleados, productos, auth/me, facturación, etc.).
-  - Cálculo de precios, IVA, totales y balances de cuentas corrientes.
-  - Lógica de permisos, planes (`src/lib/planes/features.test.ts`) y middleware de autenticación.
-  - Formateadores y utilidades de serialización BigInt.
-
-### Pruebas E2E de Viaje de Usuario (Playwright)
-- **Matriz de Cobertura**: 14 fases documentadas en [`e2e/journey/README.md`](../e2e/journey/README.md).
-- **Completadas (5/14)**: Fase 0 Setup SuperAdmin · Fase 1 Autenticación · Fase 2 Onboarding · Fase 3 Maestros · Fase 4 Productos.
-- **Pendientes (9/14)**: Clientes, Proveedores, Caja, Ventas, Compras, Empleados y Roles, Sucursales, Analytics y Viaje Completo.
-
----
-
-## 4. Arquitectura y Patrones del Código
-
-1. **Patrón CRUD Genérico**:
-   - `GenericCrud` + `GenericTable` orquesta el 90% de las pantallas maestras.
-   - Soporta búsqueda debounced del lado del servidor, filtros combinados, exportación CSV/XLS y acciones masivas (`BulkSelectionContext`).
-2. **Manejo de Errores Unificado**:
-   - Helper `handleError()` en `src/lib/errors/handler.ts`. Usado en 86 de 94 rutas de API; las 8 restantes son rutas internas de auth, cron y `api/test`.
-3. **Manejo Seguro de Identificadores y Multi-Tenancy**:
-   - Validación estricta de `tenantId` en `getAuthContext()`. **Sin fallbacks inseguros** (`tenantId || 1` eliminados por completo).
-   - Las únicas rutas sin autenticación son catálogos públicos (provincias, localidades, departamentos, condiciones de IVA) y helpers del login.
-   - IDs representados como `BigInt` en Prisma, serializados a string/number en los adaptadores.
-4. **Optimización de Peticiones y Caching**:
-   - React Query configurado con `staleTime: 60s` para datos operativos y `5m` para tablas maestras.
-   - Mutaciones invalidan selectivamente las query keys afectadas.
-
----
-
-## 5. Pendientes
-
-### Funcionalidades nuevas
-| Feature | Estado | Documento |
+| Suite | Dónde | Estado |
 |---|---|---|
-| 🏬 **Portal de Proveedores / Marketplace B2B** | 🟡 Spec escrita (SDD), sin código | [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) |
-| 🧾 **Notas de Débito A/B/C (ARCA)** | 🔴 No iniciado (códigos AFIP ya reservados en `src/lib/constants/afip.ts`) | — |
-| 🗑️ **Reset / purga de tienda** (total o desde una fecha) | 🔴 No iniciado | — |
-| 🌎 **Factura E / Factura M (ARCA)** | ⚪ Solo si algún cliente lo necesita | — |
+| Unitarios y de integración | `src/**/*.test.ts(x)` — 67 de API, 47 de `lib`, 43 de componentes, 14 de hooks, 10 de validación de fronteras, 5 otros | 🟢 932/932 |
+| E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 153 tests | 🟢 152 + 1 salteado |
+| E2E sueltos | `e2e/{caja,ventas,clientes,...}/*.spec.ts` — smoke tests viejos con el usuario `E2E_USER` | ⚪ no se corrieron en la verificación |
 
-### Cabos sueltos
-- **Email de invitación a empleados**: `src/app/api/empleados/reenviar-invitacion/route.ts` solo registra auditoría (TODO).
-- **Prueba manual de planes**: checklist pendiente en [saas/planes-saas-implementacion.md](saas/planes-saas-implementacion.md).
-- **Landing / SEO**: falta `og-image.png` y el handle real de Twitter en `src/app/page.tsx`.
-
-### Calidad e infraestructura
-- **E2E**: fases 5 a 13, priorizando Caja y Ventas.
-- **Rate limiting**: no implementado; prioridad en `/api/auth/*`.
-- Monitoreo (Sentry), logging estructurado y caché distribuido (Redis/Upstash).
-- Refactor de pantallas largas (ventas, empleados, configuración).
+Cómo correrlos y convenciones: [TESTING.md](TESTING.md).
 
 ---
 
-## 6. Próximas Tareas Prioritarias
+## 5. Pendientes en una línea
 
-1. **Cerrar cabos sueltos**: prueba manual de planes + email real de invitación.
-2. **Rate limiting en `/api/auth/*`** antes de abrir a más clientes.
-3. **E2E de Caja y Ventas** (fases 7 y 8, núcleo del negocio).
-4. **Portal de Proveedores**: implementar siguiendo la spec `SPEC-PROV-001`.
+- **Antes de producción:** definir precios y límites finales de los planes; probar en homologación una factura A/B con descuento global; verificar que las facturas del modo "puesto de caja separado" lleguen a ARCA; quitar la calificación inventada del JSON-LD de la landing.
+- **Seguridad (decisiones):** pedir cambio de contraseña a los usuarios y evaluar el aviso de la Ley 25.326 por el incidente del 26/11/2026.
+- **Calidad:** ~1100 warnings de ESLint, refactor de pantallas largas, optimización de consultas.
+- **Infraestructura:** Sentry, logging estructurado, caché distribuido, documentación OpenAPI.
+- **Siguiente funcionalidad:** Portal de Proveedores.
+
+Detalle y orden en [ROADMAP.md](ROADMAP.md).

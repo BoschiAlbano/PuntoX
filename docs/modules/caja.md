@@ -1,110 +1,62 @@
-# Módulo: Caja y Gastos
+# Módulo: Caja, gastos y cobros
 
-El módulo de **Caja y Gastos** gestiona el ciclo operativo del dinero en efectivo y otros medios de pago dentro de cada sucursal de PuntoX: apertura y cierre de caja, registro de movimientos en tiempo real, control de turnos, arqueos, y administración de gastos operativos.
+**Actualizado:** 2 de diciembre de 2026
 
----
-
-## 1. Conceptos Principales
-
-- **Caja por Sucursal**: Cada sucursal física maneja su propia caja independiente. Un usuario no puede operar sobre la caja de una sucursal sin tener asignada esa sucursal.
-- **Ciclo de Turno**:
-  1. **Apertura de Caja**: Registro de fondo inicial en efectivo (`montoInicial`) con timestamp y empleado responsable.
-  2. **Operación continua**: Registro automático de ingresos (ventas en efectivo, cobros de cuenta corriente) y egresos (gastos, retiros, vueltos de notas de crédito).
-  3. **Cierre y Arqueo de Caja**: Conteo físico (`montoCierre`), cálculo automático del total teórico esperado por forma de pago, determinación de diferencias (sobrante/faltante) y cálculo de ganancia neta.
-- **Gastos Operativos**: Egresos de dinero categorizados por **Conceptos de Gastos** (alquiler, servicios, insumos, sueldos) con soporte de múltiples formas de pago y comprobantes adjuntos.
-- **Historial y Auditoría**: Trazabilidad completa de cajas cerradas con detalle de transacciones asociadas y resumen diario.
+El turno de caja de cada sucursal: apertura con fondo inicial, todo el dinero que entra y sale (ventas, cobros, gastos, compras), cierre con arqueo y la ganancia del turno.
 
 ---
 
-## 2. Modelo de Datos (Prisma)
+## 1. Reglas de negocio
 
-```mermaid
-erDiagram
-    Sucursal ||--o{ Caja : "tiene"
-    Usuario ||--o{ Caja : "abre/cierra"
-    Caja ||--o{ Gasto : "registra"
-    Caja ||--o{ Comprobante : "vincula"
-    ConceptoGasto ||--o{ Gasto : "clasifica"
-    
-    Caja {
-        BigInt Id PK
-        BigInt TenantId FK
-        BigInt SucursalId FK
-        BigInt UsuarioId FK
-        DateTime FechaApertura
-        DateTime FechaCierre
-        Decimal MontoInicial
-        Decimal MontoFinal
-        Decimal TotalVentasEfectivo
-        Decimal TotalGastos
-        Decimal GananciaEstimada
-        String Estado "ABIERTA | CERRADA"
-    }
-    
-    Gasto {
-        BigInt Id PK
-        BigInt TenantId FK
-        BigInt SucursalId FK
-        BigInt CajaId FK
-        BigInt ConceptoGastoId FK
-        Decimal Monto
-        Int TipoPagoId
-        String Descripcion
-        DateTime Fecha
-    }
-    
-    ConceptoGasto {
-        BigInt Id PK
-        BigInt TenantId FK
-        String Nombre
-        Boolean Activo
-    }
-```
+1. **Una caja abierta por sucursal.** Si ya hay una abierta (de cualquier usuario), no se puede abrir otra: la API responde con quién la dejó abierta y crea la notificación "Caja abierta sin cerrar" (una sola mientras no se lea).
+2. **Para vender, gastar o comprar hay que tener la caja abierta**: ventas, gastos y compras buscan la caja abierta **por el propio usuario**; sin ella responden "No tienes una caja abierta".
+3. **Puesto de caja separado** (`Configuracion.PuestoCajaSeparado`, en Configuración › Ventas › Caja y pagos): las facturas A/B/C se emiten en el mostrador sin cobrar y quedan **pendientes**; el cajero las cobra en **Caja › Cobros**, de la más vieja a la más nueva. Ver el pendiente sobre ARCA en el [ROADMAP](../ROADMAP.md).
+4. **Cierre con monto obligatorio**: hay que escribir el efectivo contado (0 si no quedó). El arqueo compara el efectivo esperado con el contado.
+5. **Aviso de efectivo insuficiente**: si un gasto o una compra en efectivo supera el efectivo de la caja, avisa y deja confirmar.
+6. **Montos máximos** de apertura, cierre y gastos: 999.999.999.999 (`MONTO_CAJA_MAX`).
+7. **Conceptos de gasto sin repetir** (sin distinguir mayúsculas, acentos ni espacios).
+8. **Email al cerrar** (si el comercio activó `NotificacionesCierreCaja`): arqueo, ventas por medio de pago, salidas y ganancia, a los administradores, enviado en segundo plano (`src/lib/caja/emailCierre.ts`).
+
+### Ganancia
+- `Caja.Ganancia` se guarda al cerrar.
+- **Ganancia de ventas** (`calcularGananciaVentasCaja`, `src/lib/caja/ganancias.ts`): suma de (total − costo de los renglones) de las facturas, remitos, NC y ND con movimientos en esa caja.
 
 ---
 
-## 3. Endpoints de API
+## 2. Datos (Prisma)
 
-| Método | Endpoint | Permiso requerido | Descripción |
+| Modelo | Qué guarda |
+|---|---|
+| `Caja` | Sucursal, usuario que abrió y que cerró, fechas, `MontoInicial`, `MontoCierre`, totales de entrada y salida por medio de pago (efectivo, tarjeta, cheque, cuenta corriente, transferencia) y `Ganancia` |
+| `Movimiento` | Cada entrada o salida de la caja (`TipoMovimiento` 1 = entrada, 2 = salida) con su comprobante y usuario |
+| `DetalleCaja` | Montos de la caja por tipo de pago |
+| `Gasto` | Caja, concepto, fecha, descripción, monto; pagos en `FormaPago` |
+| `ConceptoGastos` | Conceptos de gasto del comercio |
+
+## 3. API
+
+| Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `GET` | `/api/caja` | `CAJA_VER` | Estado de la caja actual de la sucursal activa (`soloAbierta=true`) o listado filtrado |
-| `POST` | `/api/caja` | `CAJA_GESTIONAR` | Apertura (`montoInicial`) o Cierre (`montoCierre`, `cajaId`) |
-| `GET` | `/api/cajas` | `CAJA_VER` | Historial paginado de cajas anteriores por sucursal con filtros de fecha |
-| `GET` | `/api/gastos` | `GASTOS_VER` | Listado paginado de gastos con filtros por concepto, fecha y sucursal |
-| `POST` | `/api/gastos` | `GASTOS_GESTIONAR` | Registro de nuevo gasto (afecta caja abierta si el pago es en efectivo) |
-| `PATCH` | `/api/gastos` | `GASTOS_GESTIONAR` | Edición de un gasto existente |
-| `DELETE` | `/api/gastos?Id={id}` | `GASTOS_GESTIONAR` | Soft delete (`EstaEliminado: true`) de un gasto |
-| `GET` | `/api/conceptos-gastos` | `GASTOS_VER` | Categorías de gastos configuradas en el tenant |
-| `POST` | `/api/conceptos-gastos` | `GASTOS_GESTIONAR` | Crear nuevo concepto de gasto |
+| `/api/caja` | GET · POST · PATCH | `caja:get` / `caja:set` | Caja actual de la sucursal; POST abre; PATCH cierra |
+| `/api/cajas` | GET | `caja:get` | Historial de cajas |
+| `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos |
+| `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto |
+| `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro (puesto de caja separado) |
+| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente |
+| `/api/tarjetas` | GET | `caja:get` | Tarjetas para los pagos |
 
----
+## 4. Pantallas y componentes
 
-## 4. Validaciones y Reglas de Negocio
+| Ruta | Componente principal | Qué muestra |
+|---|---|---|
+| `/caja` | `components/caja/CajaActual.tsx` | Caja actual: abrir (`ModalAbrirCaja`), movimientos, resumen por medio de pago, cerrar |
+| `/caja/historial` y `/caja/historial/[id]` | `Cajas.tsx`, `CajaHistorialDetalleScreen.tsx` | Cajas anteriores y su detalle; reporte imprimible (`ReporteCajaImprimible`) |
+| `/caja/gastos` y `/caja/gastos/[id]` | `components/gastos/GastosView.tsx`, `GastoDetalleScreen.tsx` | Gastos de la caja y su detalle |
+| `/caja/cobros` | `components/cobros/CobrosScreen.tsx`, `CobrarModal.tsx` | Facturas pendientes de cobro |
 
-1. **Una sola caja abierta por sucursal**: No se permite abrir una nueva caja si ya existe una caja en estado `ABIERTA` para esa misma sucursal.
-2. **Restricción de ventas sin caja**: Según la configuración de la tienda (`Configuracion.PermitirVenderSinCaja`), el sistema bloquea o advierte al intentar confirmar una venta en efectivo sin una caja abierta.
-3. **Límite de montos**: Los montos de apertura, cierre y gastos se validan contra `MONTO_CAJA_MAX` (999.999.999.999) para prevenir desbordamientos numéricos.
-4. **Cálculo de Ganancias (`calcularGananciaVentasCaja`)**:
-   - `Ganancia = Total Ventas - Costo Mercadería Vendida - Gastos Operativos`.
+Hooks: `useCaja`, `useCajasQuery`, `useGastos`.
 
----
+## 5. Tests
 
-## 5. Componentes Frontend
-
-- **Página Principal**: `src/app/(dashboard)/caja/page.tsx`
-- **Sub-rutas**:
-  - `/caja/gastos`: Registro y listado de gastos con `GenericCrud`.
-  - `/caja/cobros`: Ingresos por cobranzas de cuentas corrientes imputadas a caja.
-  - `/caja/historial`: Consulta de cierres históricos y exportación.
-- **Componentes clave**:
-  - `CajaEstadoCard.tsx`: Indicador visual de estado (Abierta/Cerrada), saldo actual y botones de acción rápida.
-  - `AperturaCajaModal.tsx`: Modal con validación Zod para ingreso de fondo inicial.
-  - `CierreCajaModal.tsx`: Resumen de arqueo, desglose por forma de pago (Efectivo, Tarjetas, Transferencias, Cta Cte) y confirmación de cierre.
-  - `GastoFormModal.tsx`: Formulario de registro con selector de concepto y medios de pago.
-
----
-
-## 6. Testing
-
-- **Tests unitarios de validación**: `src/test/validation/caja-validation.test.ts` y `gastos-validation.test.ts`.
-- **E2E Playwright**: `e2e/journey/06-caja.spec.ts` (Fase 7: Apertura, transacciones, gastos, arqueo y cierre).
+- **Unitarios**: `src/app/api/{caja,cajas,gastos,conceptos-gastos,tarjetas}/route.test.ts`, `src/components/caja/{CajaActual,Cajas}.test.tsx`, `src/lib/caja/emailCierre.test.ts`, `src/test/validation/{caja,gastos}-validation.test.ts`, hooks `useCaja`, `useCajasQuery`, `useGastos`.
+- **E2E**: Fase 7 — `e2e/journey/06-caja.spec.ts` (abrir, gastos, cobros, cierre con monto obligatorio, historial); el cierre con el efectivo contado y la reapertura también en la Fase 13.

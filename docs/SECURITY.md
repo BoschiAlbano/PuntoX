@@ -1,178 +1,91 @@
-# 🔒 Seguridad - PuntoX
+# 🔒 Seguridad — PuntoX
 
-Documentación sobre correcciones de seguridad, mejores prácticas y recomendaciones.
+**Actualizado:** 2 de diciembre de 2026
 
-> 📖 **Ver también**: [Documentación completa de CSRF](./CSRF_IMPLEMENTATION.md) - Guía detallada sobre implementación de tokens CSRF
-
----
-
-## ✅ Correcciones Implementadas
-
-### 1. Eliminación de Fallbacks Peligrosos de TenantId
-
-**Problema:** Fallbacks `Number(tenantId) || 1` permitían fuga de datos entre tenants.
-
-**Solución:**
-- ✅ Validación estricta de `tenantId` antes de usar
-- ✅ Eliminados todos los fallbacks peligrosos
-- ✅ Validación de pertenencia de recursos al tenant
-
-**Archivos corregidos:**
-- `src/app/api/productos/route.ts`
-
-**Código seguro:**
-```typescript
-if (!tenantId || tenantId <= 0) {
-  throw createError.unauthorized("TenantId inválido o no proporcionado");
-}
-const tenantIdBigInt = BigInt(tenantId);
-```
+Qué protege hoy al sistema, dónde está cada control en el código y qué queda pendiente. El historial de cada corrección está en [CHANGELOG.md](CHANGELOG.md); la versión anterior de este documento, en [archivo/SECURITY_ENERO_2026.md](archivo/SECURITY_ENERO_2026.md).
 
 ---
 
-### 2. Sistema Centralizado de Manejo de Errores
+## 1. Controles vigentes
 
-**Problema:** 102 `console.log/error` en 38 archivos, manejo inconsistente.
+### Aislamiento entre comercios
+- El comercio sale **solo** de la sesión (`app_metadata.tenantId`), nunca del body, la URL ni de `user_metadata` (editable por el usuario). Sin fallbacks del tipo `tenantId || 1`.
+- Los ids de otras tablas que llegan en el body (cliente, rol, marca, rubro, unidad, lista de precios, componentes de combo) se validan contra el comercio con `src/lib/tenant/pertenencia.ts`.
+- El header `x-sucursal-id` se valida en `getAuthContext`: un administrador solo puede usar sucursales de su comercio y un empleado solo las asignadas.
 
-**Solución:**
-- ✅ Sistema centralizado con `handleError()`
-- ✅ Códigos de error estandarizados
-- ✅ Eliminados ~15 `console.log/error` redundantes
+### Autenticación
+- **Login del lado del servidor** (`POST /api/auth/login`): resuelve el usuario sin exponer el email, aplica el bloqueo por intentos fallidos (`src/lib/auth/intentosFallidos.ts`) y le pasa la IP real a Supabase en `Sb-Forwarded-For`.
+- **Bloqueo por intentos**: después de N intentos (configurable por comercio, 5 por defecto) la cuenta queda bloqueada hasta que un administrador la desbloquea. No hay desbloqueo automático (decidido el 27/11/2026).
+- **2FA (TOTP)** con Supabase MFA y dispositivos de confianza; el comercio puede forzarlo (`ProtectRoute` exige AAL2). No hay códigos de respaldo (el modelo `Codigo2FA` no se usa).
+- **Sesiones activas** registradas por dispositivo: se pueden cerrar a distancia y la sesión cerrada deja de valer en la API (`getAuthContext` responde 401).
+- **Aviso de dispositivo nuevo** (in-app), activable por comercio.
+- **Recuperar contraseña** e **invitaciones** por email con token verificado en `/auth/confirm` (`verifyOtp`). Al restablecer, se piden 2FA si está activo y se cierran todas las sesiones.
+- **Registro público de Supabase desactivado** (`disable_signup: true`): las cuentas se crean solo por invitación o desde el panel del superadmin.
 
-**Archivos migrados:**
-- 9+ endpoints API migrados a `handleError`
+### Autorización
+- Permisos de tres niveles por módulo (`modulo:page|get|set`) verificados en cada handler con `getAuthContext({ req, permission })`.
+- Rutas `/api/admin/*` y panel `/admin`: solo superadmin. Un administrador de comercio no puede crear ni editar roles de tipo `SUPERADMIN`.
+- **Dueño del comercio**: otros administradores no pueden bloquearlo, cambiarle la contraseña, editarlo ni eliminarlo (`src/lib/tenant/dueno.ts`).
+- `src/app/api/permisos-rutas.test.ts` fija el permiso de cada ruta corregida en la revisión del 27/11/2026.
 
----
+### Límites de pedidos (`src/lib/rateLimit.ts`, tabla `RateLimit`)
 
-## 🔴 Mejoras Críticas Pendientes
+IP y usuario se guardan hasheados. Al superar un límite la API responde **429** con `Retry-After`.
 
-### 1. Rate Limiting en Login
+| Regla | Límite |
+|---|---|
+| Login por IP | 20 por minuto |
+| Login por usuario | 10 cada 15 min (se reinicia con un login correcto) |
+| Recuperar contraseña por IP / por usuario | 5 por hora / 3 por hora |
+| Escrituras con sesión (POST/PUT/PATCH/DELETE) | 120 por minuto por usuario |
+| Invitaciones por email | 20 por hora por comercio |
+| Búsqueda de fotos (OpenFoodFacts) | 30 por minuto por usuario |
+| ARCA | 30 por minuto por comercio; reproceso en lote 5 cada 5 min |
 
-**Impacto:** 🔴 CRÍTICO  
-**Tiempo:** 2-3 horas
+### Suscripción
+- Vencida hace más de 7 días o desactivada → bloqueo total: la API responde 403 `SUSCRIPCION_BLOQUEADA` y el login lo rechaza. El superadmin nunca se bloquea.
 
-**Problema:** Sin protección contra fuerza bruta.
+### Datos sensibles
+- Certificado y clave de ARCA cifrados con **AES-256-GCM** (`src/lib/services/crypto.service.ts`).
+- Sin `console.log` con datos de clientes o comprobantes en el servidor (se quitaron los de ARCA); quedan solo los resúmenes de los crons y los `console.error` de fallas.
+- `.env` fuera del repositorio (ver §3).
 
-**Solución recomendada:**
-```typescript
-import { Ratelimit } from "@upstash/ratelimit";
-import { Redis } from "@upstash/redis";
+### Cabeceras HTTP (`next.config.ts`)
+`Strict-Transport-Security`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: origin-when-cross-origin`.
 
-const ratelimit = new Ratelimit({
-  redis: Redis.fromEnv(),
-  limiter: Ratelimit.slidingWindow(5, "15 m"),
-});
-```
-
----
-
-### 2. Logging de Intentos de Login
-
-**Impacto:** 🔴 ALTO  
-**Tiempo:** 2-3 horas
-
-**Problema:** No se registran intentos fallidos.
-
-**Solución:** Implementar tabla de auditoría para intentos de login.
-
----
-
-### 3. Validación de Permisos Completa
-
-**Impacto:** 🟡 MEDIO  
-**Tiempo:** 4-6 horas
-
-**Problema:** Algunos endpoints no validan permisos.
-
-**Solución:** Revisar y agregar `requirePermiso()` donde falte.
+### CSRF
+No hay tokens CSRF. La API se usa con `fetch` + JSON y la cookie de sesión de Supabase. El modelo `TokenCsrf` existe en el schema pero **no se usa** (la guía vieja está en [archivo/CSRF_IMPLEMENTATION.md](archivo/CSRF_IMPLEMENTATION.md)).
 
 ---
 
-## 🛡️ Mejores Prácticas
+## 2. Reglas al escribir código
 
-### Validación de TenantId
-
-```typescript
-// ✅ CORRECTO
-if (!tenantId || tenantId <= 0) {
-  throw createError.unauthorized("TenantId inválido");
-}
-const tenantIdBigInt = BigInt(tenantId);
-
-// ❌ INCORRECTO
-TenantId: Number(tenantId) || 1
-```
-
-### Validación de Permisos
-
-```typescript
-// ✅ CORRECTO
-const { tenantId } = await requirePermiso("productos:crear");
-
-// ❌ INCORRECTO
-// Asumir permisos sin verificar
-```
-
-### Manejo de Errores
-
-```typescript
-// ✅ CORRECTO
-try {
-  // código
-} catch (error) {
-  return handleError(error);
-}
-
-// ❌ INCORRECTO
-catch (error) {
-  console.error("Error:", error);
-  return NextResponse.json({ error: "Error" }, { status: 500 });
-}
-```
+1. Todo handler nuevo empieza con `getAuthContext({ req, permission })`. Sin `permission` solo si cualquier usuario con sesión puede usarlo, y dejarlo explícito en un comentario.
+2. Filtrar **siempre** por `TenantId` (y por `SucursalId` cuando el dato es de una sucursal).
+3. Validar el body con Zod y verificar la pertenencia de los ids que vengan en él.
+4. Errores con `handleError(error)`: nunca devolver el stack ni el error crudo de Prisma.
+5. No loguear datos personales ni respuestas completas de servicios externos.
+6. Agregar la ruta a `permisos-rutas.test.ts` si es sensible.
 
 ---
 
-## 📊 Estado Actual
+## 3. Incidente del 26/11/2026
 
-- ✅ **Multi-tenancy:** Aislamiento completo por `TenantId`
-- ✅ **Autenticación:** Supabase Auth con JWT
-- ✅ **Permisos:** Sistema granular implementado
-- ✅ **Rate limiting:** Implementado en servidor (ver `src/lib/security/rateLimiter.ts`)
-- ✅ **CSRF Protection:** Implementado, pendiente de integración (ver [CSRF_IMPLEMENTATION.md](./CSRF_IMPLEMENTATION.md))
-- ✅ **Detección de actividad sospechosa:** Implementado (ver `src/lib/security/suspiciousActivity.ts`)
-- ✅ **Logging de seguridad:** Implementado (tablas `IntentoLogin`, `AlertaSeguridad`)
-- ⚠️ **Validación completa:** En progreso
+El `.env` con credenciales reales estuvo en el repositorio público desde el 08/12/2025.
 
----
+**Hecho:**
+- Credenciales rotadas (contraseña de la base, claves de Supabase con las *legacy* desactivadas, `CRON_SECRET`) y `.env` fuera del repo.
+- Revisión de la base: se borraron una tabla de sondeo (`hermes_probe_1a3f99ad`) y un usuario de Auth de Burp Collaborator (`oastify.com`). Sin roles, funciones, triggers ni esquemas ajenos. La API REST pública de Supabase no expone tablas.
+- Eliminadas las rutas públicas peligrosas: `POST /api/auth/register`, `get-email-by-username`, `registrar-intento-fallido`, `POST /api/auditoria-empleados` y `/api/test`.
 
-## 🔍 Auditoría Recomendada
-
-1. Buscar todos los `tenantId || 1` en el código
-2. Verificar que todas las operaciones validen pertenencia al tenant
-3. Revisar endpoints sin validación de permisos
-4. Implementar logging estructurado
+**Pendiente** (decisiones del dueño del producto):
+- [ ] Pedir a los usuarios que cambien su contraseña (los hashes pudieron copiarse).
+- [ ] Evaluar el aviso a los titulares de datos (Ley 25.326) si la base contiene datos reales de clientes.
 
 ---
 
----
+## 4. Pendientes y mejoras
 
-## 🔐 Protección CSRF
-
-**Estado:** ✅ Implementado, pendiente de integración
-
-La protección CSRF está completamente implementada y lista para usar. Ver documentación completa en [CSRF_IMPLEMENTATION.md](./CSRF_IMPLEMENTATION.md).
-
-**Componentes implementados:**
-- ✅ Tabla `TokenCsrf` en base de datos
-- ✅ Funciones de generación y validación (`src/lib/security/csrf.ts`)
-- ✅ Limpieza automática de tokens expirados
-
-**Pendiente:**
-- ⚠️ Crear endpoint `/api/csrf-token` para generar tokens
-- ⚠️ Integrar en formularios críticos (configuración, empleados)
-- ⚠️ Validar tokens en endpoints que modifiquen datos
-
----
-
-**Última actualización:** Enero 2025
-
+- [ ] Monitoreo de errores (Sentry) y logging estructurado.
+- [ ] Decidir qué hacer con los modelos sin uso `TokenCsrf` y `Codigo2FA`: borrarlos en una migración o implementar CSRF y códigos de respaldo del 2FA.
+- [ ] Revisar `X-XSS-Protection` en `next.config.ts`: los navegadores actuales lo ignoran; la protección real sería una `Content-Security-Policy`.

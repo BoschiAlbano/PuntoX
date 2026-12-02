@@ -8,7 +8,7 @@ La aplicación está configurada para que **no cambie de colores** entre modo cl
 
 ## ✅ Cambios Realizados
 
-### 1. **Configuración de Hero UI (`hero.ts`)**
+### 1. **Configuración de Hero UI (`src/components/heroUi/hero.mjs`)**
 
 Se agregaron **todas las variables necesarias** en ambos temas para evitar que Hero UI use valores por defecto:
 
@@ -137,7 +137,7 @@ Si un componente Hero UI sigue cambiando de color:
 ### Opción 3: Definir en el tema
 
 ```typescript
-// En hero.ts
+// En src/components/heroUi/hero.mjs
 foreground: "#000000"; // Asegúrate que esté definido
 ```
 
@@ -155,7 +155,7 @@ Para verificar que todo funciona:
 Si algo cambia:
 
 - Revisa si el componente usa clases de Hero UI sin `className` personalizado
-- Verifica que la variable esté definida en `hero.ts` para dark mode
+- Verifica que la variable esté definida en `src/components/heroUi/hero.mjs` para dark mode
 
 ---
 

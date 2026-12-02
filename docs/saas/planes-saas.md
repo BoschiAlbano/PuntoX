@@ -17,6 +17,11 @@
 > - "Plan Premium" se renombró a "Plan Pro" (mismo Id, sus tiendas pasaron
 >   con él). Los límites se editan desde `/admin/planes` con campos
 >   validados (antes era un JSON escrito a mano).
+> - **Sucursales inactivas** (01/12/2026): ya no cuentan para el límite;
+>   reactivar una sí lo controla. Esto reemplaza la regla de la sección 3.
+>
+> Las secciones 1 a 7 son la definición original (julio de 2026). Donde
+> difieren, vale este cuadro y [README.md](README.md).
 
 > Estado: **definición** (punto 4 de `Z-Tareas.txt`: "Planes de tiendas, eliminar
 > funcionalidades y separar los planes"). Este documento es el registro de qué
@@ -92,7 +97,8 @@ soporte humano, no algo que el software deba habilitar o bloquear.
 - **Sucursales**: `Sucursal` con `TenantId` del tenant, `EstaEliminado = false`.
   (Independiente de `EstaActiva`: una sucursal desactivada sigue "ocupando"
   el cupo del plan hasta que se borra, para evitar que desactivar/reactivar
-  se use para eludir el límite.)
+  se use para eludir el límite.) **Reemplazado el 01/12/2026:** las inactivas
+  no cuentan y reactivar una controla el límite.
 - **Usuarios**: `Usuario` con `TenantId` del tenant, activos (no eliminados).
   A definir en implementación si el usuario ADMINISTRADOR original cuenta
   contra el cupo (recomendado: sí, cuenta como 1 más).

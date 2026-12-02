@@ -1,6 +1,6 @@
 # Implementación de Stock por Sucursal en CRUD de Productos
 
-## Fecha: 2024-12-XX
+## Fecha: diciembre de 2025
 
 ## Resumen
 Se implementó el manejo correcto de stock por sucursal en el CRUD de productos, permitiendo que cada sucursal tenga su propio inventario independiente mientras comparten el mismo producto.

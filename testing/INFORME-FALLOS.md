@@ -1,41 +1,32 @@
-# Informe de tests no pasados y fallos detectados
+# Informe de tests que fallan o no corren
 
-Este documento lista los tests que **no se ejecutaron** o **fallaron** según el plan de testing. Solo incluye **fallos pendientes**; los ya corregidos se documentan en [SOLUCION-FALLOS.md](SOLUCION-FALLOS.md).
+**Actualizado:** 2 de diciembre de 2026
+
+Registro de los tests que **fallan** o **no se ejecutan**. Solo lista lo pendiente; lo ya corregido queda en [SOLUCION-FALLOS.md](SOLUCION-FALLOS.md) y en el [CHANGELOG](../docs/CHANGELOG.md).
 
 ---
 
 ## 1. Estado actual
 
-| Categoría | Cantidad | Detalle |
-|-----------|----------|---------|
-| **Tests fallidos** | **0** | Todos corregidos. |
-| **Archivos de test ausentes** | **0** | permisos y empleados route.test.ts existen. |
-| **Suite** | 436 tests, 97 archivos | `pnpm test` pasa. |
-
----
+| Suite | Resultado | Pendientes |
+|---|---|---|
+| Vitest (`pnpm test`) | 932/932, 186 archivos | **0** |
+| E2E fases 0–13 (`e2e/journey/`) | 152 pasaron, 1 salteado, 0 fallaron | **0** |
 
 ## 2. Fallos pendientes
 
-*(Ninguno. Si se detectan nuevos fallos, documentarlos aquí antes de corregir.)*
+*(Ninguno. Si aparece uno, anotarlo acá antes de corregirlo: test, error, causa probable y dónde corregir.)*
 
----
+## 3. Tests que no se ejecutan (a propósito)
 
-## 3. Historial de correcciones
-
-Los fallos ya solucionados (10 tests de validación, 2 archivos referenciados como ausentes) están documentados en **[SOLUCION-FALLOS.md](SOLUCION-FALLOS.md)** con el detalle de cada corrección aplicada.
-
----
+| Test | Motivo |
+|---|---|
+| E2E 5.10 — paginación de clientes (`e2e/journey/04-clientes.spec.ts`) | Se saltea solo si el comercio de prueba tiene una sola página de clientes |
+| E2E sueltos fuera de `e2e/journey/` (`e2e/caja`, `ventas`, `clientes`, …) | Smoke tests anteriores a las fases; no forman parte de la verificación. Decidir si se borran o se migran (ver [ROADMAP](../docs/ROADMAP.md)) |
 
 ## 4. Cómo verificar
 
 ```bash
 pnpm test
-# o solo validaciones:
-npx vitest run src/test/validation --reporter=verbose
+npx playwright test e2e/auth/login-completo.spec.ts e2e/journey/ --project=chromium --workers=1
 ```
-
-**Resultado esperado:** 436 tests pasando, 97 archivos.
-
----
-
-**Última actualización:** 2025-02-12 — Sin fallos pendientes. Ver [SOLUCION-FALLOS.md](SOLUCION-FALLOS.md) para el historial de correcciones.

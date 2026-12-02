@@ -1,34 +1,32 @@
-# 📦 Módulos de Negocio — PuntoX
+# 📦 Módulos de negocio — PuntoX
 
-Este directorio contiene la documentación técnica y funcional de cada uno de los módulos de dominio que componen el sistema **PuntoX**.
+Un documento por módulo, con la misma estructura: reglas de negocio, datos (Prisma), API, pantallas y componentes, y tests. Revisados contra el código el 02/12/2026.
 
----
-
-## Índice de Módulos
-
-| Módulo | Documento | Descripción principal | APIs Principales |
+| Módulo | Documento | Qué cubre | APIs principales |
 |---|---|---|---|
-| 🛒 **Ventas y POS** | [ventas.md](ventas.md) | Punto de venta rápido, carrito, formas de pago, comprobantes y contadores | `/api/ventas`, `/api/comprobantes` |
-| 👥 **Clientes** | [clientes.md](clientes.md) | Catálogo de clientes, límites de crédito, cuentas corrientes y cobranzas | `/api/clientes`, `/api/cobros`, `/api/CtaCteCliente` |
-| 🚚 **Proveedores** | [proveedores.md](proveedores.md) | Directorio de proveedores, datos fiscales y cuentas corrientes | `/api/proveedores` |
-| 📦 **Compras** | [compras.md](compras.md) | Recepción de mercadería, ajuste de costos y actualización de precios | `/api/compras` |
-| 💰 **Caja y Gastos** | [caja.md](caja.md) | Turnos de caja, apertura/cierre, arqueo de fondos y gastos operativos | `/api/caja`, `/api/cajas`, `/api/gastos` |
-| 🏷️ **Catálogo y Stock** | [../productos/README.md](../productos/README.md) | Productos, rubros, marcas, stock multi-sucursal y listas de precios | `/api/productos`, `/api/rubros`, `/api/marcas` |
-| 🏢 **Multi-Sucursal** | [../multi-sucursal/README.md](../multi-sucursal/README.md) | Aislamiento y gestión independiente por sucursal física | `/api/sucursales` |
-| ⚡ **Facturación AFIP** | [facturacion-afip.md](facturacion-afip.md) | Integración fiscal ARCA/AFIP (Facturas A/B/C, Notas de Crédito, CAE) | `/api/facturacion/electronica/*` |
-| 🔐 **Autenticación y 2FA** | [autenticacion.md](autenticacion.md) | Supabase Auth, JWT, cookies de sesión, TOTP y dispositivos confiables | `/api/auth/*` |
-| 🛡️ **Permisos y Roles** | [permisos.md](permisos.md) | Matriz de permisos granulares (`requirePermiso`) y jerarquía de roles | `/api/permisos`, `/api/roles` |
-| 👔 **Empleados y Auditoría** | [empleados-roles.md](empleados-roles.md) | Personal, usuarios del sistema y registro de auditoría administrativa | `/api/empleados`, `/api/auditoria-empleados` |
-| ⚙️ **Configuración** | [configuracion.md](configuracion.md) | Perfil del comercio, datos fiscales, preferencias de venta y branding | `/api/configuracion/*`, `/api/tenant` |
-| 📊 **Analíticas y KPIs** | [analiticas.md](analiticas.md) | Dashboard ejecutivo, reportes financieros y métricas de venta | `/api/analiticas/*`, `/api/dashboard` |
+| 🛒 Ventas y comprobantes | [ventas.md](ventas.md) | Punto de venta, formas de pago, Notas de Crédito y Débito | `/api/comprobantes`, `/api/ventas/*` |
+| ⚡ Facturación electrónica | [facturacion-afip.md](facturacion-afip.md) | CAE de ARCA, puntos de venta, reproceso | `/api/facturacion/electronica/*`, `/api/configuracion/fiscal/*` |
+| 💰 Caja, gastos y cobros | [caja.md](caja.md) | Turnos, arqueo, gastos, facturas pendientes de cobro | `/api/caja`, `/api/cajas`, `/api/gastos`, `/api/cobros` |
+| 👥 Clientes | [clientes.md](clientes.md) | Clientes, DNI/CUIT, cuenta corriente | `/api/clientes`, `/api/CtaCteCliente` |
+| 🚚 Proveedores | [proveedores.md](proveedores.md) | Proveedores, CUIT, cuenta corriente | `/api/proveedores`, `/api/proveedores/cta-cte` |
+| 📦 Compras | [compras.md](compras.md) | Ingreso de mercadería, costos y precios | `/api/compras` |
+| 🏷️ Catálogo y stock | [../productos/README.md](../productos/README.md) | Artículos, combos, catálogos, stock por sucursal, fotos | `/api/productos`, `/api/marcas`, `/api/rubros`, … |
+| 🏢 Multi-sucursal | [../multi-sucursal/README.md](../multi-sucursal/README.md) | Sucursal activa, asignación, punto de venta | `/api/sucursales` |
+| 👔 Empleados, roles y auditoría | [empleados-roles.md](empleados-roles.md) | Alta con contraseña o invitación, dueño, roles, bitácora | `/api/empleados`, `/api/roles`, `/api/auditoria-empleados` |
+| 🛡️ Permisos | [permisos.md](permisos.md) | `modulo:page/get/set`, verificación en API y en pantalla | `getAuthContext` |
+| 🔐 Autenticación y sesiones | [autenticacion.md](autenticacion.md) | Login, 2FA, sesiones, recuperar contraseña, invitaciones | `/api/auth/*` |
+| ⚙️ Configuración | [configuracion.md](configuracion.md) | Perfil, ventas, fiscal, seguridad, notificaciones | `/api/configuracion/*`, `/api/tenant` |
+| 📊 Dashboard y analíticas | [analiticas.md](analiticas.md) | Ventas netas, KPIs, gráficos, filtro por sucursal | `/api/dashboard/*`, `/api/analiticas/*` |
 
----
+El permiso de cada ruta está en [API.md](../API.md). Planes, suscripción y panel del superadmin: [saas/](../saas/README.md). Notificaciones y emails: [features/notificaciones.md](../features/notificaciones.md) y [email-templates/](../email-templates/README.md).
 
-## Arquitectura de Módulos
+## Patrón común
 
-Cada módulo sigue el estándar unificado de arquitectura:
+1. **Datos**: modelos en `prisma/schema.prisma` con `TenantId` y baja lógica (`EstaEliminado`).
+2. **API**: `src/app/api/<modulo>/route.ts`, protegida con `getAuthContext({ req, permission })` y errores con `handleError()`.
+3. **Validación**: schemas Zod en `src/lib/validations/*.schema.ts` (o en la ruta).
+4. **Pantallas**: `src/app/(dashboard)/<modulo>/`, con componentes en `src/components/<modulo>/` y datos vía React Query (`useGenericApi` o hooks del módulo).
 
-1. **Persistencia**: Modelos Prisma en `prisma/schema.prisma` con aislamiento estricto por `TenantId` y borrado lógico (`EstaEliminado: Boolean`).
-2. **Backend**: Endpoints en `src/app/api/[modulo]/` protegidos con `getAuthContext({ req, permission })`.
-3. **Validación**: Esquemas Zod en `src/lib/validations/[modulo].schema.ts` y manejo centralizado de errores con `handleError()`.
-4. **Frontend**: Pantallas en `src/app/(dashboard)/[modulo]/` integradas con React Query (`useGenericApi`) y componentes `GenericCrud` / `GenericTable`.
+## Cómo documentar un módulo nuevo
+
+Copiar la estructura de [caja.md](caja.md) (reglas → datos → API → pantallas → tests), sumarlo a esta tabla y a [docs/README.md](../README.md), y agregar sus rutas a [API.md](../API.md).

@@ -1,323 +1,56 @@
-# Módulo de Clientes (Frontend + APIs)
+# Módulo: Clientes y cuenta corriente
 
-## Resumen
+**Actualizado:** 2 de diciembre de 2026
 
-Módulo completo de gestión de clientes implementado con CRUD funcional, transacciones de base de datos, y una interfaz consistente con el resto del proyecto.
+Clientes del comercio, sus datos fiscales y su cuenta corriente: ventas a crédito, pagos y límite de crédito.
 
-## Estructura de Base de Datos
+---
 
-### Tablas Relacionadas
+## 1. Reglas de negocio
 
-#### `Persona` (Tabla Padre)
-- **Campos principales**:
-  - `Id` (BigInt, PK)
-  - `Nombre`, `Apellido` (String)
-  - `Dni` (String, nullable)
-  - `Direccion` (String)
-  - `Telefono` (String, nullable)
-  - `Mail` (String)
-  - `LocalidadId` (BigInt, FK → `Localidad`)
-  - `TenantId` (BigInt, FK → `Tenant`)
-  - `EstaEliminado` (Boolean)
+1. **Documento**: DNI (7 u 8 dígitos) o CUIT (11, con dígito verificador), opcional y guardado solo con números (`documentoSchema` en `src/lib/validations/documento.ts`, migración `20261130180000_documento_cuit`). Una **Factura A** exige un cliente con CUIT.
+2. **Obligatorios**: nombre, apellido, dirección, email, localidad y condición de IVA.
+3. **Ubicación** en cascada: provincia → departamento → localidad (`/api/provincias`, `/api/departamentos`, `/api/localidades`).
+4. **Lista de precios por cliente** (`ListaPrecioId`, opcional).
+5. **Cuenta corriente**: hay que activarla (`ActivarCtaCte`) para poder venderle a cuenta corriente. Con `TieneLimiteCompra` se fija `MontoMaximoCtaCte` (máximo 999.999.999.999). El límite **no bloquea** la venta: el resumen diario avisa qué clientes lo superan.
+6. **Consumidor Final**: cliente por defecto del punto de venta; nunca puede comprar a cuenta corriente.
+7. **Desactivar y reactivar**: `DELETE ?Id=` alterna `EstaEliminado`; `&permanente=true` borra de verdad solo si estaba desactivado y no tiene comprobantes (si no, 409).
+8. **Edición**: `GET ?Id=` trae ese cliente con condición de IVA, ubicación y cuenta corriente (antes se ignoraba y se editaba otro).
 
-#### `Persona_Cliente` (Tabla Hija)
-- **Relación**: 1:1 con `Persona` (Id es PK y FK)
-- **Campos principales**:
-  - `Id` (BigInt, PK y FK → `Persona.Id`)
-  - `CondicionIvaId` (BigInt, FK → `CondicionIva`)
-  - `ActivarCtaCte` (Boolean)
-  - `TieneLimiteCompra` (Boolean)
-  - `MontoMaximoCtaCte` (Decimal)
+## 2. Datos (Prisma)
 
-#### `CondicionIva` (Catálogo)
-- **Campos**:
-  - `Id` (BigInt, PK)
-  - `Descripcion` (String, unique) - Ej: "Responsable Inscripto", "Monotributista", etc.
-  - `EstaEliminado` (Boolean)
+| Modelo | Qué guarda |
+|---|---|
+| `Persona` | Nombre, apellido, documento (`Dni`: DNI o CUIT), dirección, teléfono, mail, localidad, `TenantId` |
+| `Persona_Cliente` (1:1 con `Persona`) | Condición de IVA, `ActivarCtaCte`, `TieneLimiteCompra`, `MontoMaximoCtaCte`, `ListaPrecioId` |
+| `Comprobante_CuentaCorriente` (tipo 7) | Pagos del cliente a su cuenta |
+| `FormaPago_CtaCte` / `Movimiento_CuentaCorriente` | Ventas a cuenta corriente y movimientos de la cuenta |
+| `CondicionIva` | Catálogo fiscal (Responsable Inscripto, Monotributista, Exento, Consumidor Final…) |
 
-**Nota**: `CondicionIva` es diferente de `Iva`. `CondicionIva` representa la condición fiscal del cliente, mientras que `Iva` representa porcentajes de impuesto para productos.
+`CondicionIva` (condición fiscal de una persona) no es lo mismo que `Iva` (alícuotas de los productos).
 
-## Endpoints API
+## 3. API
 
-### `GET /api/condiciones-iva`
-- **Descripción**: Obtiene todas las condiciones IVA disponibles
-- **Autenticación**: Requerida
-- **Respuesta**:
-  ```json
-  {
-    "condicionesIva": [
-      {
-        "id": 1,
-        "descripcion": "Responsable Inscripto"
-      },
-      ...
-    ]
-  }
-  ```
-- **Inicialización automática**: Si no existen condiciones IVA en la base de datos, se crean automáticamente las siguientes:
-  - Responsable Inscripto
-  - Monotributista
-  - Exento
-  - No Responsable
-  - Consumidor Final
+| Ruta | Métodos | Acceso | Para qué |
+|---|---|---|---|
+| `/api/clientes` | GET · POST · PATCH · DELETE | `clientes:get` / `clientes:set` | CRUD (`?q=`, `?Id=`, `?incluirInactivos=`, `DELETE ?Id=&permanente=`) |
+| `/api/CtaCteCliente` | GET · POST | `clientes:get` / `clientes:set` | Movimientos y saldo de un cliente (`?clienteId=`); registrar un pago |
+| `/api/ventas/clientes` | GET | `clientes:get` | Búsqueda rápida desde el punto de venta (máx. 50) |
+| `/api/condiciones-iva` | GET | Pública | Condiciones de IVA |
 
-### `GET /api/clientes`
-- **Descripción**: Lista todos los clientes del tenant con búsqueda opcional
-- **Autenticación**: Requerida
-- **Query Parameters**:
-  - `q` (opcional): Búsqueda por nombre, apellido, email o DNI
-- **Respuesta**:
-  ```json
-  {
-    "clientes": [
-      {
-        "id": 1,
-        "nombre": "Juan",
-        "apellido": "Pérez",
-        "nombreCompleto": "Juan Pérez",
-        "dni": "12345678",
-        "direccion": "Calle 123",
-        "telefono": "+54 11 1234-5678",
-        "mail": "juan@ejemplo.com",
-        "localidadId": 2014010,
-        "localidad": "Buenos Aires",
-        "departamento": "Capital",
-        "provincia": "Buenos Aires",
-        "condicionIvaId": 1,
-        "condicionIva": "Responsable Inscripto",
-        "activarCtaCte": true,
-        "tieneLimiteCompra": true,
-        "montoMaximoCtaCte": 50000
-      },
-      ...
-    ]
-  }
-  ```
+El body usa los nombres de Prisma (`Nombre`, `Apellido`, `Dni`, `Mail`, `LocalidadId`, `CondicionIvaId`, …); ver `src/lib/validations/cliente.schema.ts`.
 
-### `POST /api/clientes`
-- **Descripción**: Crea un nuevo cliente
-- **Autenticación**: Requerida
-- **Body**:
-  ```json
-  {
-    "nombre": "Juan",
-    "apellido": "Pérez",
-    "dni": "12345678", // opcional
-    "direccion": "Calle 123",
-    "telefono": "+54 11 1234-5678", // opcional
-    "mail": "juan@ejemplo.com",
-    "localidadId": 2014010,
-    "condicionIvaId": 1,
-    "activarCtaCte": false, // opcional, default: false
-    "tieneLimiteCompra": false, // opcional, default: false
-    "montoMaximoCtaCte": 0 // opcional, default: 0
-  }
-  ```
-- **Validaciones**:
-  - `nombre`, `apellido`, `direccion`, `mail`, `localidadId`, `condicionIvaId` son requeridos
-  - `mail` debe ser un email válido
-  - `localidadId` debe existir y no estar eliminada
-  - `condicionIvaId` debe existir y no estar eliminada
-  - `mail` debe ser único por tenant
-- **Transacciones**: Crea `Persona` y `Persona_Cliente` en una sola transacción para garantizar atomicidad
-- **Respuesta**: 201 Created con el cliente creado
+## 4. Pantallas y componentes
 
-### `PATCH /api/clientes?id={clienteId}`
-- **Descripción**: Actualiza un cliente existente
-- **Autenticación**: Requerida
-- **Query Parameters**:
-  - `id` (requerido): ID del cliente a actualizar
-- **Body**: Mismos campos que POST, todos opcionales
-- **Validaciones**: Mismas que POST, pero solo valida los campos enviados
-- **Transacciones**: Actualiza `Persona` y `Persona_Cliente` en una sola transacción
-- **Respuesta**: 200 OK con el cliente actualizado
+| Ruta | Componente |
+|---|---|
+| `/clientes` | `components/clientes/ClienteCRUD.tsx` (`GenericCrud`, exportación CSV/XLS, acciones masivas) |
+| `/clientes/new` y `/clientes/[id]` | `ClienteForm.tsx` |
+| `/clientes/cuentas-corrientes` | `CuentasCorrientesCRUD.tsx` |
 
-### `DELETE /api/clientes?id={clienteId}`
-- **Descripción**: Elimina un cliente (soft delete)
-- **Autenticación**: Requerida
-- **Query Parameters**:
-  - `id` (requerido): ID del cliente a eliminar
-- **Transacciones**: Marca `Persona.EstaEliminado = true` en transacción
-- **Respuesta**: 200 OK
+Hook de cuenta corriente: `useCtaCte`.
 
-## Página Frontend
+## 5. Tests
 
-### `src/app/(dashboard)/clientes/page.tsx`
-
-#### Características
-
-1. **Resumen de clientes**:
-   - Total de clientes
-   - Clientes con cuenta corriente
-   - Clientes sin cuenta corriente
-
-2. **Búsqueda y filtrado**:
-   - Búsqueda en tiempo real por nombre, email, DNI o teléfono
-   - Filtrado automático de resultados
-
-3. **Alta rápida de clientes**:
-   - Modal con formulario completo
-   - Validación de campos requeridos
-   - Cascada de localidades (Provincia → Departamento → Localidad)
-   - Selección de condición IVA
-   - Configuración de cuenta corriente
-
-4. **Edición de clientes**:
-   - Modal de edición con datos precargados
-   - Mismas validaciones que el alta
-
-5. **Eliminación de clientes**:
-   - Modal de confirmación
-   - Soft delete (no elimina físicamente)
-
-#### Campos del Formulario
-
-**Datos Personales**:
-- Nombre * (requerido)
-- Apellido * (requerido)
-- DNI (opcional)
-- Email * (requerido, validado)
-- Teléfono (opcional)
-- Dirección * (requerido)
-
-**Ubicación**:
-- Provincia (selección)
-- Departamento (se activa al seleccionar provincia)
-- Localidad * (se activa al seleccionar departamento, requerido)
-
-**Fiscal**:
-- Condición IVA * (requerido)
-
-**Cuenta Corriente**:
-- Activar cuenta corriente (switch)
-- Tiene límite de compra (switch, visible si cuenta corriente activa)
-- Monto máximo cuenta corriente (input numérico, visible si tiene límite)
-
-#### Integración con APIs
-
-- **Cascada de localidades**: Usa `/api/provincias`, `/api/departamentos`, `/api/localidades`
-- **Condiciones IVA**: Usa `/api/condiciones-iva`
-- **CRUD de clientes**: Usa `/api/clientes` (GET, POST, PATCH, DELETE)
-
-## Transacciones de Base de Datos
-
-Todas las operaciones que afectan múltiples tablas usan `prisma.$transaction()`:
-
-### Crear Cliente
-```typescript
-await prisma.$transaction(async (tx) => {
-  // 1. Crear Persona
-  const persona = await tx.persona.create({ ... });
-  
-  // 2. Crear Persona_Cliente
-  await tx.persona_Cliente.create({
-    Id: persona.Id,
-    ...
-  });
-});
-```
-
-### Actualizar Cliente
-```typescript
-await prisma.$transaction(async (tx) => {
-  // 1. Actualizar Persona
-  await tx.persona.update({ ... });
-  
-  // 2. Actualizar Persona_Cliente
-  await tx.persona_Cliente.update({ ... });
-});
-```
-
-### Eliminar Cliente
-```typescript
-await prisma.$transaction(async (tx) => {
-  // Soft delete: solo marca como eliminado
-  await tx.persona.update({
-    where: { Id, TenantId },
-    data: { EstaEliminado: true }
-  });
-});
-```
-
-**Beneficios de las transacciones**:
-- **Atomicidad**: Si falla cualquier operación, se revierten todos los cambios
-- **Consistencia**: Garantiza que los datos relacionados siempre estén sincronizados
-- **Integridad**: Previene estados inconsistentes en la base de datos
-
-## Validaciones
-
-### Frontend
-- Validación de campos requeridos antes de enviar
-- Validación de formato de email
-- Validación de campos numéricos
-
-### Backend (Zod)
-- Schema `createClienteSchema` para creación
-- Schema `updateClienteSchema` para actualización
-- Validación de tipos y formatos
-- Validación de existencia de relaciones (localidad, condición IVA)
-- Validación de unicidad de email por tenant
-
-## Manejo de Errores
-
-### Errores de Conexión
-- Detecta errores de conexión a la base de datos (códigos P1001, P1002, P1003)
-- Retorna status 503 con mensaje descriptivo
-
-### Errores de Validación
-- Retorna status 400 con detalles de validación
-- Mensajes específicos por tipo de error
-
-### Errores Generales
-- Retorna status 500 con mensaje genérico
-- Logs en consola del servidor para debugging
-
-## Interfaz de Usuario
-
-### Diseño
-- **Consistente**: Sigue el mismo patrón de diseño que la página de Empleados
-- **Componentes**: Usa `@heroui/react` (Card, Input, Select, Switch, Modal, etc.)
-- **Colores**: Respeta la paleta de colores del proyecto
-- **Responsive**: Adaptable a diferentes tamaños de pantalla
-
-### Elementos Visuales
-- **Chips**: Muestran condición IVA y estado de cuenta corriente
-- **Iconos**: Lucide-react para acciones (Pencil, Trash2, UserPlus)
-- **Toasts**: Notificaciones de éxito/error usando `addToast`
-- **Loading states**: Indicadores de carga durante operaciones
-
-## Archivos Creados/Modificados
-
-### Nuevos Archivos
-- `src/app/api/condiciones-iva/route.ts` - API de condiciones IVA
-- `src/app/api/clientes/route.ts` - API CRUD de clientes
-- `src/app/(dashboard)/clientes/page.tsx` - Página de gestión de clientes
-- `DOCS_CLIENTES.md` - Esta documentación
-
-### Archivos Existentes Utilizados
-- `/api/provincias` - Para cascada de localidades
-- `/api/departamentos` - Para cascada de localidades
-- `/api/localidades` - Para cascada de localidades
-
-## Próximas Mejoras Sugeridas
-
-1. **Tipo de Cliente**: Agregar campo para categorizar clientes (Mayorista, Minorista, etc.)
-2. **Historial de Compras**: Mostrar comprobantes asociados al cliente
-3. **Saldo de Cuenta Corriente**: Mostrar saldo actual y movimientos
-4. **Exportación**: Exportar lista de clientes a CSV/Excel
-5. **Importación masiva**: Cargar clientes desde archivo
-6. **Filtros avanzados**: Filtrar por condición IVA, cuenta corriente, etc.
-7. **Búsqueda mejorada**: Búsqueda por múltiples criterios simultáneos
-
-## Notas Técnicas
-
-- **Soft Delete**: Los clientes no se eliminan físicamente, solo se marcan como eliminados
-- **Tenant Isolation**: Todos los clientes están aislados por `TenantId`
-- **Relaciones**: `Persona_Cliente` hereda `TenantId` desde `Persona` (no tiene campo propio)
-- **Inicialización**: Las condiciones IVA se crean automáticamente si no existen
-
-
-
-
-
-
+- **Unitarios**: `src/app/api/{clientes,CtaCteCliente,ventas/clientes,condiciones-iva}/route.test.ts`, `src/components/clientes/{ClienteCRUD,ClienteForm}.test.tsx`, `src/lib/adapters/cliente.adapter.test.ts`, `src/lib/validations/documento.test.ts`, `src/test/validation/` (cliente y cuenta corriente), hook `useCtaCte`.
+- **E2E**: Fase 5 — `e2e/journey/04-clientes.spec.ts` (alta, búsqueda, edición, validaciones de CUIT y email, desactivar).

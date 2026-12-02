@@ -125,4 +125,4 @@ Cada ítem sigue el formato: **Módulo / flujo** → **Campo o acción** → **V
 
 ---
 
-*Última actualización: Febrero 2025.*
+*Última actualización: febrero de 2026.*

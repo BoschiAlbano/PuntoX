@@ -4,13 +4,13 @@ Documentación de las mejoras visuales y de experiencia de usuario implementadas
 
 ## 📋 Índice
 
-- [Mejoras en Headers](#mejoras-en-headers)
-- [Estados de Carga](#estados-de-carga)
-- [Micro-animaciones](#micro-animaciones)
-- [Accesibilidad](#accesibilidad)
-- [Responsive Design](#responsive-design)
-- [Optimizaciones de Performance](#optimizaciones-de-performance)
-- [Tabs Mejoradas](#tabs-mejoradas)
+- [Mejoras en Headers](#-mejoras-en-headers)
+- [Estados de Carga](#-estados-de-carga)
+- [Micro-animaciones](#-micro-animaciones)
+- [Accesibilidad](#-accesibilidad)
+- [Responsive Design](#-responsive-design)
+- [Optimizaciones de Performance](#-optimizaciones-de-performance)
+- [Tabs Mejoradas](#-tabs-mejoradas)
 
 ---
 
@@ -354,5 +354,5 @@ Todas las páginas principales ahora comparten:
 
 ---
 
-Última actualización: Enero 2025
+Última actualización: enero de 2026
 

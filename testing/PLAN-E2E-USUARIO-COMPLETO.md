@@ -39,7 +39,9 @@ El `global-setup.ts` las usa para crear el tenant si no existe.
 
 ## Estado actual de cobertura E2E
 
-| Área                                  | Estado           | Calidad                      |
+> **Plan cumplido (30/11/2026):** las 14 fases están escritas y en verde (última corrida completa el 02/12/2026: 152 pasaron, 1 salteado, 0 fallaron). El estado vigente está en [e2e/journey/README.md](../e2e/journey/README.md). La tabla de abajo es la foto **anterior** al plan, que motivó escribirlo.
+
+| Área (antes del plan)                 | Estado           | Calidad                      |
 | ------------------------------------- | ---------------- | ---------------------------- |
 | Login / Auth guards                   | ✅ Implementado  | Básica (visible, redirect)   |
 | Dashboard                             | ✅ Implementado  | Básica (elementos visibles)  |

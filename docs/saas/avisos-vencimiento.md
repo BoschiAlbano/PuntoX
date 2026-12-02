@@ -1,7 +1,19 @@
 # Avisos de vencimiento de la suscripción
 
-**Estado:** 🟢 Implementado (26/11/2026)
-**Política:** solo avisos — al vencer, el comercio **sigue usando PuntoX** (no hay bloqueo).
+**Estado:** 🟢 Implementado (avisos 26/11/2026; gracia y bloqueo 27/11/2026)
+**Política:** avisos antes de vencer; al vencer, **7 días de gracia** usando el sistema normal con aviso; al **día 8, bloqueo total** (`src/lib/suscripcion/vencimiento.ts`, `DIAS_GRACIA = 7`).
+
+## Estados de la suscripción
+
+| Estado | Cuándo | Acceso |
+|---|---|---|
+| `activa` | Sin vencimiento o faltan más de 7 días | Normal |
+| `por_vencer` | Vence dentro de 7 días (o hoy) | Normal, con banner |
+| `en_gracia` | Venció hace 1 a 7 días | Normal, con banner rojo y botón de WhatsApp |
+| `vencida` | Pasó la gracia | **Bloqueado**: la API responde 403 `SUSCRIPCION_BLOQUEADA`, el login lo rechaza y los conectados van a `/suscripcion-vencida` |
+| `desactivada` | `Tenant.EstaActivo = false` ("Desactivar" en el panel del superadmin) | **Bloqueado** igual |
+
+El superadmin nunca se bloquea. Al renovar, el acceso vuelve en menos de 30 s (cache de `getAuthContext`).
 
 ## Qué se avisa y cuándo
 
@@ -9,13 +21,16 @@
 |---|---|---|---|---|
 | `7d` | faltan 2 a 7 días | ✅ | ✅ `WARNING` | ✅ |
 | `1d` | vence mañana | ✅ | ✅ `WARNING` | ✅ |
-| `vencido` | vence hoy o venció hace ≤ 7 días | ✅ | ✅ `ERROR` | ✅ (sigue visible mientras esté vencida) |
+| `vencido` | vence hoy o venció hace menos de 7 días (con la fecha de bloqueo) | ✅ | ✅ `ERROR` | ✅ |
+| `ultimo_dia` | último día de gracia | ✅ | ✅ | ✅ |
+| `bloqueado` | el día del bloqueo | ✅ | ✅ | — |
 
 - Cada etapa se envía **una sola vez por fecha de vencimiento**. Si el cron se
   saltea un día, se envía la etapa vigente.
 - Al **renovar** (SuperAdmin › Renovar, +30 días) cambia `FechaVencimiento` y
-  arranca un ciclo nuevo de avisos.
-- Comercios vencidos hace más de 7 días no reciben email (evita avisos viejos).
+  arranca un ciclo nuevo de avisos. Al día o en gracia, se suma desde el
+  vencimiento; si ya estaba bloqueado, desde hoy.
+- Después del aviso de bloqueo no se envían más emails (evita avisos viejos).
 
 ## Destinatarios
 
@@ -59,10 +74,9 @@ curl http://localhost:3000/api/cron/suscripciones
 
 Devuelve `{ revisados, avisos: [{ tenantId, etapa, destinatarios, email }] }`.
 
-## Pendiente / relacionado
+## Relacionado
 
-- **Bloqueo al vencer** (gracia + solo lectura o bloqueo total): decisión de
-  negocio postergada. Hoy tampoco `Tenant.EstaActivo = false` ("Desactivar" en
-  el panel SuperAdmin) restringe el acceso.
-- `GET /api/admin/check-subscriptions` (aviso al SuperAdmin) no requiere
-  autenticación; solo crea notificaciones deduplicadas, pero conviene protegerlo.
+- Los pagos se arreglan por fuera (sin pasarela) y el superadmin renueva desde
+  `/admin/tenants/[id]`.
+- `GET /api/admin/check-subscriptions` (aviso al SuperAdmin) es solo para
+  superadmin desde el 27/11/2026.

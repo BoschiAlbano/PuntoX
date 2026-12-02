@@ -6,12 +6,15 @@ Este documento resume convenciones, arquitectura de componentes, hooks, base de 
 
 ## 🧭 Mapa de Documentación Rápida
 
-- **[docs/README.md](docs/README.md)** — Índice Maestro con búsqueda por categoría.
-- **[docs/ESTADO_ACTUAL.md](docs/ESTADO_ACTUAL.md)** — Estado real y matriz de completitud del sistema.
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Análisis de arquitectura técnica y dependencias.
+- **[docs/README.md](docs/README.md)** — Índice maestro de toda la documentación.
+- **[docs/ESTADO_ACTUAL.md](docs/ESTADO_ACTUAL.md)** — Estado real por módulo y de los tests.
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Solo lo pendiente, por prioridad.
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Capas, flujo de una petición, multi-tenancy y multi-sucursal.
+- **[docs/API.md](docs/API.md)** — Todas las rutas de la API con su permiso.
+- **[docs/SECURITY.md](docs/SECURITY.md)** — Controles de seguridad y reglas al programar.
+- **[docs/modules/README.md](docs/modules/README.md)** — Un documento por módulo de negocio.
+- **[docs/TESTING.md](docs/TESTING.md)** — Vitest + las 14 fases E2E de Playwright.
 - **[DESIGN.md](DESIGN.md)** — Sistema de diseño visual Kinetic Retail Ops (tokens, colores, tipografía).
-- **[docs/modules/README.md](docs/modules/README.md)** — Documentación de todos los módulos de negocio.
-- **[docs/TESTING.md](docs/TESTING.md)** — Guía unificada de testing (Vitest + Playwright).
 
 ---
 
@@ -55,8 +58,9 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 - **Hook Principal:** `useGenericApi` (`src/hooks/useGenericApi.ts`) para consultas paginadas, mutaciones optimistas y `extraParams`.
 - **Endpoints Estándar:**
   - `GET`: Parámetros `?q=`, `page=1`, `limit=10`, `sortBy=`, `sortOrder=`.
+  - `GET ?Id={id}`: devuelve ese registro (para las pantallas de edición).
   - `POST` / `PATCH`: Body en JSON validado con Zod.
-  - `DELETE`: `?Id={id}` ejecutando baja lógica (`EstaEliminado: true`).
+  - `DELETE`: `?Id={id}` alterna la baja lógica (`EstaEliminado`: desactivar / reactivar). Con `&permanente=true` borra de verdad, solo si ya estaba desactivado y no está en uso (envolver en `ejecutarBorradoFisico` de `src/lib/errors/hardDelete.ts`, que responde 409 con un mensaje claro).
 - **Formato de Respuesta Paginada:**
   ```json
   {
@@ -75,18 +79,24 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 ## 🛡️ Validación, Seguridad y Errores
 
 - **Zod Schemas:** Definidos en `src/lib/validations/*.schema.ts`.
-- **Manejo de Errores:** Usar siempre `handleError(error)` de `@/lib/errors/handler`.
-- **Multi-Tenancy:** **NUNCA usar fallbacks** como `tenantId || 1`. Validar la sesión con `getAuthContext({ req, permission })`.
-- **Permisos:** Proteger endpoints de backend con constantes de `src/lib/constants/comprobantes.ts` (`GET_PERMISSIONS`, `SET_PERMISSIONS`).
+- **Manejo de Errores:** Usar siempre `handleError(error)` de `@/lib/errors/handler` (y `createError.*` de `@/lib/errors/types` para lanzar).
+- **Sesión:** Todo handler empieza con `getAuthContext({ req, permission })` de `@/lib/auth/getAuthUser`. Devuelve `tenantId`, `usuarioId`, `sucursalId` (del header `x-sucursal-id`, ya validado), `isAdministrador` e `isSuperAdmin`, y aplica el bloqueo de suscripción y el límite de escrituras.
+- **Multi-Tenancy:** **NUNCA usar fallbacks** como `tenantId || 1`. El comercio sale solo de la sesión, nunca del body ni de `user_metadata`. Los ids de otras tablas que lleguen en el body se validan con `src/lib/tenant/pertenencia.ts`.
+- **Permisos:** Tres niveles por módulo (`modulo:page`, `modulo:get`, `modulo:set`) definidos en `src/lib/constants/permissions.ts` (re-exportados en `src/lib/constants/comprobantes.ts`): `GET_PERMISSIONS.X` para leer, `SET_PERMISSIONS.X` para escribir. Rutas sensibles: sumar su permiso a `src/app/api/permisos-rutas.test.ts`.
+- **Rutas nuevas:** agregarlas a [docs/API.md](docs/API.md).
 
 ---
 
 ## 🗄️ Base de Datos (Prisma)
 
-- **Modelos:** Identificadores primarios como `BigInt` (`Id`), campo `TenantId` obligatorio, y borrado lógico con `EstaEliminado: Boolean`.
+- **Modelos:** Identificadores primarios como `BigInt` (`Id`), campo `TenantId` obligatorio, y borrado lógico con `EstaEliminado: Boolean`. `src/DB/prisma.ts` serializa los `BigInt` como número en el JSON.
+- **Importes:** `Decimal(18, 2)`. Prisma los devuelve como texto en el JSON: convertirlos con `Number()` antes de sumar o formatear.
 - **Multi-Sucursal:**
-  - `Articulo` es global por tenant; las existencias físicas se guardan en `ArticuloStock` (`ArticuloId`, `SucursalId`, `CantidadStock`).
-  - Las `Caja` y `Comprobante` siempre referencian a una `SucursalId`.
+  - `Articulo` es global por tenant; las existencias físicas se guardan en `ArticuloStock` (`ArticuloId`, `SucursalId`, `Stock`). `Articulo.Stock` está deprecado.
+  - `Caja`, `Comprobante`, `Gasto`, `Movimiento` y `Contador` referencian a una `SucursalId`.
+- **Ventas netas:** usar siempre `src/lib/analiticas/ventas.ts` (ventas + Notas de Débito − Notas de Crédito, sin compras ni cobros de cuenta corriente). No volver a restar el descuento: `Comprobante.Total` ya lo trae.
+- **Fechas:** los días y meses se cuentan en hora Argentina (`src/lib/utils/rangoFechas.ts`); el servidor corre en UTC.
+- **Migraciones:** `pnpm prisma:migrate`; nunca editar `prisma/generated/`.
 
 ---
 
@@ -95,3 +105,17 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 - **Tokens y Colores:** Acento primario `#0066FF` / `#67afc3`, acento secundario de acción `#FF6100` (ver [DESIGN.md](DESIGN.md)).
 - **Modales:** Siempre configurar `placement="center"`, `backdrop="opaque"` y `motionProps` estandarizados.
 - **HeroUI Table:** Ver [docs/ui/heroui-table-overrides.md](docs/ui/heroui-table-overrides.md) para las clases de slots y estilos.
+
+---
+
+## 🧪 Tests
+
+- Unitarios junto al código (`*.test.ts(x)`); referencia para tests de API: `src/app/api/marcas/route.test.ts` (mockear `getAuthContext` y Prisma, usar el `handleError` real).
+- Antes de dar algo por terminado: `pnpm test`, `npx tsc --noEmit` y `npx eslint src --quiet` sin errores.
+- E2E: las 14 fases de `e2e/journey/` sobre el comercio de prueba; ver [docs/TESTING.md](docs/TESTING.md).
+
+---
+
+## 📝 Documentación
+
+Al terminar un cambio: tachar el ítem del [ROADMAP](docs/ROADMAP.md) y pasarlo al [CHANGELOG](docs/CHANGELOG.md) con la fecha, actualizar el documento del módulo y, si cambió una ruta, [docs/API.md](docs/API.md). Documentos que ya no reflejan el código van a [docs/archivo/](docs/archivo/README.md).

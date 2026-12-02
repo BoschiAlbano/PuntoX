@@ -1,79 +1,46 @@
-# Módulo: Proveedores y Cuentas Corrientes
+# Módulo: Proveedores y cuenta corriente
 
-El módulo de **Proveedores** administra la base de datos de proveedores de la tienda, sus datos fiscales, información de contacto, y el historial de compras y pagos a través de sus cuentas corrientes.
+**Actualizado:** 2 de diciembre de 2026
 
----
+Directorio de proveedores del comercio y su cuenta corriente: lo que se les compró a crédito y lo que se les pagó. Las compras en sí están en [compras.md](compras.md).
 
-## 1. Conceptos Principales
-
-- **Gestión de Proveedores**: Alta, edición, baja lógica (`EstaEliminado: true`) y restauración de proveedores comerciales.
-- **Datos Fiscales**: Asociación con Condición de IVA (Responsable Inscripto, Monotributo, Exento) y CUIT con validación de formato.
-- **Cuenta Corriente de Proveedores**:
-  - **Débitos**: Generados automáticamente al asentar facturas de compra a crédito.
-  - **Créditos**: Generados al registrar pagos a proveedores (efectivo, transferencias, cheques).
-  - **Saldo**: Refleja la deuda acumulada pendiente de cancelación.
-- **Búsqueda Indexada**: Filtros rápidos por Razón Social, CUIT o Email.
+> No confundir con el **Portal de Proveedores / Marketplace B2B** ([features/portal-proveedores-marketplace.md](../features/portal-proveedores-marketplace.md)), que es una funcionalidad nueva, todavía sin código.
 
 ---
 
-## 2. Modelo de Datos (Prisma)
+## 1. Reglas de negocio
 
-```mermaid
-erDiagram
-    Tenant ||--o{ Proveedor : "posee"
-    CondicionIva ||--o{ Proveedor : "aplica"
-    Localidad ||--o{ Proveedor : "ubica"
-    Proveedor ||--o{ Compra : "factura"
-    
-    Proveedor {
-        BigInt Id PK
-        BigInt TenantId FK
-        String RazonSocial
-        String CUIT
-        String Direccion
-        String Telefono
-        String Mail
-        BigInt LocalidadId FK
-        BigInt CondicionIvaId FK
-        Boolean EstaEliminado
-        DateTime FechaCreacion
-    }
-```
+1. **CUIT obligatorio y válido**: 11 dígitos con dígito verificador; se guarda solo con números (`cuitSchema` en `src/lib/validations/documento.ts`). La búsqueda acepta el CUIT con guiones. Los proveedores viejos con CUIT inválido siguen como están hasta que se editen: al guardar hay que corregirlo.
+2. **Desactivar y reactivar**: `DELETE ?Id=` alterna `EstaEliminado`. Con `&permanente=true` borra de verdad, solo si ya estaba desactivado y no tiene compras ni movimientos (si los tiene, responde 409 con un mensaje claro, `ejecutarBorradoFisico`).
+3. **Edición**: `GET ?Id=` trae ese proveedor (antes se ignoraba y la pantalla mostraba el primero de la lista).
+4. **Cuenta corriente**: una compra pagada a cuenta corriente suma deuda; un pago la reduce. El saldo es lo que se le debe al proveedor.
 
----
+## 2. Datos (Prisma)
 
-## 3. Endpoints de API
+| Modelo | Qué guarda |
+|---|---|
+| `Proveedor` | Razón social, CUIT, dirección, teléfono, mail, localidad, condición de IVA |
+| `Comprobante_CtaCteProveedor` | Pagos al proveedor (comprobante tipo 9) |
+| `Movimiento_CuentaCorrienteProveedor` | Movimientos de la cuenta: compras a crédito y pagos |
 
-| Método | Endpoint | Permiso requerido | Descripción |
+## 3. API
+
+| Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `GET` | `/api/proveedores` | `PROVEEDORES_VER` | Listado paginado con búsqueda (`?q=`) y filtro (`?incluirInactivos=true`) |
-| `POST` | `/api/proveedores` | `PROVEEDORES_CREAR` | Alta de nuevo proveedor con validación Zod |
-| `PATCH` | `/api/proveedores` | `PROVEEDORES_EDITAR` | Actualización de datos de proveedor |
-| `DELETE` | `/api/proveedores?Id={id}` | `PROVEEDORES_ELIMINAR` | Baja lógica (o física si no tiene transacciones asociadas) |
+| `/api/proveedores` | GET · POST · PATCH · DELETE | `proveedores:get` / `proveedores:set` | CRUD (`?q=`, `?Id=`, `?incluirInactivos=`, `DELETE ?Id=&permanente=`) |
+| `/api/proveedores/cta-cte` | GET · POST | `proveedores:get` / `proveedores:set` | Movimientos y saldo; registrar un pago |
 
----
+## 4. Pantallas y componentes
 
-## 4. Validaciones y Schemas (Zod)
+| Ruta | Componente |
+|---|---|
+| `/proveedores` | `components/proveedores/ProveedoresCrud.tsx` (`GenericCrud`, exportación CSV/XLS) |
+| `/proveedores/new` y `/proveedores/[id]` | `FormularioProveedor.tsx` |
+| `/proveedores/cuentas-corrientes` | `CuentasCorrientesProveedorCRUD.tsx` |
 
-Ubicación: `src/lib/validations/proveedor.schema.ts`
+Hooks: `useProveedores`, `useCtaCteProveedor`.
 
-- **Razón Social**: Obligatoria, mínimo 2 caracteres, máximo 150 caracteres.
-- **CUIT**: Validado contra expresión regular de 11 dígitos numéricos sin guiones.
-- **Email**: Opcional, con formato de correo electrónico válido.
-- **Condición de IVA**: Id de clave foránea obligatorio.
+## 5. Tests
 
----
-
-## 5. Componentes Frontend
-
-- **Página Principal**: `src/app/(dashboard)/proveedores/page.tsx`
-- **Componentes**:
-  - `ProveedoresTable.tsx`: Implementación basada en `GenericCrud` y `GenericTable`.
-  - `ProveedorFormModal.tsx`: Modal unificado para creación y edición de datos de proveedor.
-  - Exportación: Soporte para exportar listados a CSV y XLS desde "Más opciones" o selección masiva.
-
----
-
-## 6. Testing
-
-- **E2E Playwright**: `e2e/journey/05-proveedores.spec.ts` (Fase 6: CRUD de proveedores, filtros, validaciones y cuenta corriente).
+- **Unitarios**: `src/app/api/proveedores/route.test.ts`, `src/lib/validations/documento.test.ts`.
+- **E2E**: Fase 6 — `e2e/journey/05-proveedores.spec.ts` (alta con CUIT, búsqueda, edición, cuenta corriente, desactivar).

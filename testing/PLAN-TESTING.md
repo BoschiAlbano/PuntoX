@@ -9,7 +9,7 @@ Plan unificado: principios, tipos de test, fases y criterios. Los fallos y halla
 - **Detectar primero:** tests que revelen comportamiento incorrecto o validaciones faltantes; documentar en INFORME-FALLOS / INFORME-VALIDACIONES sin obligación de corregir de inmediato.
 - **Justo y necesario:** un test por idea (p. ej. un valor en el límite por campo crítico); evitar duplicar casos obvios.
 - **Límite y fronteras:** donde haya números o longitudes (montos, porcentajes, precios, nombres), probar negativos, cero, valores excesivos o cadenas muy largas según corresponda.
-- **Una sola estructura de documentación:** fallos y causas en INFORME-FALLOS; validaciones insuficientes y prioridad en INFORME-VALIDACIONES; resumen de ejecución en [GUIA.md](GUIA.md#resumen-de-última-ejecución).
+- **Una sola estructura de documentación:** fallos y causas en INFORME-FALLOS; validaciones insuficientes y prioridad en INFORME-VALIDACIONES; estado y última ejecución en [GUIA.md](GUIA.md#1-estado-actual).
 
 ---
 
@@ -27,6 +27,8 @@ Plan unificado: principios, tipos de test, fases y criterios. Los fallos y halla
 ---
 
 ## 3. Plan por fases
+
+> **Registro histórico (2025–2026).** Todas las fases se cumplieron: la suite tiene hoy 932 tests en 186 archivos y los E2E pasaron a las 14 fases de `e2e/journey/`. Algunas rutas nombradas abajo ya no existen (`auth/register`, `auth/get-email-by-username`). El estado vigente está en [GUIA.md](GUIA.md).
 
 ### Fase 1 — API prioritaria ✅ (completada)
 
@@ -99,4 +101,4 @@ npx vitest run src/app/api/CtaCteCliente/route
 
 ---
 
-*Última actualización: Febrero 2025.*
+*Última actualización: 2 de diciembre de 2026 (principios y criterios vigentes; el plan por fases es histórico).*

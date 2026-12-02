@@ -1,39 +1,23 @@
 # Testing — PuntoX
 
-**Toda la documentación de testing del proyecto está en esta carpeta.**
+**Actualizado:** 2 de diciembre de 2026
 
----
+Documentación de los tests unitarios y de integración (Vitest). El panorama completo, con los E2E de Playwright, está en [docs/TESTING.md](../docs/TESTING.md).
 
-## Estructura
+**Estado:** 932/932 tests de Vitest en verde (186 archivos) y E2E fases 0–13 con 152 en verde, 1 salteado y 0 fallos.
 
-| Archivo | Descripción |
-|--------|-------------|
-| **README.md** | Este índice. Punto de entrada único para testing. |
-| **GUIA.md** | Guía completa: estado actual, cómo ejecutar, tests implementados, **resumen de última ejecución**, **cobertura por área**, infraestructura, convenciones y plan prioritario. |
-| **PLAN-TESTING.md** | Plan unificado: principios, tipos de test, fases (API, componentes, hooks, E2E) y criterios de aceptación. |
-| **INFORME-FALLOS.md** | Tests no pasados o fallidos, causas probables y cómo solucionarlos. |
-| **INFORME-VALIDACIONES.md** | Validaciones insuficientes (ej. descuento 200%, montos sin tope): hallazgos detectados por tests de fronteras y dónde corregir. |
-| **SOLUCION-FALLOS.md** | Soluciones detalladas para los fallos documentados. |
-
----
-
-## Uso rápido
+| Documento | Para qué |
+|---|---|
+| [GUIA.md](GUIA.md) | **Empezar acá**: cómo correr los tests, dónde está cada uno, infraestructura y convenciones |
+| [PLAN-TESTING.md](PLAN-TESTING.md) | Principios, tipos de test y criterios de aceptación |
+| [PLAN-E2E-USUARIO-COMPLETO.md](PLAN-E2E-USUARIO-COMPLETO.md) | Plan de las 14 fases E2E (cumplido; el estado vivo está en [e2e/journey/README.md](../e2e/journey/README.md)) |
+| [INFORME-FALLOS.md](INFORME-FALLOS.md) | Tests que fallan o no corren (hoy, ninguno) |
+| [INFORME-VALIDACIONES.md](INFORME-VALIDACIONES.md) | Hallazgos de los tests de validación de fronteras |
+| [SOLUCION-FALLOS.md](SOLUCION-FALLOS.md) | Historial de correcciones de validaciones |
 
 ```bash
-pnpm test                   # Ejecutar suite
-pnpm test:watch             # Modo watch
-pnpm test:coverage          # Con cobertura
+pnpm test            # Vitest una vez
+pnpm test:watch      # Vitest en modo watch
+pnpm test:coverage   # Vitest con cobertura
+pnpm test:e2e        # Playwright
 ```
-
-Para detalles, ejemplos y convenciones → [GUIA.md](GUIA.md).
-
----
-
-## Propósito de esta carpeta
-
-- Unificar en un solo lugar la documentación de testing (guía, ejecución, fallos).
-- Centralizar tests que no pasan o no se ejecutan y sus soluciones.
-- Documentar hallazgos de validación (valores inválidos que el sistema acepta) para que el equipo priorice correcciones.
-- Mantener un registro actualizable sin depender de `docs/` para testing.
-
-*Última actualización: Febrero 2025.*

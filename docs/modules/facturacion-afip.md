@@ -1,74 +1,88 @@
-# Módulo: Facturación Electrónica (AFIP / ARCA)
+# Módulo: Facturación electrónica (ARCA / ex AFIP)
 
-El módulo de **Facturación Electrónica** integra a PuntoX con los servicios web de **ARCA (ex AFIP)** mediante Web Services (WSFE), permitiendo la autorización fiscal de comprobantes (Facturas A, B, C y Notas de Crédito A, B, C) para la obtención del **CAE (Código de Autorización Electrónico)**.
+**Actualizado:** 2 de diciembre de 2026
+
+Autorización de Facturas, Notas de Crédito y Notas de Débito **A, B y C** en el Web Service de Facturación Electrónica (WSFEv1) de ARCA para obtener el **CAE**. Usa `@arcasdk/core`.
 
 ---
 
-## 1. Arquitectura de Integración
+## 1. Cuándo se factura electrónicamente
+
+Un comprobante va a ARCA si se cumplen **todas** estas condiciones (`isFacturacionElectronicaHabilitada` en `src/lib/services/facturacion.service.ts`):
+
+1. Es un tipo fiscal: Factura A/B/C, Nota de Crédito o Nota de Débito (`TIPOS_COMPROBANTE_FISCAL = [1, 2, 3, 6, 10]`). Presupuestos y remitos nunca van.
+2. El plan del comercio incluye ARCA (`planIncluyeAFIP`; hoy **todos** los planes lo incluyen).
+3. El comercio tiene el interruptor encendido (`Configuracion.AfipHabilitado`) y cargó certificado y clave.
+4. No es una factura diferida del modo "puesto de caja separado" (ver el pendiente en el [ROADMAP](../ROADMAP.md)).
+
+Si ARCA rechaza o no responde, el comprobante **igual queda guardado** y se puede reprocesar.
+
+## 2. Flujo
 
 ```mermaid
-graph TD
-    Venta[Venta / POS o Comprobante] -->|Genera Comprobante Local| FactService[facturacion.service.ts]
-    FactService -->|Verifica Plan| PlanGating{Plan incluye AFIP?}
-    PlanGating -->|No| LocalOnly[Comprobante Local - Sin CAE]
-    PlanGating -->|Sí| ArcaService[arca.service.ts]
-    ArcaService -->|SDK @arcasdk/core| AFIP[Web Services ARCA / AFIP]
-    AFIP -->|CAE + Vto| DB[(FacturaElectronica)]
-    AFIP -->|Error / Rechazo| ReintentoQueue[Cola de Reintento]
+flowchart TD
+    V[Venta / NC / ND] --> C[Comprobante local guardado<br/>en una transacción]
+    C --> H{¿ARCA habilitada?}
+    H -->|No| L[Queda solo local, sin CAE]
+    H -->|Sí| F[facturacion.service<br/>autorizarComprobante]
+    F --> A[arca.service<br/>autorizarVoucher · WSFEv1]
+    A -->|Aprobado| OK[FacturaElectronica<br/>AUTORIZADO + CAE]
+    A -->|Rechazo / error| R[FacturaElectronica<br/>RECHAZADO + observaciones]
+    R --> P[Reproceso individual o en lote]
+    P --> F
 ```
 
----
+## 3. Tipos de comprobante
 
-## 2. Tipos de Comprobantes Soportados
+La letra sale de la condición de IVA del comercio y del cliente. Las notas no tienen letra propia: usan la de la factura que corrigen (`getCbteTipoNotaCredito` / `getCbteTipoNotaDebito` en `src/lib/constants/afip.ts`).
 
-| Tipo Local | Código AFIP | Descripción | Requiere Comprobante Asociado |
+| Comprobante | Tipo local | A | B | C |
+|---|---|---|---|---|
+| Factura | 1 / 2 / 3 | 1 | 6 | 11 |
+| Nota de Débito | 10 | 2 | 7 | 12 |
+| Nota de Crédito | 6 | 3 | 8 | 13 |
+
+Las notas se envían con la factura asociada (`CbtesAsoc`).
+
+## 4. Reglas
+
+- **Punto de venta por sucursal**: `Sucursal.PuntoVentaAfip` (1–9998), configurable en Configuración › Fiscal (`/api/configuracion/fiscal/puntos-venta`).
+- **Entorno**: `Configuracion.AfipEntornoProduccion` (falso = homologación). Si se usan certificados de homologación en producción, el error lo explica.
+- **Certificados**: `.crt` y `.key` cifrados con AES-256-GCM (`crypto.service.ts`); se guarda el vencimiento (`AfipCertificadoVence`).
+- **Comprobante A**: exige cliente con CUIT válido; sin CUIT no se envía y avisa.
+- **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (falta probar en homologación).
+- **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal.
+- **Corrección de un rechazado**: `PATCH /api/comprobantes` cambia fecha o tipo de una factura rechazada antes de reprocesarla.
+- **Límites**: 30 pedidos a ARCA por minuto por comercio; reproceso en lote 5 cada 5 minutos.
+- **Dashboard**: tarjetas "Pendientes", "Rechazadas" (últimos 5 días, de la sucursal) y "Estado" de la configuración (`/api/dashboard/arca`).
+
+## 5. Datos (Prisma)
+
+- **`FacturaElectronica`** (1:1 con `Comprobante`): `CbteTipo`, `CbteNumero`, `PuntoVenta`, `Concepto`, `DocTipo` / `DocNro` del receptor, importes (`ImpTotal`, `ImpNeto`, `ImpIva`…), `CAE`, `CAEFchVto`, `Estado` (`PENDIENTE` / `AUTORIZADO` / `RECHAZADO`), `Resultado` (A/R/P), request y response guardados para auditoría, `Observaciones`, `Reprocesado`. Único por `(TenantId, PuntoVenta, CbteTipo, CbteNumero)`.
+- **`FacturaElectronicaIva`**: bases e importes por alícuota.
+- **`Configuracion`**: `AfipHabilitado`, `AfipEntornoProduccion`, `AfipCertificado`, `AfipClavePrivada`, `AfipCertificadoVence`.
+
+## 6. API
+
+| Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `1` | `1` | Factura A | No |
-| `2` | `6` | Factura B | No |
-| `3` | `11` | Factura C | No |
-| `6` (NC de Factura A) | `3` | Nota de Crédito A | Sí (`CbtesAsoc`: Factura A original) |
-| `6` (NC de Factura B) | `8` | Nota de Crédito B | Sí (`CbtesAsoc`: Factura B original) |
-| `6` (NC de Factura C) | `13` | Nota de Crédito C | Sí (`CbtesAsoc`: Factura C original) |
+| `/api/comprobantes` | POST · PATCH | `ventas:set` | Emitir (autoriza si corresponde) / corregir un rechazado |
+| `/api/comprobantes/nota-credito` | POST | `ventas:set` | Emitir NC desde una factura |
+| `/api/comprobantes/nota-debito` | POST | `ventas:set` | Emitir ND sobre una factura |
+| `/api/facturacion/electronica/[id]/reprocesar` | POST | `ventas:set` | Reintentar un comprobante |
+| `/api/facturacion/electronica/bulk-reprocesar` | POST | `ventas:set` | Reintentar en lote |
+| `/api/configuracion/fiscal` | GET · PUT | `configuracion:get` / `configuracion:set` | Datos fiscales e interruptor |
+| `/api/configuracion/fiscal/certificados` | POST · DELETE | `configuracion:set` | Certificado y clave |
+| `/api/configuracion/fiscal/puntos-venta` | GET · PUT | `configuracion:get` / `configuracion:set` | Punto de venta por sucursal |
+| `/api/configuracion/fiscal/arca/verificar` | GET | `configuracion:get` | Probar la conexión |
 
----
+## 7. Tests
 
-## 3. Modelo de Datos (Prisma)
+- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/lib/comprobantes/notaCredito.test.ts`.
+- **E2E**: el comercio E2E **no usa ARCA**; las fases 8 y 13 prueban NC y ND sin CAE. Las pruebas con ARCA se hacen a mano en homologación.
 
-- **`FacturaElectronica`**:
-  - `Id`, `TenantId`, `ComprobanteId` (FK 1:1)
-  - `PuntoVenta`: Número de punto de venta habilitado en ARCA.
-  - `CbteTipo`: Código fiscal del comprobante según AFIP.
-  - `CbteNumero`: Número correlativo asignado por ARCA.
-  - `CAE`: Código alfanumérico devuelto por AFIP.
-  - `CAEFechaVto`: Fecha límite de validez del CAE.
-  - `Estado`: `AUTORIZADO | RECHAZADO | ERROR_CONEXION | PENDIENTE`.
-  - `Observaciones` / `Resultado`: Mensajes descriptivos o códigos de error devueltos por el Web Service.
-- **Configuración Fiscal en `Tenant`**:
-  - `Cuit`, `CertificadoAfip` (.crt encriptado), `ClavePrivadaAfip` (.key encriptada), `PuntoVentaDefault`, `Ambiente` (Homologación / Producción).
+## 8. Documentación relacionada
 
----
-
-## 4. Flujo de Autorización y Manejo de Errores
-
-1. **Creación previa del comprobante local**: La transacción se guarda en la base de datos con numeración interna antes de invocar a AFIP.
-2. **Validación de Plan SaaS**: Si el plan del tenant no tiene `incluyeAFIP: true` (ej. Plan Básico), se omite la llamada y el comprobante queda registrado localmente.
-3. **Puntos de Venta por Sucursal**: Si la sucursal tiene asignado un `PuntoVentaAfip` específico, se utiliza este; en su defecto se usa el default del tenant.
-4. **Reintentos en Lote (`bulk-reprocesar`)**: En caso de cortes de servicio de ARCA, los comprobantes en estado `ERROR_CONEXION` o `PENDIENTE` pueden reprocesarse de forma masiva desde la pantalla de comprobantes.
-
----
-
-## 5. Endpoints de API
-
-| Método | Endpoint | Permiso requerido | Descripción |
-|---|---|---|---|
-| `POST` | `/api/facturacion/electronica/[id]` | `COMPROBANTES_CREAR` | Reintenta la autorización fiscal individual de un comprobante |
-| `POST` | `/api/facturacion/electronica/bulk-reprocesar` | `COMPROBANTES_CREAR` | Reprocesa en lote comprobantes pendientes o con fallos de conexión |
-| `GET` | `/api/configuracion/fiscal` | `CONFIGURACION_VER` | Consulta de CUIT, certificados y puntos de venta configurados |
-
----
-
-## 6. Documentación Relacionada
-
-- [Especificación de Notas de Crédito AFIP](../features/nota-credito-afip.md)
-- [Definición de Planes SaaS y Feature Gating](../saas/planes-saas.md)
-- [Módulo de Ventas y Comprobantes](ventas.md)
+- [features/nota-credito-afip.md](../features/nota-credito-afip.md) — spec original de las Notas de Crédito.
+- [ventas.md](ventas.md) — emisión de comprobantes.
+- [saas/planes-saas.md](../saas/planes-saas.md) — ARCA por plan.

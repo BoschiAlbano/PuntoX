@@ -197,4 +197,4 @@ npx vitest run src/test/validation --reporter=verbose
 
 ---
 
-**Última actualización:** 2025-02-12 — Correcciones aplicadas y documentadas. Tests pasando.
+**Última actualización:** 2026-02-12 — Correcciones aplicadas y documentadas. Tests pasando.

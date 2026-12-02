@@ -67,7 +67,7 @@ Se han implementado **12 optimizaciones** de rendimiento en el proyecto PuntoX, 
 - **Impacto**: Reduce tamaño de imágenes en ~30-50% y mejora LCP
 
 ### 8. **Middleware Cache para Verificación de Sesión**
-- **Archivo**: `src/middleware.ts`
+- **Archivo**: `src/proxy.ts` (antes `src/middleware.ts`; Next 16 lo renombró a proxy)
 - **Cambios**:
   - Cache in-memory de 10 segundos para verificación de sesión
   - Limpieza automática de cache expirado cada 30 segundos

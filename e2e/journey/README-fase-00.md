@@ -39,14 +39,14 @@ Crear la tienda de testing dedicada **"Tienda E2E PuntoX"** usando el panel de S
 
 ### Spec del Panel Admin (opcional - smoke test)
 
-Archivo: `e2e/journey/00-admin-panel.spec.ts`
+**No escrito todavía** (pendiente en el ROADMAP). Iría en `e2e/journey/00-admin-panel.spec.ts`. Mientras tanto, el `globalSetup` ya ejercita el login del superadmin y el alta de comercio.
 
 - [ ] **0.1** Login como SuperAdmin → redirige a `/admin`
 - [ ] **0.2** `/admin/dashboard` → cards de métricas visibles
 - [ ] **0.3** `/admin/tenants` → tabla con al menos 2 registros
 - [ ] **0.4** La tienda "Tienda E2E PuntoX" aparece en la tabla de tenants
 - [ ] **0.5** `/admin/tenants/[id]` → detalle de la tienda E2E visible con sus datos
-- [ ] **0.6** `/admin/planes` → lista de planes disponibles (Plan Básico, Premium, Ilimitado)
+- [ ] **0.6** `/admin/planes` → lista de planes disponibles (Plan Básico, Intermedio, Pro, Ilimitado)
 
 ### Ejecución manual de la Fase 0
 
@@ -61,9 +61,6 @@ Archivo: `e2e/journey/00-admin-panel.spec.ts`
 ```bash
 # La Fase 0 corre automáticamente antes de cualquier test E2E
 pnpm test:e2e
-
-# Para ejecutar solo el smoke test del panel admin
-pnpm test:e2e -- e2e/journey/00-admin-panel.spec.ts --project=chromium
 ```
 
 ## Notas

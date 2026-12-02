@@ -1,32 +1,66 @@
-# 🏷️ Catálogo, Productos y Stock — PuntoX
+# 🏷️ Catálogo, productos y stock — PuntoX
 
-Este directorio contiene la documentación sobre el modelo de catálogo de artículos, control de existencias por sucursal, optimización de imágenes y caché de productos por código de barras.
+**Actualizado:** 2 de diciembre de 2026
+
+Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precios, stock por sucursal y fotos.
 
 ---
 
-## Documentos del Módulo
+## 1. Documentos de esta carpeta
 
-| Documento | Descripción |
+| Documento | Qué cubre |
 |---|---|
-| 🏢 [stock-por-sucursal.md](stock-por-sucursal.md) | Arquitectura de stock compartido vs. cantidad independiente por sucursal (`ArticuloStock`), stock crítico y descuento al vender |
-| 🖼️ [cache-imagenes-plan.md](cache-imagenes-plan.md) | Sistema de catálogo compartido de fotos por código de barras entre tenants para acelerar la carga de productos |
-| ⚡ [optimizacion-imagenes.md](optimizacion-imagenes.md) | Procesamiento en cliente con Sharp/Canvas, compresión y conversión a WebP antes de subirse a Supabase Storage |
+| [stock-por-sucursal.md](stock-por-sucursal.md) | Artículo compartido y cantidad por sucursal (`ArticuloStock`): alta, edición y descuento al vender |
+| [cache-imagenes-plan.md](cache-imagenes-plan.md) | Cache de fotos por código de barras compartido entre comercios (implementado 04/08/2026) |
+| [optimizacion-imagenes.md](optimizacion-imagenes.md) | Redimensión y conversión a WebP en el navegador antes de subir a Supabase Storage (implementado 05/08/2026) |
 
----
+## 2. Modelo
 
-## Estructura del Catálogo
+| Modelo | Qué guarda |
+|---|---|
+| `Articulo` | Del comercio: código interno, código de barras (`CodigoBarraGenerado` si se generó), descripción, marca, rubro, IVA, unidad, `PrecioCosto`, foto, `StockMinimo`, `DescuentaStock`, `PermiteStockNegativo`, `TipoVenta` (`UNIDAD` / `PESO`), `EsCombo`, límite de venta por horario. `Articulo.Stock` está **deprecado**: usar `ArticuloStock` |
+| `ArticuloStock` | Cantidad por `(ArticuloId, SucursalId)` |
+| `ListaPrecio` / `PrecioLista` | Listas (minorista, mayorista…) y, por artículo, `% de ganancia` y `PrecioFinal` |
+| `ArticuloComboItem` | Componentes de un combo y su cantidad |
+| `PromocionCantidad` | Descuento por llevar cierta cantidad |
+| `Marca`, `Rubro`, `UnidadMedida` | Catálogos del comercio |
+| `Iva` | Alícuotas: catálogo **global** de la plataforma (solo el superadmin las modifica) |
+| `BajaArticulo` | Bajas de stock con motivo, por sucursal |
+| `ImagenProductoCache` | Foto por código de barras compartida entre comercios |
 
-- **`Articulo`**: Entidad única global por tenant (Código, Código de barras, Descripción, Marca, Rubro, IVA, Unidad de Medida, Costo Unitario, Foto).
-- **`ArticuloStock`**: Registro de existencias físicas (`CantidadStock`, `StockMinimo`) por combinación de `(ArticuloId, SucursalId)`.
-- **`ListaPrecio` / `Precio`**: Múltiples listas de precios (Minorista, Mayorista, etc.) con porcentajes de ganancia configurables aplicados sobre el costo del artículo.
-- **`Combo`**: Agrupaciones de artículos con precio promocional conjunto.
+## 3. Reglas
 
----
+1. **Código interno y código de barras únicos** entre los productos activos del comercio (alta, edición y reactivación), `src/lib/productos/codigos.ts`. `GET /api/productos/ultimo-codigo` sugiere el siguiente libre (cuenta también los eliminados).
+2. **Marcas, rubros y unidades sin nombres repetidos** (sin distinguir mayúsculas, acentos ni espacios); si coincide con uno desactivado, sugiere reactivarlo (`src/lib/catalogos/descripcionRepetida.ts`). Los errores se ven también al crearlos desde el formulario del producto.
+3. **Precios**: cada lista calcula `PrecioFinal = costo × (1 + % / 100)`. Una compra actualiza el costo y recalcula los precios ([modules/compras.md](../modules/compras.md)).
+4. **Actualización masiva** (`/productos/actualizar-precios`, `PATCH /api/precios/actualizar-masivo`): ajuste sobre el precio final o sobre el costo de los productos elegidos, con confirmación antes de aplicar.
+5. **Límite del plan**: crear artículos o combos controla el máximo de artículos del plan.
+6. **Balanza**: artículos por peso o por unidad con código de barras de báscula (prefijo configurable en Configuración › Ventas).
+7. **Stock bajo**: cuando el stock de una sucursal queda en o por debajo del mínimo se crea una notificación; se resuelve sola al reponer (`isLowStock` en `src/lib/stock/lowStock.ts`; `triggerStockBajoNotifications` y `resolveStockNotifications`).
+8. **Desactivar / borrar**: `DELETE ?Id=` alterna la baja lógica; en catálogos, `&permanente=true` borra si no está en uso.
 
-## APIs Relacionadas
+## 4. Pantallas
 
-- `GET /api/productos`: Listado con paginación, filtros por rubro, marca, bajo stock, búsqueda debounced.
-- `POST /api/productos`: Alta con asignación inicial de stock y precios de lista.
-- `PATCH /api/productos`: Edición de datos maestros o ajuste de stock.
-- `DELETE /api/productos?Id={id}`: Soft delete del artículo.
-- `GET/POST /api/rubros`, `/api/marcas`, `/api/unidades-medidas`, `/api/listas-precios`.
+| Ruta | Componente |
+|---|---|
+| `/productos` | `ProductoCRUD.tsx` (tabla o tarjetas, filtro "bajo stock", acciones masivas, impresión de códigos de barras `BulkPrintBarcodesModal`, carga de stock `AddStockModal`) |
+| `/productos/new`, `/productos/[id]` | `ProductoForm.tsx`, `SeleccionarFotoModal.tsx` |
+| `/productos/promociones-combo` (+ `new`, `[id]`) | `ComboCRUD.tsx`, `ComboForm.tsx` |
+| `/productos/actualizar-precios` | `ActualizarPrecios/` |
+| `/productos/listas-precios`, `/marcas`, `/rubros`, `/unidades` | CRUD con `GenericCrud` |
+
+## 5. API
+
+| Ruta | Métodos | Acceso |
+|---|---|---|
+| `/api/productos` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` (filtros `?q=`, `?bajoStock=true`, `?incluirInactivos=true`, `?tipo=`) |
+| `/api/productos/[id]`, `/con-precios`, `/ultimo-codigo` | GET | `productos:get` |
+| `/api/productos/buscar-foto`, `/buscar-foto-texto` | GET | `productos:get` (30 por minuto por usuario) |
+| `/api/precios/actualizar-masivo` | PATCH | `productos:set` |
+| `/api/listas-precios`, `/api/marcas`, `/api/rubros`, `/api/unidades-medidas` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` |
+| `/api/ivas` | GET (· POST · PATCH · DELETE) | `productos:get` (escritura: superadmin) |
+| `/api/admin/imagenes-cache` (+ `[id]`) | GET · PATCH · DELETE | Superadmin |
+
+## 6. Tests
+
+`src/app/api/{productos,productos/[id],productos/ultimo-codigo,marcas,rubros,unidades-medidas,ivas}/route.test.ts`, `src/components/productos/{ProductoCRUD,ProductoForm}.test.tsx`, `src/lib/productos/codigos.test.ts`, `src/lib/catalogos/descripcionRepetida.test.ts`, `src/lib/stock/lowStock.test.ts`, `src/lib/utils/barcode.test.ts`, `src/lib/adapters/producto.adapter.test.ts`, `src/test/validation/{producto,catalogos,iva}-validation.test.ts`, hook `useProductos`. E2E: Fases 3 (maestros) y 4 (productos).

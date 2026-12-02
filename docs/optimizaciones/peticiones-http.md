@@ -2,13 +2,15 @@
 
 Este documento describe las optimizaciones realizadas para reducir el número de peticiones HTTP innecesarias en la aplicación, mejorando el rendimiento y la experiencia del usuario.
 
+> **Valores vigentes (02/12/2026):** los `staleTime` de los ejemplos de abajo son de cuando se escribió el documento. Los que usa hoy la app están en `src/lib/react-query/queryDefaults.ts`: datos estáticos 10 min, listados `staleTime: 0` con refetch al montar y al volver a la ventana, analíticas 1 min.
+
 ## 📋 Tabla de Contenidos
 
-- [Problema Identificado](#problema-identificado)
-- [Optimizaciones Implementadas](#optimizaciones-implementadas)
-- [Configuración de TanStack Query](#configuración-de-tanstack-query)
-- [Guía de Mantenimiento](#guía-de-mantenimiento)
-- [Mejores Prácticas](#mejores-prácticas)
+- [Problema Identificado](#-problema-identificado)
+- [Optimizaciones Implementadas](#-optimizaciones-implementadas)
+- [Configuración de TanStack Query](#-configuración-de-tanstack-query)
+- [Guía de Mantenimiento](#-guía-de-mantenimiento)
+- [Mejores Prácticas](#-mejores-prácticas)
 
 ---
 
@@ -478,7 +480,7 @@ Sin embargo, esto no es recomendado ya que aumentará significativamente el núm
 
 ---
 
-**Última actualización**: Febrero 2025  
+**Última actualización**: febrero de 2026  
 **Ver también**: [CRUD y tablas genéricas](../ui/crud-tablas-genericas.md) para queryKey, extraParams y keepPreviousData  
 **Mantenido por**: Equipo de Desarrollo  
 **Revisión recomendada**: Trimestral o cuando se agreguen nuevas queries

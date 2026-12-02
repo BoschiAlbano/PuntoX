@@ -1,6 +1,6 @@
 # Consistencia de Formato en Páginas del Sistema
 
-## Fecha: 2024-12-XX
+## Fecha: diciembre de 2025
 
 ## Resumen
 Se aplicó un formato consistente en todas las páginas principales del sistema para mantener una experiencia de usuario uniforme y profesional.
@@ -127,7 +127,7 @@ classNames={{
 ## Archivos Modificados
 
 - `src/app/(dashboard)/analiticas/page.tsx`
-- `src/components/analiticas/PanelAlertas.tsx`
+- `src/components/analiticas/PanelAlertas.tsx` (ya no existe: se eliminó junto con `/api/analiticas/alertas`)
 - `src/app/(dashboard)/configuracion/page.tsx`
 
 ## Notas

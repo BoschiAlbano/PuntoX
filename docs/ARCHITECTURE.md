@@ -1,476 +1,198 @@
-# 📊 Análisis Completo del Proyecto PuntoX
+# 🏗️ Arquitectura — PuntoX
 
-**Fecha del análisis:** Diciembre 2024  
-**Versión analizada:** master (post-merge)  
-**Estado general:** 🟢 **BUENO** (8/10)
+**Actualizado:** 2 de diciembre de 2026
 
----
-
-## 🎯 Resumen Ejecutivo
-
-**PuntoX** es un sistema SaaS multi-tenant de gestión de punto de venta desarrollado con **Next.js 15**, **TypeScript**, **Prisma**, **Supabase** y **PostgreSQL**. El sistema permite gestionar ventas, productos, clientes, empleados, configuración y más, con aislamiento completo por tenant.
-
-### Puntos Clave
-- ✅ Arquitectura multi-tenant sólida y bien implementada
-- ✅ Stack moderno y bien estructurado
-- ✅ Sistema de autenticación y permisos funcional
-- ⚠️ Algunas mejoras críticas pendientes en seguridad y transacciones
-- ⚠️ Cobertura de tests baja (~5-10%)
+Cómo está armado PuntoX por dentro: capas, flujo de una petición, aislamiento por comercio y sucursal, datos y servicios externos. Para el estado funcional de cada módulo ver [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md); para las reglas al escribir código, [AGENTS.md](../AGENTS.md).
 
 ---
 
-## 🏗️ Arquitectura y Tecnologías
+## 1. Visión general
 
-### Stack Tecnológico
+PuntoX es una aplicación **Next.js (App Router)** desplegada en **Vercel**. La misma app sirve la landing, el panel de cada comercio, el panel del superadmin y la API. Los datos viven en **PostgreSQL de Supabase** (vía Prisma) y la autenticación es **Supabase Auth**.
 
-#### Frontend
-- **Framework:** Next.js 15.5.7 (App Router)
-- **UI Library:** HeroUI (NextUI) 2.8.5
-- **Estado:** TanStack Query (React Query) 5.90.12
-- **Animaciones:** Framer Motion 12.23.25
-- **Validación:** Zod 4.1.13
-- **Estilos:** TailwindCSS 4
-- **TypeScript:** 5.9.3 (modo estricto)
+```mermaid
+flowchart LR
+    U[Navegador] -->|páginas| PX[proxy.ts<br/>sesión de páginas]
+    U -->|fetch + x-sucursal-id| API[Route Handlers<br/>src/app/api]
+    PX --> P[Páginas App Router]
+    API --> AC[getAuthContext<br/>sesión · comercio · suscripción<br/>límite de escrituras · sucursal · permiso]
+    AC --> L[Lógica + Zod]
+    L --> DB[(PostgreSQL<br/>Supabase · Prisma)]
+    L --> ARCA[ARCA / WSFE]
+    L --> RS[Resend<br/>emails]
+    L --> ST[Supabase Storage<br/>fotos y logos]
+    CR[Vercel Cron] --> API
+```
 
-#### Backend
-- **Runtime:** Node.js (Next.js API Routes)
-- **ORM:** Prisma 6.14.0
-- **Base de datos:** PostgreSQL (Supabase)
-- **Autenticación:** Supabase Auth
-- **Validación:** Zod schemas
+---
 
-#### DevOps y Herramientas
-- **Testing:** Vitest 4.0.16
-- **Linting:** ESLint 9
-- **Type Checking:** TypeScript estricto
+## 2. Stack
 
-### Estructura del Proyecto
+| Capa | Tecnología | Versión |
+|---|---|---|
+| Framework | Next.js (App Router) + React | 16.1 / 19.1 |
+| Lenguaje | TypeScript (estricto) | 5.9 |
+| UI | HeroUI + Tailwind CSS + Framer Motion | 2.8 / 4 / 12 |
+| Datos en el cliente | TanStack Query + Zustand | 5.90 / 5 |
+| ORM y base | Prisma + PostgreSQL (Supabase) | 6.14 |
+| Autenticación | Supabase Auth (`@supabase/ssr`) + TOTP | 0.8 |
+| Validación | Zod | 4.1 |
+| Facturación electrónica | `@arcasdk/core` (WSFE de ARCA) | 1.3 |
+| Gráficos | Recharts | 3.6 |
+| Emails | Resend (API) y SMTP de Resend en Supabase | — |
+| Tests | Vitest + Testing Library · Playwright | 4 · 1.58 |
+
+---
+
+## 3. Estructura de carpetas
 
 ```
 PuntoX/
-├── src/
-│   ├── app/                    # Next.js App Router
-│   │   ├── (auth)/            # Rutas de autenticación
-│   │   ├── (dashboard)/       # Rutas del dashboard
-│   │   ├── admin/             # Rutas administrativas
-│   │   ├── api/               # API Routes (30+ endpoints)
-│   │   └── actions/           # Server Actions
-│   ├── components/            # Componentes React
-│   │   ├── auth/              # Componentes de autenticación
-│   │   ├── dashboard/         # Componentes del dashboard
-│   │   └── [modulos]/         # Componentes por módulo
-│   ├── lib/                   # Utilidades y helpers
-│   │   ├── auth/              # Helpers de autenticación
-│   │   ├── errors/            # Sistema de manejo de errores
-│   │   ├── validations/       # Schemas Zod
-│   │   └── supabase/          # Clientes Supabase
-│   ├── middleware.ts          # Middleware de autenticación
-│   └── types/                 # Tipos TypeScript
 ├── prisma/
-│   ├── schema.prisma          # Schema de base de datos
-│   ├── migrations/            # Migraciones de BD
-│   └── seed.ts                # Seed de datos
-└── public/                    # Assets estáticos
+│   ├── schema.prisma          # 69 modelos, 3 enums
+│   ├── migrations/            # 25 migraciones
+│   └── generated/prisma/      # Prisma Client generado (no editar)
+├── src/
+│   ├── proxy.ts               # Proxy de Next 16 (ex middleware): sesión de las páginas
+│   ├── app/
+│   │   ├── (auth)/            # /signin, /recuperar-contrasena
+│   │   ├── (dashboard)/       # Panel del comercio: ventas, caja, productos, clientes, ...
+│   │   ├── (superAdmin)/admin # Panel de la plataforma: comercios, planes, auditoría, ...
+│   │   ├── api/               # 99 route handlers, 168 métodos (ver API.md)
+│   │   ├── auth/confirm/      # Valida los links de email (recuperar / invitación)
+│   │   ├── restablecer-contrasena/, suscripcion-vencida/, not-branches/
+│   │   └── page.tsx, robots.ts, sitemap.ts, opengraph-image.tsx   # Landing y SEO
+│   ├── components/            # Por módulo (ventas/, caja/, ...) + shared/ (GenericCrud, GenericTable)
+│   ├── hooks/                 # useGenericApi y hooks por módulo (React Query)
+│   ├── store/                 # Zustand: venta, compra, usuario, breadcrumb
+│   ├── lib/                   # Lógica de servidor y utilidades (ver §8)
+│   ├── DB/prisma.ts           # Instancia única de PrismaClient (+ BigInt.toJSON)
+│   └── test/                  # Setup de Vitest y tests de validación de fronteras
+├── e2e/                       # Playwright: journey/ (fases 0–13) y specs sueltos
+├── testing/                   # Documentación de testing unitario
+└── docs/                      # Esta documentación
 ```
 
 ---
 
-## 🗄️ Base de Datos
+## 4. Flujo de una petición
 
-### Modelo de Datos
+### Páginas
 
-**Total de modelos:** 50+ modelos Prisma
+`src/proxy.ts` corre antes de cada página. Deja pasar la landing, `/api`, los estáticos, el login, la recuperación de contraseña y los archivos de SEO. Para el resto verifica la cookie de sesión de Supabase (con un cache de 10 s) y redirige a `/signin` si no hay sesión. **No** chequea permisos: eso lo hace cada página con `routePermissions` y cada API con `getAuthContext`.
 
-#### Modelos Principales
+### API
 
-1. **Tenant** - Comercio/cliente del SaaS (multi-tenancy)
-2. **Usuario** - Usuarios del sistema (vinculados a Supabase Auth)
-3. **Persona** - Base genérica para Clientes y Empleados
-4. **Articulo** - Productos con gestión de stock y precios
-5. **Comprobante** - Cabecera de facturas/presupuestos/remitos
-6. **DetalleComprobante** - Líneas de productos en comprobantes
-7. **Caja** - Apertura/cierre de caja
-8. **Configuracion** - Configuración del comercio
-9. **Permisos/Perfiles** - Sistema de roles y permisos
+Cada handler empieza con `getAuthContext({ req, permission })` (`src/lib/auth/getAuthUser.ts`), que en este orden:
 
-### Características de la BD
+1. **Sesión**: valida el JWT de Supabase (cache 60 s).
+2. **Comercio**: lee `TenantId` de `app_metadata`; sin él, 401.
+3. **Sesión activa**: si la sesión se cerró desde otro dispositivo, responde 401.
+4. **Usuario**: lo busca en la base (cache 30 s) y rechaza a los bloqueados.
+5. **Suscripción**: si el comercio está bloqueado (vencido hace más de 7 días o desactivado) responde 403 `SUSCRIPCION_BLOQUEADA`. El superadmin nunca se bloquea.
+6. **Sucursal**: si viene el header `x-sucursal-id`, verifica que el usuario tenga acceso (administradores: cualquier sucursal de su comercio; empleados: solo las asignadas).
+7. **Permiso**: compara contra los permisos del JWT; si no está, recalcula desde la base por si el token quedó viejo. Administrador y superadmin pasan siempre.
+8. **Límite de escrituras**: POST/PUT/PATCH/DELETE cuentan contra 120 por minuto por usuario (`LIMITES_API` en `src/lib/rateLimit.ts`).
 
-- ✅ **Multi-tenant:** Todos los modelos principales tienen `TenantId`
-- ✅ **Índices:** Índices en relaciones frecuentes
-- ✅ **BigInt:** Uso de BigInt para IDs (evita overflow)
-- ✅ **Soft Deletes:** Campo `EstaEliminado` en muchos modelos
-- ⚠️ **Transacciones:** No todas las operaciones críticas usan transacciones
-
-### Relaciones Clave
-
-- `Tenant` → 1:N con todos los recursos del comercio
-- `Usuario` → vinculado a `Persona_Empleado` y `Tenant`
-- `Articulo` → relacionado con `Precio`, `Marca`, `Rubro`, `Iva`, `UnidadMedida`
-- `Comprobante` → relacionado con `DetalleComprobante`, `FormaPago`, `Persona_Cliente`
+Después el handler valida el body con **Zod**, opera con **Prisma** filtrando siempre por `TenantId` y devuelve errores con **`handleError(error)`** (`src/lib/errors/handler.ts`), que traduce errores de Zod, Prisma y `createError.*` a respuestas JSON con el status correcto.
 
 ---
 
-## 🔐 Seguridad y Autenticación
+## 5. Aislamiento por comercio (multi-tenancy)
 
-### Sistema de Autenticación
+- Un **comercio** es un `Tenant`. Casi todas las tablas tienen `TenantId`.
+- El `TenantId` sale **solo** de la sesión (`app_metadata`, que el usuario no puede editar). Nunca del body, de la URL ni de `user_metadata`. **Prohibido** usar fallbacks como `tenantId || 1`.
+- Cuando el body trae ids de otras tablas (cliente, rol, marca, lista de precios…), se verifica que pertenezcan al comercio con `src/lib/tenant/pertenencia.ts`.
+- **Dueño del comercio** (`Tenant.UsuarioDuenoId`): otros administradores no pueden bloquearlo, editarlo ni borrarlo (`src/lib/tenant/dueno.ts`). Solo el superadmin transfiere la propiedad.
+- **Superadmin**: rol de plataforma (`PerfilTipo.SUPERADMIN`). Las rutas `/api/admin/*` y el panel `/admin` son solo para él.
 
-- **Proveedor:** Supabase Auth
-- **Flujo:** JWT tokens con refresh automático
-- **Sesiones:** Gestionadas por Supabase SSR
+## 6. Multi-sucursal
 
-### Multi-Tenancy
+- `Sucursal` pertenece al comercio; `UsuarioSucursal` asigna empleados a sucursales y guarda cuál es la activa.
+- El cliente agrega el header **`x-sucursal-id`** a cada `fetch` (wrapper en `src/components/auth/sessionProvider.tsx`); `getAuthContext` lo valida y devuelve `sucursalId`.
+- Cambiar de sucursal: `POST /api/sucursales/cambiar`. Un empleado sin sucursales asignadas va a `/not-branches`.
+- Por sucursal: **stock** (`ArticuloStock`), **caja** (`Caja`), **comprobantes**, **gastos** y **punto de venta de ARCA**. El catálogo (`Articulo`), clientes y proveedores son del comercio.
 
-- ✅ Aislamiento por `TenantId` en todas las queries
-- ✅ `TenantId` almacenado en `user.app_metadata.tenantId` (Supabase)
-- ✅ Validación de pertenencia en operaciones críticas
-- ⚠️ **CRÍTICO:** Algunos endpoints tienen fallbacks peligrosos (`|| 1`)
+Detalle en [multi-sucursal/README.md](multi-sucursal/README.md).
 
-### Permisos y Roles
+## 7. Permisos y roles
 
-- **Sistema:** Permisos granulares por funcionalidad
-- **Roles:** ADMINISTRADOR y EMPLEADO
-- **Implementación:** `requirePermiso()` helper
-- **Características:**
-  - Permisos automáticos para admins
-  - Validación en API routes
-  - Asignación por perfil de usuario
+- Tres niveles por módulo en `src/lib/constants/permissions.ts` (fuente única): **`modulo:page`** (ver la pantalla), **`modulo:get`** (leer la API) y **`modulo:set`** (modificar). Se usan como `GET_PERMISSIONS.VENTAS`, `SET_PERMISSIONS.CAJA`, etc.
+- Roles (`Perfiles`) de tipo `ADMINISTRADOR` (todos los permisos), `EMPLEADO` (los que se le asignen) y `SUPERADMIN`.
+- Los permisos viajan en el JWT (`app_metadata.permissions`) y se recalculan con `POST /api/auth/sync-permissions` al cambiar un rol.
+- El test `src/app/api/permisos-rutas.test.ts` fija el permiso de las rutas sensibles.
 
-### Vulnerabilidades Identificadas
-
-1. **🔴 CRÍTICO:** Fallbacks peligrosos de `tenantId`
-   - **Archivo:** `src/app/api/productos/route.ts`
-   - **Ubicaciones exactas:**
-     - **Línea 134:** `TenantId: Number(tenantId) || 1,` (en POST, creación de Precio)
-     - **Línea 163:** `Id: Number(tenantId) || 1,` (en POST, conexión de Tenant en Articulo)
-     - **Línea 283:** `TenantId: Number(tenantId) || 1,` (en PATCH, actualización de Precio)
-     - **Línea 312:** `Id: Number(tenantId) || 1,` (en PATCH, conexión de Tenant en Articulo)
-   - **Problema:** Aunque hay validación inicial (líneas 111-113 y 242-244), si `tenantId` es `0` o cualquier valor falsy, el fallback `|| 1` asignaría automáticamente el recurso al tenant 1, causando posible fuga de datos entre tenants.
-   - **Riesgo:** Fuga de datos entre tenants, violación de multi-tenancy
-   - **Solución:** Reemplazar `Number(tenantId) || 1` por `tenantIdBigInt` (ya calculado en línea 119 y 250), que garantiza el uso del tenantId validado.
-   - **⚠️ NOTA:** Este archivo será mejorado a futuro por otro desarrollador. No tocar la estructura de productos en trabajos actuales.
-
-2. **🟡 MEDIO:** Falta rate limiting
-   - **Riesgo:** Ataques de fuerza bruta, DoS
-   - **Solución:** Implementar rate limiting en API routes
-
-3. **🟡 MEDIO:** Falta validación de permisos en algunos endpoints
-   - **Solución:** Revisar y agregar `requirePermiso()` donde falte
+Detalle en [modules/permisos.md](modules/permisos.md).
 
 ---
 
-## 🚀 Funcionalidades Principales
+## 8. Capa de lógica (`src/lib/`)
 
-### 1. Gestión de Productos ✅
-- **CRUD completo** de productos
-- Gestión de stock (descuento automático)
-- Múltiples precios (PrecioPublico, PrecioPublico2)
-- Control de stock negativo
-- Foto de producto
-- Búsqueda y paginación
-
-**Estado:** Funcional, necesita transacciones
-
-### 2. Sistema de Ventas ✅
-- **Tipos de comprobantes:**
-  - Facturas
-  - Presupuestos
-  - Remitos
-  - Notas de crédito
-- **Formas de pago:**
-  - Efectivo
-  - Tarjeta
-  - Cheque
-  - Cuenta Corriente
-  - Transferencia
-- **Características:**
-  - Cálculo automático de IVA
-  - Descuento de stock según configuración
-  - Validación de stock antes de vender
-  - Atajos de teclado (Ctrl+K para búsqueda)
-  - Interfaz moderna y funcional
-
-**Estado:** Funcional y bien implementado
-
-### 3. Gestión de Clientes ✅
-- CRUD de clientes
-- Cuenta corriente
-- Condiciones de IVA
-- Búsqueda y paginación
-- Validación de límites de cuenta corriente
-
-**Estado:** Funcional
-
-### 4. Gestión de Empleados ✅
-- CRUD de empleados
-- Vinculación con usuarios
-- Roles y permisos
-- Búsqueda y filtros
-
-**Estado:** Funcional
-
-### 5. Configuración del Comercio ✅
-- **Perfil del negocio:** Datos fiscales, contacto
-- **Preferencias de venta:** Configuración de stock, caja, pagos
-- **Branding:** Logo, colores
-- **Seguridad:** 2FA, políticas de contraseñas
-- Guardado en transacciones
-
-**Estado:** Funcional, bien estructurado
-
-### 6. Analíticas ⚠️
-- Dashboard con métricas
-- **Estado:** Datos mock, API pendiente
-- Filtros por fecha no implementados
-
-**Estado:** Parcialmente implementado
+| Carpeta | Qué contiene |
+|---|---|
+| `auth/` | `getAuthContext`, intentos fallidos, sesión actual, permisos del usuario |
+| `constants/` | Permisos, tipos de comprobante y de pago, códigos de ARCA |
+| `services/` | `facturacion.service` y `arca.service` (ARCA), contadores, comprobantes, cifrado de certificados (AES-256-GCM), cache de imágenes |
+| `comprobantes/` | Cálculo de la Nota de Crédito a partir de la factura |
+| `analiticas/` | Definición única de **ventas netas** (`ventas.ts`) y filtro por sucursal |
+| `caja/` | Ganancia de la caja y email de cierre |
+| `planes/` | Límites del plan (`assertDentroDeLimite`) y avisos al alcanzarlos |
+| `suscripcion/` | Reglas de vencimiento, gracia, bloqueo y avisos |
+| `notificaciones/` | Notificaciones in-app (incluidas las de seguridad) |
+| `resumen/` | Resumen diario (in-app y email) |
+| `email/` | Envío con Resend, layout y destinatarios |
+| `tenant/` | Pertenencia, dueño, reset de tienda, asignación de plan |
+| `catalogos/`, `productos/`, `sucursal/` | Reglas de nombres y códigos repetidos |
+| `validations/` | Schemas Zod (`*.schema.ts`) |
+| `errors/` | `handleError`, `createError` |
+| `rateLimit.ts` | Límites de pedidos (tabla `RateLimit`) |
 
 ---
 
-## 📊 Estado del Código
+## 9. Datos (Prisma)
 
-### Calidad General: 8/10
+- **69 modelos**. Ids `BigInt` autoincrementales; `src/DB/prisma.ts` define `BigInt.prototype.toJSON` para que las respuestas JSON los serialicen como número.
+- **Baja lógica** con `EstaEliminado: true` (las bajas físicas son excepcionales).
+- **Importes** en `Decimal(18, 2)`; en el cliente se formatean con `src/lib/utils/formatCurrency.ts`. Prisma devuelve los `Decimal` como texto en el JSON: convertirlos a número antes de sumar.
+- **Comprobantes**: una tabla `Comprobante` (cabecera) con tablas 1:1 por tipo (`Comprobante_Factura`, `_NotaCredito`, `_NotaDebito`, `_Compra`, …), renglones en `DetalleComprobante` y pagos en `FormaPago` (+ `_Tarjeta`, `_CtaCte`, `_Cheque`). Los datos fiscales de ARCA van en `FacturaElectronica`.
+- **Stock**: `Articulo` es del comercio; las cantidades están en `ArticuloStock (ArticuloId, SucursalId)`.
+- Migraciones con `prisma migrate` en `prisma/migrations/` (la más reciente: `20261130180000_documento_cuit`).
 
-#### ✅ Fortalezas
+## 10. Frontend
 
-1. **Arquitectura:**
-   - Separación clara de responsabilidades
-   - Estructura modular y escalable
-   - Patrones consistentes
-
-2. **TypeScript:**
-   - Modo estricto activado
-   - Tipos bien definidos
-   - Interfaces claras
-
-3. **Validación:**
-   - Zod schemas para validación
-   - Validación en API y frontend
-   - Mensajes de error claros
-
-4. **Código:**
-   - Funciones reutilizables
-   - Helpers bien organizados
-   - Documentación en código
-
-#### ⚠️ Áreas de Mejora
-
-1. **Transacciones (🔴 CRÍTICO):**
-   - `POST /api/productos` - Crea Precio y Articulo sin transacción
-   - `PATCH /api/productos` - Actualiza sin transacción
-   - **Riesgo:** Inconsistencia de datos si falla
-
-2. **Manejo de Errores:**
-   - 102 `console.log/error` en 38 archivos
-   - Manejo inconsistente (algunos usan `handleError`, otros no)
-   - Falta logging estructurado
-
-3. **Testing:**
-   - Solo 19 tests unitarios
-   - Sin tests de integración
-   - Sin tests E2E
-   - Cobertura ~5-10%
-
-4. **Performance:**
-   - Algunas queries no usan `select` específico
-   - Falta caché para catálogos estáticos
-   - Algunos componentes muy largos (ventas/page.tsx ~1400 líneas)
+- **Grupos de rutas**: `(auth)` sin layout del panel, `(dashboard)` con sidebar y header del comercio, `(superAdmin)` con el panel de la plataforma.
+- **React Query** con presets en `src/lib/react-query/queryDefaults.ts`: datos estáticos (marcas, rubros…) 10 min de `staleTime`; listados `staleTime: 0` con refetch al montar y al volver a la ventana; analíticas 1 min. El dashboard refresca cada 2 min.
+- **CRUD**: `GenericCrud` + `GenericTable` + `useGenericApi` (ver [ui/crud-tablas-genericas.md](ui/crud-tablas-genericas.md)).
+- **Estado local**: Zustand para la venta y la compra en curso (`src/store/`).
+- **Diseño**: HeroUI con los tokens de [DESIGN.md](../DESIGN.md).
 
 ---
 
-## 📈 Métricas del Proyecto
+## 11. Servicios externos
 
-### Código
+| Servicio | Para qué | Dónde |
+|---|---|---|
+| **Supabase Auth** | Login, 2FA (TOTP), recuperar contraseña, invitaciones | `src/lib/supabase/`, `POST /api/auth/login` |
+| **Supabase Postgres** | Base de datos | Prisma |
+| **Supabase Storage** | Fotos de productos y empleados, logos | `ImageUploadField`, `src/lib/utils/imageOptimizer.ts` (WebP en el navegador) |
+| **ARCA (ex AFIP)** | CAE de facturas y notas A/B/C | `src/lib/services/arca.service.ts` |
+| **Resend** | Emails de la app (resumen diario, cierre de caja, vencimiento) y SMTP de Supabase Auth | `src/lib/email/`, [email-templates/](email-templates/README.md) |
+| **OpenFoodFacts** | Foto sugerida por código de barras | `GET /api/productos/buscar-foto` |
+| **Vercel** | Hosting y cron | `vercel.json` |
 
-- **Archivos TypeScript/TSX:** ~100+
-- **Líneas de código:** ~15,000+ (estimado)
-- **Endpoints API:** 30+
-- **Componentes React:** ~20+
-- **Modelos Prisma:** 50+
+## 12. Tareas programadas (`vercel.json`)
 
-### Calidad
+| Ruta | Horario (UTC) | Hora Argentina | Qué hace |
+|---|---|---|---|
+| `/api/auth/cleanup-sesiones` | `0 3 * * *` | 00:00 | Limpia sesiones vencidas y la tabla `RateLimit` |
+| `/api/cron/resumen-diario` | `0 10 * * *` | 07:00 | Resumen del día anterior (in-app y email a administradores si hubo ventas) |
+| `/api/cron/suscripciones` | `0 12 * * *` | 09:00 | Avisos de vencimiento, gracia y bloqueo de suscripciones |
 
-- **Tests:** 19 (3 archivos)
-- **Cobertura:** ~5-10%
-- **Console.log:** 102 en 38 archivos
-- **TODOs pendientes:** ~10
-- **Archivos con handleError:** ~50%
+Todas exigen `Authorization: Bearer $CRON_SECRET`.
 
-### Seguridad
+## 13. Suscripción y planes
 
-- **Endpoints con validación tenantId:** ~90%
-- **Endpoints con rate limiting:** 0%
-- **Vulnerabilidades críticas:** 1 (fallbacks tenantId)
-- **Vulnerabilidades medias:** 2 (rate limiting, permisos)
+- `PlanSaaS` define límites (sucursales, usuarios, artículos) y si incluye ARCA. `assertDentroDeLimite` corta con 403 al superarlos.
+- `Tenant.FechaVencimiento` maneja la suscripción: avisos a 7 y 1 día, 7 días de gracia y bloqueo total al día 8 (`src/lib/suscripcion/vencimiento.ts`).
 
----
-
-## 🔍 Análisis por Categoría
-
-### Seguridad: 7/10
-
-**✅ Bien implementado:**
-- Autenticación con Supabase
-- Multi-tenancy con aislamiento
-- Sistema de permisos granular
-- Validación de datos
-
-**⚠️ Mejoras necesarias:**
-- Eliminar fallbacks peligrosos de tenantId
-- Implementar rate limiting
-- Auditoría de permisos en todos los endpoints
-- Validación más estricta de inputs
-
-### Performance: 6/10
-
-**✅ Bien implementado:**
-- Paginación en endpoints principales
-- Índices en relaciones frecuentes
-- React Query para caché del frontend
-
-**⚠️ Mejoras necesarias:**
-- Optimizar queries con `select` específico
-- Caché para catálogos estáticos (provincias, etc.)
-- Lazy loading de componentes grandes
-- Refactorizar archivos muy largos
-
-### Mantenibilidad: 8/10
-
-**✅ Bien implementado:**
-- Código bien estructurado
-- TypeScript estricto
-- Documentación presente
-- Helpers reutilizables
-
-**⚠️ Mejoras necesarias:**
-- Reducir uso de console.log
-- Implementar logging estructurado
-- Dividir componentes muy largos
-- Mejorar documentación de API
-
-### Testing: 4/10
-
-**✅ Implementado:**
-- Configuración de Vitest
-- 19 tests unitarios (calculos, permisos, serialización)
-- Tests pasando correctamente
-
-**⚠️ Mejoras necesarias:**
-- Tests de integración para API routes
-- Tests E2E con Playwright
-- Tests de componentes React
-- Aumentar cobertura a 70%+
-
-### Escalabilidad: 7/10
-
-**✅ Bien implementado:**
-- Arquitectura multi-tenant sólida
-- Separación de responsabilidades
-- Base de datos bien normalizada
-
-**⚠️ Mejoras necesarias:**
-- Optimizaciones de queries
-- Caché distribuido (opcional)
-- Monitoreo y métricas
-- Load balancing (cuando sea necesario)
-
----
-
-## 🎯 Prioridades de Mejora
-
-### 🔴 PRIORIDAD 1: Seguridad y Estabilidad (Esta Semana)
-
-#### 1.1 Agregar Transacciones a Productos ⚠️ CRÍTICO
-- **Tiempo:** 30 minutos
-- **Impacto:** ALTO - Previene corrupción de datos
-- **Archivo:** `src/app/api/productos/route.ts`
-
-#### 1.2 Eliminar Fallbacks Peligrosos de TenantId ⚠️ CRÍTICO
-- **Tiempo:** 1 hora
-- **Impacto:** ALTO - Seguridad crítica
-- **Archivos:** `src/app/api/productos/route.ts` y otros
-
-#### 1.3 Migrar Manejo de Errores a `handleError`
-- **Tiempo:** 2-3 horas
-- **Impacto:** MEDIO - Mejora debugging y UX
-- **Archivos:** Endpoints principales
-
-### 🟡 PRIORIDAD 2: Performance (Próximas 2 Semanas)
-
-#### 2.1 Optimizar Queries con `select` Específico
-- **Tiempo:** 3-4 horas
-- **Impacto:** MEDIO - Mejora performance
-
-#### 2.2 Implementar Caché para Catálogos Estáticos
-- **Tiempo:** 2-3 horas
-- **Impacto:** MEDIO - Reduce carga en BD
-
-#### 2.3 Completar TODOs de Analíticas
-- **Tiempo:** 4-6 horas
-- **Impacto:** MEDIO - Funcionalidad incompleta
-
-### 🟢 PRIORIDAD 3: Testing (Próximo Mes)
-
-#### 3.1 Tests de API Routes Críticas
-- **Tiempo:** 6-8 horas
-- **Impacto:** MEDIO - Previene regresiones
-
-#### 3.2 Tests de Integración
-- **Tiempo:** 8-10 horas
-- **Impacto:** MEDIO - Confianza en el sistema
-
----
-
-## 📝 Recomendaciones Finales
-
-### Inmediatas (Hoy)
-
-1. ✅ Agregar transacciones a productos (30 min)
-2. ✅ Eliminar fallbacks de tenantId (1 hora)
-3. ✅ Migrar manejo de errores en productos (30 min)
-
-**Total: ~2 horas de trabajo crítico**
-
-### Corto Plazo (Esta Semana)
-
-1. Completar migración de manejo de errores
-2. Auditoría de seguridad en todos los endpoints
-3. Agregar más tests unitarios para lógica crítica
-
-### Mediano Plazo (Próximo Mes)
-
-1. Optimizaciones de performance
-2. Tests de integración
-3. Sistema de logging estructurado
-4. Completar funcionalidades pendientes (analíticas)
-
-### Largo Plazo (Próximos 3 Meses)
-
-1. Tests E2E
-2. Monitoreo y alertas (Sentry)
-3. Documentación API interactiva (Swagger)
-4. Rate limiting
-5. Refactorización de componentes grandes
-
----
-
-## 🏆 Conclusión
-
-**PuntoX** es un proyecto bien estructurado con una base sólida. Las principales fortalezas son:
-
-- ✅ Arquitectura multi-tenant robusta
-- ✅ Stack moderno y bien elegido
-- ✅ Funcionalidades principales implementadas
-- ✅ Código organizado y mantenible
-
-Las áreas de mejora prioritarias son:
-
-- 🔴 Seguridad (transacciones, validaciones)
-- 🟡 Performance (optimizaciones de queries)
-- 🟡 Testing (aumentar cobertura)
-
-**Recomendación:** Enfocarse primero en las mejoras de seguridad y estabilidad, ya que tienen el mayor impacto con el menor esfuerzo. El proyecto está en muy buen estado general y con las mejoras propuestas puede alcanzar un nivel de producción excelente.
-
----
-
-**Próximos pasos:** Ver [ROADMAP.md](ROADMAP.md) para el plan detallado de acción.
-
+Detalle en [saas/README.md](saas/README.md).
