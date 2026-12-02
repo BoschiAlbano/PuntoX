@@ -11,7 +11,7 @@ La foto de hoy: qué está terminado, cómo está la calidad y qué falta. Lo pe
 
 | Chequeo | Resultado |
 |---|---|
-| Tests unitarios (Vitest) | 🟢 **940/940** en 187 archivos (~2 min) |
+| Tests unitarios (Vitest) | 🟢 **949/949** en 188 archivos (~2 min) |
 | E2E fases 0–13 (Playwright, Chromium, 1 worker) | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (32 min) |
 | TypeScript (`npx tsc --noEmit`) | 🟢 0 errores |
 | ESLint (`npx eslint src --quiet`) | 🟢 0 errores (quedan ~1100 warnings, ver roadmap) |
@@ -63,7 +63,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 
 | Suite | Dónde | Estado |
 |---|---|---|
-| Unitarios y de integración | `src/**/*.test.ts(x)` — 68 de API, 47 de `lib`, 43 de componentes, 14 de hooks, 10 de validación de fronteras, 5 otros | 🟢 940/940 |
+| Unitarios y de integración | `src/**/*.test.ts(x)` — 69 de API, 47 de `lib`, 43 de componentes, 14 de hooks, 10 de validación de fronteras, 5 otros | 🟢 949/949 |
 | E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 153 tests | 🟢 152 + 1 salteado |
 | E2E sueltos | `e2e/{caja,ventas,clientes,...}/*.spec.ts` — smoke tests viejos con el usuario `E2E_USER` | ⚪ no se corrieron en la verificación |
 

@@ -4,7 +4,7 @@
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
-**Punto de partida:** todo lo construido está terminado y probado (940/940 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 02/12/2026).
+**Punto de partida:** todo lo construido está terminado y probado (949/949 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 02/12/2026).
 
 ---
 

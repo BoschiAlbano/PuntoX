@@ -2,9 +2,13 @@
  * Tests de POST /api/cobros/[id]: cobro de una factura pendiente del modo
  * "puesto de caja separado".
  *
- * Lo central: la factura se autoriza en ARCA al cobrarla (antes nunca se
- * enviaba y quedaba sin CAE), con el punto de venta de la sucursal donde se
- * emitió, y un error de ARCA no deshace el cobro.
+ * Lo central:
+ * - El cobro entra en la caja abierta por el propio usuario en la sucursal
+ *   activa (antes, en cualquier caja abierta del comercio) y una factura de
+ *   otra sucursal no se puede cobrar acá.
+ * - La factura se autoriza en ARCA al cobrarla (antes nunca se enviaba y
+ *   quedaba sin CAE), con el punto de venta de la sucursal donde se emitió, y
+ *   un error de ARCA no deshace el cobro.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -55,8 +59,8 @@ vi.mock("@/DB/prisma", () => {
   };
 });
 
-const SUCURSAL_FACTURA = BigInt(7);
-const SUCURSAL_CAJA = BigInt(3);
+const SUCURSAL = BigInt(3);
+const OTRA_SUCURSAL = BigInt(7);
 
 function facturaPendiente(overrides: Record<string, unknown> = {}) {
   return {
@@ -67,7 +71,7 @@ function facturaPendiente(overrides: Record<string, unknown> = {}) {
     SubTotal: 1000,
     Descuento: 0,
     Fecha: new Date("2026-12-02T12:00:00Z"),
-    SucursalId: SUCURSAL_FACTURA,
+    SucursalId: SUCURSAL,
     Comprobante_Factura: {
       Id: BigInt(55),
       ClienteId: BigInt(1),
@@ -103,10 +107,9 @@ describe("POST /api/cobros/[id]", () => {
       isSuperAdmin: false,
       permissions: ["caja:set"],
     } as any);
-    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: BigInt(1) } as any);
     vi.mocked(prisma.caja.findFirst).mockResolvedValue({
       Id: BigInt(10),
-      SucursalId: SUCURSAL_CAJA,
+      SucursalId: SUCURSAL,
     } as any);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaPendiente() as any);
   });
@@ -123,6 +126,93 @@ describe("POST /api/cobros/[id]", () => {
     expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
+  describe("caja del cobro", () => {
+    it("busca la caja abierta por el usuario en la sucursal activa", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+      await cobrar();
+      expect(prisma.caja.findFirst).toHaveBeenCalledWith({
+        where: {
+          TenantId: BigInt(1),
+          UsuarioAperturaId: BigInt(1),
+          EstaEliminado: false,
+          FechaCierre: null,
+          SucursalId: SUCURSAL,
+        },
+      });
+    });
+
+    it("sin sucursal activa busca solo por usuario", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue({
+        tenantId: 1,
+        usuarioId: 1,
+        user: { id: "auth-1" } as any,
+        sucursalId: 0,
+        isSuperAdmin: false,
+        permissions: ["caja:set"],
+      } as any);
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+
+      await cobrar();
+      const where = vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where;
+      expect(where).not.toHaveProperty("SucursalId");
+      expect(where).toMatchObject({ UsuarioAperturaId: BigInt(1) });
+    });
+
+    it("retorna 400 si el usuario no tiene una caja abierta en la sucursal", async () => {
+      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+
+      const res = await cobrar();
+      const data = await res.json();
+
+      expect(res.status).toBe(400);
+      expect(data.error).toMatch(/caja abierta en esta sucursal/);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("no deja cobrar una factura de otra sucursal", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+        facturaPendiente({ SucursalId: OTRA_SUCURSAL }) as any,
+      );
+
+      const res = await cobrar();
+      const data = await res.json();
+
+      expect(res.status).toBe(400);
+      expect(data.error).toMatch(/otra sucursal/);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(autorizarComprobante).not.toHaveBeenCalled();
+    });
+
+    it("registra el movimiento en la caja del usuario y a su nombre", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+      let movimiento: any;
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (fn: any) =>
+        fn({
+          comprobante_Factura: { update: vi.fn() },
+          comprobante: { update: vi.fn() },
+          formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
+          formaPago_CtaCte: { create: vi.fn() },
+          movimiento: {
+            create: vi.fn(async (args: any) => {
+              movimiento = args.data;
+            }),
+          },
+          caja: { update: vi.fn() },
+          detalleCaja: { findFirst: vi.fn(async () => null), update: vi.fn(), create: vi.fn() },
+        }),
+      );
+
+      const res = await cobrar();
+
+      expect(res.status).toBe(200);
+      expect(movimiento).toMatchObject({
+        CajaId: BigInt(10),
+        UsuarioId: BigInt(1),
+        SucursalId: SUCURSAL,
+      });
+    });
+  });
+
   it("autoriza la factura en ARCA al cobrarla, con la sucursal donde se emitió", async () => {
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(autorizarComprobante).mockResolvedValue({
@@ -137,7 +227,7 @@ describe("POST /api/cobros/[id]", () => {
     const data = await res.json();
 
     expect(res.status).toBe(200);
-    expect(autorizarComprobante).toHaveBeenCalledWith(BigInt(55), BigInt(1), SUCURSAL_FACTURA);
+    expect(autorizarComprobante).toHaveBeenCalledWith(BigInt(55), BigInt(1), SUCURSAL);
     expect(data.cobro).toMatchObject({
       arcaStatus: "AUTORIZADO",
       cae: "76123456789012",
@@ -156,7 +246,7 @@ describe("POST /api/cobros/[id]", () => {
     vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(null);
 
     await cobrar();
-    expect(autorizarComprobante).toHaveBeenCalledWith(BigInt(55), BigInt(1), SUCURSAL_CAJA);
+    expect(autorizarComprobante).toHaveBeenCalledWith(BigInt(55), BigInt(1), SUCURSAL);
   });
 
   it("si ARCA rechaza, el cobro queda hecho y devuelve el error", async () => {

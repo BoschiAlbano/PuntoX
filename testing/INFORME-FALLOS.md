@@ -10,7 +10,7 @@ Registro de los tests que **fallan** o **no se ejecutan**. Solo lista lo pendien
 
 | Suite | Resultado | Pendientes |
 |---|---|---|
-| Vitest (`pnpm test`) | 940/940, 187 archivos | **0** |
+| Vitest (`pnpm test`) | 949/949, 188 archivos | **0** |
 | E2E fases 0–13 (`e2e/journey/`) | 152 pasaron, 1 salteado, 0 fallaron | **0** |
 
 ## 2. Fallos pendientes

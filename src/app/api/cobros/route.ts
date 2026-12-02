@@ -11,6 +11,7 @@ import {
   TIPO_COMPROBANTE_VENTA,
   GET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
+import type { Prisma } from "../../../../prisma/generated/prisma";
 
 const TIPOS_FACTURA = [
   TIPO_COMPROBANTE_VENTA.FACTURA_A,
@@ -21,9 +22,10 @@ const TIPOS_FACTURA = [
 // GET /api/cobros
 // ?count=true  → retorna solo { count: number }
 // Paginado FIFO (orderBy Fecha asc) con comprobantes Factura A/B/C en estado PENDIENTE
+// de la sucursal activa (header x-sucursal-id).
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const { tenantId, sucursalId } = await getAuthContext({
       req,
       permission: GET_PERMISSIONS.CAJA,
     });
@@ -31,13 +33,19 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const soloCount = searchParams.get("count") === "true";
 
-    const where = {
+    const where: Prisma.ComprobanteWhereInput = {
       TenantId: BigInt(tenantId),
       EstaEliminado: false,
       TipoComprobante: { in: TIPOS_FACTURA },
       Comprobante_Factura: {
         Estado: ESTADO_FACTURA.PENDIENTE,
       },
+      // Solo las de la sucursal activa (y las viejas sin sucursal): una
+      // factura se cobra en la caja de la sucursal donde se emitió. Antes se
+      // listaban las de todas las sucursales.
+      ...(sucursalId
+        ? { OR: [{ SucursalId: BigInt(sucursalId) }, { SucursalId: null }] }
+        : {}),
     };
 
     if (soloCount) {

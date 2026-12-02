@@ -47,7 +47,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { tenantId, user } = await getAuthContext({
+    const { tenantId, usuarioId, sucursalId } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CAJA,
     });
@@ -57,26 +57,25 @@ export async function POST(
     const body = await req.json();
     const { formasPago, clienteId: nuevoClienteId, tipoComprobante: nuevoTipo } = cobrarSchema.parse(body);
 
-    // Obtener usuario interno
-    const usuario = await prisma.usuario.findFirst({
-      where: { AuthUserId: user.id, EstaEliminado: false },
-      select: { Id: true },
-    });
-    if (!usuario) {
-      return NextResponse.json({ error: "Usuario no encontrado" }, { status: 401 });
-    }
-
-    // Obtener caja abierta del tenant (cualquier sucursal con caja abierta)
+    // Caja: la abierta por este usuario en la sucursal activa (la misma regla
+    // que ventas, gastos y compras). Antes se tomaba cualquier caja abierta del
+    // comercio y, con varias sucursales, el cobro podía entrar en la caja de
+    // otra sucursal.
     const caja = await prisma.caja.findFirst({
       where: {
         TenantId: BigInt(tenantId),
+        UsuarioAperturaId: BigInt(usuarioId),
         EstaEliminado: false,
         FechaCierre: null,
+        ...(sucursalId ? { SucursalId: BigInt(sucursalId) } : {}),
       },
     });
     if (!caja) {
       return NextResponse.json(
-        { error: "No hay una caja abierta. Abrí la caja antes de cobrar." },
+        {
+          error:
+            "No tenés una caja abierta en esta sucursal. Abrí la caja antes de cobrar.",
+        },
         { status: 400 },
       );
     }
@@ -124,6 +123,22 @@ export async function POST(
     if (!factura || factura.Estado !== ESTADO_FACTURA.PENDIENTE) {
       return NextResponse.json(
         { error: "El comprobante no está en estado pendiente" },
+        { status: 400 },
+      );
+    }
+
+    // Una factura se cobra en la caja de la sucursal donde se emitió (las
+    // viejas sin sucursal se aceptan en cualquiera).
+    if (
+      comprobante.SucursalId !== null &&
+      caja.SucursalId !== null &&
+      comprobante.SucursalId !== caja.SucursalId
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Esta factura es de otra sucursal: se cobra en la caja de la sucursal donde se emitió.",
+        },
         { status: 400 },
       );
     }
@@ -240,7 +255,7 @@ export async function POST(
         data: {
           CajaId: caja.Id,
           TenantId: BigInt(tenantId),
-          UsuarioId: usuario.Id,
+          UsuarioId: BigInt(usuarioId),
           ComprobanteId: comprobanteId,
           Monto: comprobante.Total,
           Fecha: new Date(),

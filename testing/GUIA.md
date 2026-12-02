@@ -10,7 +10,7 @@ Cómo correr los tests, dónde está cada uno, la infraestructura y las convenci
 
 | Suite | Resultado (02/12/2026) |
 |---|---|
-| Vitest (unitarios e integración) | **940/940** en 187 archivos, ~2 min |
+| Vitest (unitarios e integración) | **949/949** en 188 archivos, ~2 min |
 | Playwright — fases 0 a 13 (`e2e/journey/`) | **152 pasaron**, 1 salteado, 0 fallaron (32 min) |
 
 Fallos pendientes: ninguno ([INFORME-FALLOS.md](INFORME-FALLOS.md)).
@@ -50,7 +50,7 @@ Los unitarios viven **junto al código** (`*.test.ts` / `*.test.tsx`), salvo los
 
 | Área | Archivos | Ejemplos |
 |---|---|---|
-| Rutas de API | 68 | `src/app/api/**/route.test.ts`, `src/app/api/permisos-rutas.test.ts` |
+| Rutas de API | 69 | `src/app/api/**/route.test.ts`, `src/app/api/permisos-rutas.test.ts` |
 | `src/lib` | 47 | Auth, servicios de ARCA, analíticas, suscripción, rate limit, reset de tienda |
 | Componentes | 43 | Ventas, caja, empleados, configuración, analíticas, landing |
 | Hooks | 14 | `useGenericApi`, `useCaja`, `useProductos`, `useAnaliticas`, … |
