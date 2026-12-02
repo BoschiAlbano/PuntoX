@@ -1609,19 +1609,24 @@ export async function DELETE(req: NextRequest) {
       "No se puede eliminar: el empleado tiene ventas, movimientos de caja o registros de auditoría asociados. Podés bloquearlo en su lugar.",
     );
 
-    // Registrar auditoría después de borrar en BD pero antes de Supabase
+    // Registrar auditoría después de borrar en BD pero antes de Supabase.
+    // El empleado y su usuario ya no existen: referenciarlos violaría las
+    // claves foráneas (y la auditoría se perdía). Quedan identificados por
+    // nombre, mail e ids en el detalle.
     if (personaCompleta) {
       await registrarAuditoria({
         tenantId,
         usuarioId: usuarioIdAccion,
         accion: "ELIMINAR_USUARIO",
-        empleadoId: empleadoId,
-        usuarioAfectadoId: usuarioAfectadoId,
+        empleadoId: null,
+        usuarioAfectadoId: null,
         detalle: `Empleado eliminado: ${personaCompleta.Nombre} ${personaCompleta.Apellido} (${personaCompleta.Mail})`,
         valorAnterior: {
           nombre: personaCompleta.Nombre,
           apellido: personaCompleta.Apellido,
           email: personaCompleta.Mail,
+          empleadoId: empleadoId !== null ? String(empleadoId) : null,
+          usuarioId: usuarioAfectadoId !== null ? String(usuarioAfectadoId) : null,
         },
         req, // Pasar el request para obtener headers
       });

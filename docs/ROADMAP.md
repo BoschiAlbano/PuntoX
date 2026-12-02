@@ -124,6 +124,7 @@ Estado en [e2e/journey/README.md](../e2e/journey/README.md): las 14 fases escrit
 - [x] Fase 11 — Sucursales
 - [x] Fases 12, 13 — Analytics y Viaje completo
 - [x] **Errores encontrados por las fases 11–13** (01/12/2026, detalle en `e2e/journey/README-fase-11.md`, `-12.md` y `-13.md`): todos corregidos.
+- [x] **Auditoría de empleados eliminados** (01/12/2026) — la eliminación se auditaba apuntando al empleado y al usuario ya borrados: la clave foránea la rechazaba y el registro se perdía (nunca quedó ninguno). Ahora queda con el nombre, mail e ids en el detalle.
 - [x] **Dashboard: alertas de stock y tarjetas de ARCA** (01/12/2026) — la tarjeta "Alertas" abre la lista de inventario crítico. "Pendientes" y "Rechazadas" cuentan facturas, NC y ND de la sucursal sin autorizar o con error de ARCA en los últimos 5 días y llevan a Caja; "Estado" muestra la configuración de la facturación electrónica (`/api/dashboard/arca`). "Gastos del día" y "Neto del día" usan los gastos de todas las cajas del día, no solo la abierta.
 
 - [x] **Código de barras único** (30/11/2026) — no puede repetirse entre productos activos del comercio (alta, edición y reactivación; igual que el código interno). `src/lib/productos/codigos.ts`.

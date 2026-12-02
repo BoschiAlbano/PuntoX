@@ -1,10 +1,11 @@
 /**
- * Tests para la API de empleados (GET, POST, PATCH).
+ * Tests para la API de empleados (GET, POST, PATCH, DELETE).
  * Estructura de referencia: src/app/api/marcas/route.test.ts
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
-import { GET, POST, PATCH } from "./route";
+import { GET, POST, PATCH, DELETE } from "./route";
+import { registrarAuditoria } from "@/lib/auditoria/registrarAuditoria";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
@@ -21,13 +22,21 @@ vi.mock("@/DB/prisma", () => ({
     persona: {
       count: vi.fn(),
       findMany: vi.fn(),
+      findFirst: vi.fn(),
       create: vi.fn(),
     },
+    $transaction: vi.fn(),
     localidad: { findFirst: vi.fn() },
     persona_Empleado: { create: vi.fn() },
     usuario: { findFirst: vi.fn(), update: vi.fn(), count: vi.fn() },
     tenant: { findUnique: vi.fn() },
   },
+}));
+vi.mock("@/lib/supabase/serviceClient", () => ({
+  getSupabaseServiceClient: vi.fn(() => ({
+    auth: { admin: { deleteUser: vi.fn().mockResolvedValue({}) } },
+    storage: { from: vi.fn(() => ({ remove: vi.fn().mockResolvedValue({}) })) },
+  })),
 }));
 vi.mock("@/lib/errors/handler", () => ({
   handleError: vi.fn((error: unknown) => {
@@ -396,5 +405,61 @@ describe("PATCH /api/empleados", () => {
     expect(res.status).toBe(403);
     expect((await res.json()).error).toBe("No podés bloquear ni desbloquear al dueño del comercio.");
     expect(prisma.usuario.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE /api/empleados", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("audita la eliminación sin referenciar al empleado ni al usuario ya borrados", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 2,
+      isAdministrador: true,
+      isSuperAdmin: false,
+      permissions: [],
+    } as any);
+    vi.mocked(prisma.persona.findFirst)
+      // Empleado con su usuario
+      .mockResolvedValueOnce({
+        Persona_Empleado: {
+          Id: 30n,
+          Usuario: [
+            { Id: 40n, AuthUserId: "auth-40", PerfilUsuario: [{ Perfiles: { Tipo: "EMPLEADO" } }] },
+          ],
+        },
+      } as any)
+      // Datos para la auditoría
+      .mockResolvedValueOnce({
+        Nombre: "Ana",
+        Apellido: "Pérez",
+        Mail: "ana@ejemplo.com",
+        Persona_Empleado: { Foto: null },
+      } as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({ UsuarioDuenoId: 5n } as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+      Persona_Empleado: { Id: 99n },
+    } as any);
+    vi.mocked(prisma.$transaction).mockResolvedValue(undefined as any);
+
+    const res = await DELETE(
+      new NextRequest("http://localhost:3000/api/empleados", {
+        method: "DELETE",
+        body: JSON.stringify({ personaId: 30 }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(prisma.$transaction).toHaveBeenCalled();
+    expect(registrarAuditoria).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accion: "ELIMINAR_USUARIO",
+        // Ya no existen: referenciarlos rompía la clave foránea
+        empleadoId: null,
+        usuarioAfectadoId: null,
+        detalle: "Empleado eliminado: Ana Pérez (ana@ejemplo.com)",
+        valorAnterior: expect.objectContaining({ empleadoId: "30", usuarioId: "40" }),
+      }),
+    );
   });
 });
