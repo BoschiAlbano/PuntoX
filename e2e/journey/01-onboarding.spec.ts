@@ -192,52 +192,91 @@ test.describe.serial("Fase 2 — Onboarding y Configuracion de la Tienda", () =>
   test("2.11 selects de Provincia/Departamento/Localidad son visibles y el boton guardar responde", async ({
     e2ePage: page,
   }) => {
+    const configP = page.waitForResponse(
+      (r) =>
+        r.request().method() === "GET" &&
+        new URL(r.url()).pathname === "/api/configuracion",
+      { timeout: 30000 },
+    );
     await page.goto("/configuracion");
-    await page.waitForLoadState("networkidle");
+    const { configuracion } = (await (await configP).json()) as {
+      configuracion: { localidadId: number | null };
+    };
 
-    // Los selects cascading de ubicacion son requeridos por el servidor
-    await expect(
-      page.getByText(/Seleccion.* una provincia/i).first(),
-    ).toBeVisible({
-      timeout: 8000,
-    });
-    await expect(
-      page.getByText(/Primero eleg.* provincia/i).first(),
-    ).toBeVisible({
-      timeout: 5000,
-    });
-    await expect(
-      page.getByText(/Primero eleg.* departamento/i).first(),
-    ).toBeVisible({
-      timeout: 5000,
-    });
+    // Los selects de ubicación (requeridos por el servidor) siempre están
+    for (const campo of ["Provincia", "Departamento", "Localidad"]) {
+      await expect(page.getByText(campo, { exact: true }).first()).toBeVisible({
+        timeout: 10000,
+      });
+    }
+    // Sin ubicación cargada muestran los textos de ayuda. Con ubicación (la
+    // Fase 13 la completa si falta) muestran los valores elegidos.
+    if (!configuracion.localidadId) {
+      await expect(
+        page.getByText(/Seleccion.* una provincia/i).first(),
+      ).toBeVisible();
+      await expect(
+        page.getByText(/Primero eleg.* provincia/i).first(),
+      ).toBeVisible();
+    }
 
-    // Llenar nombre y disparar guardado (el servidor validara localidad)
+    // Guardar sin cambios responde: 200 con ubicación, 400 sin ella
     const nombreInput = page.getByPlaceholder("Mi negocio S.A.");
     await nombreInput.clear();
     await nombreInput.fill("Tienda E2E PuntoX");
-
+    const respuesta = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/configuracion") &&
+        r.request().method() === "PUT",
+      { timeout: 30000 },
+    );
     await page.getByRole("button", { name: /guardar cambios/i }).click();
-
-    // La app debe responder: exito (si ya hay localidad) o error de validacion del servidor
-    // Ambos son respuestas validas — verificar que el boton sigue activo
-    await page.waitForTimeout(5000);
+    expect((await respuesta).status()).toBe(
+      configuracion.localidadId ? 200 : 400,
+    );
     await expect(
       page.getByRole("button", { name: /guardar cambios/i }),
-    ).toBeVisible({ timeout: 5000 });
+    ).toBeVisible();
   });
 
-  test("2.12 el nombre del tenant se persiste aunque haya error en otros campos", async ({
+  test("2.12 si falta un dato obligatorio no se guarda nada, ni el nombre del comercio", async ({
     e2ePage: page,
   }) => {
+    // Antes el nombre se guardaba aparte (en paralelo) y quedaba guardado
+    // aunque fallara la configuración. Ahora viajan en la misma transacción.
+    const tenantP = page.waitForResponse(
+      (r) =>
+        r.request().method() === "GET" &&
+        new URL(r.url()).pathname === "/api/tenant",
+      { timeout: 30000 },
+    );
     await page.goto("/configuracion");
-    await page.waitForLoadState("networkidle");
+    const original = ((await (await tenantP).json()) as {
+      tenant: { nombre: string };
+    }).tenant.nombre;
+    const nombre = page.getByPlaceholder("Mi negocio S.A.");
+    await expect(nombre).toHaveValue(original, { timeout: 15000 });
 
-    // saveTenantMutation (nombre) corre en paralelo a saveConfiguracionMutation (localidad)
-    // El nombre podria haberse guardado aunque la localidad falle
-    const valor = await page.getByPlaceholder("Mi negocio S.A.").inputValue();
-    // Aceptamos el nombre guardado anteriormente O cualquier valor no vacio
-    expect(valor.length).toBeGreaterThan(0);
+    try {
+      await nombre.fill(`${original} NO GUARDAR`);
+      await page.getByLabel("Razón social").fill("");
+      const respuesta = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/configuracion") &&
+          r.request().method() === "PUT",
+        { timeout: 30000 },
+      );
+      await page.getByRole("button", { name: /guardar cambios/i }).click();
+      expect((await respuesta).status()).toBe(400);
+    } finally {
+      const r = await page.request.get("/api/tenant");
+      const { tenant } = (await r.json()) as { tenant: { nombre: string } };
+      if (tenant.nombre !== original) {
+        // Red de seguridad si el error volviera: restaurar el nombre
+        await page.request.put("/api/tenant", { data: { nombre: original } });
+      }
+      expect(tenant.nombre).toBe(original);
+    }
   });
 
   test("2.13 /configuracion/ventas carga Preferencias de Venta con opciones de caja", async ({

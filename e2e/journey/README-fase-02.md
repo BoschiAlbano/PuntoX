@@ -30,8 +30,8 @@
 - [x] **2.8** Paso 5 (Notificaciones) muestra toggles y botón "Finalizar Configuración"
 - [x] **2.9** "Finalizar Configuración" completa onboarding → redirige a /dashboard
 - [x] **2.10** `/configuracion` carga sin redirección y muestra "Perfil del Negocio"
-- [x] **2.11** Selects Provincia/Departamento/Localidad visibles; guardar responde
-- [x] **2.12** Nombre del tenant persiste al recargar
+- [x] **2.11** Selects Provincia/Departamento/Localidad visibles; guardar responde (200 con ubicación cargada, 400 sin ella). Ya no supone que el comercio no tiene provincia: la Fase 13 la completa si falta.
+- [x] **2.12** Si falta un dato obligatorio (razón social vacía) no se guarda nada, ni el nombre del comercio (antes solo verificaba que el nombre no estuviera vacío)
 - [x] **2.13** `/configuracion/ventas` carga "Preferencias de Venta" con opciones de caja
 - [x] **2.14** `/configuracion/seguridad` carga "Seguridad y Acceso"
 - [x] **2.15** `/configuracion/notificaciones` carga "Notificaciones del Sistema"
@@ -90,4 +90,4 @@ test.describe.serial("Configuración de la tienda", () => {
 
 - **Implementación:** ⏳ Pendiente
 - **Tests escritos:** 0 / 8
-- **Tests pasando:** —
+- **Tests pasando:** 15 / 15 (Chromium, 01/12/2026)

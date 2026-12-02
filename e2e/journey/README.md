@@ -23,6 +23,10 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 
 **Total tests estimados: ~172**
 
+**Última corrida completa** (01/12/2026, Chromium, un worker, fases 0–13 en orden): 147 pasaron, 1 salteado (Fase 5, documentado), 1 falló (2.11, supuesto de datos) y 4 no corrieron por estar en serie detrás. Corregidos 2.11 y 2.12, la Fase 2 pasa 15/15.
+
+> Antes de correr la suite, el puerto 3000 tiene que estar libre o con el servidor de **este** repo: con `reuseExistingServer`, Playwright usa cualquier servidor que encuentre ahí.
+
 ---
 
 ## Tenant E2E (ya creado ✅)
