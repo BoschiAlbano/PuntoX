@@ -1,0 +1,104 @@
+# 📐 Specs — desarrollo guiado por especificaciones (SDD)
+
+Cada funcionalidad nueva de PuntoX arranca con una spec escrita y aprobada **antes** de escribir código. Hay una carpeta por spec:
+
+```
+Specs/
+└── <nombre-de-la-spec>/
+    ├── spec.md   ← qué y por qué: objetivo, alcance, decisiones, modelo, reglas, criterios de aceptación, tests, límites
+    ├── plan.md   ← cómo: componentes, orden, riesgos y puntos de control
+    └── task.md   ← tareas chicas con aceptación, verificación y archivos
+```
+
+| Spec | Identificador | Estado |
+|---|---|---|
+| [datos-impresion-comprobante](datos-impresion-comprobante/spec.md) | `SPEC-COMP-001` | 🟢 Implementada (03/12/2026) |
+
+Las specs anteriores a esta carpeta siguen en [docs/features/](../docs/features/README.md) (por ejemplo, el Portal de Proveedores).
+
+---
+
+## Fases
+
+Cada fase se revisa y aprueba antes de pasar a la siguiente:
+
+1. **Especificar** (`spec.md`): supuestos, problema, alcance, decisiones y preguntas abiertas. El usuario la aprueba.
+2. **Planificar** (`plan.md`): componentes, dependencias, orden, riesgos y puntos de control. El usuario lo aprueba.
+3. **Tareas** (`task.md`): cada tarea toca a lo sumo unos 5 archivos y tiene aceptación, verificación y archivos.
+4. **Implementar**: una tarea por vez, con el equipo de agentes.
+
+La spec es un documento vivo: si una decisión cambia, primero se actualiza la spec (con su historial) y después el código.
+
+---
+
+## Equipo de agentes
+
+| Rol | Modelo | Definición | Hace |
+|---|---|---|---|
+| **Líder** | Opus 5.5 | (la sesión principal) | Escribe spec, plan y tareas con el usuario; reparte el trabajo; **valida** cada resultado contra la spec; aplica las migraciones; marca las tareas; hace commits solo si el usuario lo pide. |
+| **Implementador** | Sonnet 5.5 | [.claude/agents/sdd-implementador.md](../.claude/agents/sdd-implementador.md) | Escribe el código de producción de **una** tarea. |
+| **Tests** | Sonnet 5.5 | [.claude/agents/sdd-tests.md](../.claude/agents/sdd-tests.md) | Escribe los tests de la tarea a partir de los criterios de aceptación y corre la suite. |
+| **Documentación** | Haiku 5.5 | [.claude/agents/sdd-documentacion.md](../.claude/agents/sdd-documentacion.md) | Lee documentación y código (y fuentes externas) y responde con referencias. Solo lectura. |
+
+### Ciclo de cada tarea
+
+```mermaid
+flowchart LR
+    L1[Líder: elige la tarea] --> I[Implementador: código]
+    I --> T[Tests: tests de la aceptación]
+    T --> L2{Líder: valida contra la spec}
+    L2 -- cumple --> M[Marca la tarea en task.md]
+    L2 -- no cumple --> I
+```
+
+1. El líder pasa la tarea al implementador, con la spec y el plan. Si hace falta relevar algo antes, se lo pide al agente de documentación.
+2. El implementador escribe el código, corre la verificación de la tarea e informa.
+3. El agente de tests escribe los tests a partir de la aceptación y corre la suite completa.
+4. El líder revisa el diff y los resultados contra la spec: aceptación, reglas, límites, multi-tenant y convenciones de `AGENTS.md`. Si no cumple, vuelve al implementador con lo que falta.
+5. Con la tarea validada, el líder la marca en `task.md` y avisa al usuario.
+
+Al terminar todas las tareas: `pnpm test`, `npx tsc --noEmit`, `npx eslint src --quiet`, las fases E2E afectadas (ver abajo), documentación ([CHANGELOG](../docs/CHANGELOG.md), módulo, [API](../docs/API.md)) y la spec pasa a 🟢 Implementada.
+
+### E2E: fases afectadas o suite completa
+
+La suite completa (14 fases, un worker) tarda unos 30 minutos, así que no se corre al cerrar cada spec.
+
+- **Al cerrar una spec:** se corren solo las fases que figuran en **Fases E2E afectadas** de su `task.md`. Si una fase usa datos de otra (marcados con ⚠️ en su `README-fase-XX.md` de [e2e/journey/](../e2e/journey/README.md)), se corren las dos, en orden.
+  ```bash
+  npx playwright test e2e/journey/06-caja.spec.ts e2e/journey/07-ventas.spec.ts --project=chromium --workers=1
+  ```
+- **Suite completa** ([docs/TESTING.md](../docs/TESTING.md)):
+  - antes de un push o deploy a producción;
+  - cuando la spec toca algo transversal: `prisma/schema.prisma`, `getAuthContext`, permisos, multi-sucursal, ventas netas (`src/lib/analiticas/ventas.ts`) o el layout general;
+  - cada 2 o 3 specs cerradas, aunque ninguna haya sido transversal.
+- Mientras corren los E2E contra `pnpm dev`, no se edita código: cada recarga del servidor puede hacer fallar un test que está bien. Se puede seguir con la `spec.md` o el `plan.md` de la próxima spec.
+
+| Fase | Archivo | Cubre |
+|---|---|---|
+| 1 | `e2e/auth/login-completo.spec.ts` | Autenticación |
+| 2 | `01-onboarding.spec.ts` | Configuración de la tienda |
+| 3 | `02-maestros.spec.ts` | Datos maestros |
+| 4 | `03-productos.spec.ts` | Productos y stock |
+| 5 | `04-clientes.spec.ts` | Clientes |
+| 6 | `05-proveedores.spec.ts` | Proveedores |
+| 7 | `06-caja.spec.ts` | Caja |
+| 8 | `07-ventas.spec.ts` | Ventas, NC y ND |
+| 9 | `08-compras.spec.ts` | Compras |
+| 10 | `09-empleados-roles.spec.ts` | Empleados y roles |
+| 11 | `10-sucursales.spec.ts` | Sucursales |
+| 12 | `11-analiticas.spec.ts` | Dashboard y analíticas |
+| 13 | `12-viaje-completo.spec.ts` | Viaje completo |
+
+---
+
+## Cómo crear una spec nueva
+
+1. Carpeta `Specs/<nombre-en-kebab-case>/` con `spec.md`, `plan.md` y `task.md`.
+2. Identificador `SPEC-<AREA>-<NNN>` y tabla de metadatos (versión, estado, fecha) con historial de cambios.
+3. Registrarla en la tabla de arriba y en [docs/README.md](../docs/README.md).
+4. En `task.md`, debajo del título, el campo de fases E2E (lo completa el líder al escribir las tareas y lo revisa al cerrar la spec):
+   ```markdown
+   **Fases E2E afectadas:** 7 Caja (`06-caja.spec.ts`), 8 Ventas (`07-ventas.spec.ts`)
+   **Suite completa:** no — no toca schema, auth, permisos, multi-sucursal ni ventas netas
+   ```
+   Si la respuesta de **Suite completa** es sí, se dice por qué (por ejemplo: "sí — agrega una columna a `Comprobante`").

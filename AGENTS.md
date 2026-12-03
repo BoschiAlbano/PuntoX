@@ -15,6 +15,7 @@ Este documento resume convenciones, arquitectura de componentes, hooks, base de 
 - **[docs/modules/README.md](docs/modules/README.md)** — Un documento por módulo de negocio.
 - **[docs/TESTING.md](docs/TESTING.md)** — Vitest + las 14 fases E2E de Playwright.
 - **[DESIGN.md](DESIGN.md)** — Sistema de diseño visual Kinetic Retail Ops (tokens, colores, tipografía).
+- **[Specs/README.md](Specs/README.md)** — Specs SDD (una carpeta por spec con `spec.md`, `plan.md` y `task.md`) y el equipo de agentes.
 
 ---
 
@@ -113,6 +114,14 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 - Unitarios junto al código (`*.test.ts(x)`); referencia para tests de API: `src/app/api/marcas/route.test.ts` (mockear `getAuthContext` y Prisma, usar el `handleError` real).
 - Antes de dar algo por terminado: `pnpm test`, `npx tsc --noEmit` y `npx eslint src --quiet` sin errores.
 - E2E: las 14 fases de `e2e/journey/` sobre el comercio de prueba; ver [docs/TESTING.md](docs/TESTING.md).
+
+---
+
+## 📐 Desarrollo guiado por specs (SDD)
+
+- Toda funcionalidad nueva arranca con una spec aprobada en `Specs/<nombre>/` (`spec.md` → `plan.md` → `task.md`), antes de escribir código. Ver [Specs/README.md](Specs/README.md).
+- Equipo: la sesión principal (Opus) dirige y **valida** contra la spec; `sdd-implementador` (Sonnet) escribe el código de una tarea; `sdd-tests` (Sonnet) escribe los tests desde la aceptación; `sdd-documentacion` (Haiku) releva documentación y código. Definiciones en `.claude/agents/`.
+- Si una decisión cambia durante la implementación, se actualiza primero la spec (con su historial) y después el código.
 
 ---
 
