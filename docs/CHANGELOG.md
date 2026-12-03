@@ -8,6 +8,15 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Comprobantes: foto de los datos de impresión (03/12/2026)
+Spec [SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md), la primera hecha con SDD en la carpeta [Specs/](../Specs/README.md) y el equipo de agentes.
+- **Foto al emitir** — cada comprobante de venta guarda en `Comprobante.DatosImpresion` (JSON, versión 1) lo que se imprime y no está en los renglones: comercio, sucursal, cliente, leyenda fiscal y pie. Se toma en la misma transacción en facturas, presupuestos, remitos, notas de crédito y débito y movimientos de cuenta corriente; si falla, la venta no se guarda (`src/lib/comprobantes/datosImpresion.ts`). Migración `20261203120000_datos_impresion`.
+- **Foto al autorizar** — cuando ARCA da el CAE (también si se recupera uno que no había llegado a guardarse) se vuelve a tomar, para que lo impreso coincida con lo autorizado; con CAE ya no cambia. Si falla, el CAE se guarda igual.
+- **La reimpresión sale igual que el original** — el ticket de la venta, el del cobro en Caja › Cobros y la reimpresión desde el detalle usan la foto: `POST` y `GET ?id=` de `/api/comprobantes` y `POST /api/cobros/[id]` devuelven `datosImpresion`, con `origen` `EMISION` (foto guardada) o `ACTUAL` (comprobantes anteriores, armados con los datos de hoy). De paso se corrigió que la reimpresión imprimía un pie fijo en vez del configurado y que los presupuestos y remitos se reimprimían como Consumidor Final. El CUIT del QR de ARCA también sale de la foto.
+- `src/lib/comprobantes/leyendaFiscal.ts` pasó a `datosImpresion.ts`: las respuestas ya no traen el campo suelto `leyendaFiscal`, la leyenda va dentro de `datosImpresion`.
+- **Leyenda de la Ley 27.618 al final del ticket** — pedido del usuario: pasa a ser lo último del ticket (debajo del QR, si lo hay) en letra de 8 px, en vez de ir entre las formas de pago y el CAE.
+- Tests: 177 nuevos — `datosImpresion.test.ts` (57), `comprobantes.test.ts` (+47, la foto en cada tipo), `facturacion.service.test.ts` (+12), `comprobantes/route.test.ts` (+14), `cobros/[id]/route.test.ts` (+7), `TicketImpresion.test.tsx` (25), `ComprobanteDetalleScreen.test.tsx` (9), `VentaFooter.datosImpresion.test.tsx` (3) y `CobrarModal.test.tsx` (3); se fueron los 4 de `leyendaFiscal.test.ts`. Suite: 1158/1158 en 196 archivos.
+
 ### Facturación: probado en homologación de ARCA (03/12/2026)
 Autorizados con CAE en homologación, en un comercio Responsable Inscripto:
 - Factura A a un monotributista, con la leyenda de la Ley 27.618 (confirma los códigos de condición IVA corregidos el 02/12/2026).

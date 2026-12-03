@@ -19,7 +19,7 @@ import { acreditadoDe, aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
 import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import { isFacturacionElectronicaHabilitada, autorizarComprobante } from "@/lib/services/facturacion.service";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
-import { leyendaFiscalDeComprobante } from "@/lib/comprobantes/leyendaFiscal";
+import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import {
   comprobanteDescuentaStock,
   errorClienteFacturaA,
@@ -553,8 +553,9 @@ export async function POST(req: NextRequest) {
           arcaErrores: arcaResult?.success === false
             ? [arcaResult.errores, arcaResult.observaciones].filter(Boolean).join(' | ')
             : undefined,
-          // Leyenda que va impresa (Factura A a monotributista, RG 5003)
-          leyendaFiscal: await leyendaFiscalDeComprobante(resultado.Id, tenantIdBigInt),
+          // Foto de lo que se imprime, leída después de ARCA para que traiga
+          // la retomada al autorizar (null si falla: la pantalla usa lo actual)
+          datosImpresion: await datosImpresionDeComprobanteONulo(resultado.Id, tenantIdBigInt),
         },
       },
       { status: 201 },
@@ -715,8 +716,8 @@ export async function GET(req: NextRequest) {
         notasDebito,
         notasCredito,
         disponibleNotaCredito,
-        // Para la reimpresión del ticket (Factura A a monotributista, RG 5003)
-        leyendaFiscal: await leyendaFiscalDeComprobante(comprobante.Id, tenantIdBigInt),
+        // Datos que se imprimen: la foto de la emisión o, si no hay, los actuales
+        datosImpresion: await datosImpresionDeComprobanteONulo(comprobante.Id, tenantIdBigInt),
       }),
       {
         headers: { "Content-Type": "application/json" },

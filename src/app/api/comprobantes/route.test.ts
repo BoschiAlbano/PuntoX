@@ -9,10 +9,20 @@ import { GET, POST } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
-import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
+import {
+  autorizarComprobante,
+  isFacturacionElectronicaHabilitada,
+} from "@/lib/services/facturacion.service";
+import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
+}));
+// Se mockea solo la lectura de los datos de impresión (tiene su propio test);
+// el resto del módulo sigue real porque lo usan la leyenda y los servicios.
+vi.mock("@/lib/comprobantes/datosImpresion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/comprobantes/datosImpresion")>()),
+  datosImpresionDeComprobanteONulo: vi.fn(),
 }));
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -97,6 +107,119 @@ describe("GET /api/comprobantes", () => {
     expect(res.status).toBe(200);
     expect(data.Id).toBe(1);
     expect(data.Numero).toBe("0001-00001234");
+  });
+});
+
+/** Datos de impresión como los devuelve el módulo (SPEC-COMP-001). */
+const datosImpresionFalsos = {
+  version: 1 as const,
+  tomadaEn: "2026-12-03T12:00:00.000Z",
+  emisor: {
+    razonSocial: "Kiosco SRL",
+    nombreFantasia: "El Kiosco",
+    cuit: "30712345678",
+    condicionIva: "IVA Responsable Inscripto",
+    ingresosBrutos: null,
+    inicioActividades: "2020-03-15",
+    domicilio: "Av. Siempre Viva 742",
+    telefono: null,
+  },
+  sucursal: null,
+  receptor: null,
+  leyendaFiscal: null,
+  pie: "Gracias por su compra",
+  origen: "EMISION" as const,
+};
+
+describe("GET /api/comprobantes?id= — datosImpresion (Tarea 5)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const comprobanteBase = {
+    Id: 5,
+    TenantId: 7,
+    Numero: "0001-00001234",
+    TipoComprobante: 2,
+    Total: 100,
+    Fecha: new Date("2025-01-01"),
+    Comprobante_Factura: null,
+    Comprobante_CuentaCorriente: null,
+  };
+
+  it("devuelve datosImpresion tal como lo da el módulo, con su origen", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, tenantId: 7 } as any);
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobanteBase as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(datosImpresionFalsos);
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/comprobantes?id=5"));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.datosImpresion).toEqual(datosImpresionFalsos);
+    expect(data.datosImpresion.origen).toBe("EMISION");
+  });
+
+  it("pide los datos con el Id del comprobante y el tenantId de la sesión (R7)", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, tenantId: 7 } as any);
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobanteBase as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(datosImpresionFalsos);
+
+    // Un tenantId en la URL no tiene que influir
+    await GET(
+      new NextRequest("http://localhost:3000/api/comprobantes?id=5&tenantId=99"),
+    );
+
+    expect(datosImpresionDeComprobanteONulo).toHaveBeenCalledTimes(1);
+    const [idArg, tenantArg] = vi.mocked(datosImpresionDeComprobanteONulo).mock.calls[0];
+    expect(BigInt(idArg)).toBe(BigInt(5));
+    expect(tenantArg).toBe(BigInt(7));
+  });
+
+  it("si el módulo devuelve null, responde 200 con datosImpresion: null", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobanteBase as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(null);
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/comprobantes?id=5"));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data).toHaveProperty("datosImpresion", null);
+    expect(data.Numero).toBe("0001-00001234");
+  });
+
+  it("devuelve el origen ACTUAL cuando el comprobante no tiene foto", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobanteBase as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue({
+      ...datosImpresionFalsos,
+      origen: "ACTUAL",
+    });
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/comprobantes?id=5"));
+    expect((await res.json()).datosImpresion.origen).toBe("ACTUAL");
+  });
+
+  it("no devuelve leyendaFiscal suelta: la leyenda viaja dentro de datosImpresion", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobanteBase as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(datosImpresionFalsos);
+
+    const data = await (
+      await GET(new NextRequest("http://localhost:3000/api/comprobantes?id=5"))
+    ).json();
+
+    expect(data).not.toHaveProperty("leyendaFiscal");
+    expect(data.datosImpresion).toHaveProperty("leyendaFiscal");
+  });
+
+  it("si el comprobante no existe (404), no calcula los datos de impresión", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(null);
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/comprobantes?id=99"));
+
+    expect(res.status).toBe(404);
+    expect(datosImpresionDeComprobanteONulo).not.toHaveBeenCalled();
   });
 });
 
@@ -277,5 +400,146 @@ describe("POST /api/comprobantes — reglas antes de guardar", () => {
 
     expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("Stock insuficiente para Gaseosa");
+  });
+});
+
+describe("POST /api/comprobantes — datosImpresion (Tarea 5)", () => {
+  const usuarioOk = {
+    Id: 1,
+    EmpleadoId: 1,
+    Sucursales: [{ EsDefault: true, SucursalId: 1 }],
+  };
+  // Factura B de un artículo, con la caja abierta y sin puesto de caja separado
+  const ventaFacturaB = () =>
+    new NextRequest("http://localhost:3000/api/comprobantes", {
+      method: "POST",
+      body: JSON.stringify({
+        tipoComprobante: 2,
+        clienteId: null,
+        detalles: [
+          { articuloId: 1, codigo: "001", descripcion: "P", cantidad: 5, precio: 100, iva: 21, subtotal: 500 },
+        ],
+        formasPago: [{ tipoPago: 1, monto: 500 }],
+      }),
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, tenantId: 7 } as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(usuarioOk as any);
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      {
+        Id: BigInt(1),
+        Descripcion: "Gaseosa",
+        DescuentaStock: true,
+        PermiteStockNegativo: false,
+        EsCombo: false,
+        ArticulosCombo: [],
+        ArticuloStock: [{ Stock: 100 }],
+        Iva: { Porcentaje: 21 },
+        PrecioCosto: 50,
+      },
+    ] as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      FacturaDescuentaStock: false,
+      PresupuestoDescuentaStock: false,
+      RemitoDescuentaStock: false,
+      PuestoCajaSeparado: false,
+    } as any);
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue({ Id: BigInt(10) } as any);
+    // La venta guardada (la transacción real queda fuera de este test)
+    vi.mocked(prisma.$transaction).mockResolvedValue({
+      Id: BigInt(55),
+      Numero: 12,
+      TipoComprobante: 2,
+      Total: 500,
+      Fecha: new Date("2026-12-03T12:00:00Z"),
+    } as any);
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: true,
+      cae: "76123456789012",
+      caeFchVto: "20261212",
+      cbteNumero: 48,
+    } as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(datosImpresionFalsos);
+  });
+
+  it("devuelve comprobante.datosImpresion tal como lo da el módulo", async () => {
+    const res = await POST(ventaFacturaB());
+    const data = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(data.comprobante.datosImpresion).toEqual(datosImpresionFalsos);
+  });
+
+  it("lo pide con el Id de la venta y el tenantId de la sesión (R7)", async () => {
+    await POST(ventaFacturaB());
+
+    expect(datosImpresionDeComprobanteONulo).toHaveBeenCalledTimes(1);
+    expect(datosImpresionDeComprobanteONulo).toHaveBeenCalledWith(BigInt(55), BigInt(7));
+  });
+
+  it("lo calcula DESPUÉS de autorizar en ARCA, para traer la foto retomada", async () => {
+    await POST(ventaFacturaB());
+
+    expect(autorizarComprobante).toHaveBeenCalledTimes(1);
+    const ordenArca = vi.mocked(autorizarComprobante).mock.invocationCallOrder[0];
+    const ordenDatos = vi.mocked(datosImpresionDeComprobanteONulo).mock.invocationCallOrder[0];
+    expect(ordenDatos).toBeGreaterThan(ordenArca);
+  });
+
+  it("si ARCA rechaza, igual devuelve datosImpresion junto al rechazo", async () => {
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: false,
+      errores: "10016: fecha anterior",
+    } as any);
+
+    const res = await POST(ventaFacturaB());
+    const data = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(data.comprobante.arcaStatus).toBe("RECHAZADO");
+    expect(data.comprobante.datosImpresion).toEqual(datosImpresionFalsos);
+  });
+
+  it("si el módulo devuelve null, la venta igual responde 201 con datosImpresion: null", async () => {
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(null);
+
+    const res = await POST(ventaFacturaB());
+    const data = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(data.comprobante).toHaveProperty("datosImpresion", null);
+    expect(data.comprobante.id).toBe(55);
+  });
+
+  it("sin facturación electrónica no llama a ARCA pero igual devuelve datosImpresion", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+
+    const res = await POST(ventaFacturaB());
+    const data = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+    expect(data.comprobante.datosImpresion).toEqual(datosImpresionFalsos);
+  });
+
+  it("si ARCA lanza una excepción, la venta responde 201 con datosImpresion", async () => {
+    vi.mocked(autorizarComprobante).mockRejectedValue(new Error("ECONNRESET"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await POST(ventaFacturaB());
+    const data = await res.json();
+    errorSpy.mockRestore();
+
+    expect(res.status).toBe(201);
+    expect(data.comprobante.datosImpresion).toEqual(datosImpresionFalsos);
+  });
+
+  it("no devuelve leyendaFiscal suelta: la leyenda viaja dentro de datosImpresion", async () => {
+    const data = await (await POST(ventaFacturaB())).json();
+    expect(data.comprobante).not.toHaveProperty("leyendaFiscal");
+    expect(data.comprobante.datosImpresion).toHaveProperty("leyendaFiscal");
   });
 });

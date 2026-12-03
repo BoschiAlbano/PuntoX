@@ -81,6 +81,7 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 
 | Documento | Estado |
 |---|---|
+| [../Specs/datos-impresion-comprobante/spec.md](../Specs/datos-impresion-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — foto de los datos del comprobante al emitir (SDD: spec, plan y tareas en [Specs/](../Specs/README.md)) |
 | [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) | ⚪ Spec escrita, sin código — **próxima funcionalidad** |
 | [features/notificaciones.md](features/notificaciones.md) | 🟢 Notificaciones in-app y emails |
 | [features/nota-credito-afip.md](features/nota-credito-afip.md) | 🟢 Spec original de las Notas de Crédito |

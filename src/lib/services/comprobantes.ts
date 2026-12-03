@@ -5,6 +5,7 @@ import {
   TIPO_PAGO,
   ESTADO_FACTURA,
 } from "@/lib/constants/comprobantes";
+import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
 
 // Types
 export type TransactionClient = Omit<
@@ -498,6 +499,8 @@ export async function createFacturaA(
       Estado: esDiferido ? ESTADO_FACTURA.PENDIENTE : ESTADO_FACTURA.CONFIRMADO,
     },
   });
+  // Foto de lo que se imprime: se toma con la fila del tipo ya creada.
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 
@@ -540,6 +543,8 @@ export async function createFacturaB(
       Estado: esDiferido ? ESTADO_FACTURA.PENDIENTE : ESTADO_FACTURA.CONFIRMADO,
     },
   });
+  // Foto de lo que se imprime: se toma con la fila del tipo ya creada.
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 
@@ -577,6 +582,8 @@ export async function createFacturaC(
       Estado: esDiferido ? ESTADO_FACTURA.PENDIENTE : ESTADO_FACTURA.CONFIRMADO,
     },
   });
+  // Foto de lo que se imprime: se toma con la fila del tipo ya creada.
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 
@@ -610,6 +617,7 @@ export async function createPresupuesto(
       ClienteId: BigInt(clienteId),
     },
   });
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 
@@ -643,6 +651,7 @@ export async function createRemito(
       ClienteId: BigInt(clienteId),
     },
   });
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 
@@ -685,6 +694,7 @@ export async function createNotaCredito(
       ComprobanteId: facturaAsociadaId,
     },
   });
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 
@@ -764,6 +774,7 @@ export async function createNotaDebito(
   await tx.comprobante_NotaDebito.create({
     data: { Id: comprobante.Id, ComprobanteId: params.facturaAsociadaId },
   });
+  await tomarFotoComprobante(tx, comprobante.Id, params.tenantId);
   return comprobante;
 }
 
@@ -815,6 +826,7 @@ export async function createCuentaCorrienteCliente(
     },
   });
 
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 
@@ -984,6 +996,7 @@ export async function registrarPagoCuentaCorriente(
     },
   });
 
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
 }
 

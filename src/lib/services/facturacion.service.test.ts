@@ -14,7 +14,9 @@ import {
   getPuntoVentaSucursal,
   getUltimoComprobanteAutorizado,
   autorizarVoucher,
+  getVoucherInfo,
 } from "./arca.service";
+import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
 
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -26,15 +28,22 @@ vi.mock("@/DB/prisma", () => ({
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      delete: vi.fn(),
     },
+    facturaElectronicaIva: { deleteMany: vi.fn() },
   },
 }));
+vi.mock("@/lib/comprobantes/datosImpresion", () => ({
+  tomarFotoComprobante: vi.fn().mockResolvedValue({}),
+}));
+
 vi.mock("./arca.service", () => ({
   getArcaConfig: vi.fn(),
   getPuntoVentaSucursal: vi.fn(),
   getUltimoComprobanteAutorizado: vi.fn(),
   autorizarVoucher: vi.fn(),
   getVoucherInfo: vi.fn(),
+  interpretarErrorArca: vi.fn((mensaje: string) => mensaje),
 }));
 
 const configCompleta = {
@@ -416,5 +425,292 @@ describe("autorizarComprobante — descuento del comprobante y CUIT", () => {
       const r = await autorizarComprobante(1n, 1n, 1n);
       expect(r.success).toBe(true);
     });
+  });
+});
+
+describe("autorizarComprobante — foto de impresión al autorizar (SPEC-COMP-001 R2, R3, R9)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getArcaConfig).mockResolvedValue({
+      cuit: 20123456786,
+      cert: "cert",
+      key: "key",
+      production: false,
+    } as any);
+    vi.mocked(getPuntoVentaSucursal).mockResolvedValue(1);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(0);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.create).mockResolvedValue({ Id: 1n } as any);
+    vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({
+      Id: 1n,
+      CbteNumero: 1,
+    } as any);
+    vi.mocked(autorizarVoucher).mockResolvedValue({
+      Resultado: "A",
+      CAE: "75123456789012",
+      CAEFchVto: "20261210",
+    } as any);
+    vi.mocked(tomarFotoComprobante).mockResolvedValue({} as any);
+  });
+
+  const renglon = {
+    Cantidad: 1,
+    Precio: 1210,
+    SubTotal: 1210,
+    Iva: 21,
+    Articulo: { Iva: { Porcentaje: 21 } },
+  };
+
+  const factura = (
+    tipo: number,
+    dni: string | null = "20123456786",
+    condicion = "Responsable Inscripto",
+  ) => ({
+    Id: 1n,
+    TenantId: 1n,
+    SucursalId: 1n,
+    TipoComprobante: tipo,
+    Numero: 1,
+    Fecha: new Date("2026-11-30T12:00:00Z"),
+    SubTotal: 0,
+    Descuento: 0,
+    Total: 1210,
+    Iva21: 0,
+    Iva105: 0,
+    Comprobante_Factura: {
+      ClienteId: 5n,
+      Persona_Cliente: {
+        CondicionIvaId: 1n,
+        CondicionIva: { Descripcion: condicion },
+        Persona: { Dni: dni },
+      },
+    },
+    DetalleComprobante: [renglon],
+  });
+
+  /** Índice (en las llamadas a update) de la que guarda el CAE como AUTORIZADO. */
+  const ordenGuardadoCae = () => {
+    const mock = vi.mocked(prisma.facturaElectronica.update).mock;
+    const i = mock.calls.findIndex(
+      ([args]) => (args as any).data?.Estado === "AUTORIZADO",
+    );
+    expect(i, "no se guardó el CAE como AUTORIZADO").toBeGreaterThanOrEqual(0);
+    return mock.invocationCallOrder[i];
+  };
+
+  it("R2: si ARCA aprueba, retoma la foto una vez, con el prisma global, el comprobante y el tenant, después de guardar el CAE", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(1) as any);
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(true);
+    expect(tomarFotoComprobante).toHaveBeenCalledTimes(1);
+    expect(tomarFotoComprobante).toHaveBeenCalledWith(prisma, 1n, 1n);
+    expect(vi.mocked(tomarFotoComprobante).mock.invocationCallOrder[0]).toBeGreaterThan(
+      ordenGuardadoCae(),
+    );
+  });
+
+  it("R2: usa el Id del comprobante y el tenant que recibe, no valores fijos", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
+      ...factura(1),
+      Id: 77n,
+      TenantId: 9n,
+    } as any);
+
+    await autorizarComprobante(77n, 9n, 1n);
+
+    expect(tomarFotoComprobante).toHaveBeenCalledWith(prisma, 77n, 9n);
+  });
+
+  it("R2: el camino del CAE recuperado (falso negativo) también retoma la foto, después de guardar el CAE", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(1) as any);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue({
+      Id: 1n,
+      Estado: "PENDIENTE",
+      CbteNumero: 4,
+      CAE: null,
+    } as any);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+    vi.mocked(getVoucherInfo).mockResolvedValue({
+      ResultGet: { ImpTotal: 1210, CodAutorizacion: "75999999999999", FchVto: "20261210" },
+    } as any);
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(true);
+    expect(r.observaciones).toContain("CAE Recuperado");
+    expect(autorizarVoucher).not.toHaveBeenCalled();
+    expect(tomarFotoComprobante).toHaveBeenCalledTimes(1);
+    expect(tomarFotoComprobante).toHaveBeenCalledWith(prisma, 1n, 1n);
+    expect(vi.mocked(tomarFotoComprobante).mock.invocationCallOrder[0]).toBeGreaterThan(
+      ordenGuardadoCae(),
+    );
+  });
+
+  it("R2: el falso negativo cuyo total no coincide con ARCA no recupera el CAE ni retoma la foto antes de reenviar", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(1) as any);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue({
+      Id: 1n,
+      Estado: "PENDIENTE",
+      CbteNumero: 4,
+      CAE: null,
+    } as any);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+    vi.mocked(getVoucherInfo).mockResolvedValue({
+      ResultGet: { ImpTotal: 999, CodAutorizacion: "75999999999999", FchVto: "20261210" },
+    } as any);
+    vi.mocked(autorizarVoucher).mockResolvedValue({
+      Resultado: "R",
+      Errores: "rechazado",
+    } as any);
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(false);
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+
+  it("si ARCA rechaza el comprobante, no retoma la foto", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(1) as any);
+    vi.mocked(autorizarVoucher).mockResolvedValue({
+      Resultado: "R",
+      Errores: "Error 10015: documento inválido",
+    } as any);
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(false);
+    expect(prisma.facturaElectronica.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ Estado: "RECHAZADO" }) }),
+    );
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+
+  it("si falla la conexión con ARCA, no retoma la foto", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(1) as any);
+    vi.mocked(autorizarVoucher).mockRejectedValueOnce(new Error("timeout"));
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(false);
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+
+  it("R3: un comprobante que ya tenía CAE devuelve éxito y no retoma la foto", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(1) as any);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue({
+      Id: 30n,
+      Estado: "AUTORIZADO",
+      CAE: "75000000000001",
+      CAEFchVto: new Date("2026-12-10T00:00:00Z"),
+      CbteNumero: 12,
+    } as any);
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r).toMatchObject({
+      success: true,
+      cae: "75000000000001",
+      cbteNumero: 12,
+      facturaElectronicaId: 30n,
+    });
+    expect(autorizarVoucher).not.toHaveBeenCalled();
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+
+  it("R9: si la foto falla, devuelve el mismo éxito con CAE, no lanza y registra el error con el Id del comprobante", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
+      ...factura(1),
+      Id: 4321n,
+    } as any);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(tomarFotoComprobante).mockRejectedValueOnce(new Error("la base se cayó"));
+
+    try {
+      const r = await autorizarComprobante(4321n, 1n, 1n);
+
+      expect(r).toMatchObject({
+        success: true,
+        cae: "75123456789012",
+        caeFchVto: "20261210",
+        cbteNumero: 1,
+        resultado: "A",
+        facturaElectronicaId: 1n,
+      });
+      expect(tomarFotoComprobante).toHaveBeenCalledTimes(1);
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      const [mensaje, error] = consoleError.mock.calls[0];
+      expect(String(mensaje)).toContain("4321");
+      expect((error as Error).message).toBe("la base se cayó");
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("R9: si la foto falla en el camino del CAE recuperado, el éxito se mantiene y no se revierte el CAE", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(1) as any);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue({
+      Id: 1n,
+      Estado: "PENDIENTE",
+      CbteNumero: 4,
+      CAE: null,
+    } as any);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+    vi.mocked(getVoucherInfo).mockResolvedValue({
+      ResultGet: { ImpTotal: 1210, CodAutorizacion: "75999999999999", FchVto: "20261210" },
+    } as any);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(tomarFotoComprobante).mockRejectedValueOnce(new Error("falló"));
+
+    try {
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r).toMatchObject({ success: true, cae: "75999999999999" });
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      expect(String(consoleError.mock.calls[0][0])).toContain("1");
+      expect(prisma.facturaElectronica.update).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("una letra que no corresponde al cliente no llega a ARCA ni retoma la foto", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura(2, "20123456786", "Monotributista") as any,
+    );
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(false);
+    expect(autorizarVoucher).not.toHaveBeenCalled();
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+
+  it("un comprobante A sin CUIT no llega a ARCA ni retoma la foto", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura(1, "12345678") as any,
+    );
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(false);
+    expect(r.errores).toContain("requieren el CUIT");
+    expect(autorizarVoucher).not.toHaveBeenCalled();
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+
+  it("sin configuración ARCA, sin punto de venta o sin comprobante no retoma la foto", async () => {
+    vi.mocked(getArcaConfig).mockResolvedValueOnce(null as any);
+    expect((await autorizarComprobante(1n, 1n, 1n)).success).toBe(false);
+
+    vi.mocked(getPuntoVentaSucursal).mockResolvedValueOnce(null as any);
+    expect((await autorizarComprobante(1n, 1n, 1n)).success).toBe(false);
+
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValueOnce(null);
+    expect((await autorizarComprobante(1n, 1n, 1n)).success).toBe(false);
+
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
   });
 });

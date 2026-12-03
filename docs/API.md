@@ -34,7 +34,7 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Listar y emitir comprobantes; PATCH corrige fecha o tipo de uno rechazado por ARCA |
+| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Listar y emitir comprobantes; PATCH corrige fecha o tipo de uno rechazado por ARCA. El POST y el detalle (`GET ?id=`) devuelven `datosImpresion`: la foto de lo que se imprime (comercio, cliente, leyenda fiscal y pie), con `origen` `EMISION` (foto guardada) o `ACTUAL` (comprobantes anteriores, armada con los datos de hoy) |
 | `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito desde una factura (productos y cantidades a devolver) |
 | `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito sobre una factura (concepto e importe libre) |
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda de productos del punto de venta (código exacto o texto) |
@@ -53,7 +53,7 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja |
 | `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto (sin nombres repetidos) |
 | `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro de la sucursal activa (modo "puesto de caja separado"), de la más vieja a la más nueva |
-| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente en la caja abierta del usuario (misma sucursal) y autorizarla en ARCA |
+| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente en la caja abierta del usuario (misma sucursal) y autorizarla en ARCA; devuelve `datosImpresion` para el ticket |
 
 ## Clientes
 

@@ -33,6 +33,26 @@ import {
 } from "@/lib/constants/afip";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import { planIncluyeAFIP } from "@/lib/planes/features";
+import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
+
+/**
+ * Vuelve a tomar la foto de impresión una vez guardado el CAE, para que el
+ * comprobante quede con los datos fiscales. Si falla, solo se registra: nunca
+ * se pierde ni se revierte el CAE por la foto.
+ */
+async function retomarFotoTrasAutorizar(
+  comprobanteId: bigint,
+  tenantId: bigint,
+): Promise<void> {
+  try {
+    await tomarFotoComprobante(prisma, comprobanteId, tenantId);
+  } catch (error) {
+    console.error(
+      `[datosImpresion] No se pudo retomar la foto del comprobante ${comprobanteId} tras autorizarlo:`,
+      error,
+    );
+  }
+}
 
 // Interface for the comprobante data we need from the existing system
 interface ComprobanteConDetalle {
@@ -374,6 +394,8 @@ export async function autorizarComprobante(
           },
         });
 
+        await retomarFotoTrasAutorizar(comprobanteId, tenantId);
+
         return {
           success: true,
           cae: codAutorizacion,
@@ -537,6 +559,11 @@ export async function autorizarComprobante(
   });
 
   const success = resultado.Resultado === RESULTADO_AFIP.APROBADO;
+
+  // Solo si fue aprobado: un rechazo no cambia los datos fiscales
+  if (success) {
+    await retomarFotoTrasAutorizar(comprobanteId, tenantId);
+  }
 
   return {
     success,

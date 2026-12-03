@@ -25,6 +25,7 @@ import {
   TIPO_COMPROBANTE_VENTA,
   TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
+import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
@@ -32,6 +33,12 @@ vi.mock("@/lib/auth/getAuthUser", () => ({
 vi.mock("@/lib/services/facturacion.service", () => ({
   autorizarComprobante: vi.fn(),
   isFacturacionElectronicaHabilitada: vi.fn(),
+}));
+// Se mockea solo la lectura de los datos de impresión (tiene su propio test);
+// el resto del módulo sigue real porque lo usa la leyenda fiscal.
+vi.mock("@/lib/comprobantes/datosImpresion", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/comprobantes/datosImpresion")>()),
+  datosImpresionDeComprobanteONulo: vi.fn(),
 }));
 vi.mock("@/DB/prisma", () => {
   const tx = {
@@ -88,6 +95,27 @@ function facturaPendiente(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Datos de impresión como los devuelve el módulo (SPEC-COMP-001). */
+const datosImpresionFalsos = {
+  version: 1 as const,
+  tomadaEn: "2026-12-03T12:00:00.000Z",
+  emisor: {
+    razonSocial: "Kiosco SRL",
+    nombreFantasia: null,
+    cuit: "30712345678",
+    condicionIva: "IVA Responsable Inscripto",
+    ingresosBrutos: null,
+    inicioActividades: null,
+    domicilio: "Av. Siempre Viva 742",
+    telefono: null,
+  },
+  sucursal: { nombre: "Centro", direccion: null, domicilioFiscal: null },
+  receptor: null,
+  leyendaFiscal: null,
+  pie: null,
+  origen: "EMISION" as const,
+};
+
 function cobrar(body: unknown = { formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 1000 }] }) {
   const req = new NextRequest("http://localhost:3000/api/cobros/55", {
     method: "POST",
@@ -112,6 +140,7 @@ describe("POST /api/cobros/[id]", () => {
       SucursalId: SUCURSAL,
     } as any);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaPendiente() as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(datosImpresionFalsos);
   });
 
   it("retorna 403 sin permiso de caja", async () => {
@@ -298,5 +327,87 @@ describe("POST /api/cobros/[id]", () => {
 
     expect(res.status).toBe(200);
     expect(autorizarComprobante).not.toHaveBeenCalled();
+  });
+
+  describe("datosImpresion (Tarea 5)", () => {
+    it("la respuesta cobro incluye datosImpresion tal como lo da el módulo", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+
+      const res = await cobrar();
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.cobro.datosImpresion).toEqual(datosImpresionFalsos);
+      // Lo demás del cobro sigue igual
+      expect(data.cobro).toMatchObject({ comprobanteId: 55, total: 1000 });
+    });
+
+    it("los pide con el Id de la factura y el tenant de la sesión (R7)", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+
+      await cobrar();
+
+      expect(datosImpresionDeComprobanteONulo).toHaveBeenCalledTimes(1);
+      expect(datosImpresionDeComprobanteONulo).toHaveBeenCalledWith(BigInt(55), BigInt(1));
+    });
+
+    it("los calcula DESPUÉS de autorizar en ARCA, para traer la foto retomada", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      vi.mocked(autorizarComprobante).mockResolvedValue({
+        success: true,
+        cae: "76123456789012",
+        caeFchVto: "20261212",
+        cbteNumero: 48,
+      });
+      vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue({ PuntoVenta: 4 } as any);
+
+      const res = await cobrar();
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(autorizarComprobante).toHaveBeenCalledTimes(1);
+      const ordenArca = vi.mocked(autorizarComprobante).mock.invocationCallOrder[0];
+      const ordenDatos = vi.mocked(datosImpresionDeComprobanteONulo).mock.invocationCallOrder[0];
+      expect(ordenDatos).toBeGreaterThan(ordenArca);
+      expect(data.cobro.datosImpresion).toEqual(datosImpresionFalsos);
+    });
+
+    it("si ARCA rechaza, igual devuelve datosImpresion junto al rechazo", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      vi.mocked(autorizarComprobante).mockResolvedValue({
+        success: false,
+        errores: "10016: fecha anterior al último comprobante",
+      });
+
+      const data = await (await cobrar()).json();
+
+      expect(data.cobro.arcaStatus).toBe("RECHAZADO");
+      expect(data.cobro.datosImpresion).toEqual(datosImpresionFalsos);
+    });
+
+    it("si el módulo devuelve null, el cobro responde 200 con datosImpresion: null", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+      vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(null);
+
+      const res = await cobrar();
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.cobro).toHaveProperty("datosImpresion", null);
+    });
+
+    it("no devuelve leyendaFiscal suelta: la leyenda viaja dentro de datosImpresion", async () => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+      const data = await (await cobrar()).json();
+      expect(data.cobro).not.toHaveProperty("leyendaFiscal");
+      expect(data.cobro.datosImpresion).toHaveProperty("leyendaFiscal");
+    });
+
+    it("si el cobro no se hace (400), no calcula los datos de impresión", async () => {
+      const res = await cobrar({ formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 500 }] });
+
+      expect(res.status).toBe(400);
+      expect(datosImpresionDeComprobanteONulo).not.toHaveBeenCalled();
+    });
   });
 });

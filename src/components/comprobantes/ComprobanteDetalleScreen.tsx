@@ -344,6 +344,24 @@ export default function ComprobanteDetalleScreen({
     ? `${selectedTicket.cliente.Nombre} ${selectedTicket.cliente.Apellido || ""}`.trim()
     : "Consumidor Final";
 
+  // Cliente en pantalla: el receptor de la foto si viene (coincide con el ticket)
+  const datosImpresion = selectedTicket.datosImpresion ?? null;
+  const clientePantalla = datosImpresion
+    ? {
+        nombre: datosImpresion.receptor
+          ? `${datosImpresion.receptor.nombre} ${datosImpresion.receptor.apellido}`.trim()
+          : "Consumidor Final",
+        documento: datosImpresion.receptor?.documento ?? null,
+        direccion: datosImpresion.receptor?.domicilio ?? null,
+      }
+    : {
+        nombre: selectedTicket.cliente?.Nombre
+          ? `${selectedTicket.cliente.Nombre} ${selectedTicket.cliente.Apellido || ""}`.trim()
+          : "Consumidor Final",
+        documento: selectedTicket.cliente?.Dni ?? null,
+        direccion: selectedTicket.cliente?.Direccion ?? null,
+      };
+
   const datosVentaImpresion = selectedTicket
     ? {
         items:
@@ -369,14 +387,15 @@ export default function ComprobanteDetalleScreen({
             tipoPago: Number(fp.TipoPago ?? 0),
             monto: Number(fp.Monto ?? 0),
           })) || [],
-        pie: "Gracias por su compra!",
+        // Sin datosImpresion, el pie configurado (igual que en la venta)
+        pie: configuracion?.observacionPieFactura ?? "",
         arcaStatus: fe?.Estado,
         cae: fe?.CAE,
         caeFchVto: fe?.CAEFchVto,
         cuitEmisor: configuracion?.cuit || "",
         puntoVentaNum: fe?.PuntoVenta,
         cbteNro: fe?.CbteNumero,
-        leyendaFiscal: selectedTicket.leyendaFiscal ?? null,
+        datosImpresion: selectedTicket.datosImpresion ?? null,
       }
     : null;
 
@@ -500,11 +519,9 @@ export default function ComprobanteDetalleScreen({
                 </div>
                 <div className="space-y-1.5">
                   <p className="text-base font-bold text-slate-800">
-                    {selectedTicket.cliente?.Nombre
-                      ? `${selectedTicket.cliente.Nombre} ${selectedTicket.cliente.Apellido || ""}`.trim()
-                      : "Consumidor Final"}
+                    {clientePantalla.nombre}
                   </p>
-                  {selectedTicket.cliente?.Dni && (
+                  {clientePantalla.documento && (
                     <div className="flex items-center gap-1.5">
                       <Building2
                         size={13}
@@ -513,19 +530,19 @@ export default function ComprobanteDetalleScreen({
                       <span className="text-sm text-slate-500">
                         CUIT / DNI:{" "}
                         <span className="font-semibold text-slate-700">
-                          {selectedTicket.cliente.Dni}
+                          {clientePantalla.documento}
                         </span>
                       </span>
                     </div>
                   )}
-                  {selectedTicket.cliente?.Direccion && (
+                  {clientePantalla.direccion && (
                     <div className="flex items-center gap-1.5">
                       <MapPin
                         size={13}
                         className="text-slate-400 flex-shrink-0"
                       />
                       <span className="text-sm text-slate-500">
-                        {selectedTicket.cliente.Direccion}
+                        {clientePantalla.direccion}
                       </span>
                     </div>
                   )}

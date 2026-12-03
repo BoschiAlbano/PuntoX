@@ -50,7 +50,7 @@ flowchart LR
 PuntoX/
 ├── prisma/
 │   ├── schema.prisma          # 69 modelos, 3 enums
-│   ├── migrations/            # 25 migraciones
+│   ├── migrations/            # 26 migraciones
 │   └── generated/prisma/      # Prisma Client generado (no editar)
 ├── src/
 │   ├── proxy.ts               # Proxy de Next 16 (ex middleware): sesión de las páginas
@@ -154,9 +154,9 @@ Detalle en [modules/permisos.md](modules/permisos.md).
 - **69 modelos**. Ids `BigInt` autoincrementales; `src/DB/prisma.ts` define `BigInt.prototype.toJSON` para que las respuestas JSON los serialicen como número.
 - **Baja lógica** con `EstaEliminado: true` (las bajas físicas son excepcionales).
 - **Importes** en `Decimal(18, 2)`; en el cliente se formatean con `src/lib/utils/formatCurrency.ts`. Prisma devuelve los `Decimal` como texto en el JSON: convertirlos a número antes de sumar.
-- **Comprobantes**: una tabla `Comprobante` (cabecera) con tablas 1:1 por tipo (`Comprobante_Factura`, `_NotaCredito`, `_NotaDebito`, `_Compra`, …), renglones en `DetalleComprobante` y pagos en `FormaPago` (+ `_Tarjeta`, `_CtaCte`, `_Cheque`). Los datos fiscales de ARCA van en `FacturaElectronica`.
+- **Comprobantes**: una tabla `Comprobante` (cabecera) con tablas 1:1 por tipo (`Comprobante_Factura`, `_NotaCredito`, `_NotaDebito`, `_Compra`, …), renglones en `DetalleComprobante` y pagos en `FormaPago` (+ `_Tarjeta`, `_CtaCte`, `_Cheque`). Los datos fiscales de ARCA van en `FacturaElectronica`. Lo que se imprime y no está en los renglones (comercio, cliente, leyenda y pie) se guarda como foto en `Comprobante.DatosImpresion` al emitir y al autorizar ([SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md)).
 - **Stock**: `Articulo` es del comercio; las cantidades están en `ArticuloStock (ArticuloId, SucursalId)`.
-- Migraciones con `prisma migrate` en `prisma/migrations/` (la más reciente: `20261130180000_documento_cuit`).
+- Migraciones con `prisma migrate` en `prisma/migrations/` (la más reciente: `20261203120000_datos_impresion`).
 
 ## 10. Frontend
 

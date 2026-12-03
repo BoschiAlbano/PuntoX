@@ -438,6 +438,9 @@ model Comprobante {
   Movimiento                                                                 Movimiento[]
   /// Factura electrónica asociada (1:1, solo para comprobantes autorizados por ARCA)
   FacturaElectronica                                                         FacturaElectronica?
+  /// Foto de los datos que se imprimen, tomada al emitir y al autorizar en ARCA
+  /// (SPEC-COMP-001). Null en los comprobantes anteriores.
+  DatosImpresion                                                             Json?
 
   @@index([TenantId])
   @@index([TenantId, SucursalId])

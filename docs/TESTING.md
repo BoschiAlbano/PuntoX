@@ -4,10 +4,10 @@
 
 PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código) y **Playwright** (E2E del viaje completo del usuario).
 
-| Suite | Estado (02/12/2026) | Dónde |
+| Suite | Estado (03/12/2026) | Dónde |
 |---|---|---|
-| Vitest | 🟢 **972/972** en 190 archivos (~2 min) | `src/**/*.test.ts(x)` |
-| Playwright — fases 0 a 13 | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (32 min) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
+| Vitest | 🟢 **1158/1158** en 196 archivos (~2 min) | `src/**/*.test.ts(x)` |
+| Playwright — fases 0 a 13 | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (31,8 min) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
 
 ---
 

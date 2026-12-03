@@ -4,13 +4,13 @@
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
-**Punto de partida:** todo lo construido está terminado y probado (972/972 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 02/12/2026).
+**Punto de partida:** todo lo construido está terminado y probado (1158/1158 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 03/12/2026).
 
 ---
 
 ## 🔴 1. Antes de salir a producción
 
-- [ ] **A verificar con el contador: IVA contenido en el ticket** (Ley 27.743 de transparencia fiscal al consumidor). Hoy el ticket a consumidor final no lo informa.
+- [ ] **A verificar con el contador: IVA contenido en el ticket** (Ley 27.743 de transparencia fiscal al consumidor). Hoy el ticket a consumidor final no lo informa. De paso, si el ticket tiene que mostrar la condición IVA del comercio, Ingresos Brutos y el inicio de actividades (hoy no los imprime; [SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md) Q2).
 - [ ] **Definir límites y precios de cada plan.** Hoy son de ejemplo: $25.000 / $40.000 / $60.000; el Intermedio tiene 1 sucursal a propósito. Ver [saas/planes-saas.md](saas/planes-saas.md).
 - [ ] **Probar en homologación de ARCA** lo que queda (el resto se probó el 03/12/2026, ver [CHANGELOG](CHANGELOG.md)):
   - una factura del modo "puesto de caja separado" cobrada **otro día** que el de emisión;
@@ -33,6 +33,7 @@ Menores:
 
 - [ ] **Portal de Proveedores & Marketplace B2B** — spec `SPEC-PROV-001` escrita, sin código ([features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md)).
 - [ ] Notificaciones de pedidos B2B — después del Portal de Proveedores.
+- [ ] **Link para compartir el comprobante y factura A4 en PDF** — próxima spec; se arma al vuelo desde la foto de los datos de [SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md). La va a usar también el Portal de Proveedores.
 - [ ] Elegir la hora del resumen diario por comercio — **postergado hasta pasar a Vercel Pro** (cron cada hora). Idea: campo `HoraResumenDiario` en Configuración y un cron horario que procese los comercios cuya hora ya llegó (el resumen ya evita duplicados por fecha).
 
 ## 🟢 4. Calidad de código

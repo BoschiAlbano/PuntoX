@@ -3,6 +3,8 @@ import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import React, { forwardRef, useMemo } from "react";
 import { QRCodeSVG } from "qrcode.react";
+// Solo el tipo: el módulo usa Prisma y no puede entrar en el bundle del cliente
+import type { DatosImpresionRespuesta } from "@/lib/comprobantes/datosImpresion";
 
 interface TicketProps {
   datosVenta: {
@@ -19,12 +21,15 @@ interface TicketProps {
     arcaStatus?: string;
     cae?: string;
     caeFchVto?: string;
-    /** Leyenda obligatoria impresa (por ejemplo, Factura A a monotributista). */
-    leyendaFiscal?: string | null;
     // Datos para QR AFIP
     cuitEmisor?: string;
     puntoVentaNum?: number;
     cbteNro?: number;
+    /**
+     * Datos de impresión tal como los devuelve la API (SPEC-COMP-001). Si viene,
+     * mandan sobre la configuración actual y `cliente`/`pie`/`cuitEmisor`.
+     */
+    datosImpresion?: DatosImpresionRespuesta | null;
   } | null;
 }
 
@@ -239,25 +244,30 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
 
       const lines: string[] = [];
       const push = (l: string) => lines.push(l);
+      const impresion = datosVenta.datosImpresion ?? null;
 
       // ── Encabezado empresa ─────────────────────────────────────────
-      push(
-        addCenter(
-          (
-            configuracion?.nombreFantasia ||
-            configuracion?.razonSocial ||
-            ""
-          ).toUpperCase(),
-        ),
-      );
+      // Con datosImpresion sale la foto del comercio; si no, la configuración actual
+      const comercio = impresion
+        ? {
+            nombre: impresion.emisor.nombreFantasia || impresion.emisor.razonSocial,
+            direccion: impresion.emisor.domicilio,
+            cuit: impresion.emisor.cuit,
+            telefono: impresion.emisor.telefono,
+          }
+        : {
+            nombre: configuracion?.nombreFantasia || configuracion?.razonSocial || "",
+            direccion: configuracion?.direccion,
+            cuit: configuracion?.cuit,
+            telefono: configuracion?.telefono,
+          };
+      push(addCenter((comercio.nombre || "").toUpperCase()));
       push(addLine());
       push(addSeparator());
 
-      if (configuracion?.direccion)
-        push(addLine(`Dire: ${configuracion.direccion}`));
-      if (configuracion?.cuit) push(addLine(`CUIT: ${configuracion.cuit}`));
-      if (configuracion?.telefono)
-        push(addLine(`Tel: ${configuracion.telefono}`));
+      if (comercio.direccion) push(addLine(`Dire: ${comercio.direccion}`));
+      if (comercio.cuit) push(addLine(`CUIT: ${comercio.cuit}`));
+      if (comercio.telefono) push(addLine(`Tel: ${comercio.telefono}`));
 
       push(addSeparator());
 
@@ -277,17 +287,31 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
           `Comp: ${datosVenta.tipoComprobante} N° ${pdvStr}${nroImpreso.toString().padStart(8, "0")}`,
         ),
       );
-      const clienteNombre = datosVenta.cliente?.Nombre
-        ? `${datosVenta.cliente.Nombre} ${datosVenta.cliente.Apellido || ""}`
-        : "Consumidor Final";
-      push(addLine(`Cliente: ${clienteNombre}`));
-      const documentoCliente = datosVenta.cliente?.Dni;
-      if (documentoCliente && datosVenta.cliente?.Id !== 0) {
-        push(
-          addLine(
-            `${String(documentoCliente).length === 11 ? "CUIT" : "DNI"}: ${documentoCliente}`,
-          ),
-        );
+      if (impresion) {
+        // receptor null = Consumidor Final sin identificar
+        const receptor = impresion.receptor;
+        const clienteNombre = receptor
+          ? `${receptor.nombre} ${receptor.apellido}`.trim()
+          : "Consumidor Final";
+        push(addLine(`Cliente: ${clienteNombre}`));
+        if (receptor?.documento) {
+          push(
+            addLine(`${receptor.tipoDocumento ?? "Doc"}: ${receptor.documento}`),
+          );
+        }
+      } else {
+        const clienteNombre = datosVenta.cliente?.Nombre
+          ? `${datosVenta.cliente.Nombre} ${datosVenta.cliente.Apellido || ""}`
+          : "Consumidor Final";
+        push(addLine(`Cliente: ${clienteNombre}`));
+        const documentoCliente = datosVenta.cliente?.Dni;
+        if (documentoCliente && datosVenta.cliente?.Id !== 0) {
+          push(
+            addLine(
+              `${String(documentoCliente).length === 11 ? "CUIT" : "DNI"}: ${documentoCliente}`,
+            ),
+          );
+        }
       }
 
       push(addSeparator());
@@ -362,11 +386,7 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
 
       push(addSeparator());
 
-      // ── Leyenda fiscal (Factura A a monotributista, RG 5003) ──────
-      if (datosVenta.leyendaFiscal) {
-        wrapWords(datosVenta.leyendaFiscal).forEach((l) => push(addLine(l)));
-        push(addSeparator());
-      }
+      // La leyenda fiscal no va acá: se renderiza al final del ticket, con letra chica.
 
       // ── Pie ────────────────────────────────────────────────────────
       if (datosVenta.cae) {
@@ -385,7 +405,8 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
       }
 
       push(addLine());
-      wrapWords(datosVenta.pie || "").forEach((l) => push(addCenter(l)));
+      const pie = impresion ? impresion.pie : datosVenta.pie;
+      wrapWords(pie || "").forEach((l) => push(addCenter(l)));
       push(addLine());
       push(addCenter("PuntoX Software"));
       push(addCenter("www.puntox.com.ar"));
@@ -398,12 +419,15 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
 
     // ── Generar URL del QR de AFIP ─────────────────────────────────
     const afipQrUrl = useMemo(() => {
-      if (!datosVenta?.cae || !datosVenta?.caeFchVto || !datosVenta?.cuitEmisor)
+      // El CUIT del QR es el del comercio que emitió (R8)
+      const cuitEmisor =
+        datosVenta?.datosImpresion?.emisor.cuit || datosVenta?.cuitEmisor;
+      if (!datosVenta?.cae || !datosVenta?.caeFchVto || !cuitEmisor)
         return null;
 
       try {
         return buildAfipQrUrl({
-          cuit: datosVenta.cuitEmisor,
+          cuit: cuitEmisor,
           puntoVenta: datosVenta.puntoVentaNum ?? 1,
           cbteNro: datosVenta.cbteNro ?? Number(datosVenta.numeroComprobante),
           tipoCbte: getTipoCbteAfip(datosVenta.tipoComprobante),
@@ -530,6 +554,26 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
               afip.gob.ar/fe/qr
             </p>
           </div>
+        )}
+
+        {/* Leyenda fiscal (Ley 27.618): al final de todo y con letra chica.
+            Sin foto (`datosImpresion` nulo) no hay leyenda. */}
+        {datosVenta.datosImpresion?.leyendaFiscal && (
+          <p
+            data-testid="ticket-leyenda-fiscal"
+            style={{
+              fontFamily: "Arial",
+              fontSize: "8px",
+              lineHeight: "1.2",
+              textAlign: "center",
+              color: "#000",
+              margin: "6px 0 4px 0",
+              whiteSpace: "normal",
+              wordBreak: "normal",
+            }}
+          >
+            {datosVenta.datosImpresion.leyendaFiscal}
+          </p>
         )}
       </div>
     );

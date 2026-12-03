@@ -7,12 +7,12 @@ La foto de hoy: qué está terminado, cómo está la calidad y qué falta. Lo pe
 
 ---
 
-## 1. Verificación (02/12/2026)
+## 1. Verificación (03/12/2026)
 
 | Chequeo | Resultado |
 |---|---|
-| Tests unitarios (Vitest) | 🟢 **972/972** en 190 archivos (~2 min) |
-| E2E fases 0–13 (Playwright, Chromium, 1 worker) | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (32 min) |
+| Tests unitarios (Vitest) | 🟢 **1158/1158** en 196 archivos (~2 min) |
+| E2E fases 0–13 (Playwright, Chromium, 1 worker) | 🟢 **152 pasaron**, 1 salteado, 0 fallaron (31,8 min) |
 | TypeScript (`npx tsc --noEmit`) | 🟢 0 errores |
 | ESLint (`npx eslint src --quiet`) | 🟢 0 errores (quedan ~1100 warnings, ver roadmap) |
 
@@ -26,7 +26,7 @@ SaaS de gestión comercial y punto de venta para comercios argentinos: ventas co
 
 Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prisma 6 · PostgreSQL (Supabase) · Supabase Auth · ARCA (`@arcasdk/core`) · Resend · Vercel. Detalle en [ARCHITECTURE.md](ARCHITECTURE.md).
 
-**Tamaño:** 59 páginas, 99 rutas de API (168 operaciones, ver [API.md](API.md)), 69 modelos de Prisma, 25 migraciones.
+**Tamaño:** 59 páginas, 99 rutas de API (168 operaciones, ver [API.md](API.md)), 69 modelos de Prisma, 26 migraciones.
 
 ---
 
@@ -36,7 +36,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 
 | Módulo | Estado | Qué incluye | Doc |
 |---|---|---|---|
-| Ventas (POS) | 🟢 | Carrito con búsqueda en pestañas, atajos, precio especial (`código*precio`), descuentos, varias formas de pago, unificar renglones, ticket impreso | [modules/ventas.md](modules/ventas.md) |
+| Ventas (POS) | 🟢 | Carrito con búsqueda en pestañas, atajos, precio especial (`código*precio`), descuentos, varias formas de pago, unificar renglones, ticket impreso con la foto de los datos tomada al emitir (la reimpresión sale igual) | [modules/ventas.md](modules/ventas.md) |
 | Notas de Crédito y Débito | 🟢 | NC desde el detalle de la factura (productos y cantidades, sin superar lo facturado); ND con importe libre; ambas A/B/C con ARCA | [modules/ventas.md](modules/ventas.md) |
 | Facturación electrónica (ARCA) | 🟡 | CAE de Facturas, NC y ND A/B/C; punto de venta por sucursal; reproceso individual y en lote; certificados cifrados; Factura A a monotributistas con la leyenda de la Ley 27.618 y condición IVA del receptor con los códigos de ARCA (RG 5616). Las facturas del "puesto de caja separado" se autorizan al cobrarlas. **Probado en homologación** (03/12/2026): Factura A a monotributista, B a consumidor final, descuento global en A/B y cobro del puesto de caja separado. Falta: NC/ND A y el cobro en otro día | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
 | Caja y gastos | 🟢 | Una caja por sucursal, arqueo con efectivo contado obligatorio, gastos por concepto, aviso si un gasto supera el efectivo, email de cierre | [modules/caja.md](modules/caja.md) |
@@ -63,7 +63,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 
 | Suite | Dónde | Estado |
 |---|---|---|
-| Unitarios y de integración | `src/**/*.test.ts(x)` — 69 de API, 48 de `lib`, 44 de componentes, 14 de hooks, 10 de validación de fronteras, 5 otros | 🟢 972/972 |
+| Unitarios y de integración | `src/**/*.test.ts(x)` — 69 de API, 49 de `lib`, 49 de componentes, 14 de hooks, 10 de validación de fronteras, 5 otros | 🟢 1158/1158 |
 | E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 153 tests | 🟢 152 + 1 salteado |
 | E2E sueltos | `e2e/{caja,ventas,clientes,...}/*.spec.ts` — smoke tests viejos con el usuario `E2E_USER` | ⚪ no se corrieron en la verificación |
 

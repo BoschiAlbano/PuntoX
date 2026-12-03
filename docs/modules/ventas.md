@@ -18,7 +18,7 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 - **Renglones** (`VentaGrid`, `VentaProductosPanel`): cantidades, descuento por renglón y acciones masivas (eliminar, cambiar lista, descuento). Con "Unificar renglones" activado, el mismo artículo suma cantidad; desactivado (o con precio especial), va en otro renglón.
 - **Límite de venta** por artículo (`Articulo.LimiteVenta`) con aviso al superarlo.
 - **Totales y pagos** (`VentaFooter`, `PaymentModal`): descuento global en % o $, IVA y varias formas de pago en la misma venta.
-- **Ticket** (`TicketImpresion`): con letra, número de ARCA, CAE y QR cuando corresponde, y la leyenda de la Ley 27.618 en los comprobantes A a monotributistas.
+- **Ticket** (`TicketImpresion`): con letra, número de ARCA, CAE y QR cuando corresponde, y la leyenda de la Ley 27.618 en los comprobantes A a monotributistas (al final del ticket, en letra chica). Los datos del comercio, del cliente, la leyenda y el pie salen de la **foto tomada al emitir** (`datosImpresion`, ver §3), así que la reimpresión desde el detalle y el ticket del cobro muestran lo mismo que el de la venta aunque después cambien el comercio o el cliente.
 
 ### Atajos de teclado
 
@@ -52,7 +52,8 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 4. **Numeración** por tipo de comprobante y sucursal (`Contador`, único por `(TenantId, SucursalId, TipoComprobante)`; `src/lib/services/contadores.ts`).
 5. **Pertenencia**: el cliente tiene que ser del comercio.
 6. **Factura A**: solo a clientes Responsables Inscriptos o monotributistas con **CUIT válido** en "DNI / CUIT"; si no, la venta no se guarda y el mensaje dice qué falta (`errorClienteFacturaA`). Las notas A heredan el cliente de la factura; si igual falta el CUIT, se guardan sin enviarse a ARCA y avisan.
-7. **Después de guardar**: notificaciones de stock bajo de los artículos vendidos y autorización en ARCA si corresponde.
+7. **Foto de los datos de impresión** ([SPEC-COMP-001](../../Specs/datos-impresion-comprobante/spec.md)): dentro de la misma transacción se guarda en `Comprobante.DatosImpresion` (JSON, versión 1) lo que se imprime y no está en los renglones: emisor (razón social, CUIT, domicilio…), sucursal, receptor (o `null` para el Consumidor Final sin documento), leyenda fiscal y pie (`tomarFotoComprobante` en `src/lib/comprobantes/datosImpresion.ts`). La toman todos los comprobantes de venta: facturas, presupuestos, remitos, notas de crédito y débito, y los movimientos de cuenta corriente. Si falla, la venta no se guarda. Al autorizarse en ARCA se vuelve a tomar una vez; con CAE ya no cambia. Los comprobantes anteriores, sin foto, se imprimen con los datos actuales.
+8. **Después de guardar**: notificaciones de stock bajo de los artículos vendidos y autorización en ARCA si corresponde.
 
 ## 4. Notas de Crédito y de Débito
 
@@ -86,13 +87,13 @@ ESTADO_FACTURA = { PENDIENTE: 1, CONFIRMADO: 2, ANULADO: 3 }
 
 ## 6. Datos (Prisma)
 
-`Comprobante` (cabecera) + una tabla por tipo (`Comprobante_Factura`, `_Presupuesto`, `_Remito`, `_NotaCredito`, `_NotaDebito`, `_CuentaCorriente`), `DetalleComprobante` (renglones; `ArticuloId` opcional para la ND), `FormaPago` (+ `_Tarjeta`, `_CtaCte`, `_Cheque`), `Movimiento` (caja), `Movimiento_CuentaCorriente`, `ArticuloStock`, `Contador`, `FacturaElectronica`.
+`Comprobante` (cabecera, con la foto `DatosImpresion` en JSON) + una tabla por tipo (`Comprobante_Factura`, `_Presupuesto`, `_Remito`, `_NotaCredito`, `_NotaDebito`, `_CuentaCorriente`), `DetalleComprobante` (renglones; `ArticuloId` opcional para la ND), `FormaPago` (+ `_Tarjeta`, `_CtaCte`, `_Cheque`), `Movimiento` (caja), `Movimiento_CuentaCorriente`, `ArticuloStock`, `Contador`, `FacturaElectronica`.
 
 ## 7. API
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Ver y emitir comprobantes; corregir un rechazado por ARCA |
+| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Ver y emitir comprobantes (el POST y el `GET ?id=` devuelven `datosImpresion` con `origen` `EMISION` o `ACTUAL`); corregir un rechazado por ARCA |
 | `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito |
 | `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito |
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda del POS |
@@ -102,5 +103,5 @@ ESTADO_FACTURA = { PENDIENTE: 1, CONFIRMADO: 2, ANULADO: 3 }
 
 ## 8. Tests
 
-- **Unitarios**: `src/components/ventas/*.test.tsx` (pantalla, búsqueda, grilla, footer, pagos, ticket, clientes), `src/lib/ventas/calculos.test.ts`, `src/lib/comprobantes/notaCredito.test.ts`, `src/app/api/comprobantes/**/route.test.ts`, `src/app/api/ventas/{productos,clientes}/route.test.ts`, `src/store/renglonesRepetidos.test.ts`, `src/test/validation/comprobantes-validation.test.ts`.
+- **Unitarios**: `src/components/ventas/*.test.tsx` (pantalla, búsqueda, grilla, footer, pagos, ticket, clientes), `src/lib/ventas/calculos.test.ts`, `src/lib/comprobantes/{notaCredito,datosImpresion,reglasVenta}.test.ts`, `src/lib/services/comprobantes.test.ts` (foto al crear cada tipo), `src/components/comprobantes/ComprobanteDetalleScreen.test.tsx` (reimpresión), `src/app/api/comprobantes/**/route.test.ts`, `src/app/api/ventas/{productos,clientes}/route.test.ts`, `src/store/renglonesRepetidos.test.ts`, `src/test/validation/comprobantes-validation.test.ts`.
 - **E2E**: Fase 8 — `e2e/journey/07-ventas.spec.ts` (venta, ND y NC); Fase 13 — `12-viaje-completo.spec.ts` (venta del día completo).

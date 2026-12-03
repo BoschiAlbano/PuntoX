@@ -11,7 +11,7 @@ import {
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
-import { leyendaFiscalDeComprobante } from "@/lib/comprobantes/leyendaFiscal";
+import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import {
   autorizarComprobante,
   isFacturacionElectronicaHabilitada,
@@ -381,14 +381,16 @@ export async function POST(
       sucursalId: comprobante.SucursalId ?? caja.SucursalId,
     });
 
-    // Leyenda del ticket (Factura A a monotributista, RG 5003); se calcula
-    // después del cobro porque el cliente o la letra pueden haber cambiado.
-    const leyendaFiscal = await leyendaFiscalDeComprobante(
+    // Datos que se imprimen (incluida la leyenda fiscal), leídos después de
+    // ARCA para traer la foto retomada
+    const datosImpresion = await datosImpresionDeComprobanteONulo(
       comprobanteId,
       BigInt(tenantId),
     );
 
-    return NextResponse.json({ cobro: { ...result, ...arca, leyendaFiscal } });
+    return NextResponse.json({
+      cobro: { ...result, ...arca, datosImpresion },
+    });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(

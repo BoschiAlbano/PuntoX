@@ -271,7 +271,7 @@ export function CobrarModal({
         cuitEmisor: fiscal?.cuit || configuracion?.cuit || "",
         puntoVentaNum: cobro.puntoVenta,
         cbteNro: cobro.cbteNumero ?? cobro.numero,
-        leyendaFiscal: cobro.leyendaFiscal ?? null,
+        datosImpresion: cobro.datosImpresion ?? null,
       };
 
       setLastTicketData(ticketData);

@@ -61,7 +61,8 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 - **Entorno**: `Configuracion.AfipEntornoProduccion` (falso = homologación). Si se usan certificados de homologación en producción, el error lo explica.
 - **Certificados**: `.crt` y `.key` cifrados con AES-256-GCM (`crypto.service.ts`); se guarda el vencimiento (`AfipCertificadoVence`).
 - **Comprobante A**: exige cliente Responsable Inscripto o monotributista con CUIT válido. La Factura A sin esos datos no se guarda (`POST /api/comprobantes`, ver [ventas.md](ventas.md)); una nota A cuyo cliente quedó sin CUIT no se envía y avisa.
-- **Comprobante A a monotributista**: el ticket lleva la leyenda de la Ley 27.618 (`src/lib/comprobantes/leyendaFiscal.ts`; la devuelven la venta, el cobro y el detalle del comprobante como `leyendaFiscal`).
+- **Comprobante A a monotributista**: el ticket lleva la leyenda de la Ley 27.618. Se guarda en la foto de los datos de impresión (`leyendaFiscal` dentro de `datosImpresion`, `src/lib/comprobantes/datosImpresion.ts`), que devuelven la venta, el cobro y el detalle del comprobante.
+- **Foto al autorizar** ([SPEC-COMP-001](../../Specs/datos-impresion-comprobante/spec.md)): cuando ARCA da el CAE (también si se recupera un CAE que ARCA había dado pero no llegó a guardarse), la foto se vuelve a tomar, así lo impreso coincide con lo autorizado aunque el comercio o el cliente hayan cambiado mientras estaba pendiente. Con CAE la foto ya no cambia. Si falla, el CAE se guarda igual y se registra el error.
 - **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (probado en homologación el 03/12/2026).
 - **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal.
 - **Corrección de un rechazado**: `PATCH /api/comprobantes` cambia fecha o tipo de una factura rechazada antes de reprocesarla.
@@ -90,7 +91,7 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 
 ## 7. Tests
 
-- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/app/api/cobros/[id]/route.test.ts` (autorización al cobrar), `src/lib/comprobantes/{notaCredito,leyendaFiscal}.test.ts`, `src/components/ventas/ComprobanteSelector.test.tsx` (letra y condición IVA del receptor).
+- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/app/api/cobros/[id]/route.test.ts` (autorización al cobrar), `src/lib/comprobantes/{notaCredito,datosImpresion}.test.ts`, `src/components/ventas/ComprobanteSelector.test.tsx` (letra y condición IVA del receptor).
 - **E2E**: el comercio E2E **no usa ARCA**; las fases 8 y 13 prueban NC y ND sin CAE. Las pruebas con ARCA se hacen a mano en homologación.
 
 ## 8. Documentación relacionada

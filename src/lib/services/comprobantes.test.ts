@@ -1,19 +1,35 @@
 /**
  * Tests para schemas y utilidades de comprobantes.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   formaPagoSchema,
   detalleComprobanteSchema,
   createComprobanteBaseSchema,
   createPresupuesto,
   createRemito,
+  createFacturaA,
+  createFacturaB,
   createFacturaC,
+  createNotaCredito,
   createNotaDebito,
+  createCuentaCorrienteCliente,
+  registrarPagoCuentaCorriente,
   type CreateComprobanteData,
   type TransactionClient,
 } from "./comprobantes";
 import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
+
+// La foto de impresión se prueba en su propio módulo: acá solo se verifica
+// que cada create* la tome con el comprobante y el comercio correctos.
+vi.mock("@/lib/comprobantes/datosImpresion", () => ({
+  tomarFotoComprobante: vi.fn().mockResolvedValue(undefined),
+}));
+
+beforeEach(() => {
+  vi.mocked(tomarFotoComprobante).mockClear();
+});
 
 describe("formaPagoSchema", () => {
   it("acepta forma de pago efectivo válida", () => {
@@ -155,6 +171,11 @@ function createMockTx() {
     comprobante_Remito: { create: vi.fn().mockResolvedValue({}) },
     comprobante_Factura: { create: vi.fn().mockResolvedValue({}) },
     comprobante_NotaDebito: { create: vi.fn().mockResolvedValue({}) },
+    comprobante_NotaCredito: { create: vi.fn().mockResolvedValue({}) },
+    comprobante_CuentaCorriente: { create: vi.fn().mockResolvedValue({}) },
+    movimiento_CuentaCorriente: {
+      create: vi.fn().mockResolvedValue({ Id: 1n }),
+    },
     articuloStock: { upsert: vi.fn().mockResolvedValue({}) },
     formaPago_CtaCte: { create: vi.fn().mockResolvedValue({}) },
   } as unknown as TransactionClient;
@@ -325,5 +346,184 @@ describe("createNotaDebito", () => {
       where: { Id: 10n },
       data: { TotalEntradaEfectivo: { increment: 1210 } },
     });
+  });
+});
+
+/**
+ * SPEC-COMP-001, R1 / R4 / Q3: cada create* toma la foto de impresión al
+ * final, dentro de la misma transacción y DESPUÉS de crear la fila propia del
+ * tipo (de esa fila salen el cliente y, en NC/ND, la factura asociada).
+ */
+describe("foto de impresión al crear (SPEC-COMP-001)", () => {
+  // Valores distintos entre sí para detectar argumentos cruzados:
+  // comprobante 55, comercio 7.
+  const COMPROBANTE_ID = 55n;
+  const TENANT_ID = 7n;
+
+  const paramsNotaDebito = {
+    tenantId: TENANT_ID,
+    usuarioId: 2n,
+    empleadoId: 3n,
+    sucursalId: 4n,
+    cajaId: 10n,
+    numero: 7,
+    clienteId: 55,
+    facturaAsociadaId: 99n,
+    concepto: "Intereses",
+    importe: 121,
+    alicuotaIva: 21,
+    tipoPago: TIPO_PAGO.EFECTIVO,
+  };
+
+  type Caso = {
+    nombre: string;
+    /** Modelo del tx cuya fila propia debe existir antes de la foto. */
+    filaPropia: string;
+    ejecutar: (tx: TransactionClient) => Promise<unknown>;
+  };
+
+  const casos: Caso[] = [
+    {
+      nombre: "createFacturaA",
+      filaPropia: "comprobante_Factura",
+      ejecutar: (tx) =>
+        createFacturaA(tx, baseData(TIPO_COMPROBANTE_VENTA.FACTURA_A), TENANT_ID, 1n, 1n, 1, 1, 0, 0, false, 1n, 10n),
+    },
+    {
+      nombre: "createFacturaB",
+      filaPropia: "comprobante_Factura",
+      ejecutar: (tx) =>
+        createFacturaB(tx, baseData(TIPO_COMPROBANTE_VENTA.FACTURA_B), TENANT_ID, 1n, 1n, 1, 1, 0, 0, false, 1n, 10n),
+    },
+    {
+      nombre: "createFacturaC",
+      filaPropia: "comprobante_Factura",
+      ejecutar: (tx) =>
+        createFacturaC(tx, baseData(TIPO_COMPROBANTE_VENTA.FACTURA_C), TENANT_ID, 1n, 1n, 1, 1, false, 1n, 10n),
+    },
+    {
+      nombre: "createPresupuesto",
+      filaPropia: "comprobante_Presupuesto",
+      ejecutar: (tx) =>
+        createPresupuesto(tx, baseData(TIPO_COMPROBANTE_VENTA.PRESUPUESTO), TENANT_ID, 1n, 1n, 1, 1, false, 1n, 10n),
+    },
+    {
+      nombre: "createRemito",
+      filaPropia: "comprobante_Remito",
+      ejecutar: (tx) =>
+        createRemito(tx, baseData(TIPO_COMPROBANTE_VENTA.REMITO), TENANT_ID, 1n, 1n, 1, 1, false, 1n, 10n),
+    },
+    {
+      nombre: "createNotaCredito",
+      filaPropia: "comprobante_NotaCredito",
+      ejecutar: (tx) =>
+        createNotaCredito(tx, baseData(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO), TENANT_ID, 1n, 1n, 1, 1, 0, 0, false, 1n, 10n, 99n),
+    },
+    {
+      nombre: "createNotaDebito",
+      filaPropia: "comprobante_NotaDebito",
+      ejecutar: (tx) => createNotaDebito(tx, paramsNotaDebito),
+    },
+    {
+      nombre: "createCuentaCorrienteCliente",
+      filaPropia: "comprobante_CuentaCorriente",
+      ejecutar: (tx) =>
+        createCuentaCorrienteCliente(
+          tx,
+          baseData(TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE),
+          TENANT_ID, 1n, 1n, 1, 1, 10n, 1n,
+        ),
+    },
+    {
+      nombre: "registrarPagoCuentaCorriente",
+      filaPropia: "comprobante_CuentaCorriente",
+      ejecutar: (tx) =>
+        registrarPagoCuentaCorriente(
+          tx, TENANT_ID, 1n, 1n, 1n, 10n, 1, 100,
+          [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }],
+          1,
+        ),
+    },
+  ];
+
+  /** tx de prueba cuyo comprobante tiene un Id distinto del tenantId. */
+  function crearTx() {
+    const tx = createMockTx();
+    (tx as any).comprobante.create.mockResolvedValue({ Id: COMPROBANTE_ID, Total: 100 });
+    return tx;
+  }
+
+  /** Todos los mocks de escritura/lectura del tx, para ordenarlos en el tiempo. */
+  function mocksDelTx(tx: TransactionClient) {
+    const mocks: { nombre: string; mock: ReturnType<typeof vi.fn> }[] = [];
+    for (const [modelo, metodos] of Object.entries(tx as unknown as Record<string, Record<string, unknown>>)) {
+      for (const [metodo, fn] of Object.entries(metodos)) {
+        if (vi.isMockFunction(fn)) mocks.push({ nombre: `${modelo}.${metodo}`, mock: fn as ReturnType<typeof vi.fn> });
+      }
+    }
+    return mocks;
+  }
+
+  const ordenFoto = () => vi.mocked(tomarFotoComprobante).mock.invocationCallOrder[0];
+
+  describe.each(casos)("$nombre", ({ ejecutar, filaPropia }) => {
+    it("toma la foto una sola vez, con el Id del comprobante y el tenantId", async () => {
+      const tx = crearTx();
+      await ejecutar(tx);
+      expect(tomarFotoComprobante).toHaveBeenCalledTimes(1);
+      expect(tomarFotoComprobante).toHaveBeenCalledWith(expect.anything(), COMPROBANTE_ID, TENANT_ID);
+    });
+
+    it("usa el mismo tx de la función (misma transacción)", async () => {
+      const tx = crearTx();
+      await ejecutar(tx);
+      expect(vi.mocked(tomarFotoComprobante).mock.calls[0][0]).toBe(tx);
+    });
+
+    it("toma la foto DESPUÉS de crear la fila propia del tipo", async () => {
+      const tx = crearTx();
+      await ejecutar(tx);
+      const creates = (tx as any)[filaPropia].create.mock;
+      expect(creates.calls).toHaveLength(1);
+      expect(creates.invocationCallOrder[0]).toBeLessThan(ordenFoto());
+    });
+
+    it("toma la foto al final: después de toda escritura en el tx", async () => {
+      const tx = crearTx();
+      await ejecutar(tx);
+      const foto = ordenFoto();
+      for (const { nombre, mock } of mocksDelTx(tx)) {
+        for (const orden of mock.mock.invocationCallOrder) {
+          expect(orden, `${nombre} se llamó después de la foto`).toBeLessThan(foto);
+        }
+      }
+    });
+
+    it("si la foto falla, la función rechaza con ese mismo error (R1)", async () => {
+      const error = new Error("falla foto");
+      vi.mocked(tomarFotoComprobante).mockRejectedValueOnce(error);
+      await expect(ejecutar(crearTx())).rejects.toBe(error);
+    });
+  });
+
+  it("la factura que corrige la ND ya está guardada cuando se toma la foto (R4)", async () => {
+    // De la fila de la ND sale la factura asociada, de donde se toma el receptor y la leyenda.
+    const tx = crearTx();
+    await createNotaDebito(tx, paramsNotaDebito);
+    expect((tx as any).comprobante_NotaDebito.create).toHaveBeenCalledWith({
+      data: { Id: COMPROBANTE_ID, ComprobanteId: 99n },
+    });
+    expect((tx as any).comprobante_NotaDebito.create.mock.invocationCallOrder[0]).toBeLessThan(ordenFoto());
+  });
+
+  it("la factura que acredita la NC ya está guardada cuando se toma la foto (R4)", async () => {
+    const tx = crearTx();
+    await createNotaCredito(
+      tx, baseData(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO), TENANT_ID, 1n, 1n, 1, 1, 0, 0, false, 1n, 10n, 99n,
+    );
+    expect((tx as any).comprobante_NotaCredito.create).toHaveBeenCalledWith({
+      data: { Id: COMPROBANTE_ID, ComprobanteId: 99n },
+    });
+    expect((tx as any).comprobante_NotaCredito.create.mock.invocationCallOrder[0]).toBeLessThan(ordenFoto());
   });
 });
