@@ -62,7 +62,7 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 - **Certificados**: `.crt` y `.key` cifrados con AES-256-GCM (`crypto.service.ts`); se guarda el vencimiento (`AfipCertificadoVence`).
 - **Comprobante A**: exige cliente Responsable Inscripto o monotributista con CUIT válido. La Factura A sin esos datos no se guarda (`POST /api/comprobantes`, ver [ventas.md](ventas.md)); una nota A cuyo cliente quedó sin CUIT no se envía y avisa.
 - **Comprobante A a monotributista**: el ticket lleva la leyenda de la Ley 27.618 (`src/lib/comprobantes/leyendaFiscal.ts`; la devuelven la venta, el cobro y el detalle del comprobante como `leyendaFiscal`).
-- **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (falta probar en homologación).
+- **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (probado en homologación el 03/12/2026).
 - **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal.
 - **Corrección de un rechazado**: `PATCH /api/comprobantes` cambia fecha o tipo de una factura rechazada antes de reprocesarla.
 - **Límites**: 30 pedidos a ARCA por minuto por comercio; reproceso en lote 5 cada 5 minutos.

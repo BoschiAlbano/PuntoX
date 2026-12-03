@@ -38,7 +38,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 |---|---|---|---|
 | Ventas (POS) | 🟢 | Carrito con búsqueda en pestañas, atajos, precio especial (`código*precio`), descuentos, varias formas de pago, unificar renglones, ticket impreso | [modules/ventas.md](modules/ventas.md) |
 | Notas de Crédito y Débito | 🟢 | NC desde el detalle de la factura (productos y cantidades, sin superar lo facturado); ND con importe libre; ambas A/B/C con ARCA | [modules/ventas.md](modules/ventas.md) |
-| Facturación electrónica (ARCA) | 🟡 | CAE de Facturas, NC y ND A/B/C; punto de venta por sucursal; reproceso individual y en lote; certificados cifrados; Factura A a monotributistas con la leyenda de la Ley 27.618 y condición IVA del receptor con los códigos de ARCA (RG 5616). Las facturas del "puesto de caja separado" se autorizan al cobrarlas. **Falta probar en homologación** la condición IVA corregida, el descuento global en A/B y el cobro de una factura del puesto de caja separado | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
+| Facturación electrónica (ARCA) | 🟡 | CAE de Facturas, NC y ND A/B/C; punto de venta por sucursal; reproceso individual y en lote; certificados cifrados; Factura A a monotributistas con la leyenda de la Ley 27.618 y condición IVA del receptor con los códigos de ARCA (RG 5616). Las facturas del "puesto de caja separado" se autorizan al cobrarlas. **Probado en homologación** (03/12/2026): Factura A a monotributista, B a consumidor final, descuento global en A/B y cobro del puesto de caja separado. Falta: NC/ND A y el cobro en otro día | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
 | Caja y gastos | 🟢 | Una caja por sucursal, arqueo con efectivo contado obligatorio, gastos por concepto, aviso si un gasto supera el efectivo, email de cierre | [modules/caja.md](modules/caja.md) |
 | Clientes y cuenta corriente | 🟢 | DNI o CUIT validado, condición de IVA, límite de crédito, cobros | [modules/clientes.md](modules/clientes.md) |
 | Proveedores y compras | 🟢 | CUIT validado, cuenta corriente, compras que suben stock y costos y recalculan precios | [modules/proveedores.md](modules/proveedores.md), [modules/compras.md](modules/compras.md) |
@@ -73,7 +73,7 @@ Cómo correrlos y convenciones: [TESTING.md](TESTING.md).
 
 ## 5. Pendientes en una línea
 
-- **Antes de producción:** definir precios y límites finales de los planes; probar en homologación una factura A/B con descuento global y el cobro de una factura del "puesto de caja separado".
+- **Antes de producción:** definir precios y límites finales de los planes; probar en homologación las NC/ND A y el cobro de una factura del "puesto de caja separado" en otro día.
 - **Seguridad (decisiones):** pedir cambio de contraseña a los usuarios y evaluar el aviso de la Ley 25.326 por el incidente del 26/11/2026.
 - **Calidad:** ~1100 warnings de ESLint, refactor de pantallas largas, optimización de consultas.
 - **Infraestructura:** Sentry, logging estructurado, caché distribuido, documentación OpenAPI.

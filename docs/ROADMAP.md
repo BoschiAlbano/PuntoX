@@ -1,6 +1,6 @@
 # 🗺️ Roadmap — PuntoX
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 3 de diciembre de 2026
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
@@ -12,10 +12,9 @@ Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md]
 
 - [ ] **A verificar con el contador: IVA contenido en el ticket** (Ley 27.743 de transparencia fiscal al consumidor). Hoy el ticket a consumidor final no lo informa.
 - [ ] **Definir límites y precios de cada plan.** Hoy son de ejemplo: $25.000 / $40.000 / $60.000; el Intermedio tiene 1 sucursal a propósito. Ver [saas/planes-saas.md](saas/planes-saas.md).
-- [ ] **Probar en homologación de ARCA**, que nunca se probaron contra ARCA real (sí con tests):
-  - ~~una Factura A a un monotributista (con la leyenda)~~ ✅ autorizada en homologación el 03/12/2026; falta una Factura B a consumidor final;
-  - una factura A y una B con descuento global;
-  - una factura del modo "puesto de caja separado" cobrada en Caja › Cobros (desde el 02/12/2026 se autoriza al cobrarla), incluido el caso de cobrarla otro día que el de emisión.
+- [ ] **Probar en homologación de ARCA** lo que queda (el resto se probó el 03/12/2026, ver [CHANGELOG](CHANGELOG.md)):
+  - una factura del modo "puesto de caja separado" cobrada **otro día** que el de emisión;
+  - una Nota de Crédito y una de Débito A sobre una factura autorizada ([features/nota-credito-afip.md](features/nota-credito-afip.md): falta confirmar el `Cuit` de `CbtesAsoc`).
 - [ ] Agregar las redes reales (X, Instagram, LinkedIn) a la metadata y al JSON-LD de la landing cuando existan.
 
 ## 🔴 2. Seguridad — decisiones pendientes

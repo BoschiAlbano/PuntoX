@@ -8,8 +8,15 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Facturación: probado en homologación de ARCA (03/12/2026)
+Autorizados con CAE en homologación, en un comercio Responsable Inscripto:
+- Factura A a un monotributista, con la leyenda de la Ley 27.618 (confirma los códigos de condición IVA corregidos el 02/12/2026).
+- Factura A a un Responsable Inscripto, sin la leyenda.
+- Factura B a consumidor final.
+- Factura A y Factura B con descuento global.
+- Factura del modo "puesto de caja separado" cobrada en Caja › Cobros.
+
 ### Ventas: Factura A sin CUIT y stock según el tipo de comprobante (03/12/2026)
-- **Primera Factura A a un monotributista autorizada en homologación de ARCA**, con la leyenda de la Ley 27.618.
 - **Factura A sin CUIT** — se guardaba y quedaba sin CAE hasta corregir el cliente y reprocesarla desde Caja. Ahora `POST /api/comprobantes` no la guarda si el cliente no es Responsable Inscripto o monotributista, o si no tiene un CUIT válido en "DNI / CUIT", y el mensaje dice qué falta (`errorClienteFacturaA` en `src/lib/comprobantes/reglasVenta.ts`).
 - **Stock según el tipo de comprobante** — al renumerar los tipos (antes 1 Factura, 2 Presupuesto, 3 Remito), la Factura B quedó siguiendo también la opción "Presupuesto descuenta stock" y la C la de "Remito descuenta stock": con la opción de facturas apagada, una B o una C podían descontar stock igual. Ahora las tres facturas siguen solo la opción de facturas (`comprobanteDescuentaStock`). Además, si el comprobante no descuenta stock, ya no se controla que alcance (un presupuesto que no descuenta no se bloquea por falta de stock).
 - Tests: `reglasVenta.test.ts` (6) y 4 casos más en `comprobantes/route.test.ts`.
