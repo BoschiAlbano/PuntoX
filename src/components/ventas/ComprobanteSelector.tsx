@@ -1,7 +1,12 @@
 "use client";
 
+import { useEffect } from "react";
 import { Select, SelectItem } from "@heroui/react";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import {
+  condicionIvaAfipDesdeDescripcion,
+  letraFacturaLocal,
+} from "@/lib/constants/afip";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -36,6 +41,8 @@ export default function ComprobanteSelector({
     TIPO_COMPROBANTE_VENTA.REMITO,
   ];
 
+  let letraSugerida: number | null = null;
+
   if (condicionesIva.length > 0 && configuracionCondicionIvaId) {
     const issuerCondicion = condicionesIva.find(
       (c: any) => String(c.id) === String(configuracionCondicionIvaId),
@@ -47,31 +54,36 @@ export default function ComprobanteSelector({
       : null;
 
     if (issuerCondicion) {
-      const issuerStr = issuerCondicion.descripcion.toLowerCase();
-      const clientStr = clientCondicion
-        ? clientCondicion.descripcion.toLowerCase()
-        : "consumidor final";
-
-      const isIssuerRI = issuerStr.includes("responsable inscripto");
-      const isClientRI = clientStr.includes("responsable inscripto");
-
-      if (isIssuerRI) {
-        allowedTipos = [
-          isClientRI
-            ? TIPO_COMPROBANTE_VENTA.FACTURA_A
-            : TIPO_COMPROBANTE_VENTA.FACTURA_B,
-          TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-          TIPO_COMPROBANTE_VENTA.REMITO,
-        ];
-      } else {
-        allowedTipos = [
-          TIPO_COMPROBANTE_VENTA.FACTURA_C,
-          TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-          TIPO_COMPROBANTE_VENTA.REMITO,
-        ];
-      }
+      // Letra según emisor y receptor: un Responsable Inscripto le hace
+      // Factura A a otro RI y a un monotributista (RG 5003), y B al resto.
+      const letra = letraFacturaLocal(
+        condicionIvaAfipDesdeDescripcion(issuerCondicion.descripcion),
+        condicionIvaAfipDesdeDescripcion(clientCondicion?.descripcion),
+      );
+      letraSugerida = letra;
+      allowedTipos = [
+        letra,
+        TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+        TIPO_COMPROBANTE_VENTA.REMITO,
+      ];
     }
   }
+
+  // Si cambia el cliente y la factura elegida ya no corresponde (por ejemplo,
+  // había una B y ahora el cliente es monotributista), pasa a la letra
+  // correcta. Presupuesto y remito no se tocan.
+  useEffect(() => {
+    const esFactura = (
+      [
+        TIPO_COMPROBANTE_VENTA.FACTURA_A,
+        TIPO_COMPROBANTE_VENTA.FACTURA_B,
+        TIPO_COMPROBANTE_VENTA.FACTURA_C,
+      ] as number[]
+    ).includes(tipoComprobante);
+    if (letraSugerida !== null && esFactura && tipoComprobante !== letraSugerida) {
+      setTipoComprobante(letraSugerida);
+    }
+  }, [letraSugerida, tipoComprobante, setTipoComprobante]);
 
   return (
     <div className="flex gap-2 w-full items-center">

@@ -8,6 +8,14 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Facturación: Factura A a monotributistas y condición IVA del receptor (02/12/2026)
+Encontrado en la investigación del Portal de Proveedores ([features/portal-proveedores-investigacion.md](features/portal-proveedores-investigacion.md), G1).
+- **Condición IVA del receptor con los códigos de ARCA** (RG 5616/2024) — `CONDICION_IVA_AFIP` tenía los códigos corridos: a un monotributista se lo informaba como 4 (exento), a un exento como 5 (consumidor final), a un consumidor final como 6 (monotributo) y "No Responsable" como 3, que no existe. Ahora siguen la tabla oficial de ARCA "Tipos de responsables" (06/02/2025): 1 RI, 4 exento, 5 consumidor final, 6 monotributo, 13 monotributista social, 15 IVA no alcanzado (para "No Responsable"), 16 monotributo promovido (`condicionIvaAfipDesdeDescripcion` en `src/lib/constants/afip.ts`). Con la letra cruzada, ARCA rechaza el CAE.
+- **Factura A a monotributistas** (RG 5003/2021) — un comercio Responsable Inscripto le hacía Factura B a un monotributista. Ahora: RI a RI o monotributista → A; RI a cualquier otro → B; emisor monotributista o exento → C (`letraFacturaLocal`). El selector de la venta corrige solo la letra al cambiar de cliente.
+- **Leyenda de la Ley 27.618** en el ticket de los comprobantes A a monotributistas (factura y notas), al vender, al cobrar y al reimprimir (`src/lib/comprobantes/leyendaFiscal.ts`).
+- **Validación antes de pedir el CAE**: si la letra no corresponde a la condición del cliente, no se envía a ARCA y el mensaje dice qué comprobante corresponde (antes, error 10243 de ARCA).
+- Tests: `afip.test.ts`, `facturacion.service.test.ts`, `leyendaFiscal.test.ts`, `ComprobanteSelector.test.tsx` (23 nuevos). Falta probarlo en homologación.
+
 ### Correcciones encontradas al revisar la documentación (02/12/2026)
 - **Facturas del "puesto de caja separado" sin CAE** — con ese modo, las facturas A/B/C se emiten en el mostrador sin cobrar y no se enviaban a ARCA ni al emitirlas ni al cobrarlas en Caja › Cobros: quedaban sin CAE salvo un reproceso manual. Ahora `POST /api/cobros/[id]` las autoriza al cobrarlas, con el punto de venta de la sucursal donde se emitieron (o la de la caja si no tiene). Si ARCA rechaza o no responde, el cobro queda hecho, el ticket sale sin QR y avisa para reintentar desde Caja. El ticket del cobro lleva CAE, número de ARCA y QR. Tests nuevos: `src/app/api/cobros/[id]/route.test.ts` (8).
 - **Calificación inventada en la landing** — se quitó el `aggregateRating` (4,8 / 127) del JSON-LD de `src/app/page.tsx`: no había reseñas reales y Google penaliza los datos estructurados falsos.

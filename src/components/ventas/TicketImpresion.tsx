@@ -19,6 +19,8 @@ interface TicketProps {
     arcaStatus?: string;
     cae?: string;
     caeFchVto?: string;
+    /** Leyenda obligatoria impresa (por ejemplo, Factura A a monotributista). */
+    leyendaFiscal?: string | null;
     // Datos para QR AFIP
     cuitEmisor?: string;
     puntoVentaNum?: number;
@@ -359,6 +361,12 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
       });
 
       push(addSeparator());
+
+      // ── Leyenda fiscal (Factura A a monotributista, RG 5003) ──────
+      if (datosVenta.leyendaFiscal) {
+        wrapWords(datosVenta.leyendaFiscal).forEach((l) => push(addLine(l)));
+        push(addSeparator());
+      }
 
       // ── Pie ────────────────────────────────────────────────────────
       if (datosVenta.cae) {

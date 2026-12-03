@@ -269,6 +269,7 @@ export default function VentaFooter({
             ? Number(fiscal.puntoVenta)
             : 1,
         cbteNro: data.comprobante.cbteNumero ?? data.comprobante.numero,
+        leyendaFiscal: data.comprobante.leyendaFiscal ?? null,
       };
 
       setLastSaleData(ticketData);

@@ -34,7 +34,18 @@ flowchart TD
 
 ## 3. Tipos de comprobante
 
-La letra sale de la condición de IVA del comercio y del cliente. Las notas no tienen letra propia: usan la de la factura que corrigen (`getCbteTipoNotaCredito` / `getCbteTipoNotaDebito` en `src/lib/constants/afip.ts`).
+La letra sale de la condición de IVA del comercio y del cliente (`letraFacturaLocal` en `src/lib/constants/afip.ts`):
+
+| Emisor | Receptor | Letra |
+|---|---|---|
+| Responsable Inscripto | Responsable Inscripto o **monotributista** (RG 5003/2021) | A |
+| Responsable Inscripto | Consumidor final, exento, no alcanzado, del exterior… | B |
+| Monotributista o exento | Cualquiera | C |
+
+Las notas no tienen letra propia: usan la de la factura que corrigen (`getCbteTipoNotaCredito` / `getCbteTipoNotaDebito`).
+
+### Condición IVA del receptor (RG 5616/2024)
+Se informa en `CondicionIVAReceptorId` con los códigos de la tabla oficial de ARCA "Tipos de responsables" (`condicionIvaAfipDesdeDescripcion`): 1 Responsable Inscripto, 4 exento, 5 consumidor final, 6 monotributo, 13 monotributista social, 15 IVA no alcanzado ("No Responsable" se informa así), 16 monotributo promovido. Antes de pedir el CAE se valida que la letra corresponda a esa condición (`letraValidaParaReceptor`); si no, no se envía y el mensaje dice qué comprobante corresponde.
 
 | Comprobante | Tipo local | A | B | C |
 |---|---|---|---|---|
@@ -50,6 +61,7 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 - **Entorno**: `Configuracion.AfipEntornoProduccion` (falso = homologación). Si se usan certificados de homologación en producción, el error lo explica.
 - **Certificados**: `.crt` y `.key` cifrados con AES-256-GCM (`crypto.service.ts`); se guarda el vencimiento (`AfipCertificadoVence`).
 - **Comprobante A**: exige cliente con CUIT válido; sin CUIT no se envía y avisa.
+- **Comprobante A a monotributista**: el ticket lleva la leyenda de la Ley 27.618 (`src/lib/comprobantes/leyendaFiscal.ts`; la devuelven la venta, el cobro y el detalle del comprobante como `leyendaFiscal`).
 - **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (falta probar en homologación).
 - **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal.
 - **Corrección de un rechazado**: `PATCH /api/comprobantes` cambia fecha o tipo de una factura rechazada antes de reprocesarla.
@@ -78,7 +90,7 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 
 ## 7. Tests
 
-- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/app/api/cobros/[id]/route.test.ts` (autorización al cobrar), `src/lib/comprobantes/notaCredito.test.ts`.
+- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/app/api/cobros/[id]/route.test.ts` (autorización al cobrar), `src/lib/comprobantes/{notaCredito,leyendaFiscal}.test.ts`, `src/components/ventas/ComprobanteSelector.test.tsx` (letra y condición IVA del receptor).
 - **E2E**: el comercio E2E **no usa ARCA**; las fases 8 y 13 prueban NC y ND sin CAE. Las pruebas con ARCA se hacen a mano en homologación.
 
 ## 8. Documentación relacionada

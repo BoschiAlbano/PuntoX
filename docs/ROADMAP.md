@@ -4,14 +4,16 @@
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
-**Punto de partida:** todo lo construido está terminado y probado (949/949 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 02/12/2026).
+**Punto de partida:** todo lo construido está terminado y probado (972/972 unitarios, E2E fases 0–13 en verde, `tsc` y ESLint sin errores al 02/12/2026).
 
 ---
 
 ## 🔴 1. Antes de salir a producción
 
+- [ ] **A verificar con el contador: IVA contenido en el ticket** (Ley 27.743 de transparencia fiscal al consumidor). Hoy el ticket a consumidor final no lo informa.
 - [ ] **Definir límites y precios de cada plan.** Hoy son de ejemplo: $25.000 / $40.000 / $60.000; el Intermedio tiene 1 sucursal a propósito. Ver [saas/planes-saas.md](saas/planes-saas.md).
 - [ ] **Probar en homologación de ARCA**, que nunca se probaron contra ARCA real (sí con tests):
+  - una Factura A a un monotributista (con la leyenda) y una Factura B a consumidor final, para confirmar los códigos de condición IVA corregidos el 02/12/2026;
   - una factura A y una B con descuento global;
   - una factura del modo "puesto de caja separado" cobrada en Caja › Cobros (desde el 02/12/2026 se autoriza al cobrarla), incluido el caso de cobrarla otro día que el de emisión.
 - [ ] Agregar las redes reales (X, Instagram, LinkedIn) a la metadata y al JSON-LD de la landing cuando existan.

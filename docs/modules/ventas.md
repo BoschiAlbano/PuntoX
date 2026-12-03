@@ -10,7 +10,7 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 
 `components/ventas/VentasScreen.tsx`, con el estado de la venta en `store/ventaStore.ts` (Zustand).
 
-- **Tipo de comprobante** (`ComprobanteSelector`): Factura A/B/C (la letra sale de la condición de IVA del comercio y del cliente), Presupuesto o Remito.
+- **Tipo de comprobante** (`ComprobanteSelector`): Factura A/B/C, Presupuesto o Remito. La letra sale de la condición de IVA del comercio y del cliente (un comercio RI le hace Factura A a un monotributista, RG 5003) y se corrige sola al cambiar de cliente; ver [facturacion-afip.md](facturacion-afip.md).
 - **Cliente** (`ClienteSearch`, `ClienteSearchModal`): "Consumidor Final" por defecto (se crea solo si no existe).
 - **Lista de precios** (`PriceListSelector`): minorista, mayorista, etc.
 - **Búsqueda de productos** (`ProductSearch`) por código, código de barras o texto, en pestañas **Carrito / Buscar productos** en desktop y mobile ([features/ventas-busqueda-tabs.md](../features/ventas-busqueda-tabs.md)). Escáner con la cámara (`CameraScannerModal`).
@@ -18,7 +18,7 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 - **Renglones** (`VentaGrid`, `VentaProductosPanel`): cantidades, descuento por renglón y acciones masivas (eliminar, cambiar lista, descuento). Con "Unificar renglones" activado, el mismo artículo suma cantidad; desactivado (o con precio especial), va en otro renglón.
 - **Límite de venta** por artículo (`Articulo.LimiteVenta`) con aviso al superarlo.
 - **Totales y pagos** (`VentaFooter`, `PaymentModal`): descuento global en % o $, IVA y varias formas de pago en la misma venta.
-- **Ticket** (`TicketImpresion`): con letra, número de ARCA, CAE y QR cuando corresponde.
+- **Ticket** (`TicketImpresion`): con letra, número de ARCA, CAE y QR cuando corresponde, y la leyenda de la Ley 27.618 en los comprobantes A a monotributistas.
 
 ### Atajos de teclado
 

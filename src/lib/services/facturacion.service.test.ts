@@ -291,6 +291,7 @@ describe("autorizarComprobante — descuento del comprobante y CUIT", () => {
     total: number,
     detalles: unknown[],
     dni: string | null = "20123456786",
+    condicion = "Responsable Inscripto",
   ) => ({
     Id: 1n,
     TenantId: 1n,
@@ -307,7 +308,7 @@ describe("autorizarComprobante — descuento del comprobante y CUIT", () => {
       ClienteId: 5n,
       Persona_Cliente: {
         CondicionIvaId: 1n,
-        CondicionIva: { Descripcion: "Responsable Inscripto" },
+        CondicionIva: { Descripcion: condicion },
         Persona: { Dni: dni },
       },
     },
@@ -336,7 +337,13 @@ describe("autorizarComprobante — descuento del comprobante y CUIT", () => {
 
   it("con importes que redondean, la suma sigue cerrando al centavo", async () => {
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
-      factura(2, 90.01, [renglon(33.33, 21), renglon(33.33, 10.5), renglon(33.35, 21)]) as any,
+      factura(
+        2,
+        90.01,
+        [renglon(33.33, 21), renglon(33.33, 10.5), renglon(33.35, 21)],
+        null,
+        "Consumidor Final",
+      ) as any,
     );
     await autorizarComprobante(1n, 1n, 1n);
     const v = enviado();
@@ -352,5 +359,62 @@ describe("autorizarComprobante — descuento del comprobante y CUIT", () => {
     expect(r.errores).toContain("requieren el CUIT");
     expect(autorizarVoucher).not.toHaveBeenCalled();
     expect(prisma.facturaElectronica.create).not.toHaveBeenCalled();
+  });
+
+  describe("condición IVA del receptor (RG 5616) y letra (RG 5003)", () => {
+    it("informa a ARCA los códigos de su tabla: RI 1, monotributo 6, consumidor final 5, exento 4", async () => {
+      const casos: [number, string, string | null, number][] = [
+        [1, "Responsable Inscripto", "20123456786", 1],
+        [1, "Monotributista", "20123456786", 6],
+        [2, "Consumidor Final", null, 5],
+        [2, "Exento", "20123456786", 4],
+      ];
+      for (const [tipo, condicion, dni, esperado] of casos) {
+        vi.mocked(autorizarVoucher).mockClear();
+        vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+          factura(tipo, 1210, [renglon(1210, 21)], dni, condicion) as any,
+        );
+        const r = await autorizarComprobante(1n, 1n, 1n);
+        expect(r.success, condicion).toBe(true);
+        expect(enviado().CondicionIVAReceptorId, condicion).toBe(esperado);
+      }
+    });
+
+    it("una Factura A a un monotributista se envía (RG 5003)", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+        factura(1, 1210, [renglon(1210, 21)], "20123456786", "Monotributista") as any,
+      );
+      const r = await autorizarComprobante(1n, 1n, 1n);
+      expect(r.success).toBe(true);
+      expect(enviado()).toMatchObject({ CbteTipo: 1, DocTipo: 80 });
+    });
+
+    it("una Factura B a un monotributista no se envía y explica que corresponde la A", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+        factura(2, 1210, [renglon(1210, 21)], "20123456786", "Monotributista") as any,
+      );
+      const r = await autorizarComprobante(1n, 1n, 1n);
+      expect(r.success).toBe(false);
+      expect(r.errores).toContain("monotributista le corresponde un comprobante A");
+      expect(autorizarVoucher).not.toHaveBeenCalled();
+    });
+
+    it("una Factura A a un consumidor final no se envía", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+        factura(1, 1210, [renglon(1210, 21)], "20123456786", "Consumidor Final") as any,
+      );
+      const r = await autorizarComprobante(1n, 1n, 1n);
+      expect(r.success).toBe(false);
+      expect(r.errores).toContain("solo para clientes Responsables Inscriptos o monotributistas");
+      expect(autorizarVoucher).not.toHaveBeenCalled();
+    });
+
+    it("una Factura C admite cualquier condición del receptor", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+        factura(3, 1210, [renglon(1210, 0)], "20123456786", "Responsable Inscripto") as any,
+      );
+      const r = await autorizarComprobante(1n, 1n, 1n);
+      expect(r.success).toBe(true);
+    });
   });
 });

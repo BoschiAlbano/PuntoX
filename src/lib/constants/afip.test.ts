@@ -7,6 +7,11 @@ import {
   getCbteTipoNotaCredito,
   getCbteTipoNotaDebito,
   CBTE_TIPO_AFIP,
+  condicionIvaAfipDesdeDescripcion,
+  letraFacturaLocal,
+  letraValidaParaReceptor,
+  leyendaFiscalComprobante,
+  LEYENDA_FACTURA_A_MONOTRIBUTO,
 } from "./afip";
 
 describe("requiereAutorizacionAfip", () => {
@@ -61,5 +66,73 @@ describe("getCbteTipoNotaDebito", () => {
     expect(getCbteTipoNotaDebito(4)).toBeNull(); // Presupuesto
     expect(getCbteTipoNotaDebito(6)).toBeNull(); // Nota de Crédito
     expect(getCbteTipoNotaDebito(10)).toBeNull(); // Nota de Débito
+  });
+});
+
+describe("condicionIvaAfipDesdeDescripcion (tabla de ARCA, RG 5616)", () => {
+  it("usa los códigos de la tabla oficial", () => {
+    expect(condicionIvaAfipDesdeDescripcion("Responsable Inscripto")).toBe(1);
+    expect(condicionIvaAfipDesdeDescripcion("Exento")).toBe(4);
+    expect(condicionIvaAfipDesdeDescripcion("Consumidor Final")).toBe(5);
+    expect(condicionIvaAfipDesdeDescripcion("Monotributista")).toBe(6);
+  });
+
+  it("reconoce variantes de monotributo y no distingue mayúsculas ni acentos", () => {
+    expect(condicionIvaAfipDesdeDescripcion("RESPONSABLE MONOTRIBUTO")).toBe(6);
+    expect(condicionIvaAfipDesdeDescripcion("Monotributista Social")).toBe(13);
+    expect(condicionIvaAfipDesdeDescripcion("Monotributo Trabajador Independiente Promovido")).toBe(16);
+    expect(condicionIvaAfipDesdeDescripcion("IVA Sujeto Exento")).toBe(4);
+  });
+
+  it("'No Responsable' (no existe en ARCA) se informa como IVA No Alcanzado", () => {
+    expect(condicionIvaAfipDesdeDescripcion("No Responsable")).toBe(15);
+  });
+
+  it("sin descripción o desconocida, consumidor final", () => {
+    expect(condicionIvaAfipDesdeDescripcion(null)).toBe(5);
+    expect(condicionIvaAfipDesdeDescripcion("")).toBe(5);
+    expect(condicionIvaAfipDesdeDescripcion("otra cosa")).toBe(5);
+  });
+});
+
+describe("letraFacturaLocal", () => {
+  const RI = 1, EXENTO = 4, CF = 5, MONO = 6;
+
+  it("RI a RI o a monotributista: Factura A (RG 5003)", () => {
+    expect(letraFacturaLocal(RI, RI)).toBe(1);
+    expect(letraFacturaLocal(RI, MONO)).toBe(1);
+    expect(letraFacturaLocal(RI, 13)).toBe(1);
+  });
+
+  it("RI a consumidor final o exento: Factura B", () => {
+    expect(letraFacturaLocal(RI, CF)).toBe(2);
+    expect(letraFacturaLocal(RI, EXENTO)).toBe(2);
+  });
+
+  it("emisor monotributista o exento: siempre Factura C", () => {
+    expect(letraFacturaLocal(MONO, RI)).toBe(3);
+    expect(letraFacturaLocal(EXENTO, CF)).toBe(3);
+  });
+});
+
+describe("letraValidaParaReceptor", () => {
+  it("A solo para RI y monotributo; B para el resto; C para todos", () => {
+    expect(letraValidaParaReceptor(CBTE_TIPO_AFIP.FACTURA_A, 6)).toBe(true);
+    expect(letraValidaParaReceptor(CBTE_TIPO_AFIP.FACTURA_A, 5)).toBe(false);
+    expect(letraValidaParaReceptor(CBTE_TIPO_AFIP.NOTA_CREDITO_B, 6)).toBe(false);
+    expect(letraValidaParaReceptor(CBTE_TIPO_AFIP.FACTURA_B, 5)).toBe(true);
+    expect(letraValidaParaReceptor(CBTE_TIPO_AFIP.FACTURA_C, 1)).toBe(true);
+  });
+});
+
+describe("leyendaFiscalComprobante", () => {
+  it("Factura A a monotributista lleva la leyenda de la Ley 27.618", () => {
+    expect(leyendaFiscalComprobante(1, 6)).toBe(LEYENDA_FACTURA_A_MONOTRIBUTO);
+    expect(LEYENDA_FACTURA_A_MONOTRIBUTO).toContain("Ley Nº 27.618");
+  });
+
+  it("Factura A a RI o Factura B no llevan leyenda", () => {
+    expect(leyendaFiscalComprobante(1, 1)).toBeNull();
+    expect(leyendaFiscalComprobante(2, 5)).toBeNull();
   });
 });

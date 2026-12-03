@@ -376,6 +376,7 @@ export default function ComprobanteDetalleScreen({
         cuitEmisor: configuracion?.cuit || "",
         puntoVentaNum: fe?.PuntoVenta,
         cbteNro: fe?.CbteNumero,
+        leyendaFiscal: selectedTicket.leyendaFiscal ?? null,
       }
     : null;
 

@@ -101,29 +101,146 @@ export const MONEDA_LOCAL_A_AFIP: Record<string, string> = {
   'EUR': MONEDA_AFIP.EURO,
 };
 
-// Condiciones IVA que determinan tipo de factura
+/**
+ * Condición frente al IVA del receptor (`CondicionIVAReceptorId` de WSFEv1,
+ * obligatorio por la RG 5616/2024). Códigos de la tabla oficial de ARCA
+ * "Tipos de responsables" (TABLA-TIPO-RESPONSABLES-V.0-06022025.xls, en
+ * https://www.arca.gob.ar/fe/ayuda/tablas.asp).
+ *
+ * Antes estaban corridos (monotributista = 4, exento = 5, consumidor final =
+ * 6): ARCA recibía a un consumidor final como monotributista, lo que no
+ * corresponde a una Factura B.
+ */
 export const CONDICION_IVA_AFIP = {
   RESPONSABLE_INSCRIPTO: 1,
-  RESPONSABLE_NO_INSCRIPTO: 2,
-  NO_RESPONSABLE: 3,
-  MONOTRIBUTISTA: 4,
-  EXENTO: 5,
-  CONSUMIDOR_FINAL: 6,
+  EXENTO: 4,
+  CONSUMIDOR_FINAL: 5,
+  MONOTRIBUTO: 6,
   NO_CATEGORIZADO: 7,
-  IMPORTADOR: 8,
-  EXTERIOR: 9,
-  LIBERADO: 10,
-  IVA_RNI_AGENTE_RETENCION: 11,
+  PROVEEDOR_EXTERIOR: 8,
+  CLIENTE_EXTERIOR: 9,
+  IVA_LIBERADO: 10,
+  MONOTRIBUTISTA_SOCIAL: 13,
+  IVA_NO_ALCANZADO: 15,
+  MONOTRIBUTO_TRABAJADOR_PROMOVIDO: 16,
 } as const;
 
-// Mapeo: descripción local de CondicionIva → código AFIP
-export const CONDICION_IVA_LOCAL_TO_AFIP: Record<string, number> = {
-  "responsable inscripto": CONDICION_IVA_AFIP.RESPONSABLE_INSCRIPTO,
-  "monotributista": CONDICION_IVA_AFIP.MONOTRIBUTISTA,
-  "exento": CONDICION_IVA_AFIP.EXENTO,
-  "no responsable": CONDICION_IVA_AFIP.NO_RESPONSABLE,
-  "consumidor final": CONDICION_IVA_AFIP.CONSUMIDOR_FINAL,
-};
+/** Condiciones de monotributo (RG 5003: reciben Factura A de un Responsable Inscripto). */
+const CONDICIONES_MONOTRIBUTO: number[] = [
+  CONDICION_IVA_AFIP.MONOTRIBUTO,
+  CONDICION_IVA_AFIP.MONOTRIBUTISTA_SOCIAL,
+  CONDICION_IVA_AFIP.MONOTRIBUTO_TRABAJADOR_PROMOVIDO,
+];
+
+/** Condiciones del receptor que reciben Factura A de un Responsable Inscripto. */
+const CONDICIONES_FACTURA_A: number[] = [
+  CONDICION_IVA_AFIP.RESPONSABLE_INSCRIPTO,
+  ...CONDICIONES_MONOTRIBUTO,
+];
+
+function normalizar(texto: string): string {
+  return texto
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .trim();
+}
+
+/**
+ * Código de ARCA a partir de la descripción de `CondicionIva` (catálogo local,
+ * texto libre). Sin coincidencia, se trata como consumidor final.
+ */
+export function condicionIvaAfipDesdeDescripcion(
+  descripcion: string | null | undefined,
+): number {
+  const d = normalizar(descripcion ?? "");
+  if (!d) return CONDICION_IVA_AFIP.CONSUMIDOR_FINAL;
+  if (d.includes("monotribut")) {
+    if (d.includes("social")) return CONDICION_IVA_AFIP.MONOTRIBUTISTA_SOCIAL;
+    if (d.includes("promovido")) return CONDICION_IVA_AFIP.MONOTRIBUTO_TRABAJADOR_PROMOVIDO;
+    return CONDICION_IVA_AFIP.MONOTRIBUTO;
+  }
+  if (d.includes("responsable inscripto")) return CONDICION_IVA_AFIP.RESPONSABLE_INSCRIPTO;
+  if (d.includes("exento")) return CONDICION_IVA_AFIP.EXENTO;
+  if (d.includes("consumidor final")) return CONDICION_IVA_AFIP.CONSUMIDOR_FINAL;
+  // "No Responsable" no existe en la tabla de ARCA: el equivalente vigente es
+  // "IVA No Alcanzado" (recibe Factura B).
+  if (d.includes("no alcanzado") || d.includes("no responsable")) {
+    return CONDICION_IVA_AFIP.IVA_NO_ALCANZADO;
+  }
+  if (d.includes("no categorizado")) return CONDICION_IVA_AFIP.NO_CATEGORIZADO;
+  if (d.includes("liberado")) return CONDICION_IVA_AFIP.IVA_LIBERADO;
+  if (d.includes("exterior")) {
+    return d.includes("proveedor")
+      ? CONDICION_IVA_AFIP.PROVEEDOR_EXTERIOR
+      : CONDICION_IVA_AFIP.CLIENTE_EXTERIOR;
+  }
+  return CONDICION_IVA_AFIP.CONSUMIDOR_FINAL;
+}
+
+export function esCondicionMonotributo(condicionIva: number): boolean {
+  return CONDICIONES_MONOTRIBUTO.includes(condicionIva);
+}
+
+/**
+ * Letra de la factura (tipo local 1 = A, 2 = B, 3 = C) según la condición del
+ * emisor y del receptor:
+ * - Emisor Responsable Inscripto + receptor Responsable Inscripto o
+ *   monotributista → Factura A (los monotributistas, por la RG 5003/2021).
+ * - Emisor Responsable Inscripto + cualquier otro receptor → Factura B.
+ * - Emisor monotributista o exento → Factura C.
+ */
+export function letraFacturaLocal(
+  condicionEmisor: number,
+  condicionReceptor: number,
+): 1 | 2 | 3 {
+  if (condicionEmisor !== CONDICION_IVA_AFIP.RESPONSABLE_INSCRIPTO) return 3;
+  return CONDICIONES_FACTURA_A.includes(condicionReceptor) ? 1 : 2;
+}
+
+/**
+ * ¿La letra del comprobante AFIP corresponde a la condición del receptor?
+ * ARCA rechaza la combinación incorrecta (RG 5616). Los comprobantes C
+ * admiten cualquier condición.
+ */
+export function letraValidaParaReceptor(
+  cbteTipoAfip: number,
+  condicionReceptor: number,
+): boolean {
+  const esA = ([
+    CBTE_TIPO_AFIP.FACTURA_A,
+    CBTE_TIPO_AFIP.NOTA_DEBITO_A,
+    CBTE_TIPO_AFIP.NOTA_CREDITO_A,
+  ] as number[]).includes(cbteTipoAfip);
+  const esB = ([
+    CBTE_TIPO_AFIP.FACTURA_B,
+    CBTE_TIPO_AFIP.NOTA_DEBITO_B,
+    CBTE_TIPO_AFIP.NOTA_CREDITO_B,
+  ] as number[]).includes(cbteTipoAfip);
+  if (esA) return CONDICIONES_FACTURA_A.includes(condicionReceptor);
+  if (esB) return !CONDICIONES_FACTURA_A.includes(condicionReceptor);
+  return true;
+}
+
+/**
+ * Leyenda obligatoria en los comprobantes A emitidos a monotributistas
+ * (RG 5003/2021, Ley 27.618).
+ */
+export const LEYENDA_FACTURA_A_MONOTRIBUTO =
+  "El crédito fiscal discriminado en el presente comprobante, sólo podrá ser computado a efectos del Régimen de Sostenimiento e Inclusión Fiscal para Pequeños Contribuyentes de la Ley Nº 27.618";
+
+/** Leyenda fiscal que va impresa en el comprobante, o null si no lleva. */
+export function leyendaFiscalComprobante(
+  tipoLocal: number,
+  condicionReceptor: number,
+): string | null {
+  // Factura A (1); Notas de Crédito (6) y Débito (10) se imprimen con la letra
+  // de su factura, así que quien llama pasa el tipo de esa factura.
+  if (tipoLocal === 1 && esCondicionMonotributo(condicionReceptor)) {
+    return LEYENDA_FACTURA_A_MONOTRIBUTO;
+  }
+  return null;
+}
 
 // Estados de factura electrónica
 export const ESTADO_FACTURA_ELECTRONICA = {
@@ -159,11 +276,9 @@ export const ESTADO_FE_LABELS: Record<string, string> = {
 };
 
 /**
- * Determina qué tipo de comprobante AFIP emitir según condición IVA del emisor y receptor.
- * Regla:
- * - Emisor Resp. Inscripto + Receptor Resp. Inscripto → Factura A
- * - Emisor Resp. Inscripto + Receptor Consumidor Final/Exento/Monotributista → Factura B
- * - Emisor Monotributista/Exento + Cualquier receptor → Factura C
+ * Mapea el tipo local de factura (1/2/3) al código AFIP. La letra se elige
+ * antes, con `letraFacturaLocal` (los parámetros de condición se conservan
+ * por compatibilidad y no se usan).
  */
 export function determinarTipoCbteAfip(
   condicionIvaEmisor: number,

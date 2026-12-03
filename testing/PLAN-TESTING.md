@@ -28,7 +28,7 @@ Plan unificado: principios, tipos de test, fases y criterios. Los fallos y halla
 
 ## 3. Plan por fases
 
-> **Registro histórico (2025–2026).** Todas las fases se cumplieron: la suite tiene hoy 949 tests en 188 archivos y los E2E pasaron a las 14 fases de `e2e/journey/`. Algunas rutas nombradas abajo ya no existen (`auth/register`, `auth/get-email-by-username`). El estado vigente está en [GUIA.md](GUIA.md).
+> **Registro histórico (2025–2026).** Todas las fases se cumplieron: la suite tiene hoy 972 tests en 190 archivos y los E2E pasaron a las 14 fases de `e2e/journey/`. Algunas rutas nombradas abajo ya no existen (`auth/register`, `auth/get-email-by-username`). El estado vigente está en [GUIA.md](GUIA.md).
 
 ### Fase 1 — API prioritaria ✅ (completada)
 

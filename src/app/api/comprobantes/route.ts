@@ -19,6 +19,7 @@ import { acreditadoDe, aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
 import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import { isFacturacionElectronicaHabilitada, autorizarComprobante } from "@/lib/services/facturacion.service";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
+import { leyendaFiscalDeComprobante } from "@/lib/comprobantes/leyendaFiscal";
 
 /** Lo que se muestra de la factura que corrige una nota de crédito o débito. */
 const SELECT_FACTURA_ASOCIADA = {
@@ -532,6 +533,8 @@ export async function POST(req: NextRequest) {
           arcaErrores: arcaResult?.success === false
             ? [arcaResult.errores, arcaResult.observaciones].filter(Boolean).join(' | ')
             : undefined,
+          // Leyenda que va impresa (Factura A a monotributista, RG 5003)
+          leyendaFiscal: await leyendaFiscalDeComprobante(resultado.Id, tenantIdBigInt),
         },
       },
       { status: 201 },
@@ -692,6 +695,8 @@ export async function GET(req: NextRequest) {
         notasDebito,
         notasCredito,
         disponibleNotaCredito,
+        // Para la reimpresión del ticket (Factura A a monotributista, RG 5003)
+        leyendaFiscal: await leyendaFiscalDeComprobante(comprobante.Id, tenantIdBigInt),
       }),
       {
         headers: { "Content-Type": "application/json" },

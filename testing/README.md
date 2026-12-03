@@ -4,7 +4,7 @@
 
 Documentación de los tests unitarios y de integración (Vitest). El panorama completo, con los E2E de Playwright, está en [docs/TESTING.md](../docs/TESTING.md).
 
-**Estado:** 949/949 tests de Vitest en verde (188 archivos) y E2E fases 0–13 con 152 en verde, 1 salteado y 0 fallos.
+**Estado:** 972/972 tests de Vitest en verde (190 archivos) y E2E fases 0–13 con 152 en verde, 1 salteado y 0 fallos.
 
 | Documento | Para qué |
 |---|---|

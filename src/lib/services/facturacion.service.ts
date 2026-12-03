@@ -24,7 +24,9 @@ import {
   RESULTADO_AFIP,
   DOC_TIPO_AFIP,
   CONDICION_IVA_AFIP,
-  CONDICION_IVA_LOCAL_TO_AFIP,
+  condicionIvaAfipDesdeDescripcion,
+  esCondicionMonotributo,
+  letraValidaParaReceptor,
   requiereAutorizacionAfip,
   getCbteTipoNotaCredito,
   getCbteTipoNotaDebito,
@@ -437,6 +439,20 @@ export async function autorizarComprobante(
       CBTE_TIPO_AFIP.NOTA_CREDITO_A,
     ] as number[]
   ).includes(cbteTipoAfip);
+  // La letra tiene que corresponder a la condición del cliente (RG 5616):
+  // si no, ARCA rechaza con el error 10243, poco claro para el usuario.
+  if (!letraValidaParaReceptor(cbteTipoAfip, voucherData.CondicionIVAReceptorId)) {
+    const esMonotributo = esCondicionMonotributo(voucherData.CondicionIVAReceptorId);
+    return {
+      success: false,
+      errores: esComprobanteA
+        ? "El comprobante A es solo para clientes Responsables Inscriptos o monotributistas. Revisá la condición de IVA del cliente o emití un comprobante B."
+        : esMonotributo
+          ? "A un cliente monotributista le corresponde un comprobante A (RG 5003). Cambiá el tipo de comprobante y reprocesalo desde Caja."
+          : "A un cliente Responsable Inscripto le corresponde un comprobante A. Cambiá el tipo de comprobante y reprocesalo desde Caja.",
+    };
+  }
+
   if (esComprobanteA && voucherData.DocTipo !== DOC_TIPO_AFIP.CUIT) {
     return {
       success: false,
@@ -554,12 +570,10 @@ function prepararDatosAfip(
   const clienteData =
     comprobante.Comprobante_Factura?.Persona_Cliente ??
     facturaAsociada?.Comprobante_Factura?.Persona_Cliente;
-  let condicionIva: number = CONDICION_IVA_AFIP.CONSUMIDOR_FINAL;
-
-  if (clienteData?.CondicionIva?.Descripcion) {
-    const desc = clienteData.CondicionIva.Descripcion.toLowerCase();
-    condicionIva = CONDICION_IVA_LOCAL_TO_AFIP[desc] ?? condicionIva;
-  }
+  // Código de la tabla de ARCA (RG 5616): sin condición cargada, consumidor final
+  const condicionIva: number = condicionIvaAfipDesdeDescripcion(
+    clienteData?.CondicionIva?.Descripcion,
+  );
 
   const esConsumidorFinal =
     condicionIva === CONDICION_IVA_AFIP.CONSUMIDOR_FINAL;
