@@ -52,6 +52,8 @@ export async function GET(req: NextRequest) {
             TieneLimiteCompra: true,
             MontoMaximoCtaCte: true,
             ListaPrecioId: true,
+            // La letra de la factura depende de la condición del cliente
+            CondicionIvaId: true,
           },
         },
       },
@@ -212,6 +214,9 @@ export async function GET(req: NextRequest) {
         tieneLimiteCompra: tieneLimite,
         montoMaximoCtaCte: montoMaximo,
         ListaPrecioId: c.Persona_Cliente?.ListaPrecioId ? Number(c.Persona_Cliente.ListaPrecioId) : null,
+        condicionIvaId: c.Persona_Cliente?.CondicionIvaId
+          ? Number(c.Persona_Cliente.CondicionIvaId)
+          : null,
         saldoActual: Number(saldo.toFixed(2)),
         margenDisponible: tieneLimite
           ? Number((montoMaximo - saldo).toFixed(2))

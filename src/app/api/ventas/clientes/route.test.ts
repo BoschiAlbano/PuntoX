@@ -78,5 +78,44 @@ describe("GET /api/ventas/clientes", () => {
     expect(data[0].nombre).toBe("Juan");
     expect(data[0].apellido).toBe("Pérez");
     expect(data[0].nombreCompleto).toBe("Juan Pérez");
+    expect(data[0].condicionIvaId).toBeNull();
+  });
+
+  it("devuelve la condición IVA del cliente (decide la letra de la factura)", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 1,
+      user: {} as any,
+      sucursalId: 0,
+      isSuperAdmin: false,
+      permissions: ["clientes"],
+    });
+    vi.mocked(prisma.persona.findMany).mockResolvedValue([
+      {
+        Id: BigInt(2),
+        Nombre: "Kiosco",
+        Apellido: "Monotributista",
+        Dni: "20123456786",
+        Mail: null,
+        Direccion: null,
+        Persona_Cliente: {
+          Id: 2,
+          ActivarCtaCte: false,
+          TieneLimiteCompra: false,
+          MontoMaximoCtaCte: 0,
+          ListaPrecioId: null,
+          CondicionIvaId: BigInt(3),
+        },
+      },
+    ] as any);
+
+    const req = new NextRequest("http://localhost:3000/api/ventas/clientes");
+    const res = await GET(req);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data[0].condicionIvaId).toBe(3);
+    const select = vi.mocked(prisma.persona.findMany).mock.calls[0][0]!.select as any;
+    expect(select.Persona_Cliente.select.CondicionIvaId).toBe(true);
   });
 });

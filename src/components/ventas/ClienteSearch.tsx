@@ -25,6 +25,9 @@ export default function ClienteSearch({
       Mail: client.mail,
       Direccion: client.direccion,
       ListaPrecioId: client.ListaPrecioId,
+      // Sin esto el selector de comprobante tomaba a todos como Consumidor
+      // Final y solo ofrecía la Factura B (o la C)
+      CondicionIvaId: client.condicionIvaId ?? null,
       Persona_Cliente: {
         ActivarCtaCte: client.activarCtaCte,
         TieneLimiteCompra: client.tieneLimiteCompra,
@@ -47,6 +50,7 @@ export default function ClienteSearch({
       Mail: consumidorFinalSchema.Mail,
       Direccion: consumidorFinalSchema.Direccion,
       ListaPrecioId: null,
+      CondicionIvaId: null,
       Persona_Cliente: {
         ActivarCtaCte: false,
         TieneLimiteCompra: false,
