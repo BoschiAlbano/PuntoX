@@ -3,7 +3,7 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-001` |
-| **Versión** | `2.5.0` |
+| **Versión** | `2.5.1` |
 | **Estado** | 🟡 **PROPUESTO / EN REVISIÓN** |
 | **Fecha de actualización** | 2026-12-02 |
 | **Investigación del rubro** | [portal-proveedores-investigacion.md](portal-proveedores-investigacion.md) |
@@ -22,6 +22,7 @@
 | 2.4.1 | 2026-12-01 | **D10**: un pedido por debajo del monto mínimo no se envía, sin recargo ni excepciones, cualquiera sea su origen. Se elimina la excepción con motivo para pedidos internos y de preventista. N6 queda solo para el mínimo por zona. |
 | 2.4.2 | 2026-12-01 | **D11**: un único monto mínimo por proveedor, igual para todas las tiendas. Se eliminan el mínimo propio por tienda (`VinculoComercial.MontoMinimoPedido`) y la pregunta N6 sobre el mínimo por zona. |
 | 2.5.0 | 2026-12-02 | Cambios surgidos de la [investigación del rubro](portal-proveedores-investigacion.md): **unidad de venta por bulto** y conversión en la recepción (§3.1, §3.6); **fecha de entrega** por zonas de reparto y horario de corte (§3.2.2); **plazo de pago y deuda vencida** (§3.8, motivo `DEUDA_VENCIDA`); **devoluciones y cambios** después de la entrega (§3.9); **cambios de precio con fecha de vigencia** (§3.10); **percepciones e impuestos internos** en la factura, en el primer lanzamiento (§3.11). **Vínculo por invitación** del proveedor, sin depender del directorio (§4.1). **Plan por etapas** (§13). Decisiones D12–D18. Requisito previo cumplido: Factura A a monotributistas y condición IVA del receptor con los códigos de ARCA (02/12/2026). |
+| 2.5.1 | 2026-12-02 | **D19 (ex N3)**: el POS del proveedor no puede vender stock reservado (ni con permiso ni con stock negativo); vuelve a la venta cuando la reserva se libera. **D20 (ex N4)**: el módulo de preventa va incluido en el Plan Proveedor. |
 
 ---
 
@@ -100,7 +101,7 @@ Desde la v2.0 se agrega `Tipo` al `Tenant` (`TIENDA` | `PROVEEDOR`) y el proveed
 |---|---|---|
 | Catálogo de productos | `Articulo`, `Marca`, `Rubro`, `UnidadMedida`, `Iva` | Publicación aparte en `PublicacionArticulo` (§3.1). |
 | Stock por depósito | `Sucursal` + `ArticuloStock` | Las sucursales del proveedor funcionan como depósitos. Se agrega `CantidadReservada` (§3.3). |
-| Venta al público | POS / Ventas | Sin cambios. Muestra el stock disponible descontando lo reservado (§11, N3). |
+| Venta al público | POS / Ventas | Vende solo el stock **disponible** (descontando lo reservado); lo reservado no se puede vender (D19). |
 | Venta de un pedido B2B | Ventas + `Comprobante` + `FacturaElectronica` (ARCA) | La venta se genera desde el pedido, con los mismos comprobantes, reglas de facturación y descuento de stock que hoy (§3.4). |
 | Diferencias en la entrega | Notas de Crédito (ARCA) | Faltantes, roturas o rechazos se corrigen con una nota de crédito (§3.5). |
 | Precios mayoristas y por cliente | `ListaPrecio` + `PrecioLista` + `Persona_Cliente.ListaPrecioId` | Se asigna una lista por cliente (reemplaza el "descuento especial" de la v1.1). |
@@ -132,7 +133,7 @@ Desde la v2.0 se agrega `Tipo` al `Tenant` (`TIENDA` | `PROVEEDOR`) y el proveed
 "Núcleo compartido" = vive en el núcleo (ventas, cuentas corrientes, precios, facturación) y lo usa cualquier comercio, sea tienda o proveedor, sin condiciones por tipo (regla 1 de §2.5).
 
 ### 2.3 Plan, alta y verificación
-- **Plan Proveedor**: un plan nuevo y único para proveedores. Incluye todo lo del **Plan Pro** de las tiendas más los módulos de proveedor (publicaciones, pedidos B2B, comunicados y entregas). Se carga como un `PlanSaaS` más, desde el superadmin.
+- **Plan Proveedor**: un plan nuevo y único para proveedores. Incluye todo lo del **Plan Pro** de las tiendas más los módulos de proveedor (publicaciones, pedidos B2B, comunicados y entregas) y el **módulo de preventa** (D20), que el proveedor activa si lo usa. Se carga como un `PlanSaaS` más, desde el superadmin.
 - **Alta**: el tipo (`TIENDA` o `PROVEEDOR`) se elige al registrarse o al crear el tenant desde el superadmin, y no se cambia después.
 - **Verificación**: la hace el **superadmin**, que revisa el CUIT y la actividad, desde la ficha del tenant. Hasta que esté verificado, el proveedor puede usar todo el sistema y trabajar con sus clientes aprobados, pero **no aparece en el directorio** del Marketplace y sus publicaciones públicas solo las ven sus clientes.
 
@@ -237,7 +238,7 @@ Relevado sobre las pantallas existentes en `src/app/(dashboard)` y `src/app/(sup
 | Pantalla | Quién | Ajuste |
 |---|---|---|
 | `/dashboard` | Proveedor | Tarjetas de distribución (§6), registradas por el módulo de Marketplace. |
-| `/ventas` (POS) | Proveedor | Stock **disponible** (`Stock − CantidadReservada`) con aviso al vender lo reservado (N3). Se puede abrir **precargada desde un pedido** (`/ventas?pedido=123`): cliente, renglones, precios y condición de pago; al emitir, libera la reserva y vincula la venta al pedido. |
+| `/ventas` (POS) | Proveedor | Stock **disponible** (`Stock − CantidadReservada`): **no deja vender lo reservado** (D19), ni siquiera si el artículo permite stock negativo; el aviso dice cuánto hay reservado y por cuántos pedidos. Se puede abrir **precargada desde un pedido** (`/ventas?pedido=123`): cliente, renglones, precios y condición de pago; al emitir, libera la reserva y vincula la venta al pedido. |
 | `/productos`, `/productos/[id]`, `/productos/new` | Proveedor | Columnas "Publicado" y "Reservado"; acciones masivas "Publicar / Pausar en Marketplace"; en la ficha, acceso directo a su publicación. Para cualquier comercio: **impuesto interno** del artículo (§3.11). |
 | `/productos/actualizar-precios` | Ambos | Además de "aplicar ahora", **programar** el cambio para una fecha (§3.10). |
 | `/configuracion/fiscal` | Ambos | Igual que hoy (ARCA, puntos de venta) más **percepciones**: regímenes en los que el comercio es agente e importación del padrón (§3.11). |
@@ -656,7 +657,7 @@ El carrito aplica la promoción vigente, el pedido guarda el precio con descuent
 
 ## 5. Funcionalidad 3: Módulo opcional de Preventa
 
-> **Alcance**: módulo **opcional** que se implementa **al final** (fases 7 y 8). El núcleo (publicación, pedidos, venta, entregas y comunicados) funciona sin él. Se activa por proveedor (`PerfilProveedor.ModuloPreventaActivo`). Se documenta ahora para que el diseño del núcleo no lo bloquee.
+> **Alcance**: módulo **opcional** que se implementa **al final** (fases 7 y 8). El núcleo (publicación, pedidos, venta, entregas y comunicados) funciona sin él. Se activa por proveedor (`PerfilProveedor.ModuloPreventaActivo`) y va **incluido en el Plan Proveedor**, sin costo adicional (D20). Se documenta ahora para que el diseño del núcleo no lo bloquee.
 
 ### 5.1 Quiénes son
 Preventistas y repartidores son **empleados del proveedor**: se dan de alta en el módulo de Empleados (`Persona_Empleado` + `Usuario`) y se les asigna el perfil predefinido "Preventista" o "Repartidor" (o ambos). No hay un tipo de usuario nuevo.
@@ -1222,6 +1223,8 @@ La apertura, el cierre y la rendición de caja usan los endpoints de caja existe
 | D15 | ¿Cómo se anuncian los aumentos? | **Cambios de precio con fecha de vigencia** (núcleo), aplicados por una tarea diaria, con comunicado `CAMBIO_PRECIO` opcional y aviso en el carrito (§3.10). |
 | D16 | ¿La fecha de entrega depende del módulo de preventa? | **No.** Zonas de reparto y horario de corte son del núcleo; la preventa las reutiliza (§3.2.2). |
 | D17 | ¿Percepciones e impuestos internos en el primer lanzamiento? | **Sí** (decisión del 02/12/2026). Son del núcleo: regímenes de percepción, alícuota por cliente (padrón o manual), impuestos internos por artículo y `Tributos` en la factura electrónica (§3.11). |
+| D19 (ex N3) | ¿La venta al público del proveedor puede usar stock reservado? | **No.** El POS y cualquier venta directa venden solo el **disponible** (`Stock − CantidadReservada`), sin excepción por permiso ni por stock negativo. El stock reservado vuelve a estar a la venta cuando se libera: la tienda cancela el pedido, el proveedor lo rechaza, la reserva vence o se factura menos de lo reservado (§3.3). |
+| D20 (ex N4) | ¿El módulo de preventa va incluido en el Plan Proveedor o es un adicional? | **Incluido** en el Plan Proveedor, sin costo adicional. El proveedor lo activa si lo usa (`PerfilProveedor.ModuloPreventaActivo`). |
 | D18 | ¿Cómo se lanza? | **Por etapas** (§13): primero la distribuidora con sus propios clientes (vínculo por invitación, sin directorio), después entrega y recepción, después el Marketplace abierto y al final el módulo de calle. |
 
 ### 11.2 Abiertas
@@ -1229,8 +1232,8 @@ La apertura, el cierre y la rendición de caja usan los endpoints de caja existe
 | # | Pregunta | Propuesta |
 |---|---|---|
 | N2 | ¿Cómo se corrigen las diferencias en la entrega (faltante, rotura, rechazo)? | Con nota de crédito por la diferencia, desde el módulo existente: devuelve stock y ajusta la cuenta corriente. |
-| N3 | ¿La venta al público del proveedor puede usar stock reservado? | El POS muestra el disponible y avisa al vender por encima. Solo un perfil con permiso puede confirmar esa venta. |
-| N4 | ¿El módulo de preventa va incluido en el Plan Proveedor o es un adicional? | A definir cuando se implemente. Si es un adicional, se suma como una característica más del plan en `src/lib/planes/features.ts`. |
+
+N3 y N4 se resolvieron el 02/12/2026 (D19 y D20).
 
 ---
 

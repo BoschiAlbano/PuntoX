@@ -223,9 +223,12 @@ Para salir antes y aprender con distribuidoras reales, sin esperar las 8 fases. 
 3. ✅ **Percepciones e impuestos internos (G7)** en el **primer lanzamiento** (D17).
 4. ✅ **Lanzamiento por etapas** (D18, §13 de la spec).
 
+5. ✅ **N3**: el POS del proveedor **no** vende stock reservado; vuelve a la venta cuando la reserva se libera (D19 en la spec).
+6. ✅ **N4**: el módulo de preventa va **incluido** en el Plan Proveedor (D20).
+
 **Pendientes:**
-5. ¿**Autoventa** (G8) entra en el módulo opcional junto a la preventa?
-6. N2, N3 y N4 de la spec: ¿se aceptan las recomendaciones de §5?
+7. ¿**Autoventa** (G8) entra en el módulo opcional junto a la preventa?
+8. **N2** de la spec: ¿se acepta corregir las diferencias en la entrega con nota de crédito (recomendación de §5)?
 
 ---
 
