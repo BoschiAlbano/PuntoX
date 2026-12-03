@@ -60,7 +60,7 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 - **Punto de venta por sucursal**: `Sucursal.PuntoVentaAfip` (1–9998), configurable en Configuración › Fiscal (`/api/configuracion/fiscal/puntos-venta`).
 - **Entorno**: `Configuracion.AfipEntornoProduccion` (falso = homologación). Si se usan certificados de homologación en producción, el error lo explica.
 - **Certificados**: `.crt` y `.key` cifrados con AES-256-GCM (`crypto.service.ts`); se guarda el vencimiento (`AfipCertificadoVence`).
-- **Comprobante A**: exige cliente con CUIT válido; sin CUIT no se envía y avisa.
+- **Comprobante A**: exige cliente Responsable Inscripto o monotributista con CUIT válido. La Factura A sin esos datos no se guarda (`POST /api/comprobantes`, ver [ventas.md](ventas.md)); una nota A cuyo cliente quedó sin CUIT no se envía y avisa.
 - **Comprobante A a monotributista**: el ticket lleva la leyenda de la Ley 27.618 (`src/lib/comprobantes/leyendaFiscal.ts`; la devuelven la venta, el cobro y el detalle del comprobante como `leyendaFiscal`).
 - **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (falta probar en homologación).
 - **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal.

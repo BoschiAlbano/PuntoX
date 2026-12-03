@@ -20,6 +20,10 @@ import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import { isFacturacionElectronicaHabilitada, autorizarComprobante } from "@/lib/services/facturacion.service";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { leyendaFiscalDeComprobante } from "@/lib/comprobantes/leyendaFiscal";
+import {
+  comprobanteDescuentaStock,
+  errorClienteFacturaA,
+} from "@/lib/comprobantes/reglasVenta";
 
 /** Lo que se muestra de la factura que corrige una nota de crédito o débito. */
 const SELECT_FACTURA_ASOCIADA = {
@@ -106,6 +110,33 @@ export async function POST(req: NextRequest) {
     // Prepare client ID (will be resolved in transaction if 0)
     let clienteIdFinal = data.clienteId || 0;
 
+    // Factura A: el cliente tiene que ser RI o monotributista y tener CUIT.
+    // Si no, ARCA la rechaza y la venta quedaba guardada sin CAE.
+    if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_A) {
+      const receptor = clienteIdFinal
+        ? await prisma.persona.findFirst({
+            where: { Id: BigInt(clienteIdFinal), TenantId: tenantIdBigInt },
+            select: {
+              Dni: true,
+              Persona_Cliente: {
+                select: { CondicionIva: { select: { Descripcion: true } } },
+              },
+            },
+          })
+        : null;
+      const errorReceptor = errorClienteFacturaA(
+        receptor
+          ? {
+              documento: receptor.Dni,
+              condicionIva: receptor.Persona_Cliente?.CondicionIva?.Descripcion,
+            }
+          : null,
+      );
+      if (errorReceptor) {
+        return NextResponse.json({ error: errorReceptor }, { status: 400 });
+      }
+    }
+
     // Validar artículos y stock
     const articulosIds = data.detalles.map((d) => BigInt(d.articuloId));
 
@@ -152,10 +183,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Si el comprobante no descuenta stock (según Configuración), tampoco
+    // se controla que alcance
+    const descuentaStock = comprobanteDescuentaStock(
+      data.tipoComprobante,
+      configuracion,
+    );
+
     // Validar stock si corresponde (acumulado)
     const stockRequerido = new Map<number, { required: number; available: number; permitsNegative: boolean; name: string; comboNames: string[] }>();
 
     for (const detalle of data.detalles) {
+      if (!descuentaStock) break;
       const articulo = articulos.find((a) => Number(a.Id) === detalle.articuloId);
       if (!articulo || !articulo.DescuentaStock) continue;
 
@@ -206,25 +245,6 @@ export async function POST(req: NextRequest) {
         );
       }
     }
-
-    const descuentaStock =
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_A &&
-        configuracion?.FacturaDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_B &&
-        configuracion?.PresupuestoDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_C &&
-        configuracion?.RemitoDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_A &&
-        configuracion?.FacturaDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_B &&
-        configuracion?.FacturaDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_C &&
-        configuracion?.FacturaDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.PRESUPUESTO &&
-        configuracion?.PresupuestoDescuentaStock) ||
-      (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.REMITO &&
-        configuracion?.RemitoDescuentaStock) ||
-      false;
 
     // Calcular totales
     const subtotal = data.detalles.reduce((sum, d) => sum + d.subtotal, 0);

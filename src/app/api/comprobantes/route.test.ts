@@ -21,7 +21,7 @@ vi.mock("@/DB/prisma", () => ({
     articulo: { findMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
     caja: { findFirst: vi.fn() },
-    persona: { findUnique: vi.fn() },
+    persona: { findUnique: vi.fn(), findFirst: vi.fn() },
     facturaElectronica: { findUnique: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -164,5 +164,118 @@ describe("POST /api/comprobantes — Nota de Crédito", () => {
     expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("detalle de la factura");
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/comprobantes — reglas antes de guardar", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const usuarioOk = {
+    Id: 1,
+    EmpleadoId: 1,
+    Sucursales: [{ EsDefault: true, SucursalId: 1 }],
+  };
+  const venta = (tipoComprobante: number, clienteId: number | null) =>
+    new NextRequest("http://localhost:3000/api/comprobantes", {
+      method: "POST",
+      body: JSON.stringify({
+        tipoComprobante,
+        clienteId,
+        detalles: [
+          { articuloId: 1, codigo: "001", descripcion: "P", cantidad: 5, precio: 100, iva: 21, subtotal: 500 },
+        ],
+        formasPago: [{ tipoPago: 1, monto: 500 }],
+      }),
+    });
+
+  it("Factura A a un cliente sin CUIT: no la guarda y pide el CUIT", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(usuarioOk as any);
+    vi.mocked(prisma.persona.findFirst).mockResolvedValue({
+      Dni: "12345678",
+      Persona_Cliente: { CondicionIva: { Descripcion: "Monotributista" } },
+    } as any);
+
+    const res = await POST(venta(1, 7));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("necesita un CUIT válido");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    const where = vi.mocked(prisma.persona.findFirst).mock.calls[0][0]!.where as any;
+    expect(where.TenantId).toBe(BigInt(1));
+  });
+
+  it("Factura A a Consumidor Final: no la guarda", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(usuarioOk as any);
+
+    const res = await POST(venta(1, null));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("solo para clientes Responsables Inscriptos o monotributistas");
+    expect(prisma.persona.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("si el comprobante no descuenta stock, no controla que alcance", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(usuarioOk as any);
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      {
+        Id: BigInt(1),
+        Descripcion: "Gaseosa",
+        DescuentaStock: true,
+        PermiteStockNegativo: false,
+        EsCombo: false,
+        ArticulosCombo: [],
+        ArticuloStock: [{ Stock: 0 }],
+        Iva: { Porcentaje: 21 },
+        PrecioCosto: 50,
+      },
+    ] as any);
+    // Factura B con la opción de facturas apagada (antes seguía la de presupuestos)
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      FacturaDescuentaStock: false,
+      PresupuestoDescuentaStock: true,
+      RemitoDescuentaStock: true,
+      PuestoCajaSeparado: false,
+    } as any);
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+
+    const res = await POST(venta(2, null));
+    const data = await res.json();
+
+    // Pasa el control de stock y llega al de la caja
+    expect(res.status).toBe(400);
+    expect(data.error).toBe("No tienes una caja abierta");
+  });
+
+  it("si descuenta stock y no alcanza, la rechaza", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(usuarioOk as any);
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      {
+        Id: BigInt(1),
+        Descripcion: "Gaseosa",
+        DescuentaStock: true,
+        PermiteStockNegativo: false,
+        EsCombo: false,
+        ArticulosCombo: [],
+        ArticuloStock: [{ Stock: 0 }],
+        Iva: { Porcentaje: 21 },
+        PrecioCosto: 50,
+      },
+    ] as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      FacturaDescuentaStock: true,
+      PresupuestoDescuentaStock: false,
+      RemitoDescuentaStock: false,
+      PuestoCajaSeparado: false,
+    } as any);
+
+    const res = await POST(venta(2, null));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("Stock insuficiente para Gaseosa");
   });
 });

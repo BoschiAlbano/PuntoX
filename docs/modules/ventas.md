@@ -48,10 +48,10 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 
 1. Todo en **una transacción**: comprobante, renglones, pagos, tabla específica del tipo, stock, caja y contador.
 2. **Caja abierta del usuario** obligatoria (ver [caja.md](caja.md)), salvo las facturas del modo "puesto de caja separado", que quedan **pendientes** y se cobran en Caja › Cobros.
-3. **Stock por sucursal** (`ArticuloStock`): se descuenta según `Configuracion.FacturaDescuentaStock` / `PresupuestoDescuentaStock` / `RemitoDescuentaStock` y `Articulo.DescuentaStock`; si `Articulo.PermiteStockNegativo` es falso, se valida antes.
+3. **Stock por sucursal** (`ArticuloStock`): las tres facturas siguen `Configuracion.FacturaDescuentaStock`; presupuestos y remitos, `PresupuestoDescuentaStock` y `RemitoDescuentaStock` (`comprobanteDescuentaStock` en `src/lib/comprobantes/reglasVenta.ts`), además de `Articulo.DescuentaStock`. Si el comprobante descuenta y `Articulo.PermiteStockNegativo` es falso, se valida antes que alcance; si no descuenta, no se valida.
 4. **Numeración** por tipo de comprobante y sucursal (`Contador`, único por `(TenantId, SucursalId, TipoComprobante)`; `src/lib/services/contadores.ts`).
 5. **Pertenencia**: el cliente tiene que ser del comercio.
-6. **Comprobante A** sin CUIT del cliente: se guarda pero no se envía a ARCA y avisa.
+6. **Factura A**: solo a clientes Responsables Inscriptos o monotributistas con **CUIT válido** en "DNI / CUIT"; si no, la venta no se guarda y el mensaje dice qué falta (`errorClienteFacturaA`). Las notas A heredan el cliente de la factura; si igual falta el CUIT, se guardan sin enviarse a ARCA y avisan.
 7. **Después de guardar**: notificaciones de stock bajo de los artículos vendidos y autorización en ARCA si corresponde.
 
 ## 4. Notas de Crédito y de Débito

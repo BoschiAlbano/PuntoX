@@ -8,6 +8,15 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Ventas: Factura A sin CUIT y stock según el tipo de comprobante (03/12/2026)
+- **Primera Factura A a un monotributista autorizada en homologación de ARCA**, con la leyenda de la Ley 27.618.
+- **Factura A sin CUIT** — se guardaba y quedaba sin CAE hasta corregir el cliente y reprocesarla desde Caja. Ahora `POST /api/comprobantes` no la guarda si el cliente no es Responsable Inscripto o monotributista, o si no tiene un CUIT válido en "DNI / CUIT", y el mensaje dice qué falta (`errorClienteFacturaA` en `src/lib/comprobantes/reglasVenta.ts`).
+- **Stock según el tipo de comprobante** — al renumerar los tipos (antes 1 Factura, 2 Presupuesto, 3 Remito), la Factura B quedó siguiendo también la opción "Presupuesto descuenta stock" y la C la de "Remito descuenta stock": con la opción de facturas apagada, una B o una C podían descontar stock igual. Ahora las tres facturas siguen solo la opción de facturas (`comprobanteDescuentaStock`). Además, si el comprobante no descuenta stock, ya no se controla que alcance (un presupuesto que no descuenta no se bloquea por falta de stock).
+- Tests: `reglasVenta.test.ts` (6) y 4 casos más en `comprobantes/route.test.ts`.
+
+### Ventas: la Factura A no aparecía para clientes monotributistas (03/12/2026)
+Encontrado al probar en homologación. El selector de comprobante decide la letra con la condición IVA del cliente, pero el buscador de clientes de la venta no la traía: `GET /api/ventas/clientes` no la devolvía y `ClienteSearch` no la pasaba. Todos los clientes quedaban como Consumidor Final y solo se ofrecía la Factura B (o la C). Ahora la API devuelve `condicionIvaId` y el cliente elegido la lleva. Tests: `ClienteSearch.test.tsx` (2) y un caso más en `ventas/clientes/route.test.ts`.
+
 ### Facturación: Factura A a monotributistas y condición IVA del receptor (02/12/2026)
 Encontrado en la investigación del Portal de Proveedores ([features/portal-proveedores-investigacion.md](features/portal-proveedores-investigacion.md), G1).
 - **Condición IVA del receptor con los códigos de ARCA** (RG 5616/2024) — `CONDICION_IVA_AFIP` tenía los códigos corridos: a un monotributista se lo informaba como 4 (exento), a un exento como 5 (consumidor final), a un consumidor final como 6 (monotributo) y "No Responsable" como 3, que no existe. Ahora siguen la tabla oficial de ARCA "Tipos de responsables" (06/02/2025): 1 RI, 4 exento, 5 consumidor final, 6 monotributo, 13 monotributista social, 15 IVA no alcanzado (para "No Responsable"), 16 monotributo promovido (`condicionIvaAfipDesdeDescripcion` en `src/lib/constants/afip.ts`). Con la letra cruzada, ARCA rechaza el CAE.
