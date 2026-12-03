@@ -3,7 +3,7 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-001` |
-| **Versión** | `2.5.1` |
+| **Versión** | `2.6.0` |
 | **Estado** | 🟡 **PROPUESTO / EN REVISIÓN** |
 | **Fecha de actualización** | 2026-12-02 |
 | **Investigación del rubro** | [portal-proveedores-investigacion.md](portal-proveedores-investigacion.md) |
@@ -23,6 +23,7 @@
 | 2.4.2 | 2026-12-01 | **D11**: un único monto mínimo por proveedor, igual para todas las tiendas. Se eliminan el mínimo propio por tienda (`VinculoComercial.MontoMinimoPedido`) y la pregunta N6 sobre el mínimo por zona. |
 | 2.5.0 | 2026-12-02 | Cambios surgidos de la [investigación del rubro](portal-proveedores-investigacion.md): **unidad de venta por bulto** y conversión en la recepción (§3.1, §3.6); **fecha de entrega** por zonas de reparto y horario de corte (§3.2.2); **plazo de pago y deuda vencida** (§3.8, motivo `DEUDA_VENCIDA`); **devoluciones y cambios** después de la entrega (§3.9); **cambios de precio con fecha de vigencia** (§3.10); **percepciones e impuestos internos** en la factura, en el primer lanzamiento (§3.11). **Vínculo por invitación** del proveedor, sin depender del directorio (§4.1). **Plan por etapas** (§13). Decisiones D12–D18. Requisito previo cumplido: Factura A a monotributistas y condición IVA del receptor con los códigos de ARCA (02/12/2026). |
 | 2.5.1 | 2026-12-02 | **D19 (ex N3)**: el POS del proveedor no puede vender stock reservado (ni con permiso ni con stock negativo); vuelve a la venta cuando la reserva se libera. **D20 (ex N4)**: el módulo de preventa va incluido en el Plan Proveedor. |
+| 2.6.0 | 2026-12-02 | **Autoventa** en el módulo de calle (§5.8, etapa 4): el camión es una sucursal de tipo `VEHICULO`, el stock se mueve con **transferencias** (núcleo compartido) y el día cierra con conciliación. **D21–D23**: autoventa en la etapa 4; en la calle, cuenta corriente solo dentro del crédito y sin deuda vencida (si no, contado); ticket por impresora Bluetooth y por WhatsApp. **D24 (ex N2)**: las diferencias en la entrega se corrigen con nota de crédito y código de motivo. CAEA para facturar sin señal. No quedan decisiones abiertas. |
 
 ---
 
@@ -39,7 +40,7 @@ Sumar a los **Proveedores** como un segundo tipo de cuenta de PuntoX. **Funciona
 1. **Publicar artículos** en el Marketplace B2B para que las tiendas los vean y hagan pedidos.
 2. **Ser seguido por tiendas** y enviarles **comunicados**: nuevo producto, nueva promoción, cambio de precio, vuelta de stock, avisos generales.
 3. **Gestionar la entrega** de lo vendido: qué hay que cargar en el vehículo, qué se entregó y la confirmación de la tienda.
-4. **Módulo opcional de preventa**: preventistas y repartidores que recorren tiendas físicas (usen PuntoX o no) para tomar pedidos, vender, entregar y cobrar. Se implementa al final y puede activarse o no.
+4. **Módulo opcional de calle**: preventistas y repartidores que recorren tiendas físicas (usen PuntoX o no) para tomar pedidos, vender, entregar y cobrar, y **autoventa** desde el camión (§5.8). Se implementa al final y puede activarse o no.
 
 ```mermaid
 graph LR
@@ -78,6 +79,7 @@ graph LR
 | **Vendedor / administración del proveedor** | Empleados del proveedor con los perfiles habituales. | Gestionan pedidos, generan las ventas, arman la carga y marcan las entregas. |
 | **Preventista** *(módulo opcional)* | Empleado del proveedor con el perfil "Preventista". | Visita su cartera, toma pedidos, genera ventas, cobra y rinde su caja. |
 | **Repartidor** *(módulo opcional)* | Empleado del proveedor con el perfil "Repartidor". | Marca entregas y cobros desde el teléfono. Sin el módulo, la administración marca las entregas desde el panel. |
+| **Vendedor de autoventa** *(módulo opcional)* | Empleado del proveedor con el perfil "Autoventa". | Sale con el camión cargado y en cada cliente vende, factura, entrega y cobra; al volver, rinde la caja y lo que queda en el camión (§5.8). |
 | **Cliente final** | Cliente de una tienda o del proveedor en el mostrador. | Sin cambios. |
 
 ### 1.5 Fuera de alcance
@@ -129,6 +131,8 @@ Desde la v2.0 se agrega `Tipo` al `Tenant` (`TIENDA` | `PROVEEDOR`) y el proveed
 | Precios con fecha de vigencia | `CambioPrecioProgramado`, `CambioPrecioProgramadoDetalle` | Núcleo **compartido** |
 | Percepciones e impuestos internos | `RegimenPercepcion`, `AlicuotaPercepcionCliente`, `Articulo.ImpuestoInterno*`, `TributoComprobante` | Núcleo **compartido** |
 | Preventa | `ZonaVenta`, `CarteraCliente`, `Visita` | **Módulo opcional** |
+| Autoventa | `Sucursal.Tipo = VEHICULO`, `CierreVehiculo`, `DetalleCierreVehiculo` | **Módulo opcional** |
+| Transferencias de stock | `TransferenciaStock`, `DetalleTransferenciaStock` | Núcleo **compartido** (se construye en la etapa 4 para la autoventa; sirve a cualquier comercio con varios depósitos) |
 
 "Núcleo compartido" = vive en el núcleo (ventas, cuentas corrientes, precios, facturación) y lo usa cualquier comercio, sea tienda o proveedor, sin condiciones por tipo (regla 1 de §2.5).
 
@@ -298,8 +302,12 @@ Relevado sobre las pantallas existentes en `src/app/(dashboard)` y `src/app/(sup
 | `/calle/clientes/[id]` | Ficha del cliente: deuda, último pedido, visita, tomar pedido, generar venta y cobrar. |
 | `/calle/carga` | Hoja de carga del repartidor y registro de entregas. |
 | `/calle/caja` | Abrir y cerrar la caja de calle (reutiliza la lógica de `/caja`). |
+| `/portal-proveedor/preventa/camiones` | Autoventa: camiones, armado de la carga del día (sugerida por lo vendido en la ruta) y cierres con su conciliación (§5.8). |
+| `/calle/camion` | Autoventa: confirmar la carga recibida, ver el stock del camión y hacer el cierre con el conteo de lo que vuelve. |
 
 La **rendición** se controla en `/caja/historial/[id]`, a la que se le agrega "aceptar rendición" cuando el módulo está activo.
+
+**Nueva compartida (cualquier comercio)**: `/sucursales/transferencias`, transferencias de stock entre sucursales o depósitos (§5.8).
 
 #### 2.6.6 A futuro
 - `/f/[token]`: página pública de solo lectura para ver una factura enviada por WhatsApp (§14).
@@ -310,7 +318,7 @@ La **rendición** se controla en `/caja/historial/[id]`, a la que se le agrega "
 |---|---|---|---|---|
 | Reutilizadas sin cambios | 33 | — | — | — |
 | Reutilizadas con ajustes | 12 (+ menú) | 6 (+ menú) | 1 | 3 |
-| Nuevas | 15 (+1 compartida) | 10 (+1 compartida) | 7 | 0 |
+| Nuevas | 15 (+2 compartidas) | 10 (+2 compartidas) | 9 | 0 |
 
 El proveedor arranca con unas 45 pantallas existentes y suma 15 propias. Lo nuevo se concentra en el Marketplace, los pedidos, las entregas, las devoluciones y los comunicados. Los ajustes de precios programados, plazo de pago y percepciones son del núcleo y los ganan también las tiendas.
 
@@ -467,7 +475,7 @@ Los pedidos de la hoja pasan a `EN_REPARTO`.
 
 **Al volver del reparto**, se marca cada pedido:
 - `ENTREGADO`: la tienda recibe la notificación para confirmar la recepción. Si era contra entrega, se registra el cobro.
-- `ENTREGADO_PARCIAL`: se cargan las cantidades entregadas y el motivo (faltante, rotura, rechazo). La diferencia se corrige con una **nota de crédito** desde el módulo existente, que devuelve el stock y ajusta la cuenta corriente.
+- `ENTREGADO_PARCIAL`: se cargan las cantidades entregadas y el motivo (faltante, rotura, rechazo). La diferencia se corrige con una **nota de crédito** desde el módulo existente, que devuelve el stock y ajusta la cuenta corriente (D24). El motivo de cada renglón (`MotivoDiferencia`) se suma al reporte de devoluciones (§3.9).
 - `NO_ENTREGADO` (cerrado, no atendió, rechazado): vuelve a "Pedidos para entregar" para otra carga. Si finalmente no se entrega, se anula con nota de crédito por el total y el pedido pasa a `ANULADO`.
 
 ### 3.6 Confirmación de la tienda
@@ -709,6 +717,46 @@ Desde la ficha del cliente en `/calle`, el preventista:
 - Clientes **no visitados** en su frecuencia y clientes **sin pedido** en las últimas N visitas.
 - **Comisiones** (posterior): porcentaje configurable por preventista sobre lo vendido o lo cobrado, con liquidación mensual.
 
+### 5.8 Autoventa (venta desde el camión)
+El vendedor sale con la mercadería cargada y en cada cliente **vende, factura, entrega y cobra en la misma visita**, sin pedido previo ni reserva. Va en la **etapa 4**, dentro del módulo de calle (D21). El mismo vendedor puede, además, tomar un pedido normal (§5.5) de lo que no lleva en el camión.
+
+| | Preventa | Autoventa |
+|---|---|---|
+| Mercadería | En el depósito, reservada por el pedido | Ya en el camión |
+| Factura | Cuando se procesa el pedido | En el momento, en la casa del cliente |
+| Entrega | Otro día, con el reparto | En la misma visita |
+| Para quién | Volúmenes grandes, pedidos armados | Kioscos y almacenes chicos, alta rotación |
+
+**El camión es una sucursal** de tipo `VEHICULO` (`Sucursal.Tipo`). Así reutiliza el stock por sucursal (`ArticuloStock`), la caja, la numeración, `crearVenta()` y las analíticas por sucursal (ventas por camión), y tiene su **propio punto de venta de ARCA**. Reglas:
+- Los camiones **no cuentan** para el límite de sucursales del plan y **no** son depósito de pedidos: su stock no se ve en el Marketplace ni se reserva.
+- El vendedor se asigna al camión con `UsuarioSucursal`; durante la autoventa su sucursal activa es el camión.
+- En un camión **no se vende más de lo que hay** (sin stock negativo, aunque el artículo lo permita).
+
+**Transferencias de stock** (`TransferenciaStock`, núcleo compartido, `/sucursales/transferencias`): hoy PuntoX no puede mover stock entre sucursales. Una transferencia descuenta el stock del origen al enviarse y lo suma en el destino al recibirse, con las cantidades **recibidas** (las diferencias quedan registradas). Sirve también para proveedores y tiendas con varios depósitos o locales.
+
+**Un día de autoventa**:
+1. **Carga**: la administración arma la carga del camión en `/portal-proveedor/preventa/camiones`. PuntoX la **sugiere** con lo vendido en esa ruta en las últimas semanas y los pedidos facturados que ese camión tiene que entregar. Se envía como transferencia depósito → camión (`CARGA_VEHICULO`).
+2. **Recepción de la carga**: el vendedor la confirma en `/calle/camion` ("recibí la carga") o informa diferencias.
+3. **Caja de calle**: la abre como en §5.6, con la sucursal del camión.
+4. **En cada cliente** (`/calle/clientes/[id]`):
+   - vende del stock del camión, con la lista de precios del cliente, promociones vigentes y los descuentos que su perfil permite;
+   - emite la **factura en el momento** con `crearVenta()`: letra según la condición del cliente, percepciones e impuestos internos (§3.11);
+   - cobra en efectivo, transferencia, echeq o cuenta corriente. **Cuenta corriente solo si el cliente está dentro de su crédito y sin deuda vencida** (§3.8); si no, **solo de contado** (D22). En la calle no hay pedido `EN_REVISION` ni autorización a distancia;
+   - entrega el **ticket** por **impresora térmica Bluetooth** y/o por **WhatsApp** (link `wa.me` con el enlace a la factura, §14.1) (D23);
+   - hace **cambios** de vencidos o dañados en el momento, con stock del camión: nota de crédito por lo que retira y venta por lo que deja (§3.9); lo retirado vuelve en el camión como no vendible;
+   - si el cliente tenía un pedido facturado cargado en el camión, lo entrega (§3.5).
+5. **Cierre** (`/calle/camion`, al volver):
+   - cuenta lo que vuelve en el camión, artículo por artículo;
+   - PuntoX calcula lo esperado = carga recibida − vendido − entregado en cambios + retirado de clientes, y muestra **faltantes y sobrantes** (`CierreVehiculo`);
+   - lo vendible vuelve al depósito con una transferencia camión → depósito (`DESCARGA_VEHICULO`); lo dañado o vencido se da de baja (`BajaArticulo`, con su motivo);
+   - cierra la caja de calle; la administración acepta la **rendición** de la caja y del camión juntas.
+
+**Ticket por Bluetooth**: se imprime desde el navegador con Web Bluetooth en impresoras térmicas ESC/POS (Chrome en Android). En iPhone el navegador no tiene Web Bluetooth: ahí se usa el envío por WhatsApp. El formato es el del ticket actual (`TicketImpresion`).
+
+**Sin señal**: la primera versión necesita conexión para facturar. En la fase sin conexión (§5.5) se suma el **CAEA** de ARCA: el camión factura sin señal con un código anticipado por quincena y PuntoX informa los comprobantes al recuperar la conexión.
+
+**Seguimiento**: en el panel de preventa, por camión y vendedor: ventas, cobros, cambios, faltantes del cierre y cajas sin rendir.
+
 ---
 
 ## 6. Dashboard del Proveedor
@@ -745,6 +793,8 @@ Se agregan al catálogo global `Permiso` y a las constantes de permisos del back
 | `PREVENTA_ADMINISTRAR` | Proveedor (módulo opcional) | Zonas, carteras, rutas y panel de preventistas. |
 | `PREVENTA_OPERAR` | Proveedor (módulo opcional) | Ruta propia, visitas, pedidos y cobros de su cartera. |
 | `REPARTO_OPERAR` | Proveedor (módulo opcional) | Hoja de carga propia, entregas y cobros desde `/calle`. |
+| `AUTOVENTA_OPERAR` | Proveedor (módulo opcional) | Confirmar la carga, vender, facturar, cobrar y hacer cambios desde el camión, y su cierre (§5.8). |
+| `AUTOVENTA_ADMINISTRAR` | Proveedor (módulo opcional) | Camiones, armado de cargas, conciliación de cierres y aceptación de la rendición. |
 
 La verificación de proveedores la hace el **superadmin** (rol existente), sin permiso nuevo.
 
@@ -756,6 +806,9 @@ Los cambios del núcleo compartido (plazo de pago, precios programados, percepci
 Se crean al activar el módulo:
 - **Preventista**: `PREVENTA_OPERAR`, crear ventas (limitado a su cartera), consulta de artículos y stock, consulta de cuenta corriente de su cartera, apertura y cierre de su caja.
 - **Repartidor**: `REPARTO_OPERAR`, registrar cobros, apertura y cierre de su caja.
+- **Autoventa**: `AUTOVENTA_OPERAR`, crear ventas desde su camión, registrar cobros, notas de crédito por cambios, apertura y cierre de su caja.
+
+Las **transferencias de stock** del núcleo usan el permiso existente `sucursales:set`.
 
 ---
 
@@ -991,6 +1044,30 @@ Visita
   Id, TenantId, PersonaClienteId, PreventistaUsuarioId, Fecha,
   Latitud, Longitud, Resultado (CON_PEDIDO | SIN_PEDIDO | CERRADO | NO_ATENDIO),
   MotivoSinPedido, Notas, FotoUrl, FueraDeRuta
+
+-- Autoventa (módulo opcional, §5.8) --
+
+Sucursal  (cambio)
+  Tipo (LOCAL | DEPOSITO | VEHICULO), default LOCAL. Un VEHICULO no cuenta para el
+  límite del plan ni puede ser depósito de pedidos.
+
+CierreVehiculo
+  Id, TenantId, VehiculoSucursalId, Fecha, VendedorUsuarioId, CajaId,
+  TransferenciaCargaId, TransferenciaDescargaId,
+  Estado (ABIERTO | CERRADO | RENDIDO), UsuarioRendicionId, FechaRendicion
+DetalleCierreVehiculo
+  Id, CierreId, ArticuloId, Cargado, Vendido, EntregadoEnCambios, RetiradoDeClientes,
+  Esperado, Contado, Diferencia, CantidadNoVendible
+
+-- Núcleo compartido --
+
+TransferenciaStock
+  Id, TenantId, SucursalOrigenId, SucursalDestinoId,
+  Tipo (ENTRE_SUCURSALES | CARGA_VEHICULO | DESCARGA_VEHICULO),
+  Estado (BORRADOR | ENVIADA | RECIBIDA | RECIBIDA_CON_DIFERENCIAS | ANULADA),
+  UsuarioEnvioId, FechaEnvio, UsuarioRecepcionId, FechaRecepcion, Observaciones
+DetalleTransferenciaStock
+  Id, TransferenciaId, ArticuloId, CantidadEnviada, CantidadRecibida
 ```
 
 ### 8.3 Reglas de multi-tenancy y consistencia
@@ -1007,6 +1084,8 @@ Visita
 9. **Invitaciones**: el token es aleatorio, de un solo uso y con vencimiento; nunca se usa el Id del cliente. Aceptarla solo crea el vínculo con el tenant de la sesión y no da acceso a otros datos del proveedor.
 10. **Devoluciones**: una tienda solo ve y crea solicitudes de sus propios pedidos; las cantidades se validan contra lo facturado a ese cliente.
 11. **Precios programados y tributos** son del núcleo: se guardan con el `TenantId` del comercio que los carga y se aplican solo a sus artículos y comprobantes.
+12. **Transferencias atómicas**: enviar descuenta el origen y recibir suma el destino, cada paso en una sola transacción con el cambio de estado; no se puede enviar más que el stock del origen. Origen y destino son sucursales del mismo comercio.
+13. **Autoventa**: un vendedor solo vende desde el camión que tiene asignado y abierto en su caja de calle; el cierre se calcula dentro de una transacción con la descarga, para que el stock del camión quede en cero o en lo declarado.
 
 ---
 
@@ -1197,6 +1276,20 @@ Todos los endpoints de `/api/calle/*` filtran por el usuario de la sesión: un p
 
 La apertura, el cierre y la rendición de caja usan los endpoints de caja existentes.
 
+**Autoventa** (§5.8):
+
+| Método | Endpoint | Permiso | Descripción |
+|---|---|---|---|
+| `GET` / `POST` | `/api/portal-proveedor/camiones/cargas` | `AUTOVENTA_ADMINISTRAR` | Carga sugerida de un camión y envío de la carga (transferencia `CARGA_VEHICULO`). |
+| `GET` / `PATCH` | `/api/portal-proveedor/camiones/cierres` | `AUTOVENTA_ADMINISTRAR` | Cierres con su conciliación; aceptar la rendición. |
+| `GET` | `/api/calle/camion` | `AUTOVENTA_OPERAR` | Carga del día y stock actual del camión del vendedor. |
+| `POST` | `/api/calle/camion/recibir` | `AUTOVENTA_OPERAR` | Confirmar la carga recibida, con diferencias. |
+| `POST` | `/api/calle/ventas` | `AUTOVENTA_OPERAR` | Venta desde el camión con `crearVenta()` (cuenta corriente solo dentro del crédito y sin deuda vencida). |
+| `POST` | `/api/calle/cambios` | `AUTOVENTA_OPERAR` | Cambio en el momento: nota de crédito por lo retirado y venta por lo entregado. |
+| `POST` | `/api/calle/camion/cierre` | `AUTOVENTA_OPERAR` | Conteo de lo que vuelve, conciliación, descarga al depósito y bajas de lo no vendible. |
+
+**Núcleo compartido**: `GET` / `POST` / `PATCH` `/api/sucursales/transferencias` (`sucursales:get` / `sucursales:set`): crear, enviar, recibir y anular transferencias de stock.
+
 ---
 
 ## 11. Decisiones
@@ -1225,15 +1318,15 @@ La apertura, el cierre y la rendición de caja usan los endpoints de caja existe
 | D17 | ¿Percepciones e impuestos internos en el primer lanzamiento? | **Sí** (decisión del 02/12/2026). Son del núcleo: regímenes de percepción, alícuota por cliente (padrón o manual), impuestos internos por artículo y `Tributos` en la factura electrónica (§3.11). |
 | D19 (ex N3) | ¿La venta al público del proveedor puede usar stock reservado? | **No.** El POS y cualquier venta directa venden solo el **disponible** (`Stock − CantidadReservada`), sin excepción por permiso ni por stock negativo. El stock reservado vuelve a estar a la venta cuando se libera: la tienda cancela el pedido, el proveedor lo rechaza, la reserva vence o se factura menos de lo reservado (§3.3). |
 | D20 (ex N4) | ¿El módulo de preventa va incluido en el Plan Proveedor o es un adicional? | **Incluido** en el Plan Proveedor, sin costo adicional. El proveedor lo activa si lo usa (`PerfilProveedor.ModuloPreventaActivo`). |
+| D21 | ¿Se incluye la autoventa (venta desde el camión)? | **Sí, en la etapa 4**, dentro del módulo de calle. El camión es una sucursal de tipo `VEHICULO` y el stock se mueve con transferencias (§5.8). |
+| D22 | En la calle, ¿qué pasa si el cliente superó su crédito o tiene deuda vencida? | **Solo de contado.** No hay pedido en revisión ni autorización a distancia. |
+| D23 | ¿Cómo se entrega el ticket en la calle? | **Las dos cosas**: impresora térmica Bluetooth y envío por WhatsApp. |
+| D24 (ex N2) | ¿Cómo se corrigen las diferencias en la entrega (faltante, rotura, rechazo)? | **Nota de crédito por la diferencia**, desde el módulo existente: devuelve stock y ajusta la cuenta corriente. Cada renglón guarda el **código de motivo** para el reporte de devoluciones (§3.9). |
 | D18 | ¿Cómo se lanza? | **Por etapas** (§13): primero la distribuidora con sus propios clientes (vínculo por invitación, sin directorio), después entrega y recepción, después el Marketplace abierto y al final el módulo de calle. |
 
 ### 11.2 Abiertas
 
-| # | Pregunta | Propuesta |
-|---|---|---|
-| N2 | ¿Cómo se corrigen las diferencias en la entrega (faltante, rotura, rechazo)? | Con nota de crédito por la diferencia, desde el módulo existente: devuelve stock y ajusta la cuenta corriente. |
-
-N3 y N4 se resolvieron el 02/12/2026 (D19 y D20).
+No quedan decisiones abiertas. N2, N3 y N4 se resolvieron el 02/12/2026 (D24, D19 y D20).
 
 ---
 
@@ -1421,6 +1514,37 @@ Feature: Preventa (módulo opcional)
     Given que el módulo de preventa no está activo
     Then el menú no muestra Preventa y los endpoints de /api/calle responden 403
 
+Feature: Autoventa (módulo opcional)
+  Scenario: Carga del camión
+    Given que el depósito tiene 200 "Gaseosa 500 ml" y el camión "Camión 1" no tiene stock
+    When la administración envía una carga de 60 al camión
+    And el vendedor confirma que recibió 60
+    Then el depósito queda con 140 y el camión con 60
+
+  Scenario: Venta en la calle descuenta el stock del camión
+    Given que "Camión 1" tiene 60 "Gaseosa 500 ml" y el vendedor abrió su caja de calle
+    When le vende 12 a "Almacén Don Pepe" de contado con factura
+    Then el camión queda con 48 y el depósito no cambia
+    And la venta suma a la caja de calle del vendedor
+    And el ticket se puede imprimir por Bluetooth o enviar por WhatsApp
+
+  Scenario: No se vende más de lo que lleva el camión
+    Given que "Camión 1" tiene 5 "Gaseosa 500 ml"
+    When el vendedor intenta venderle 6 a un cliente
+    Then el backend lo rechaza aunque el artículo permita stock negativo
+
+  Scenario: Cliente con deuda vencida en la calle
+    Given que "Almacén Don Pepe" tiene deuda vencida
+    When el vendedor intenta venderle en cuenta corriente
+    Then solo puede cobrarle de contado
+
+  Scenario: Cierre con faltante
+    Given que el camión recibió 60, vendió 48 y entregó 2 en cambios
+    When el vendedor cuenta 9 al volver
+    Then el cierre muestra un faltante de 1
+    And las 9 vuelven al depósito con una transferencia de descarga
+    And la administración acepta la rendición de la caja y del camión
+
 Feature: Unidad de venta y conversión en la recepción
   Scenario: El proveedor vende por caja y la tienda recibe unidades
     Given que "Gaseosa 500 ml" está publicada como "Caja x 12" a $12.000 la caja
@@ -1527,7 +1651,7 @@ Se lanza **por etapas** (D18): cada etapa deja algo usable por distribuidoras re
 | **1. La distribuidora con sus clientes** | El proveedor invita a sus clientes, publica para ellos, recibe pedidos que reservan stock y los factura en un clic, con percepciones y plazo de pago. |
 | **2. Entrega y recepción** | Fecha de entrega por zona, hoja de carga, entregas, confirmación de la tienda (con conversión de bultos) y devoluciones. La tienda deja de cargar la compra a mano. |
 | **3. Marketplace abierto** | Directorio de proveedores verificados, catálogo público, seguir, comunicados, promociones y precios programados. Suma tiendas nuevas. |
-| **4. Módulo de calle** (opcional) | Preventa, reparto desde el teléfono, caja de calle y trabajo sin señal. |
+| **4. Módulo de calle** (opcional) | Preventa, autoventa desde el camión, reparto desde el teléfono, caja de calle y trabajo sin señal. |
 
 ### Etapa 0 — Preparación
 
@@ -1619,8 +1743,17 @@ Se lanza **por etapas** (D18): cada etapa deja algo usable por distribuidoras re
   - [ ] Caja de calle, cobros con recibo y rendición.
   - [ ] Invitación a PuntoX (mecanismo de §4.1), comunicado `VISITA` y panel de preventa.
   - [ ] Tests Vitest y Playwright del día de un preventista.
-- [ ] **Preventa sin conexión** (ex Fase 8)
-  - [ ] Cola local de pedidos y visitas con sincronización y resolución de stock al sincronizar.
+- [ ] **Autoventa** (§5.8, D21–D23)
+  - [ ] Transferencias de stock entre sucursales (núcleo compartido): `TransferenciaStock`, `/sucursales/transferencias`.
+  - [ ] `Sucursal.Tipo` (`VEHICULO`), fuera del límite del plan y del Marketplace; perfil "Autoventa" y asignación del vendedor al camión.
+  - [ ] Carga sugerida, envío y confirmación de la carga.
+  - [ ] Venta, cobro (cuenta corriente solo dentro del crédito y sin deuda vencida) y cambios desde `/calle`.
+  - [ ] Ticket por impresora térmica Bluetooth (Web Bluetooth, ESC/POS) y por WhatsApp.
+  - [ ] Cierre con conteo, conciliación, descarga, bajas de lo no vendible y rendición junto con la caja.
+  - [ ] Tests Vitest (transferencias atómicas, stock del camión, contado obligatorio, conciliación) y Playwright del día de autoventa.
+- [ ] **Preventa y autoventa sin conexión** (ex Fase 8)
+  - [ ] Cola local de pedidos, ventas y visitas con sincronización y resolución de stock al sincronizar.
+  - [ ] Facturación sin señal con **CAEA** de ARCA e informe de los comprobantes al reconectar.
 
 ### Posteriores
 
@@ -1656,10 +1789,10 @@ Detalle en [portal-proveedores-investigacion.md](portal-proveedores-investigacio
 
 | Idea | Resumen | Cuándo |
 |---|---|---|
-| **Autoventa** (G8) | Venta en la ruta desde el camión: el vehículo como depósito, **transferencia de stock** depósito ↔ vehículo (hoy PuntoX no tiene transferencias entre sucursales) y conciliación al cierre. | Con el módulo de calle (etapa 4). |
+| **Autoventa** (G8) | Venta en la ruta desde el camión: el vehículo como depósito, **transferencia de stock** depósito ↔ vehículo y conciliación al cierre. | **Incorporada en §5.8** (D21–D23), etapa 4. |
 | **Bonificaciones del rubro** (G9) | Unidades sin cargo ("13 × 12"), escalas por cantidad y descuento por pronto pago en `PromocionProveedor`. | Después de la etapa 3. |
 | **Cobros en la calle** (G10) | Echeq, transferencia y QR con referencia; a futuro, QR de Mercado Pago vinculado a la hoja de carga. | Etapa 4. |
 | **COT** (G11) | Registrar el Código de Operación de Traslado (ARBA / AGIP) en la hoja de carga; integración con ARBA después. | Después de la etapa 2. |
-| **CAEA** (G12) | Facturar sin señal con código anticipado de ARCA e informar lo emitido después. | Con la preventa sin conexión. |
+| **CAEA** (G12) | Facturar sin señal con código anticipado de ARCA e informar lo emitido después. | **Incorporada en la etapa 4** ("Preventa y autoventa sin conexión"). |
 | **Catálogo por link** (G13) | Página pública del proveedor con carrito simple para tiendas sin cuenta; entra como pedido en revisión o solicitud de alta. | Después de la etapa 3. |
 | **Comisión por venta** (G14) | Plan de entrada con comisión sobre los pedidos del Marketplace, como alternativa al abono fijo. | A evaluar con datos de las primeras etapas. |

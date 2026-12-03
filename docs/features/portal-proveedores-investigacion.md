@@ -4,7 +4,7 @@
 |---|---|
 | **Complementa** | [SPEC-PROV-001 v2.4.2](portal-proveedores-marketplace.md) (no la modifica) |
 | **Fecha** | 2 de diciembre de 2026 |
-| **Estado** | Decidido el 02/12/2026 (§7): G1 resuelto en el código; G2–G7 y el plan por etapas incorporados a la spec v2.5.0. El resto (G8–G14) queda como idea a futuro. |
+| **Estado** | Decidido el 02/12/2026 (§7): G1 resuelto en el código; G2–G7 y el plan por etapas incorporados a la spec v2.5.0; autoventa (G8) y CAEA (G12) en la etapa 4 (spec v2.6.0). El resto (G9–G11, G13 y G14) queda como idea a futuro. |
 
 ---
 
@@ -30,7 +30,7 @@
 | Canal | Cómo funciona | Qué tomar |
 |---|---|---|
 | **Distribuidor con preventa y reparto** | El preventista recorre su cartera con visitas programadas, toma el pedido; el depósito lo prepara y se reparte al día siguiente en otro vehículo. | Ya está en la spec (módulo de preventa). |
-| **Autoventa (venta en ruta)** | El vendedor sale con la mercadería en el camión: vende, entrega y cobra en la misma visita y emite el comprobante en el momento. Al cierre se concilia lo vendido, lo cobrado y lo que volvió. Muchas distribuidoras usan las dos según el cliente. | **No está en la spec** (§4, G8). |
+| **Autoventa (venta en ruta)** | El vendedor sale con la mercadería en el camión: vende, entrega y cobra en la misma visita y emite el comprobante en el momento. Al cierre se concilia lo vendido, lo cobrado y lo que volvió. Muchas distribuidoras usan las dos según el cliente. | Incorporada a la spec v2.6.0 (§5.8, etapa 4; §4, G8). |
 | **Apps de marca** | BEES (Quilmes): las tiendas piden a cualquier hora desde el teléfono; según la propia empresa, casi todos sus pedidos entran por ahí y el preventista pasó de "tomar pedidos" a asesorar. Tiene "pedido fácil", promociones en tiempo real y puntos. Coca-Cola FEMSA lanzó Juntos+ (web, app y WhatsApp). | Pedido sugerido / repetir pedido (ya en la spec), promociones con vigencia (ya está), el preventista como asesor. |
 | **Marketplaces mayoristas** | Centralo y REPO: el mayorista publica, la tienda pide, cada mayorista entrega y se paga contra entrega. Centralo cobra **comisión por venta** al mayorista y el alta es gratis. | Modelo de cobro alternativo (§4, G14). |
 | **WhatsApp** | Canal principal de pedidos y de envío de listas de precios en el comercio de barrio. | Pedido `INTERNO` (ya en la spec) y envío por `wa.me` (§14 de la spec). |
@@ -159,6 +159,7 @@ Prioridad: 🔴 bloquea el uso real · 🟡 importante para el núcleo · ⚪ po
   - Venta en la ruta con `crearVenta()` usando el vehículo como sucursal.
   - Cierre: conciliación de lo vendido, lo cobrado (caja de calle, ya en la spec) y lo que vuelve (transferencia vehículo → depósito), con diferencias.
 - **Fase**: dentro del módulo opcional, junto con la preventa (7).
+- **Decidido** (02/12/2026, spec v2.6.0, §5.8 y D21–D23): va en la **etapa 4**; el camión es una `Sucursal` de tipo `VEHICULO` y las transferencias de stock pasan al núcleo. En la calle, cuenta corriente solo dentro del crédito y sin deuda vencida; si no, **solo contado**. Ticket por **impresora Bluetooth y por WhatsApp**.
 
 ### G9 ⚪ Bonificaciones del rubro
 - **Unidades sin cargo** ("13 × 12": llevás 13 y pagás 12). Hoy `PromocionCantidad` solo hace porcentaje.
@@ -178,6 +179,7 @@ Prioridad: 🔴 bloquea el uso real · 🟡 importante para el núcleo · ⚪ po
 ### G12 ⚪ Factura sin señal con CAEA
 - La spec dice que sin señal solo se toman pedidos. Con **CAEA** el preventista podría facturar sin conexión y PuntoX informar los comprobantes después.
 - **Fase**: 8 (preventa sin conexión). Requiere pedir el CAEA por quincena e informar lo emitido.
+- **Decidido** (02/12/2026): entra en la etapa 4, en "Preventa y autoventa sin conexión".
 
 ### G13 ⚪ Catálogo por link para tiendas que no usan PuntoX
 - Página pública del proveedor (`/p/[slug]`) con su catálogo y un carrito simple: la tienda sin cuenta arma el pedido y lo envía; entra como pedido `EN_REVISION` del cliente (o como solicitud de alta) y se le ofrece crear su cuenta.
@@ -191,6 +193,8 @@ Prioridad: 🔴 bloquea el uso real · 🟡 importante para el núcleo · ⚪ po
 ---
 
 ## 5. Recomendación para las decisiones abiertas de la spec
+
+Resueltas el 02/12/2026: N2 como se recomienda (D24), N3 al revés de la recomendación (D19: el POS **no** vende stock reservado) y N4 al revés (D20: la preventa va **incluida**).
 
 | # | Pregunta | Recomendación |
 |---|---|---|
@@ -210,8 +214,8 @@ Para salir antes y aprender con distribuidoras reales, sin esperar las 8 fases. 
 | **1. Distribuidora con sus clientes** | Tenant proveedor, publicaciones `SOLO_CLIENTES` con unidad de venta (G2), vínculo por invitación, pedido con reserva, **Generar venta**, plazo y deuda vencida (G3), **percepciones e impuestos internos (G7)**. Sin directorio público ni verificación todavía. | Es el valor central: el pedido entra solo y se factura en un clic. La distribuidora invita a sus propios clientes. |
 | **2. Entrega y recepción** | Zonas de reparto y horario de corte (G6), hoja de carga, entregas, confirmación de la tienda con conversión de bultos, devoluciones (G4). | Cierra el circuito: la tienda deja de cargar la compra a mano. |
 | **3. Marketplace abierto** | Directorio, verificación, catálogo público, seguir, comunicados, promociones, precios programados (G5). | Suma tiendas nuevas una vez que el circuito básico funciona. |
-| **4. Módulo de calle** | Preventa, reparto desde el teléfono, cobros (G10); autoventa (G8) a evaluar. | Para distribuidoras con fuerza de venta. |
-| **Después** | COT (G11), CAEA (G12), catálogo por link (G13), comisión (G14), bonificaciones (G9). | Según lo que pidan los primeros clientes. |
+| **4. Módulo de calle** | Preventa, **autoventa (G8)**, reparto desde el teléfono, cobros (G10) y trabajo sin señal con **CAEA (G12)**. | Para distribuidoras con fuerza de venta. |
+| **Después** | COT (G11), catálogo por link (G13), comisión (G14), bonificaciones (G9). | Según lo que pidan los primeros clientes. |
 
 ---
 
@@ -226,9 +230,10 @@ Para salir antes y aprender con distribuidoras reales, sin esperar las 8 fases. 
 5. ✅ **N3**: el POS del proveedor **no** vende stock reservado; vuelve a la venta cuando la reserva se libera (D19 en la spec).
 6. ✅ **N4**: el módulo de preventa va **incluido** en el Plan Proveedor (D20).
 
-**Pendientes:**
-7. ¿**Autoventa** (G8) entra en el módulo opcional junto a la preventa?
-8. **N2** de la spec: ¿se acepta corregir las diferencias en la entrega con nota de crédito (recomendación de §5)?
+7. ✅ **Autoventa (G8)** en la **etapa 4**, junto a la preventa (D21). En la calle, cuenta corriente solo dentro del crédito y sin deuda vencida; si no, **solo contado** (D22). Ticket por **impresora Bluetooth y por WhatsApp** (D23). Spec v2.6.0, §5.8.
+8. ✅ **N2**: las diferencias en la entrega se corrigen con **nota de crédito** y código de motivo (D24).
+
+No quedan decisiones pendientes.
 
 ---
 
