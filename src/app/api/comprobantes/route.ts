@@ -782,7 +782,11 @@ export async function PATCH(req: NextRequest) {
     const updateData: any = {};
 
     if (fecha) {
-      const fechaDate = new Date(fecha);
+      // "AAAA-MM-DD" se guarda al mediodía de Argentina (15:00 UTC): así
+      // cualquier conversión de zona da el mismo día. Con hora, se respeta.
+      const fechaDate = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha))
+        ? new Date(`${fecha}T12:00:00-03:00`)
+        : new Date(fecha);
       if (isNaN(fechaDate.getTime())) {
         return NextResponse.json(
           { error: "Fecha inválida" },
@@ -832,7 +836,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({
       message: "Comprobante actualizado correctamente",
-      ...(fecha && { fecha: new Date(fecha) }),
+      ...(fecha && { fecha: updateData.Fecha }),
       ...(tipoComprobante && { tipoComprobante }),
     });
   } catch (error) {

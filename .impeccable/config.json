@@ -19,6 +19,12 @@
         "rule": "design-system-font",
         "value": "arial",
         "createdAt": "2026-12-03T19:52:28.308Z"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "helvetica",
+        "createdAt": "2026-12-03T23:00:00.000Z",
+        "reason": "PDF A4 de comprobantes (SPEC-COMP-002): Helvetica es la fuente estándar de PDF de @react-pdf/renderer; documento fiscal en blanco y negro"
       }
     ]
   }

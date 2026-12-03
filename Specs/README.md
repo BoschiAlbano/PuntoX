@@ -13,6 +13,7 @@ Specs/
 | Spec | Identificador | Estado |
 |---|---|---|
 | [datos-impresion-comprobante](datos-impresion-comprobante/spec.md) | `SPEC-COMP-001` | 🟢 Implementada (03/12/2026) |
+| [link-compartir-comprobante](link-compartir-comprobante/spec.md) | `SPEC-COMP-002` | 🔵 En implementación |
 
 Las specs anteriores a esta carpeta siguen en [docs/features/](../docs/features/README.md) (por ejemplo, el Portal de Proveedores).
 
@@ -56,6 +57,13 @@ flowchart LR
 3. El agente de tests escribe los tests a partir de la aceptación y corre la suite completa.
 4. El líder revisa el diff y los resultados contra la spec: aceptación, reglas, límites, multi-tenant y convenciones de `AGENTS.md`. Si no cumple, vuelve al implementador con lo que falta.
 5. Con la tarea validada, el líder la marca en `task.md` y avisa al usuario.
+6. **Cierre de agentes:** con la tarea validada, el líder cierra los agentes que trabajaron en ella. Un agente atiende **una sola tarea**: se le pueden pedir correcciones de esa tarea, pero la tarea siguiente la toma un agente nuevo, que arranca con el contexto limpio.
+
+### Agentes en curso
+
+- Al empezar y al terminar cada tarea, el líder revisa la lista de agentes (`ListAgents`) y cierra (`TaskStop`) los que quedaron colgados o ya no tienen trabajo. Un agente que terminó su informe no consume recursos, pero no se reutiliza para otra tarea.
+- Pueden trabajar dos agentes a la vez **solo si tocan archivos distintos** (por ejemplo, los tests de una tarea mientras se implementa la siguiente). Nunca dos sobre los mismos archivos, ni una instalación de dependencias mientras otro corre la suite.
+- Las otras sesiones de Claude abiertas por el usuario (por ejemplo, en otra ventana de VS Code) no son agentes del equipo: el líder no las cierra ni les manda trabajo.
 
 Al terminar todas las tareas: `pnpm test`, `npx tsc --noEmit`, `npx eslint src --quiet`, las fases E2E afectadas (ver abajo), documentación ([CHANGELOG](../docs/CHANGELOG.md), módulo, [API](../docs/API.md)) y la spec pasa a 🟢 Implementada.
 

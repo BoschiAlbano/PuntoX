@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render } from "@testing-library/react";
 import { LEYENDA_FACTURA_A_MONOTRIBUTO } from "@/lib/constants/afip";
 import type { DatosImpresionRespuesta } from "@/lib/comprobantes/datosImpresion";
+import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
 
 vi.mock("@/hooks/useConfiguracion", () => ({
   useConfiguracion: vi.fn(),
@@ -421,6 +422,111 @@ describe("TicketImpresion con datosImpresion (SPEC-COMP-001)", () => {
       expect(cuitDelQr(container)).toBe(30111111111);
     });
 
+    it("reimpresión en otro día: el QR lleva la fecha de emisión, no la de hoy (D9)", () => {
+      const { container } = renderTicket(
+        datosVenta({
+          ...conCae,
+          // Emitida en 2020: nunca coincide con el día en que corre el test
+          fecha: "2020-03-05T15:00:00.000Z",
+          datosImpresion: foto(),
+        }),
+      );
+
+      const url = container
+        .querySelector("[data-testid='qr']")!
+        .getAttribute("data-value")!;
+      const p = new URL(url).searchParams.get("p")!;
+      expect(JSON.parse(atob(p)).fecha).toBe("2020-03-05");
+    });
+
+    /** Decodifica el JSON del QR del ticket. */
+    function qrDelTicket(container: HTMLElement) {
+      const url = container
+        .querySelector("[data-testid='qr']")!
+        .getAttribute("data-value")!;
+      const parsed = new URL(url);
+      expect(parsed.origin + parsed.pathname).toBe("https://www.afip.gob.ar/fe/qr/");
+      return JSON.parse(atob(parsed.searchParams.get("p")!));
+    }
+
+    it("reimpresión el 03/12/2026 de una factura del 01/12/2026: el QR lleva la fecha de emisión y todos los campos de la RG 4291", () => {
+      // "Hoy" es el 03/12/2026 a la tarde; la factura se emitió el 01/12 al mediodía
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-12-03T18:00:00.000Z"));
+
+        const { container } = renderTicket(
+          datosVenta({
+            ...conCae,
+            total: 1500.5,
+            fecha: "2026-12-01T15:00:00.000Z",
+            datosImpresion: foto(),
+          }),
+        );
+
+        expect(qrDelTicket(container)).toEqual({
+          ver: 1,
+          fecha: "2026-12-01",
+          cuit: 30111111111,
+          ptoVta: 3,
+          tipoCmp: 6, // Factura B
+          nroCmp: 77,
+          importe: 1500.5,
+          moneda: "PES",
+          ctz: 1,
+          tipoDocRec: 99,
+          nroDocRec: 0,
+          tipoCodAut: "E",
+          codAut: 75123456789012,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("factura emitida a las 22:30 de Argentina (01:30 UTC del día siguiente): el QR lleva el día de emisión", () => {
+      const { container } = renderTicket(
+        datosVenta({
+          ...conCae,
+          fecha: "2026-12-04T01:30:00.000Z",
+          datosImpresion: foto(),
+        }),
+      );
+
+      expect(qrDelTicket(container).fecha).toBe("2026-12-03");
+    });
+
+    it("borde de la medianoche argentina: 02:59:59Z es el día anterior y 03:00:00Z el nuevo", () => {
+      const antes = renderTicket(
+        datosVenta({ ...conCae, fecha: "2026-12-04T02:59:59.000Z", datosImpresion: foto() }),
+      );
+      expect(qrDelTicket(antes.container).fecha).toBe("2026-12-03");
+      antes.unmount();
+
+      const despues = renderTicket(
+        datosVenta({ ...conCae, fecha: "2026-12-04T03:00:00.000Z", datosImpresion: foto() }),
+      );
+      expect(qrDelTicket(despues.container).fecha).toBe("2026-12-04");
+    });
+
+    it("la fecha del QR es la misma que se le informa a ARCA como CbteFch (diaComprobante)", () => {
+      const fecha = "2026-12-04T01:30:00.000Z";
+      const { container } = renderTicket(
+        datosVenta({ ...conCae, fecha, datosImpresion: foto() }),
+      );
+
+      expect(qrDelTicket(container).fecha).toBe(diaComprobante(fecha));
+      expect(diaComprobante(fecha).replace(/-/g, "")).toBe("20261203");
+    });
+
+    it("con una fecha de emisión inválida el ticket se arma igual, sin QR", () => {
+      const { container } = renderTicket(
+        datosVenta({ ...conCae, fecha: "no es una fecha", datosImpresion: foto() }),
+      );
+
+      expect(container.querySelector("[data-testid='qr']")).toBeNull();
+    });
+
     it("sin CAE no hay QR", () => {
       const { container } = renderTicket(
         datosVenta({ datosImpresion: foto() }),
@@ -497,5 +603,186 @@ describe("TicketImpresion con datosImpresion (SPEC-COMP-001)", () => {
 
       expect(texto).toContain("RAZÓN SOCIAL NUEVA");
     });
+  });
+});
+
+/**
+ * Factura A del ticket (SPEC-COMP-002, tarea 4): la regla del IVA se extrajo a
+ * `discriminarIvaFacturaA`. Estos tests fijan lo que se imprime, con valores
+ * calculados a mano, para proteger la extracción.
+ */
+describe("TicketImpresion: Factura A discrimina el IVA", () => {
+  beforeEach(() => {
+    vi.mocked(useConfiguracion).mockReturnValue({
+      configuracion: configuracionActual,
+    } as any);
+  });
+
+  /** Líneas del <pre> con los espacios repetidos colapsados. */
+  const lineas = (texto: string) => texto.split("\n").map((l) => plano(l));
+
+  const itemIva = (
+    descripcion: string,
+    cantidad: number,
+    subtotal: number,
+    porcentaje: number | string,
+  ) => ({
+    descripcion,
+    cantidad,
+    precio: subtotal / cantidad,
+    subtotal,
+    Iva: { Porcentaje: porcentaje },
+  });
+
+  it("una alícuota: renglón, subtotal y IVA 21 % en neto; el total queda con IVA", () => {
+    // 2 x 121 = 242 con IVA -> 200 de neto + 42 de IVA
+    const { texto } = renderTicket(
+      datosVenta({
+        tipoComprobante: "Factura A",
+        items: [itemIva("Gaseosa", 2, 242, 21)],
+        subtotal: 242,
+        descuento: 0,
+        total: 242,
+      }),
+    );
+    const l = lineas(texto);
+
+    expect(l).toContain("2 X $100.00 = $200.00");
+    expect(l).toContain("Sub.T (Neto): $200.00");
+    expect(l).toContain("IVA 21%: $42.00");
+    expect(l).toContain("TOTAL: $242.00");
+    expect(l.some((x) => x.startsWith("Descuento:"))).toBe(false);
+  });
+
+  it("dos alícuotas con descuento global: neto, descuento neto y cada IVA (1000 al 21 % + 500 al 10,5 %, descuento 150)", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        tipoComprobante: "Factura A",
+        items: [itemIva("Gaseosa", 1, 1000, 21), itemIva("Yerba", 2, 500, 10.5)],
+        subtotal: 1500,
+        descuento: 150,
+        total: 1350,
+      }),
+    );
+    const l = lineas(texto);
+
+    // Renglones en neto: 1000 / 1,21 y 500 / 1,105
+    expect(l).toContain("1 X $826.45 = $826.45");
+    expect(l).toContain("2 X $226.24 = $452.49");
+    expect(l).toContain("Sub.T (Neto): $1278.93");
+    expect(l).toContain("Descuento: -$127.89");
+    expect(l).toContain("IVA 21%: $156.20");
+    expect(l).toContain("IVA 10.5%: $42.76");
+    expect(l).toContain("TOTAL: $1350.00");
+  });
+
+  it("neto - descuento + IVA impresos suman el total (a los centavos)", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        tipoComprobante: "Factura A",
+        items: [itemIva("Gaseosa", 1, 1000, 21), itemIva("Yerba", 2, 500, 10.5)],
+        subtotal: 1500,
+        descuento: 150,
+        total: 1350,
+      }),
+    );
+    const valor = (prefijo: string) => {
+      const linea = lineas(texto).find((x) => x.startsWith(prefijo))!;
+      return Number(linea.match(/-?\$(-?[\d.]+)$/)![1]);
+    };
+
+    const neto = valor("Sub.T (Neto):");
+    const descuento = valor("Descuento:");
+    const iva21 = valor("IVA 21%:");
+    const iva105 = valor("IVA 10.5%:");
+    expect(Math.abs(neto - descuento + iva21 + iva105 - valor("TOTAL:"))).toBeLessThan(
+      0.02,
+    );
+  });
+
+  it("un renglón al 0 % no imprime línea de IVA y su neto es el mismo importe", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        tipoComprobante: "Factura A",
+        items: [itemIva("Gaseosa", 1, 121, 21), itemIva("Libro", 1, 50, 0)],
+        subtotal: 171,
+        descuento: 0,
+        total: 171,
+      }),
+    );
+    const l = lineas(texto);
+
+    expect(l).toContain("1 X $100.00 = $100.00");
+    expect(l).toContain("1 X $50.00 = $50.00");
+    expect(l).toContain("Sub.T (Neto): $150.00");
+    expect(l).toContain("IVA 21%: $21.00");
+    expect(texto).not.toContain("IVA 0%");
+    expect(l).toContain("TOTAL: $171.00");
+  });
+
+  it("la alícuota que llega como texto del Decimal ('21.00') se discrimina igual", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        tipoComprobante: "Factura A",
+        items: [itemIva("Gaseosa", 1, 121, "21.00")],
+        subtotal: 121,
+        total: 121,
+      }),
+    );
+
+    expect(lineas(texto)).toContain("IVA 21%: $21.00");
+    expect(lineas(texto)).toContain("Sub.T (Neto): $100.00");
+  });
+
+  it("un renglón sin alícuota se trata como 0 %: sin IVA discriminado", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        tipoComprobante: "Factura A",
+        items: [
+          { descripcion: "Sin IVA", cantidad: 1, precio: 100, subtotal: 100 },
+        ],
+        subtotal: 100,
+        total: 100,
+      }),
+    );
+
+    expect(lineas(texto)).toContain("Sub.T (Neto): $100.00");
+    expect(texto).not.toContain("IVA ");
+  });
+
+  for (const tipo of ["Nota de Crédito A", "Nota de Débito A"]) {
+    it(`${tipo} también discrimina el IVA`, () => {
+      const { texto } = renderTicket(
+        datosVenta({
+          tipoComprobante: tipo,
+          items: [itemIva("Gaseosa", 2, 242, 21)],
+          subtotal: 242,
+          total: 242,
+        }),
+      );
+
+      expect(lineas(texto)).toContain("Sub.T (Neto): $200.00");
+      expect(lineas(texto)).toContain("IVA 21%: $42.00");
+    });
+  }
+
+  it("Factura B no discrimina: renglones y subtotal con IVA incluido, sin '(Neto)' ni IVA", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        tipoComprobante: "Factura B",
+        items: [itemIva("Gaseosa", 2, 242, 21)],
+        subtotal: 242,
+        descuento: 24.2,
+        total: 217.8,
+      }),
+    );
+    const l = lineas(texto);
+
+    expect(l).toContain("2 X $121.00 = $242.00");
+    expect(l).toContain("Sub.T: $242.00");
+    expect(l).toContain("Descuento: -$24.20");
+    expect(texto).not.toContain("(Neto)");
+    expect(texto).not.toContain("IVA ");
+    expect(l).toContain("TOTAL: $217.80");
   });
 });

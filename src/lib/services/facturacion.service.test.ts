@@ -17,6 +17,7 @@ import {
   getVoucherInfo,
 } from "./arca.service";
 import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
+import { armarUrlQrArca } from "@/lib/comprobantes/qrArca";
 
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -241,6 +242,30 @@ describe("autorizarComprobante — Nota de Débito", () => {
       Iva: [{ Id: 5, BaseImp: 1000, Importe: 210 }],
       CbtesAsoc: [{ Tipo: 6, PtoVta: 3, Nro: 12, Cuit: "20123456789" }],
     });
+  });
+
+  it.each([
+    // 22:30 en Argentina (01:30 UTC del día siguiente): sigue siendo el mismo día
+    ["2026-12-02T01:30:00.000Z", "20261201"],
+    // Mediodía de Argentina (como guarda el PATCH)
+    ["2026-12-01T15:00:00.000Z", "20261201"],
+    // 00:00 UTC todavía es el día anterior en Argentina
+    ["2026-12-02T00:00:00.000Z", "20261201"],
+    // 03:00 UTC ya es medianoche de Argentina: día nuevo
+    ["2026-12-02T03:00:00.000Z", "20261202"],
+  ])("informa a ARCA el día en hora Argentina: %s -> CbteFch %s (E11)", async (fecha, esperado) => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
+      ...notaDebito({
+        TipoComprobante: 2,
+        Comprobante_Factura: null,
+        FacturaElectronica: { Estado: "AUTORIZADO", PuntoVenta: 3, CbteNumero: 12 },
+      }),
+      Fecha: new Date(fecha),
+    } as any);
+
+    await autorizarComprobante(8n, 1n, 1n);
+
+    expect(vi.mocked(autorizarVoucher).mock.calls[0][1].CbteFch).toBe(esperado);
   });
 
   it("una ND C (12) no discrimina IVA", async () => {
@@ -712,5 +737,232 @@ describe("autorizarComprobante — foto de impresión al autorizar (SPEC-COMP-00
     expect((await autorizarComprobante(1n, 1n, 1n)).success).toBe(false);
 
     expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+});
+
+describe("autorizarComprobante — día del comprobante en hora Argentina (SPEC-COMP-002 D9, R8, E11)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getArcaConfig).mockResolvedValue({
+      cuit: 30711111111,
+      cert: "cert",
+      key: "key",
+      production: false,
+    } as any);
+    vi.mocked(getPuntoVentaSucursal).mockResolvedValue(3);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(76);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.create).mockResolvedValue({ Id: 90n } as any);
+    vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({
+      Id: 90n,
+      CbteNumero: 77,
+    } as any);
+    vi.mocked(autorizarVoucher).mockResolvedValue({
+      Resultado: "A",
+      CAE: "75123456789012",
+      CAEFchVto: "20261213",
+    } as any);
+  });
+
+  const renglon = {
+    Cantidad: 1,
+    Precio: 1210,
+    SubTotal: 1210,
+    Iva: 21,
+    Articulo: { Iva: { Porcentaje: 21 } },
+  };
+
+  const clienteRI = {
+    ClienteId: 5n,
+    Persona_Cliente: {
+      CondicionIvaId: 1n,
+      CondicionIva: { Descripcion: "Responsable Inscripto" },
+      Persona: { Dni: "20123456786" },
+    },
+  };
+
+  /**
+   * Factura A, B o C emitida en `fecha`. La A va a un Responsable Inscripto; la B
+   * y las notas sobre B, a un Consumidor Final (la letra tiene que corresponder
+   * a la condición del cliente, RG 5003).
+   */
+  const factura = (tipo: number, fecha: Date | string) => ({
+    Id: 1n,
+    TenantId: 1n,
+    SucursalId: 1n,
+    TipoComprobante: tipo,
+    Numero: 1,
+    Fecha: new Date(fecha),
+    SubTotal: 0,
+    Descuento: 0,
+    Total: 1210,
+    Iva21: 0,
+    Iva105: 0,
+    Comprobante_Factura: tipo === 2 ? null : clienteRI,
+    DetalleComprobante: [renglon],
+  });
+
+  /** Nota de Crédito (6) o de Débito (10) sobre una Factura B autorizada. */
+  const nota = (tipo: 6 | 10, fecha: Date | string) => {
+    const facturaAsociada = {
+      TipoComprobante: 2, // Factura B
+      Comprobante_Factura: null, // Consumidor Final
+      FacturaElectronica: { Estado: "AUTORIZADO", PuntoVenta: 3, CbteNumero: 12 },
+    };
+    return {
+      ...factura(tipo, fecha),
+      Comprobante_Factura: null,
+      Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante:
+        tipo === 6
+          ? {
+              ComprobanteId: 3n,
+              Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante: facturaAsociada,
+            }
+          : null,
+      Comprobante_NotaDebito:
+        tipo === 10 ? { ComprobanteId: 3n, FacturaAsociada: facturaAsociada } : null,
+    };
+  };
+
+  const cbteFchInformado = () =>
+    vi.mocked(autorizarVoucher).mock.calls[0][1].CbteFch as string;
+
+  /** Lo que lleva el QR que se imprime para esa misma factura, con el CAE y el número que devolvió ARCA. */
+  const fechaDelQr = (fecha: Date | string, tipoCbte: number) => {
+    const url = armarUrlQrArca({
+      cuit: "30-71111111-1",
+      puntoVenta: 3,
+      cbteNro: 77,
+      tipoCbte,
+      importe: 1210,
+      moneda: "PES",
+      cae: "75123456789012",
+      fechaEmision: fecha,
+    });
+    const p = new URL(url).searchParams.get("p")!;
+    return JSON.parse(Buffer.from(p, "base64").toString()).fecha as string;
+  };
+
+  it("Factura emitida a la noche: a las 22:30 del 03/12/2026 se informa CbteFch 20261203 y el QR lleva 2026-12-03", async () => {
+    // 22:30 en Argentina = 01:30 UTC del 04/12
+    const fecha = "2026-12-04T01:30:00.000Z";
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(2, fecha) as any);
+
+    const r = await autorizarComprobante(1n, 1n, 1n);
+
+    expect(r.success).toBe(true);
+    expect(cbteFchInformado()).toBe("20261203");
+    expect(fechaDelQr(fecha, 6)).toBe("2026-12-03");
+  });
+
+  it("Corregir la fecha de una factura rechazada: guardada al mediodía de Argentina se informa CbteFch 20261201 y el QR lleva 2026-12-01", async () => {
+    // Lo que guarda el PATCH para "2026-12-01"
+    const fecha = new Date("2026-12-01T12:00:00-03:00");
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(2, fecha) as any);
+
+    await autorizarComprobante(1n, 1n, 1n);
+
+    expect(cbteFchInformado()).toBe("20261201");
+    expect(fechaDelQr(fecha, 6)).toBe("2026-12-01");
+  });
+
+  it.each([
+    ["Factura A", 1, 1],
+    ["Factura B", 2, 6],
+    ["Factura C", 3, 11],
+  ])("%s: el CbteFch es el día en hora Argentina, no el de UTC", async (_nombre, tipo, tipoCbte) => {
+    const fecha = "2026-12-04T01:30:00.000Z";
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(tipo, fecha) as any);
+
+    await autorizarComprobante(1n, 1n, 1n);
+
+    expect(cbteFchInformado()).toBe("20261203");
+    // y es el mismo día que lleva el QR
+    expect(fechaDelQr(fecha, tipoCbte).replace(/-/g, "")).toBe(cbteFchInformado());
+  });
+
+  describe("borde exacto de la medianoche argentina", () => {
+    it.each([
+      ["2026-12-04T02:59:59.999Z", "20261203"],
+      ["2026-12-04T03:00:00.000Z", "20261204"],
+    ])("fecha %s -> CbteFch %s, igual que el QR", async (fecha, esperado) => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(2, fecha) as any);
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(cbteFchInformado()).toBe(esperado);
+      expect(fechaDelQr(fecha, 6).replace(/-/g, "")).toBe(esperado);
+    });
+  });
+
+  it("a las 22:00 del 31/12 no se informa el año nuevo a ARCA", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura(2, "2027-01-01T01:00:00.000Z") as any,
+    );
+
+    await autorizarComprobante(1n, 1n, 1n);
+
+    expect(cbteFchInformado()).toBe("20261231");
+  });
+
+  describe("Notas de Crédito y de Débito informan el CbteFch en hora Argentina", () => {
+    it("Nota de Crédito B emitida a las 22:30: CbteFch 20261203 (y el QR coincide)", async () => {
+      const fecha = "2026-12-04T01:30:00.000Z";
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(nota(6, fecha) as any);
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r.success).toBe(true);
+      expect(vi.mocked(autorizarVoucher).mock.calls[0][1].CbteTipo).toBe(8); // NC B
+      expect(cbteFchInformado()).toBe("20261203");
+      expect(fechaDelQr(fecha, 8).replace(/-/g, "")).toBe(cbteFchInformado());
+    });
+
+    it("Nota de Débito B emitida a las 22:30: CbteFch 20261203 (y el QR coincide)", async () => {
+      const fecha = "2026-12-04T01:30:00.000Z";
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(nota(10, fecha) as any);
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r.success).toBe(true);
+      expect(vi.mocked(autorizarVoucher).mock.calls[0][1].CbteTipo).toBe(7); // ND B
+      expect(cbteFchInformado()).toBe("20261203");
+      expect(fechaDelQr(fecha, 7).replace(/-/g, "")).toBe(cbteFchInformado());
+    });
+
+    it.each([
+      [6, "2026-12-04T02:59:59.999Z", "20261203"],
+      [6, "2026-12-04T03:00:00.000Z", "20261204"],
+      [10, "2026-12-04T02:59:59.999Z", "20261203"],
+      [10, "2026-12-04T03:00:00.000Z", "20261204"],
+    ] as const)("tipo local %i, fecha %s -> CbteFch %s (borde de medianoche)", async (tipo, fecha, esperado) => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(nota(tipo, fecha) as any);
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(cbteFchInformado()).toBe(esperado);
+    });
+
+    it("una Nota de Crédito con la fecha corregida al mediodía de Argentina informa ese día", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+        nota(6, new Date("2026-12-01T12:00:00-03:00")) as any,
+      );
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(cbteFchInformado()).toBe("20261201");
+    });
+  });
+
+  it("el formato de CbteFch es AAAAMMDD de 8 dígitos, sin guiones", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura(2, "2026-01-05T15:00:00.000Z") as any,
+    );
+
+    await autorizarComprobante(1n, 1n, 1n);
+
+    expect(cbteFchInformado()).toMatch(/^\d{8}$/);
+    expect(cbteFchInformado()).toBe("20260105");
   });
 });

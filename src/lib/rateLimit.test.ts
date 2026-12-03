@@ -6,6 +6,7 @@ import {
   consumirLimite,
   ipDelCliente,
   reiniciarLimite,
+  LIMITES_PUBLICO,
   assertDentroDelLimite,
   respuestaLimiteExcedido,
   type ReglaLimite,
@@ -127,6 +128,48 @@ describe("respuestaLimiteExcedido", () => {
     expect((await respuestaLimiteExcedido(61).json()).error).toBe(
       "Demasiados intentos. Probá de nuevo en 2 minutos.",
     );
+  });
+});
+
+describe("LIMITES_PUBLICO.comprobante", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("son 30 pedidos por minuto por IP", () => {
+    expect(LIMITES_PUBLICO.comprobante).toMatchObject({ limite: 30, ventanaSeg: 60 });
+  });
+
+  it("la IP va hasheada en la clave y página y PDF comparten el contador", async () => {
+    fila(1);
+    fila(1);
+    await consumirLimite(LIMITES_PUBLICO.comprobante, "200.45.10.7");
+    await consumirLimite(LIMITES_PUBLICO.comprobante, "200.45.10.7");
+    const claves = vi.mocked(prisma.$queryRaw).mock.calls.map((c) => c[1]);
+    expect(claves[0]).toMatch(/^publico:comprobante:ip:[0-9a-f]{32}$/);
+    expect(claves[0]).toBe(claves[1]);
+    expect(String(claves[0])).not.toContain("200.45.10.7");
+  });
+
+  it("el pedido 31 se bloquea y el 30 todavía pasa", async () => {
+    fila(30);
+    expect(await consumirLimite(LIMITES_PUBLICO.comprobante, "1.1.1.1")).toEqual({
+      ok: true,
+      restantes: 0,
+    });
+    fila(31, 20);
+    expect(await consumirLimite(LIMITES_PUBLICO.comprobante, "1.1.1.1")).toEqual({
+      ok: false,
+      reintentarEnSeg: 20,
+    });
+  });
+
+  it("si la base falla, deja pasar (fail open)", async () => {
+    vi.mocked(prisma.$queryRaw).mockRejectedValueOnce(new Error("db caída"));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await consumirLimite(LIMITES_PUBLICO.comprobante, "1.1.1.1")).toEqual({
+      ok: true,
+      restantes: 30,
+    });
+    errorSpy.mockRestore();
   });
 });
 

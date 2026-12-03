@@ -5,6 +5,8 @@ import React, { forwardRef, useMemo } from "react";
 import { QRCodeSVG } from "qrcode.react";
 // Solo el tipo: el módulo usa Prisma y no puede entrar en el bundle del cliente
 import type { DatosImpresionRespuesta } from "@/lib/comprobantes/datosImpresion";
+import { armarUrlQrArca } from "@/lib/comprobantes/qrArca";
+import { discriminarIvaFacturaA } from "@/lib/comprobantes/discriminacionIva";
 
 interface TicketProps {
   datosVenta: {
@@ -99,62 +101,6 @@ const wrapWords = (text: string, max = 25): string[] => {
   return lines;
 };
 
-/**
- * Genera la URL del QR de AFIP según RG 4291/2018
- * https://www.afip.gob.ar/fe/qr/
- */
-function buildAfipQrUrl(params: {
-  cuit: string;
-  puntoVenta: number;
-  cbteNro: number;
-  tipoCbte: number;
-  importe: number;
-  moneda: string;
-  cae: string;
-  caeFchVto: string; // YYYYMMDD
-}): string {
-  const {
-    cuit,
-    puntoVenta,
-    cbteNro,
-    tipoCbte,
-    importe,
-    moneda,
-    cae,
-    caeFchVto,
-  } = params;
-
-  // Parsear fecha de vencimiento YYYYMMDD → YYYY-MM-DD
-  const vto =
-    caeFchVto.length === 8
-      ? `${caeFchVto.substring(0, 4)}-${caeFchVto.substring(4, 6)}-${caeFchVto.substring(6, 8)}`
-      : caeFchVto;
-
-  const qrData = {
-    ver: 1,
-    fecha: new Date().toISOString().split("T")[0],
-    cuit: Number(cuit.replace(/[-\s]/g, "")),
-    ptoVta: puntoVenta,
-    tipoCmp: tipoCbte,
-    nroCmp: cbteNro,
-    importe,
-    moneda,
-    ctz: 1,
-    tipoDocRec: 99,
-    nroDocRec: 0,
-    tipoCodAut: "E",
-    codAut: Number(cae),
-  };
-
-  // btoa funciona en browsers; en SSR usamos Buffer
-  const encoded =
-    typeof window !== "undefined"
-      ? btoa(JSON.stringify(qrData))
-      : Buffer.from(JSON.stringify(qrData)).toString("base64");
-
-  return `https://www.afip.gob.ar/fe/qr/?p=${encoded}`;
-}
-
 /** Mapea el label del tipo de comprobante al código numérico AFIP */
 function getTipoCbteAfip(tipoComprobante: string): number {
   const map: Record<string, number> = {
@@ -202,30 +148,24 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
         };
       }
 
-      let netSubtotal = 0;
-      const ivaMap: Record<number, number> = {};
-
-      const netItems = datosVenta.items.map((item) => {
-        const normalizedItem = normalizeTicketItem(item);
-        const ivaRate = Number(normalizedItem.Iva?.Porcentaje || 0);
-        const div = 1 + ivaRate / 100;
-        const net = normalizedItem.subtotal / div;
-        netSubtotal += net;
-        const iva = normalizedItem.subtotal - net;
-        ivaMap[ivaRate] = (ivaMap[ivaRate] || 0) + iva;
-        return { ...normalizedItem, subtotal: net };
-      });
-
-      const discountRate =
-        datosVenta.subtotal > 0
-          ? datosVenta.descuento / datosVenta.subtotal
-          : 0;
-      const netDiscount = netSubtotal * discountRate;
-
-      const finalIvaMap: Record<number, number> = {};
-      Object.entries(ivaMap).forEach(([rate, amount]) => {
-        finalIvaMap[Number(rate)] = amount * (1 - discountRate);
-      });
+      const normalizados = datosVenta.items.map((item) =>
+        normalizeTicketItem(item),
+      );
+      const discriminacion = discriminarIvaFacturaA(
+        normalizados.map((item) => ({
+          subtotal: item.subtotal,
+          porcentaje: Number(item.Iva?.Porcentaje || 0),
+        })),
+        datosVenta.subtotal,
+        datosVenta.descuento,
+      );
+      const netItems = normalizados.map((item, i) => ({
+        ...item,
+        subtotal: discriminacion.subtotalesNetos[i],
+      }));
+      const netSubtotal = discriminacion.subtotalNeto;
+      const netDiscount = discriminacion.descuentoNeto;
+      const finalIvaMap = discriminacion.ivaPorAlicuota;
 
       return {
         items: netItems,
@@ -426,7 +366,8 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
         return null;
 
       try {
-        return buildAfipQrUrl({
+        // Fecha de emisión del comprobante, no la del día en que se imprime (D9)
+        return armarUrlQrArca({
           cuit: cuitEmisor,
           puntoVenta: datosVenta.puntoVentaNum ?? 1,
           cbteNro: datosVenta.cbteNro ?? Number(datosVenta.numeroComprobante),
@@ -434,7 +375,7 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
           importe: datosVenta.total,
           moneda: "PES",
           cae: datosVenta.cae,
-          caeFchVto: datosVenta.caeFchVto,
+          fechaEmision: datosVenta.fecha,
         });
       } catch {
         return null;

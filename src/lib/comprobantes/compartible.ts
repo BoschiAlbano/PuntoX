@@ -1,0 +1,85 @@
+/**
+ * Regla R4 de SPEC-COMP-002: qué comprobantes se pueden compartir.
+ * Módulo sin Prisma ni servidor: lo usan tanto `enlaces.ts` como el botón
+ * "Compartir" del navegador.
+ */
+import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import {
+  ESTADO_FACTURA_ELECTRONICA,
+  TIPOS_COMPROBANTE_FISCAL,
+} from "@/lib/constants/afip";
+
+/** Tipos que se pueden compartir (R4): facturas, notas, presupuestos y remitos. */
+const TIPOS_COMPARTIBLES: readonly number[] = [
+  TIPO_COMPROBANTE_VENTA.FACTURA_A,
+  TIPO_COMPROBANTE_VENTA.FACTURA_B,
+  TIPO_COMPROBANTE_VENTA.FACTURA_C,
+  TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+  TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
+  TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+  TIPO_COMPROBANTE_VENTA.REMITO,
+];
+
+/** Registro de ARCA del comprobante, tal como lo trae el detalle. */
+export interface FacturaElectronicaCompartible {
+  Estado?: string | null;
+  CAE?: string | null;
+}
+
+/** Datos mínimos para decidir si un comprobante se puede compartir. */
+export interface EntradaCompartible {
+  tipoComprobante: number;
+  /**
+   * Registro de `FacturaElectronica` del comprobante; `null` o ausente si no
+   * pasó por ARCA (comercio sin ARCA o emitido antes de activarla).
+   */
+  facturaElectronica?: FacturaElectronicaCompartible | null;
+}
+
+export interface ResultadoCompartible {
+  compartible: boolean;
+  /** Por qué no se puede, en castellano, listo para mostrar. */
+  motivo?: string;
+}
+
+/**
+ * Regla R4: qué comprobantes se pueden compartir.
+ * Facturas A/B/C, NC, ND, presupuestos y remitos. Si la factura o nota pasó
+ * por ARCA (tiene registro de `FacturaElectronica`), solo con CAE autorizado;
+ * si no pasó por ARCA, se comparte igual.
+ * Función pura: también la usa el botón "Compartir".
+ */
+export function evaluarCompartible({
+  tipoComprobante,
+  facturaElectronica,
+}: EntradaCompartible): ResultadoCompartible {
+  if (!TIPOS_COMPARTIBLES.includes(tipoComprobante)) {
+    return {
+      compartible: false,
+      motivo: "Este tipo de comprobante no se puede compartir.",
+    };
+  }
+
+  const esFiscal = (TIPOS_COMPROBANTE_FISCAL as readonly number[]).includes(
+    tipoComprobante,
+  );
+  const tieneCae =
+    !!facturaElectronica?.CAE &&
+    facturaElectronica.Estado === ESTADO_FACTURA_ELECTRONICA.AUTORIZADO;
+  if (esFiscal && facturaElectronica && !tieneCae) {
+    const esNota =
+      tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO ||
+      tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO;
+    return {
+      compartible: false,
+      motivo: `${esNota ? "Esta nota" : "Esta factura"} todavía no tiene CAE: compartila cuando ARCA la autorice.`,
+    };
+  }
+
+  return { compartible: true };
+}
+
+/** Versión booleana de `evaluarCompartible`. */
+export function esCompartible(entrada: EntradaCompartible): boolean {
+  return evaluarCompartible(entrada).compartible;
+}

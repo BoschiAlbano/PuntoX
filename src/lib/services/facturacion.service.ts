@@ -4,6 +4,7 @@
  */
 
 import prisma from "@/DB/prisma";
+import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
 import {
   getArcaConfig,
   getPuntoVentaSucursal,
@@ -618,11 +619,10 @@ function prepararDatosAfip(
     }
   }
 
-  // Formatear fecha YYYYMMDD (en UTC para consistencia)
-  // toISOString() devuelve siempre en UTC como YYYY-MM-DD
-  const fecha = comprobante.Fecha;
-  const fechaIso = fecha.toISOString().split("T")[0]; // "2026-06-23"
-  const cbteFch = fechaIso.replace(/-/g, ""); // "20260623"
+  // Fecha YYYYMMDD: el día del comprobante en hora Argentina (el servidor está
+  // en UTC y una venta de las 22 h caía al día siguiente). Es la misma función
+  // que usa el QR, así que siempre coinciden.
+  const cbteFch = diaComprobante(comprobante.Fecha).replace(/-/g, ""); // "20260623"
 
   // ImpTotal viene del comprobante (precio con IVA incluido y ya con el
   // descuento aplicado)

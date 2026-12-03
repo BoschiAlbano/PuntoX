@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
-import { GET, POST } from "./route";
+import { GET, POST, PATCH } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
@@ -14,6 +14,7 @@ import {
   isFacturacionElectronicaHabilitada,
 } from "@/lib/services/facturacion.service";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
+import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
@@ -26,13 +27,13 @@ vi.mock("@/lib/comprobantes/datosImpresion", async (importOriginal) => ({
 }));
 vi.mock("@/DB/prisma", () => ({
   default: {
-    comprobante: { findUnique: vi.fn(), findFirst: vi.fn() },
+    comprobante: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     usuario: { findFirst: vi.fn() },
     articulo: { findMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
     caja: { findFirst: vi.fn() },
     persona: { findUnique: vi.fn(), findFirst: vi.fn() },
-    facturaElectronica: { findUnique: vi.fn() },
+    facturaElectronica: { findUnique: vi.fn(), update: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -541,5 +542,104 @@ describe("POST /api/comprobantes — datosImpresion (Tarea 5)", () => {
     const data = await (await POST(ventaFacturaB())).json();
     expect(data.comprobante).not.toHaveProperty("leyendaFiscal");
     expect(data.comprobante.datosImpresion).toHaveProperty("leyendaFiscal");
+  });
+});
+
+describe("PATCH /api/comprobantes — fecha corregida de una factura rechazada (E11)", () => {
+  const patch = (body: Record<string, unknown>) =>
+    new NextRequest("http://localhost:3000/api/comprobantes", {
+      method: "PATCH",
+      body: JSON.stringify({ comprobanteId: 55, ...body }),
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, tenantId: 7 } as any);
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue({
+      Id: BigInt(55),
+      TipoComprobante: 2,
+      FacturaElectronica: { Id: BigInt(9), Estado: "RECHAZADO" },
+    } as any);
+    vi.mocked(prisma.comprobante.update).mockResolvedValue({} as any);
+    vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({} as any);
+  });
+
+  const fechaGuardada = () =>
+    (vi.mocked(prisma.comprobante.update).mock.calls[0][0] as any).data.Fecha as Date;
+
+  it("una fecha AAAA-MM-DD se guarda al mediodía de Argentina (15:00 UTC)", async () => {
+    const res = await PATCH(patch({ fecha: "2026-12-01" }));
+
+    expect(res.status).toBe(200);
+    expect(fechaGuardada().toISOString()).toBe("2026-12-01T15:00:00.000Z");
+    expect((await res.json()).fecha).toBe("2026-12-01T15:00:00.000Z");
+  });
+
+  it("una fecha con hora se guarda tal cual", async () => {
+    await PATCH(patch({ fecha: "2026-12-01T10:30:00.000Z" }));
+
+    expect(fechaGuardada().toISOString()).toBe("2026-12-01T10:30:00.000Z");
+  });
+
+  it("una fecha con hora y offset de Argentina (22:30) se guarda tal cual, sin moverla al mediodía", async () => {
+    await PATCH(patch({ fecha: "2026-12-03T22:30:00-03:00" }));
+
+    // 22:30 de Argentina = 01:30 UTC del día siguiente
+    expect(fechaGuardada().toISOString()).toBe("2026-12-04T01:30:00.000Z");
+  });
+
+  it("una fecha con hora a medianoche exacta de Argentina no se toca", async () => {
+    await PATCH(patch({ fecha: "2026-12-04T03:00:00.000Z" }));
+
+    expect(fechaGuardada().toISOString()).toBe("2026-12-04T03:00:00.000Z");
+  });
+
+  it("solo AAAA-MM-DD se mueve al mediodía: una fecha con hora sin zona no se confunde con una fecha sola", async () => {
+    await PATCH(patch({ fecha: "2026-12-01T00:00:00.000Z" }));
+
+    expect(fechaGuardada().toISOString()).toBe("2026-12-01T00:00:00.000Z");
+  });
+
+  it.each(["2026-01-01", "2026-02-28", "2026-12-31", "2028-02-29"])(
+    "la fecha guardada para %s da ese mismo día en hora Argentina (es lo que se informa a ARCA y va en el QR)",
+    async (dia) => {
+      await PATCH(patch({ fecha: dia }));
+
+      expect(diaComprobante(fechaGuardada())).toBe(dia);
+    },
+  );
+
+  it("corregir la fecha deja la factura lista para reintentar (PENDIENTE) y no toca el tipo", async () => {
+    await PATCH(patch({ fecha: "2026-12-01" }));
+
+    const datos = (vi.mocked(prisma.comprobante.update).mock.calls[0][0] as any).data;
+    expect(datos).not.toHaveProperty("TipoComprobante");
+    expect(prisma.facturaElectronica.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { Id: BigInt(9) },
+        data: expect.objectContaining({ Estado: "PENDIENTE", CAE: null }),
+      }),
+    );
+  });
+
+  it("solo se puede corregir la fecha de una factura RECHAZADA: una autorizada responde 400 y no guarda nada", async () => {
+    vi.mocked(prisma.comprobante.findUnique).mockResolvedValue({
+      Id: BigInt(55),
+      TipoComprobante: 2,
+      FacturaElectronica: { Id: BigInt(9), Estado: "AUTORIZADO" },
+    } as any);
+
+    const res = await PATCH(patch({ fecha: "2026-12-01" }));
+
+    expect(res.status).toBe(400);
+    expect(prisma.comprobante.update).not.toHaveBeenCalled();
+  });
+
+  it("una fecha inválida responde 400 y no guarda nada", async () => {
+    const res = await PATCH(patch({ fecha: "2026-13-45" }));
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Fecha inválida");
+    expect(prisma.comprobante.update).not.toHaveBeenCalled();
   });
 });

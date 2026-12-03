@@ -36,6 +36,9 @@ export async function proxy(req: NextRequest) {
     "/sitemap.xml",
     "/opengraph-image",
     "/twitter-image",
+    // Link público de un comprobante compartido (SPEC-COMP-002). Con la barra
+    // final para no abrir rutas como /clientes o /caja.
+    "/c/",
     // /seleccionar-sucursal requiere autenticación, no está en publicPaths
   ];
 

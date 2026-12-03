@@ -33,7 +33,7 @@ Menores:
 
 - [ ] **Portal de Proveedores & Marketplace B2B** — spec `SPEC-PROV-001` escrita, sin código ([features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md)).
 - [ ] Notificaciones de pedidos B2B — después del Portal de Proveedores.
-- [ ] **Link para compartir el comprobante y factura A4 en PDF** — próxima spec; se arma al vuelo desde la foto de los datos de [SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md). La va a usar también el Portal de Proveedores.
+- [ ] **Link para compartir el comprobante y factura A4 en PDF** — spec [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) aprobada; se arma al vuelo desde la foto de los datos de [SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md). La va a usar también el Portal de Proveedores.
 - [ ] Elegir la hora del resumen diario por comercio — **postergado hasta pasar a Vercel Pro** (cron cada hora). Idea: campo `HoraResumenDiario` en Configuración y un cron horario que procese los comercios cuya hora ya llegó (el resumen ya evita duplicados por fecha).
 
 ## 🟢 4. Calidad de código

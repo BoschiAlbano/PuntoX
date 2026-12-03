@@ -70,6 +70,7 @@ model Tenant {
   FacturasElectronicas  FacturaElectronica[]
   PromocionesCantidad   PromocionCantidad[]
   ArticulosComboItems   ArticuloComboItem[]
+  EnlacesComprobante    EnlaceComprobante[]
 
   @@index([PlanId])
 }
@@ -441,12 +442,39 @@ model Comprobante {
   /// Foto de los datos que se imprimen, tomada al emitir y al autorizar en ARCA
   /// (SPEC-COMP-001). Null en los comprobantes anteriores.
   DatosImpresion                                                             Json?
+  /// Links públicos para compartir este comprobante (SPEC-COMP-002)
+  EnlacesComprobante                                                         EnlaceComprobante[]
 
   @@index([TenantId])
   @@index([TenantId, SucursalId])
   @@index([SucursalId])
   @@index([EmpleadoId])
   @@index([UsuarioId])
+}
+
+/// Link público para compartir un comprobante (SPEC-COMP-002).
+/// El comercio sale del link (Token → TenantId); nunca se expone el Id.
+model EnlaceComprobante {
+  Id                 BigInt      @id @default(autoincrement())
+  TenantId           BigInt
+  ComprobanteId      BigInt
+  /// 16 bytes aleatorios en base64url (22 caracteres). Nunca el Id.
+  Token              String      @unique @db.VarChar(32)
+  /// Quién lo creó (sin relación a Usuario, a propósito)
+  UsuarioId          BigInt
+  FechaCreacion      DateTime    @default(now())
+  /// Anulado: el link deja de funcionar.
+  EstaEliminado      Boolean     @default(false)
+  FechaAnulacion     DateTime?
+  /// Quién lo anuló (sin relación a Usuario, a propósito)
+  UsuarioAnulacionId BigInt?
+  /// Cantidad de veces que se abrió. No se guarda la IP.
+  Accesos            Int         @default(0)
+  UltimoAcceso       DateTime?
+  Tenant             Tenant      @relation(fields: [TenantId], references: [Id])
+  Comprobante        Comprobante @relation(fields: [ComprobanteId], references: [Id])
+
+  @@index([TenantId, ComprobanteId])
 }
 
 /// Datos adicionales de comprobantes de compra.

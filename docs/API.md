@@ -35,6 +35,7 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
 | `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Listar y emitir comprobantes; PATCH corrige fecha o tipo de uno rechazado por ARCA. El POST y el detalle (`GET ?id=`) devuelven `datosImpresion`: la foto de lo que se imprime (comercio, cliente, leyenda fiscal y pie), con `origen` `EMISION` (foto guardada) o `ACTUAL` (comprobantes anteriores, armada con los datos de hoy) |
+| `/api/comprobantes/enlace` | GET · POST · DELETE | `ventas:get` / `ventas:set` | Link público para compartir un comprobante (`?comprobanteId=`). GET devuelve el link vigente (`token`, `ruta`, accesos) o `null`; POST lo crea o devuelve el que ya existe (201 / 200); una factura o nota que pasó por ARCA solo se comparte con CAE (400 si no); DELETE lo anula. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
 | `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito desde una factura (productos y cantidades a devolver) |
 | `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito sobre una factura (concepto e importe libre) |
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda de productos del punto de venta (código exacto o texto) |
@@ -157,6 +158,12 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | `/api/departamentos` | GET | Pública | Departamentos de una provincia |
 | `/api/localidades` | GET | Pública | Localidades de un departamento |
 | `/api/condiciones-iva` | GET | Pública | Condiciones frente al IVA |
+
+## Públicas (sin sesión)
+
+| Ruta | Métodos | Acceso | Para qué |
+|---|---|---|---|
+| `/api/publico/comprobantes/[token]/pdf` | GET | Pública, límite por IP (30 por minuto) | PDF A4 de un comprobante a partir de su link para compartir. El comercio sale del link; si no existe, está anulado o el comprobante está dado de baja responde 404 con el mismo mensaje. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
 
 ## Panel del superadmin (`/api/admin/*`)
 

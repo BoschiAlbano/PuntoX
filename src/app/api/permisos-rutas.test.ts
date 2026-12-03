@@ -12,6 +12,7 @@ import * as certificados from "./configuracion/fiscal/certificados/route";
 import * as puntosVenta from "./configuracion/fiscal/puntos-venta/route";
 import * as arcaVerificar from "./configuracion/fiscal/arca/verificar/route";
 import * as comprobantes from "./comprobantes/route";
+import * as enlaceComprobante from "./comprobantes/enlace/route";
 import * as reprocesar from "./facturacion/electronica/[id]/reprocesar/route";
 import * as bulkReprocesar from "./facturacion/electronica/bulk-reprocesar/route";
 import * as onboarding from "./onboarding/complete/route";
@@ -32,6 +33,9 @@ const casos: [string, Handler, string, string][] = [
   ["PUT puntos de venta", puntosVenta.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
   ["GET verificar ARCA", arcaVerificar.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   ["PATCH comprobante rechazado", comprobantes.PATCH, "PATCH", SET_PERMISSIONS.VENTAS],
+  ["GET link del comprobante", enlaceComprobante.GET, "GET", GET_PERMISSIONS.VENTAS],
+  ["POST link del comprobante", enlaceComprobante.POST, "POST", SET_PERMISSIONS.VENTAS],
+  ["DELETE link del comprobante", enlaceComprobante.DELETE, "DELETE", SET_PERMISSIONS.VENTAS],
   [
     "POST reprocesar factura",
     (r) => (reprocesar.POST as Handler)(r, { params: Promise.resolve({ id: "1" }) }),

@@ -153,6 +153,15 @@ export const LIMITES_AUTH = {
   recuperarUsuario: { nombre: "recuperar:usuario", limite: 3, ventanaSeg: 60 * 60 },
 } satisfies Record<string, ReglaLimite>;
 
+/** Límites de las rutas públicas de /api/publico y de las páginas de links compartidos. */
+export const LIMITES_PUBLICO = {
+  /**
+   * Link público de un comprobante (SPEC-COMP-002): 30 por minuto por IP. La
+   * página `/c/[token]` y su PDF comparten esta regla (misma clave).
+   */
+  comprobante: { nombre: "publico:comprobante:ip", limite: 30, ventanaSeg: 60 },
+} satisfies Record<string, ReglaLimite>;
+
 /**
  * Límites de las rutas con sesión. Las lecturas (GET) no se limitan: hay
  * pantallas que consultan cada pocos segundos.
