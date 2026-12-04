@@ -84,7 +84,7 @@ Cada tarea la implementa el agente **implementador**, la cubre el agente de **te
   - Verificación: tests del componente y de `proxy`; `tsc`; ESLint. Punto de control: el usuario la abre sin sesión, en una ventana privada y desde el celular con ngrok.
   - Archivos: `src/app/c/[token]/page.tsx` (nuevo), `not-found.tsx` (nuevo), su test, `src/proxy.ts`.
 
-- [ ] **Tarea 9: Botón "Compartir" (D4, R9)**
+- [x] **Tarea 9: Botón "Compartir" (D4, R9)** — ✅ validada (03/12/2026): `whatsapp.ts` y `CompartirComprobante.tsx` (permiso `ventas:set` leído de `permissions`, porque `hasPermission` solo entiende rutas); en el detalle junto a "Reimprimir" y en la barra de última venta (v1.5.0). El buscador de clientes de la venta ahora trae el teléfono (`/api/ventas/clientes` y `ClienteSearch`). 47 tests nuevos. Suite 1643/1643
   - Aceptación:
     - `src/lib/utils/whatsapp.ts` normaliza el teléfono y arma el mensaje (R9).
     - `CompartirComprobante` tiene tres opciones:
@@ -93,11 +93,12 @@ Cada tarea la implementa el agente **implementador**, la cubre el agente de **te
       - **Anular link:** pide confirmación y solo aparece si ya hay un link.
 
       El link se arma con `window.location.origin` + `ruta`. El botón solo se muestra si el comprobante se puede compartir (R4) y el usuario tiene `ventas:set`.
-    - Se integra en `ComprobanteDetalleScreen` y en `VentaFooter`, junto a "Imprimir".
+    - Se integra en `ComprobanteDetalleScreen`, junto a "Reimprimir".
+    - **Cambiado en v1.5.0:** en `VentaFooter` va en una barra de última venta, con "Reimprimir" y "Compartir" (§5.5). La barra no aparece en modo diferido y se va al cargar el primer artículo de la venta siguiente o con la cruz.
   - Verificación: `npx vitest run src/lib/utils/whatsapp.test.ts src/components`, `tsc`, ESLint.
   - Archivos: `whatsapp.ts` (nuevo), su test, `CompartirComprobante.tsx` (nuevo), su test, `ComprobanteDetalleScreen.tsx`, `VentaFooter.tsx`.
 
-- [ ] **Tarea 10: E2E y documentación**
+- [x] **Tarea 10: E2E y documentación** — ✅ validada (03/12/2026): E2E de compartir en la fase 8 (copiar link, abrir sin sesión, descargar el PDF, código inventado → 404); 14 fases en verde (153 pasaron, 1 salteado, 33,6 min); documentación al día
   - Aceptación:
     - **E2E:** un test en la fase 8 (`07-ventas.spec.ts`) que comparte la factura, abre el link en un contexto sin sesión y descarga el PDF.
     - **Documentación:**

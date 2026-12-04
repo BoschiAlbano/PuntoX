@@ -42,6 +42,8 @@ import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import NotaDebitoModal from "@/components/comprobantes/NotaDebitoModal";
 import NotaCreditoModal from "@/components/comprobantes/NotaCreditoModal";
+import CompartirComprobante from "@/components/comprobantes/CompartirComprobante";
+import { etiquetaComprobante } from "@/lib/utils/whatsapp";
 
 interface ComprobanteDetalleScreenProps {
   id: number;
@@ -362,6 +364,22 @@ export default function ComprobanteDetalleScreen({
         direccion: selectedTicket.cliente?.Direccion ?? null,
       };
 
+  // Para "Compartir": con CAE, el número es el de ARCA (punto de venta + número)
+  const etiquetaCompartir =
+    feAutorizado && fe?.CAE
+      ? etiquetaComprobante({
+          tipo: tipoLabel,
+          puntoVenta: fe.PuntoVenta,
+          numero: fe.CbteNumero,
+        })
+      : etiquetaComprobante({ tipo: tipoLabel, numero: selectedTicket.Numero });
+  const comercioCompartir =
+    datosImpresion?.emisor?.nombreFantasia ||
+    datosImpresion?.emisor?.razonSocial ||
+    configuracion?.nombreFantasia ||
+    configuracion?.razonSocial ||
+    null;
+
   const datosVentaImpresion = selectedTicket
     ? {
         items:
@@ -482,6 +500,15 @@ export default function ComprobanteDetalleScreen({
               <span className="hidden sm:inline">Nota de </span>Débito
             </Button>
           )}
+          <CompartirComprobante
+            comprobanteId={Number(selectedTicket.Id)}
+            tipoComprobante={selectedTicket.TipoComprobante}
+            facturaElectronica={fe}
+            nombreCliente={clientePantalla.nombre}
+            telefonoCliente={selectedTicket.cliente?.Telefono ?? null}
+            etiqueta={etiquetaCompartir}
+            comercio={comercioCompartir}
+          />
           <Button
             onPress={() => handlePrintTicket()}
             size="sm"

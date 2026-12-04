@@ -45,6 +45,13 @@ Realizar una venta completa desde la búsqueda del producto hasta la confirmaci�
 
 - [x] **8.16** Intentar confirmar venta con carrito vacío → validación visible
 
+### Compartir el comprobante ([SPEC-COMP-002](../../Specs/link-compartir-comprobante/spec.md))
+
+- [x] **8.17** En el detalle de la factura, "Compartir" › "Copiar link" → aviso "Link copiado" y un código de 22 caracteres
+- [x] **8.18** Abrir `/c/<código>` en un navegador sin sesión → resumen con el cliente y el total
+- [x] **8.19** "Descargar PDF" → descarga un `.pdf`; la ruta del PDF responde `application/pdf` con `noindex`
+- [x] **8.20** Un código inventado → 404 "Este link no está disponible"
+
 ## Datos de prueba
 
 - Producto: `"Producto Test E2E"` a $1500 (creado en Fase 4)

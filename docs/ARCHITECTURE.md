@@ -79,7 +79,7 @@ PuntoX/
 
 ### Páginas
 
-`src/proxy.ts` corre antes de cada página. Deja pasar la landing, `/api`, los estáticos, el login, la recuperación de contraseña y los archivos de SEO. Para el resto verifica la cookie de sesión de Supabase (con un cache de 10 s) y redirige a `/signin` si no hay sesión. **No** chequea permisos: eso lo hace cada página con `routePermissions` y cada API con `getAuthContext`.
+`src/proxy.ts` corre antes de cada página. Deja pasar la landing, `/api`, los estáticos, el login, la recuperación de contraseña, los archivos de SEO y el link público de un comprobante (`/c/<código>`, [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md)). Para el resto verifica la cookie de sesión de Supabase (con un cache de 10 s) y redirige a `/signin` si no hay sesión. **No** chequea permisos: eso lo hace cada página con `routePermissions` y cada API con `getAuthContext`.
 
 ### API
 
@@ -154,9 +154,9 @@ Detalle en [modules/permisos.md](modules/permisos.md).
 - **69 modelos**. Ids `BigInt` autoincrementales; `src/DB/prisma.ts` define `BigInt.prototype.toJSON` para que las respuestas JSON los serialicen como número.
 - **Baja lógica** con `EstaEliminado: true` (las bajas físicas son excepcionales).
 - **Importes** en `Decimal(18, 2)`; en el cliente se formatean con `src/lib/utils/formatCurrency.ts`. Prisma devuelve los `Decimal` como texto en el JSON: convertirlos a número antes de sumar.
-- **Comprobantes**: una tabla `Comprobante` (cabecera) con tablas 1:1 por tipo (`Comprobante_Factura`, `_NotaCredito`, `_NotaDebito`, `_Compra`, …), renglones en `DetalleComprobante` y pagos en `FormaPago` (+ `_Tarjeta`, `_CtaCte`, `_Cheque`). Los datos fiscales de ARCA van en `FacturaElectronica`. Lo que se imprime y no está en los renglones (comercio, cliente, leyenda y pie) se guarda como foto en `Comprobante.DatosImpresion` al emitir y al autorizar ([SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md)).
+- **Comprobantes**: una tabla `Comprobante` (cabecera) con tablas 1:1 por tipo (`Comprobante_Factura`, `_NotaCredito`, `_NotaDebito`, `_Compra`, …), renglones en `DetalleComprobante` y pagos en `FormaPago` (+ `_Tarjeta`, `_CtaCte`, `_Cheque`). Los datos fiscales de ARCA van en `FacturaElectronica`. Lo que se imprime y no está en los renglones (comercio, cliente, leyenda y pie) se guarda como foto en `Comprobante.DatosImpresion` al emitir y al autorizar ([SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md)). El link público para compartir un comprobante está en `EnlaceComprobante` ([SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md)); el PDF A4 se arma al vuelo, no se guarda.
 - **Stock**: `Articulo` es del comercio; las cantidades están en `ArticuloStock (ArticuloId, SucursalId)`.
-- Migraciones con `prisma migrate` en `prisma/migrations/` (la más reciente: `20261203120000_datos_impresion`).
+- Migraciones con `prisma migrate` en `prisma/migrations/` (la más reciente: `20261203180000_enlace_comprobante`).
 
 ## 10. Frontend
 

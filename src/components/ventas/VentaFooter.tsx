@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   Clock,
   DollarSign,
+  Printer,
 } from "lucide-react";
 import {
   TIPO_PAGO,
@@ -38,6 +39,22 @@ import { useVentaStore } from "@/store/ventaStore";
 import { useUserStore } from "@/store/useUserStore";
 import { useReactToPrint } from "react-to-print";
 import { TicketImpresion } from "./TicketImpresion";
+import CompartirComprobante from "@/components/comprobantes/CompartirComprobante";
+import { etiquetaComprobante } from "@/lib/utils/whatsapp";
+import type { FacturaElectronicaCompartible } from "@/lib/comprobantes/compartible";
+import { ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
+
+/** Última venta registrada: alimenta la barra con "Reimprimir" y "Compartir" (§5.5). */
+interface UltimaVenta {
+  comprobanteId: number;
+  tipoComprobante: number;
+  /** Registro de ARCA para la regla R4; `null` si la venta no pasó por ARCA. */
+  facturaElectronica: FacturaElectronicaCompartible | null;
+  etiqueta: string;
+  nombreCliente: string | null;
+  telefonoCliente: string | null;
+  comercio: string | null;
+}
 
 interface VentaFooterProps {
   subtotal: number;
@@ -115,6 +132,7 @@ export default function VentaFooter({
 
   // Ticket Printing
   const [lastSaleData, setLastSaleData] = useState<any>(null);
+  const [ultimaVenta, setUltimaVenta] = useState<UltimaVenta | null>(null);
   const ticketRef = React.useRef<HTMLDivElement>(null);
 
   const handlePrint = useReactToPrint({
@@ -169,6 +187,15 @@ export default function VentaFooter({
       setCurrentMonto("");
     }
   }, [totalPagado, total, restante]);
+
+  // La barra de última venta se va al cargar el primer artículo de la venta
+  // siguiente (items pasa de vacío a no vacío).
+  const habiaItemsRef = React.useRef(items.length > 0);
+  useEffect(() => {
+    const hayItems = items.length > 0;
+    if (hayItems && !habiaItemsRef.current) setUltimaVenta(null);
+    habiaItemsRef.current = hayItems;
+  }, [items.length]);
 
   const handleAddPayment = () => {
     const montoVal = parseFloat(currentMonto);
@@ -239,6 +266,7 @@ export default function VentaFooter({
         });
         queryClient.invalidateQueries({ queryKey: ["cobros-pendientes"] });
         queryClient.invalidateQueries({ queryKey: ["productos"] });
+        setUltimaVenta(null);
         handleLimpiar();
         setIsSaving(false);
         return;
@@ -273,6 +301,37 @@ export default function VentaFooter({
       };
 
       setLastSaleData(ticketData);
+
+      // Barra de última venta: se arma antes de limpiar (cliente y totales)
+      const tipoVenta: number = data.comprobante.tipoComprobante ?? tipoComprobante;
+      const arcaStatus: string | null = data.comprobante.arcaStatus ?? null;
+      const conCae =
+        arcaStatus === ESTADO_FACTURA_ELECTRONICA.AUTORIZADO &&
+        !!data.comprobante.cae;
+      const nombreCliente = cliente?.Nombre
+        ? `${cliente.Nombre} ${cliente.Apellido ?? ""}`.trim()
+        : null;
+      setUltimaVenta({
+        comprobanteId: Number(data.comprobante.id),
+        tipoComprobante: tipoVenta,
+        // R4: sin ARCA → sin registro; con ARCA → su estado y su CAE
+        facturaElectronica: arcaStatus
+          ? { Estado: arcaStatus, CAE: data.comprobante.cae ?? null }
+          : null,
+        etiqueta: etiquetaComprobante({
+          tipo: ticketData.tipoComprobante,
+          puntoVenta: conCae ? ticketData.puntoVentaNum : null,
+          numero: conCae ? ticketData.cbteNro : data.comprobante.numero,
+        }),
+        nombreCliente,
+        telefonoCliente: cliente?.Telefono ?? null,
+        comercio:
+          ticketData.datosImpresion?.emisor?.nombreFantasia ||
+          ticketData.datosImpresion?.emisor?.razonSocial ||
+          configuracion?.nombreFantasia ||
+          configuracion?.razonSocial ||
+          null,
+      });
 
       // Determinar tipo de error de ARCA para la notificación
       const arcaError = data.comprobante.arcaErrores;
@@ -684,6 +743,55 @@ export default function VentaFooter({
           </>
         )}
       </div>
+
+      {/* Barra de última venta (§5.5): no aparece en modo diferido */}
+      {ultimaVenta && !modoDiferido && (
+        <div
+          role="status"
+          aria-label="Última venta"
+          className="shrink-0 rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-3 py-2.5 flex flex-col gap-2"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[#0050cb]">
+                Última venta
+              </p>
+              <p className="text-sm font-bold text-slate-800 truncate">
+                {ultimaVenta.etiqueta}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUltimaVenta(null)}
+              aria-label="Cerrar última venta"
+              className="min-w-[28px] h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-white/70 transition-colors shrink-0"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="bordered"
+              onPress={() => handlePrint()}
+              startContent={<Printer size={15} strokeWidth={2.5} />}
+              className="flex-1 min-w-[110px] h-10 bg-white border-slate-300 text-slate-700 font-bold rounded-lg cursor-pointer"
+            >
+              Reimprimir
+            </Button>
+            <CompartirComprobante
+              comprobanteId={ultimaVenta.comprobanteId}
+              tipoComprobante={ultimaVenta.tipoComprobante}
+              facturaElectronica={ultimaVenta.facturaElectronica}
+              nombreCliente={ultimaVenta.nombreCliente}
+              telefonoCliente={ultimaVenta.telefonoCliente}
+              etiqueta={ultimaVenta.etiqueta}
+              comercio={ultimaVenta.comercio}
+              className="flex-1 min-w-[110px] h-10 bg-white border-slate-300 text-slate-700 font-bold rounded-lg shadow-none cursor-pointer"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Totals & Actions Card */}
       <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden shrink-0 relative z-10">

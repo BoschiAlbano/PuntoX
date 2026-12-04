@@ -118,4 +118,63 @@ describe("GET /api/ventas/clientes", () => {
     const select = vi.mocked(prisma.persona.findMany).mock.calls[0][0]!.select as any;
     expect(select.Persona_Cliente.select.CondicionIvaId).toBe(true);
   });
+
+  it("devuelve el teléfono del cliente (para compartir el comprobante por WhatsApp)", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 1,
+      user: {} as any,
+      sucursalId: 0,
+      isSuperAdmin: false,
+      permissions: ["clientes"],
+    });
+    vi.mocked(prisma.persona.findMany).mockResolvedValue([
+      {
+        Id: BigInt(3),
+        Nombre: "María",
+        Apellido: "López",
+        Dni: "20123456786",
+        Mail: null,
+        Telefono: "11 5555-1234",
+        Direccion: null,
+        Persona_Cliente: {
+          Id: 3,
+          ActivarCtaCte: false,
+          TieneLimiteCompra: false,
+          MontoMaximoCtaCte: 0,
+          ListaPrecioId: null,
+          CondicionIvaId: null,
+        },
+      },
+      {
+        Id: BigInt(4),
+        Nombre: "Pedro",
+        Apellido: "Gómez",
+        Dni: "30111222",
+        Mail: null,
+        Telefono: null,
+        Direccion: null,
+        Persona_Cliente: {
+          Id: 4,
+          ActivarCtaCte: false,
+          TieneLimiteCompra: false,
+          MontoMaximoCtaCte: 0,
+          ListaPrecioId: null,
+          CondicionIvaId: null,
+        },
+      },
+    ] as any);
+
+    const req = new NextRequest("http://localhost:3000/api/ventas/clientes");
+    const res = await GET(req);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data[0].telefono).toBe("11 5555-1234");
+    // Sin teléfono cargado: null, no undefined (la clave viaja en el JSON)
+    expect(data[1].telefono).toBeNull();
+    // Y se pide a la base
+    const select = vi.mocked(prisma.persona.findMany).mock.calls[0][0]!.select as any;
+    expect(select.Telefono).toBe(true);
+  });
 });

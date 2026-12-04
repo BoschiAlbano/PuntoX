@@ -21,9 +21,9 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 
-**Total: 153 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`).
+**Total: 154 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`).
 
-**Última corrida completa** (02/12/2026, Chromium, un worker, fases 0–13 en orden, 32 min): **152 pasaron, 1 salteado, 0 fallaron**. El salteado es el 5.10 (paginación de clientes): se saltea solo si el comercio de prueba tiene una sola página de clientes.
+**Última corrida completa** (03/12/2026, Chromium, un worker, fases 0–13 en orden, 33,6 min): **153 pasaron, 1 salteado, 0 fallaron**. El salteado es el 5.10 (paginación de clientes): se saltea solo si el comercio de prueba tiene una sola página de clientes.
 
 Comando de esa corrida:
 

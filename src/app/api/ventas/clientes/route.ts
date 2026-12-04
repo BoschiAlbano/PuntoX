@@ -44,6 +44,7 @@ export async function GET(req: NextRequest) {
         Apellido: true,
         Dni: true,
         Mail: true,
+        Telefono: true,
         Direccion: true,
         Persona_Cliente: {
           select: {
@@ -209,6 +210,8 @@ export async function GET(req: NextRequest) {
         nombreCompleto: `${c.Nombre} ${c.Apellido}`,
         dni: c.Dni,
         mail: c.Mail,
+        // Para compartir el comprobante por WhatsApp (SPEC-COMP-002, R9)
+        telefono: c.Telefono,
         direccion: c.Direccion,
         activarCtaCte: c.Persona_Cliente?.ActivarCtaCte ?? false,
         tieneLimiteCompra: tieneLimite,

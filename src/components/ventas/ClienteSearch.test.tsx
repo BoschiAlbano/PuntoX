@@ -19,6 +19,7 @@ vi.mock("./ClienteSearchModal", () => ({
           dni: "20123456786",
           mail: null,
           direccion: null,
+          telefono: "11 5555-1234",
           activarCtaCte: false,
           tieneLimiteCompra: false,
           montoMaximoCtaCte: 0,
@@ -43,6 +44,17 @@ describe("ClienteSearch", () => {
 
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({ Id: 7, CondicionIvaId: 3 }),
+    );
+  });
+
+  it("pasa el teléfono del cliente elegido como Telefono (WhatsApp de la última venta)", () => {
+    const onSelect = vi.fn();
+    render(<ClienteSearch selected={{ Id: 0, Nombre: "Consumidor Final" }} onSelect={onSelect} />);
+
+    fireEvent.click(screen.getByText("elegir"));
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ Id: 7, Telefono: "11 5555-1234" }),
     );
   });
 

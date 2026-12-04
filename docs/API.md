@@ -163,6 +163,7 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
+| `/c/[token]` (página) | — | Pública, mismo límite por IP que el PDF | Resumen del comprobante compartido y botón "Descargar PDF". `noindex`; cada apertura suma un acceso. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
 | `/api/publico/comprobantes/[token]/pdf` | GET | Pública, límite por IP (30 por minuto) | PDF A4 de un comprobante a partir de su link para compartir. El comercio sale del link; si no existe, está anulado o el comprobante está dado de baja responde 404 con el mismo mensaje. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
 
 ## Panel del superadmin (`/api/admin/*`)

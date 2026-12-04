@@ -212,6 +212,72 @@ test.describe.serial("Fase 8 — Ventas", () => {
     await expect(page.getByText(P1.nombre).first()).toBeAttached();
   });
 
+  test("compartir la factura: el link abre sin sesión y descarga el PDF (SPEC-COMP-002)", async ({
+    e2ePage: page,
+    browser,
+    baseURL,
+  }) => {
+    test.skip(!factura, "Necesita la factura del test anterior");
+    test.setTimeout(120_000);
+    // Sin este permiso, Chromium sin pantalla no deja copiar al portapapeles
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+    await page.goto(`/comprobantes/${factura!.id}`);
+
+    // "Compartir" › "Copiar link": la ruta sale de la respuesta del POST
+    const pedido = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/comprobantes/enlace") &&
+        r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await page.getByRole("button", { name: "Compartir" }).click({ timeout: 30000 });
+    await page.getByRole("menuitem", { name: "Copiar link" }).click();
+    const creado = await pedido;
+    expect([200, 201]).toContain(creado.status());
+    const { token, ruta } = await creado.json();
+    // R2: 22 caracteres base64url, sin el Id ni el número
+    expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(ruta).toBe(`/c/${token}`);
+    await expect(page.getByText("Link copiado").first()).toBeVisible();
+
+    // Sin sesión: un contexto nuevo, sin cookies
+    const anonimo = await browser.newContext({ baseURL });
+    try {
+      const publica = await anonimo.newPage();
+      await publica.goto(ruta);
+      await expect(publica).toHaveURL(new RegExp(`/c/${token}$`));
+      await expect(publica.getByText(/2\.700,00/).first()).toBeVisible({
+        timeout: 30000,
+      });
+      await expect(publica.getByText(/Cliente Test/).first()).toBeVisible();
+
+      const descarga = publica.waitForEvent("download", { timeout: 60000 });
+      await publica.getByRole("link", { name: /Descargar PDF/ }).click();
+      const pdf = await descarga;
+      expect(pdf.suggestedFilename()).toMatch(/\.pdf$/);
+
+      // El PDF en sí: tipo, noindex y que empiece como un PDF
+      const res = await anonimo.request.get(
+        `/api/publico/comprobantes/${token}/pdf`,
+      );
+      expect(res.status()).toBe(200);
+      expect(res.headers()["content-type"]).toContain("application/pdf");
+      expect(res.headers()["x-robots-tag"]).toContain("noindex");
+      expect((await res.body()).subarray(0, 5).toString()).toBe("%PDF-");
+
+      // Un código inventado responde el mismo 404 que uno anulado (R3)
+      const inventado = await publica.goto("/c/AAAAAAAAAAAAAAAAAAAAAA");
+      expect(inventado?.status()).toBe(404);
+      await expect(
+        publica.getByText("Este link no está disponible"),
+      ).toBeVisible();
+    } finally {
+      await anonimo.close();
+    }
+  });
+
   test("el mismo producto en dos renglones (precio especial) se puede vender", async ({
     e2ePage: page,
   }) => {

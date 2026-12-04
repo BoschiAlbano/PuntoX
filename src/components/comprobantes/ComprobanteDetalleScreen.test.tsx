@@ -5,7 +5,8 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DatosImpresionRespuesta } from "@/lib/comprobantes/datosImpresion";
 
@@ -294,3 +295,160 @@ describe("ComprobanteDetalleScreen y datosImpresion", () => {
     });
   });
 });
+
+describe("ComprobanteDetalleScreen: botón Compartir (SPEC-COMP-002, R4, R9, D10)", () => {
+  /** Respuesta de /api/comprobantes con detalle, y de /api/comprobantes/enlace. */
+  function simularApi(respuestaDetalle: Record<string, unknown>) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("/api/comprobantes/enlace")) {
+        if (init?.method === "POST") {
+          return {
+            ok: true,
+            json: async () => ({ token: "TokenDe22Caracteres___", ruta: "/c/TokenDe22Caracteres___" }),
+          };
+        }
+        return { ok: true, json: async () => ({ enlace: null }) };
+      }
+      return { ok: true, json: async () => respuestaDetalle };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <ComprobanteDetalleScreen id={10} />
+      </QueryClientProvider>,
+    );
+  }
+
+  const facturaConCae = (cambios: Record<string, unknown> = {}) =>
+    detalle({
+      TipoComprobante: TIPO_FACTURA_B,
+      cliente: { Nombre: "María", Apellido: "López", Dni: "20123456786", Telefono: "11 5555-1234" },
+      FacturaElectronica: {
+        Estado: "AUTORIZADO",
+        CAE: "12345678901234",
+        PuntoVenta: 3,
+        CbteNumero: 456,
+      },
+      ...cambios,
+    });
+
+  beforeEach(() => {
+    vi.mocked(useConfiguracion).mockReturnValue({
+      configuracion: { nombreFantasia: "Comercio Actual", razonSocial: "Comercio Actual SA", ShowFoto: false },
+    } as any);
+    vi.mocked(useUserStore).mockReturnValue({
+      isAdministrador: false,
+      isSuperAdmin: false,
+      permissions: ["ventas:set"],
+      hasPermission: () => false,
+    } as any);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("factura con CAE: aparece 'Compartir' junto a 'Reimprimir'", async () => {
+    simularApi(facturaConCae());
+
+    expect(await screen.findByRole("button", { name: "Compartir" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reimprimir/ })).toBeInTheDocument();
+  });
+
+  it("factura con la FE rechazada: no aparece 'Compartir'", async () => {
+    simularApi(
+      facturaConCae({
+        FacturaElectronica: { Estado: "RECHAZADO", CAE: null, PuntoVenta: 3, CbteNumero: null },
+      }),
+    );
+
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByRole("button", { name: "Compartir" })).not.toBeInTheDocument();
+  });
+
+  it("factura con la FE pendiente: no aparece 'Compartir'", async () => {
+    simularApi(
+      facturaConCae({
+        FacturaElectronica: { Estado: "PENDIENTE", CAE: null, PuntoVenta: 3, CbteNumero: null },
+      }),
+    );
+
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByRole("button", { name: "Compartir" })).not.toBeInTheDocument();
+  });
+
+  it("presupuesto sin ARCA: aparece 'Compartir'", async () => {
+    simularApi(detalle({ TipoComprobante: TIPO_PRESUPUESTO, FacturaElectronica: null }));
+
+    expect(await screen.findByRole("button", { name: "Compartir" })).toBeInTheDocument();
+  });
+
+  it("sin 'ventas:set' no aparece 'Compartir'", async () => {
+    vi.mocked(useUserStore).mockReturnValue({
+      isAdministrador: false,
+      isSuperAdmin: false,
+      permissions: ["ventas:get"],
+      hasPermission: () => false,
+    } as any);
+    simularApi(facturaConCae());
+
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByRole("button", { name: "Compartir" })).not.toBeInTheDocument();
+  });
+
+  it("el mensaje de WhatsApp usa el número de ARCA (punto de venta y número), el teléfono y el nombre del cliente", async () => {
+    simularApi(
+      facturaConCae({
+        // El cliente en pantalla sale del receptor de la foto
+        datosImpresion: foto({
+          receptor: {
+            nombre: "María",
+            apellido: "López",
+            documento: "20123456786",
+            tipoDocumento: "CUIT",
+            condicionIva: null,
+            domicilio: null,
+          },
+        }),
+      }),
+    );
+    const ventana = { location: { href: "" }, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(ventana as any);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Compartir" }));
+    await user.click(await screen.findByRole("menuitem", { name: "WhatsApp" }));
+
+    await waitFor(() => expect(ventana.location.href).not.toBe(""));
+    const url = ventana.location.href;
+    expect(url.startsWith("https://wa.me/5491155551234?text=")).toBe(true);
+    const mensaje = decodeURIComponent(url.split("?text=")[1]);
+    // El Numero interno es 25: el de ARCA (3-456) es el que va en la etiqueta
+    expect(mensaje).toContain("Factura B 0003-00000456");
+    expect(mensaje).not.toContain("00000025");
+    expect(mensaje).toContain("Hola María López");
+    expect(mensaje).toContain("de Almacén Don Pepe SA");
+    expect(mensaje).toContain(`${window.location.origin}/c/TokenDe22Caracteres___`);
+  });
+
+  it("presupuesto: la etiqueta usa el número interno, sin punto de venta", async () => {
+    simularApi(detalle({ TipoComprobante: TIPO_PRESUPUESTO, FacturaElectronica: null }));
+    const ventana = { location: { href: "" }, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(ventana as any);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Compartir" }));
+    await user.click(await screen.findByRole("menuitem", { name: "WhatsApp" }));
+
+    await waitFor(() => expect(ventana.location.href).not.toBe(""));
+    const mensaje = decodeURIComponent(ventana.location.href.split("?text=")[1]);
+    expect(mensaje).toContain("Presupuesto 00000025");
+    // Sin teléfono del cliente: el comercio elige el contacto
+    expect(ventana.location.href.startsWith("https://wa.me/?text=")).toBe(true);
+  });
+});
+

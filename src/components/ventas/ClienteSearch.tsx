@@ -23,6 +23,8 @@ export default function ClienteSearch({
       Apellido: client.apellido,
       Dni: client.dni,
       Mail: client.mail,
+      // Para el WhatsApp de la barra de última venta (SPEC-COMP-002)
+      Telefono: client.telefono ?? null,
       Direccion: client.direccion,
       ListaPrecioId: client.ListaPrecioId,
       // Sin esto el selector de comprobante tomaba a todos como Consumidor

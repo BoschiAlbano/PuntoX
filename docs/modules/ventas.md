@@ -19,6 +19,12 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 - **Límite de venta** por artículo (`Articulo.LimiteVenta`) con aviso al superarlo.
 - **Totales y pagos** (`VentaFooter`, `PaymentModal`): descuento global en % o $, IVA y varias formas de pago en la misma venta.
 - **Ticket** (`TicketImpresion`): con letra, número de ARCA, CAE y QR cuando corresponde, y la leyenda de la Ley 27.618 en los comprobantes A a monotributistas (al final del ticket, en letra chica). Los datos del comercio, del cliente, la leyenda y el pie salen de la **foto tomada al emitir** (`datosImpresion`, ver §3), así que la reimpresión desde el detalle y el ticket del cobro muestran lo mismo que el de la venta aunque después cambien el comercio o el cliente.
+- **Barra de última venta** (`VentaFooter`): después de cobrar muestra el comprobante con **"Reimprimir"** y **"Compartir"**. Se va al cargar el primer artículo de la venta siguiente o con la cruz; no aparece en modo diferido (la venta queda pendiente de cobro en Caja).
+- **Compartir el comprobante** ([SPEC-COMP-002](../../Specs/link-compartir-comprobante/spec.md)): el botón "Compartir" (`CompartirComprobante`), en el detalle junto a "Reimprimir" y en la barra de última venta, tiene **WhatsApp**, **Copiar link** y **Anular link** (solo si ya hay uno, con confirmación).
+  - Aparece si el usuario tiene `ventas:set` y el comprobante se puede compartir (`src/lib/comprobantes/compartible.ts`): facturas A, B y C, notas, presupuestos y remitos. Una factura o nota que pasó por ARCA, solo con CAE; una que no pasó por ARCA lleva "Comprobante no válido como factura".
+  - Un link por comprobante (`/c/<código>`, sin vencimiento): compartir de nuevo devuelve el mismo; anulado deja de andar y el siguiente es otro (`src/lib/comprobantes/enlaces.ts`).
+  - El cliente lo abre sin cuenta, ve un resumen y descarga la **factura A4 en PDF**, armada al vuelo con la foto de impresión (`representacion.ts`, `pdf/FacturaA4.tsx`).
+  - WhatsApp (`src/lib/utils/whatsapp.ts`): el teléfono del cliente pasa a solo dígitos y, si no empieza con 54, se le antepone 549; sin teléfono se abre WhatsApp para elegir el contacto. **Limitación:** no corrige el 0 de la característica ni el 15 del celular; en ese caso, "Copiar link".
 
 ### Atajos de teclado
 
@@ -96,6 +102,8 @@ ESTADO_FACTURA = { PENDIENTE: 1, CONFIRMADO: 2, ANULADO: 3 }
 | `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Ver y emitir comprobantes (el POST y el `GET ?id=` devuelven `datosImpresion` con `origen` `EMISION` o `ACTUAL`); corregir un rechazado por ARCA |
 | `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito |
 | `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito |
+| `/api/comprobantes/enlace` | GET · POST · DELETE | `ventas:get` / `ventas:set` | Link para compartir: ver, crear o devolver el vigente, anular |
+| `/api/publico/comprobantes/[token]/pdf` | GET | Pública (30 por minuto por IP) | Factura A4 en PDF del link |
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda del POS |
 | `/api/ventas/clientes` | GET | `clientes:get` | Búsqueda de clientes del POS |
 | `/api/contadores` | GET | Según el tipo | Próximo número |
@@ -103,5 +111,5 @@ ESTADO_FACTURA = { PENDIENTE: 1, CONFIRMADO: 2, ANULADO: 3 }
 
 ## 8. Tests
 
-- **Unitarios**: `src/components/ventas/*.test.tsx` (pantalla, búsqueda, grilla, footer, pagos, ticket, clientes), `src/lib/ventas/calculos.test.ts`, `src/lib/comprobantes/{notaCredito,datosImpresion,reglasVenta}.test.ts`, `src/lib/services/comprobantes.test.ts` (foto al crear cada tipo), `src/components/comprobantes/ComprobanteDetalleScreen.test.tsx` (reimpresión), `src/app/api/comprobantes/**/route.test.ts`, `src/app/api/ventas/{productos,clientes}/route.test.ts`, `src/store/renglonesRepetidos.test.ts`, `src/test/validation/comprobantes-validation.test.ts`.
-- **E2E**: Fase 8 — `e2e/journey/07-ventas.spec.ts` (venta, ND y NC); Fase 13 — `12-viaje-completo.spec.ts` (venta del día completo).
+- **Unitarios**: `src/components/ventas/*.test.tsx` (pantalla, búsqueda, grilla, footer, pagos, ticket, clientes), `src/lib/ventas/calculos.test.ts`, `src/lib/comprobantes/{notaCredito,datosImpresion,reglasVenta}.test.ts`, `src/lib/services/comprobantes.test.ts` (foto al crear cada tipo), `src/components/comprobantes/{ComprobanteDetalleScreen,CompartirComprobante}.test.tsx` (reimpresión y compartir), `src/lib/comprobantes/{enlaces,compartible,representacion,qrArca,fechaComprobante}.test.ts`, `src/lib/comprobantes/pdf/FacturaA4{,.contenido}.test.tsx`, `src/lib/utils/whatsapp.test.ts`, `src/app/c/[token]/page.test.tsx`, `src/app/api/comprobantes/**/route.test.ts`, `src/app/api/ventas/{productos,clientes}/route.test.ts`, `src/store/renglonesRepetidos.test.ts`, `src/test/validation/comprobantes-validation.test.ts`.
+- **E2E**: Fase 8 — `e2e/journey/07-ventas.spec.ts` (venta, compartir la factura y abrir el link sin sesión, ND y NC); Fase 13 — `12-viaje-completo.spec.ts` (venta del día completo).

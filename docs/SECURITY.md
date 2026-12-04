@@ -41,6 +41,17 @@ IP y usuario se guardan hasheados. Al superar un límite la API responde **429**
 | Invitaciones por email | 20 por hora por comercio |
 | Búsqueda de fotos (OpenFoodFacts) | 30 por minuto por usuario |
 | ARCA | 30 por minuto por comercio; reproceso en lote 5 cada 5 min |
+| Link público de un comprobante (`/c/[token]` y su PDF) | 30 por minuto por IP, entre los dos |
+
+### Link público de un comprobante ([SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md))
+- `/c/<código>` y `/api/publico/comprobantes/[token]/pdf` no piden sesión ni usan `getAuthContext`: el comercio sale del link (`EnlaceComprobante.Token` → `TenantId`) y todas las lecturas filtran por él. `/c/` está en `publicPaths` del proxy.
+- El código es `crypto.randomBytes(16)` en base64url (128 bits): no se puede adivinar y nunca lleva el Id ni el número.
+- Link inexistente, anulado o de un comprobante dado de baja: el mismo 404 ("Este link no está disponible"), sin decir si existió.
+- `noindex` en la página y `X-Robots-Tag: noindex` en el PDF. La `Referrer-Policy` (`origin-when-cross-origin`) no deja salir el código hacia otros sitios.
+- No se guarda la IP de quien lo abre; solo la cantidad de aperturas y la última.
+- El link expone el nombre y el documento del cliente a quien lo tenga: el comercio lo puede anular desde el detalle.
+- El servidor solo baja el logo del PDF desde el Storage de Supabase del proyecto (`https`, 2 MB, 3 s), para no hacer pedidos a sitios cargados en la configuración.
+- El link sigue andando aunque la suscripción del comercio venza o se bloquee.
 
 ### Suscripción
 - Vencida hace más de 7 días o desactivada → bloqueo total: la API responde 403 `SUSCRIPCION_BLOQUEADA` y el login lo rechaza. El superadmin nunca se bloquea.

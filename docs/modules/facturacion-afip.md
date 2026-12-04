@@ -65,7 +65,10 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 - **Foto al autorizar** ([SPEC-COMP-001](../../Specs/datos-impresion-comprobante/spec.md)): cuando ARCA da el CAE (también si se recupera un CAE que ARCA había dado pero no llegó a guardarse), la foto se vuelve a tomar, así lo impreso coincide con lo autorizado aunque el comercio o el cliente hayan cambiado mientras estaba pendiente. Con CAE la foto ya no cambia. Si falla, el CAE se guarda igual y se registra el error.
 - **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (probado en homologación el 03/12/2026).
 - **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal.
-- **Corrección de un rechazado**: `PATCH /api/comprobantes` cambia fecha o tipo de una factura rechazada antes de reprocesarla.
+- **Día del comprobante en hora Argentina** ([SPEC-COMP-002](../../Specs/link-compartir-comprobante/spec.md), D9): `diaComprobante()` (`src/lib/comprobantes/fechaComprobante.ts`) es la única fuente del día para el `CbteFch` que se informa a ARCA, el QR del ticket y el del PDF. Antes el QR usaba el día en que se imprimía y el `CbteFch` el día en UTC (una factura de entre las 21 y las 24 salía con el día siguiente).
+- **QR de ARCA** (RG 4291): `armarUrlQrArca()` en `src/lib/comprobantes/qrArca.ts`, con la fecha de emisión. El receptor va como "sin identificar" (campos opcionales para ARCA).
+- **Factura A4 en PDF** (link para compartir): con CAE, el neto y el IVA por alícuota salen de `FacturaElectronicaIva`, lo mismo que se informó; sin CAE se calculan desde los renglones con la regla del ticket (`discriminacionIva.ts`). Una factura o nota que pasó por ARCA solo se comparte con CAE.
+- **Corrección de un rechazado**: `PATCH /api/comprobantes` cambia fecha o tipo de una factura rechazada antes de reprocesarla. La fecha corregida se guarda al mediodía de Argentina, así cualquier conversión da el mismo día.
 - **Límites**: 30 pedidos a ARCA por minuto por comercio; reproceso en lote 5 cada 5 minutos.
 - **Dashboard**: tarjetas "Pendientes", "Rechazadas" (últimos 5 días, de la sucursal) y "Estado" de la configuración (`/api/dashboard/arca`).
 
@@ -91,7 +94,7 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 
 ## 7. Tests
 
-- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/app/api/cobros/[id]/route.test.ts` (autorización al cobrar), `src/lib/comprobantes/{notaCredito,datosImpresion}.test.ts`, `src/components/ventas/ComprobanteSelector.test.tsx` (letra y condición IVA del receptor).
+- **Unitarios**: `src/lib/services/{arca,facturacion}.service.test.ts`, `src/lib/constants/afip.test.ts`, `src/app/api/facturacion/electronica/**/route.test.ts`, `src/app/api/comprobantes/{nota-credito,nota-debito}/route.test.ts`, `src/app/api/cobros/[id]/route.test.ts` (autorización al cobrar), `src/lib/comprobantes/{notaCredito,datosImpresion,qrArca,fechaComprobante,representacion,discriminacionIva}.test.ts`, `src/components/ventas/ComprobanteSelector.test.tsx` (letra y condición IVA del receptor).
 - **E2E**: el comercio E2E **no usa ARCA**; las fases 8 y 13 prueban NC y ND sin CAE. Las pruebas con ARCA se hacen a mano en homologación.
 
 ## 8. Documentación relacionada

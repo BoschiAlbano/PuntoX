@@ -3,8 +3,8 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-COMP-002` |
-| **Versión** | `1.4.0` |
-| **Estado** | 🔵 **APROBADA — EN IMPLEMENTACIÓN** (fase 4 de SDD) |
+| **Versión** | `1.6.0` |
+| **Estado** | 🟢 **IMPLEMENTADA** (03/12/2026) |
 | **Fecha de actualización** | 2026-12-03 |
 | **Módulos relacionados** | Ventas, Comprobantes, Facturación Electrónica (ARCA), Caja › Cobros |
 | **Plan y tareas** | [plan.md](plan.md) · [task.md](task.md) |
@@ -20,6 +20,8 @@
 | 1.2.0 | 2026-12-03 | Durante la tarea 1 apareció E11: a ARCA se le informa el día en UTC. Decisión del usuario: arreglar la raíz en esta spec. D9 pasa a ser una sola función de "día del comprobante" en hora Argentina, usada al informar a ARCA y en el QR; al corregir la fecha de una factura rechazada se guarda al mediodía de Argentina. |
 | 1.3.0 | 2026-12-03 | Durante la tarea 3, decisión del usuario sobre R4: una factura o nota **sin registro de ARCA** (por ejemplo, emitida antes de activar la facturación electrónica) se trata como las de un comercio sin ARCA: se comparte con "Comprobante no válido como factura". Con registro de ARCA pendiente o rechazado, no se comparte hasta tener CAE. |
 | 1.4.0 | 2026-12-03 | Punto de control de la tarea 5: el usuario aprobó el diseño del PDF, la "X" en el recuadro de presupuestos y remitos, y R10 (el logo solo se descarga del Storage de Supabase del proyecto). |
+| 1.5.0 | 2026-12-03 | Durante la tarea 9: `VentaFooter` no tiene botón "Imprimir" (el ticket se imprime solo y la pantalla se limpia). Decisión del usuario: al terminar la venta aparece una **barra de última venta** con "Reimprimir" y "Compartir", que se va al cargar el primer artículo de la venta siguiente (§5.5). |
+| 1.6.0 | 2026-12-03 | Implementada: las 10 tareas validadas, suite 1643/1643 y las 14 fases E2E en verde. |
 
 ---
 
@@ -175,7 +177,10 @@ Lo que pide la RG 1415 (Anexo II) para la factura impresa, y la RG 4291 para el 
   - **WhatsApp**;
   - **Copiar link**, que muestra el aviso "Link copiado";
   - **Anular link**, que pide confirmación y solo aparece si ya hay uno.
-- **Al terminar la venta** (`VentaFooter`): el mismo botón "Compartir", junto a "Imprimir".
+- **Al terminar la venta** (`VentaFooter`): una **barra de última venta** con el tipo y número del comprobante, **"Reimprimir"** (el ticket que se acaba de imprimir) y el mismo botón **"Compartir"**, más una cruz para cerrarla.
+  - Aparece después de registrar la venta, salvo en modo diferido (la venta queda pendiente de cobro en Caja).
+  - Se va al cargar el primer artículo de la venta siguiente, o con la cruz.
+  - "Compartir" sigue R4 con lo que devolvió la venta: si ARCA la rechazó, no aparece.
 - **Página pública:** sin el menú de PuntoX, pensada para celular primero, con la paleta de [DESIGN.md](../../DESIGN.md) y una línea "Hecho con PuntoX" al pie.
 
 ---

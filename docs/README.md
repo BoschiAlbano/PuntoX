@@ -82,8 +82,9 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 | Documento | Estado |
 |---|---|
 | [../Specs/datos-impresion-comprobante/spec.md](../Specs/datos-impresion-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — foto de los datos del comprobante al emitir (SDD: spec, plan y tareas en [Specs/](../Specs/README.md)) |
-| [../Specs/link-compartir-comprobante/spec.md](../Specs/link-compartir-comprobante/spec.md) | 🔵 En implementación — link para compartir el comprobante y factura A4 en PDF |
-| [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) | ⚪ Spec escrita, sin código — **próxima funcionalidad** |
+| [../Specs/link-compartir-comprobante/spec.md](../Specs/link-compartir-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — link para compartir el comprobante y factura A4 en PDF |
+| [../Specs/portal-proveedores/README.md](../Specs/portal-proveedores/README.md) | 🟡 Specs en escritura (24, por etapas) — **próxima funcionalidad** |
+| [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) | 📝 Borrador de origen de las specs del Portal de Proveedores |
 | [features/notificaciones.md](features/notificaciones.md) | 🟢 Notificaciones in-app y emails |
 | [features/nota-credito-afip.md](features/nota-credito-afip.md) | 🟢 Spec original de las Notas de Crédito |
 | [features/ventas-busqueda-tabs.md](features/ventas-busqueda-tabs.md) | 🟢 Pestañas Carrito / Buscar en ventas |
