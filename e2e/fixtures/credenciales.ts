@@ -27,11 +27,4 @@ export const credenciales = {
   get e2eAdminPassword() {
     return requerida("E2E_ADMIN_PASSWORD");
   },
-  /** Usuario de los tests viejos (fuera de journey/). */
-  get legacyUser() {
-    return requerida("E2E_USER");
-  },
-  get legacyPassword() {
-    return requerida("E2E_PASSWORD");
-  },
 };

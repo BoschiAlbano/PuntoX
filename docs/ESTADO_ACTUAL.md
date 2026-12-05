@@ -67,7 +67,6 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Unitarios y de integración | `src/**/*.test.ts(x)` — 219 archivos | 🟢 1786/1786 (05/12/2026) |
 | E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 154 tests | 🟢 153 + 1 salteado |
 | E2E del cartel de instalación | `e2e/pwa/cartel-instalar.spec.ts` — 5 tests, sin sesión | 🟢 5/5 (05/12/2026, fuera de la suite de 14 fases) |
-| E2E sueltos | `e2e/{caja,ventas,clientes,...}/*.spec.ts` — smoke tests viejos con el usuario `E2E_USER` | ⚪ no se corrieron en la verificación |
 
 Cómo correrlos y convenciones: [TESTING.md](TESTING.md).
 

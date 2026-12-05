@@ -65,9 +65,8 @@ Los unitarios viven **junto al código** (`*.test.ts` / `*.test.tsx`), salvo los
 | `e2e/global-setup.ts` | Fase 0: crea el comercio de prueba desde el panel del superadmin si no existe |
 | `e2e/auth/login-completo.spec.ts` | Fase 1: autenticación |
 | `e2e/landing.spec.ts`, `signin.spec.ts`, `guards/` | Landing, pantalla de login y redirección sin sesión |
-| `e2e/{caja,ventas,clientes,productos,empleados,sucursales,dashboard,analiticas,navegacion,configuracion}/` | Smoke tests **anteriores** a las fases; usan el usuario `E2E_USER` y se saltean si no tiene sucursal. No se corren en la verificación (ver el [ROADMAP](../docs/ROADMAP.md)) |
 
-Credenciales: `.env.e2e` (no se sube a git; copiar `.env.e2e.example`): `SA_USERNAME`, `SA_PASSWORD`, `E2E_ADMIN_PASSWORD`, `E2E_USER`, `E2E_PASSWORD`. Sin valores por defecto.
+Credenciales: `.env.e2e` (no se sube a git; copiar `.env.e2e.example`): `SA_USERNAME`, `SA_PASSWORD` y `E2E_ADMIN_PASSWORD`. Sin valores por defecto.
 
 ---
 

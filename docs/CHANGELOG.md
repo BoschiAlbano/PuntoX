@@ -8,6 +8,10 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### E2E: se borran los tests sueltos del usuario legacy (05/12/2026)
+- Se borraron los 14 archivos de E2E anteriores a las fases (`e2e/{analiticas,caja,clientes,configuracion,dashboard,empleados,navegacion,productos,sucursales,ventas}/` y `e2e/auth/login-dashboard.spec.ts`, `login-ventas.spec.ts`), unos 37 tests. Entraban con el usuario `E2E_USER` (`e2euser`), que ya no existe en la base de desarrollo, así que fallaban todos en el login. Las 14 fases de `e2e/journey/` cubren lo mismo con el comercio de prueba.
+- Se sacaron el fixture `authenticatedPage`, `loginAsUser` y las credenciales `E2E_USER` / `E2E_PASSWORD` (`e2e/fixtures/`, `.env.e2e.example`). Cierra el ítem "E2E sueltos" del ROADMAP.
+
 ### PWA: cartel para instalar la app en el login y el dashboard (05/12/2026)
 Spec [SPEC-PWA-001](../Specs/instalar-app-pwa/spec.md).
 - **Cartel de instalación** en `/signin` y `/dashboard` (`src/components/pwa/InstalarAppAviso.tsx`): "Instalá PuntoX en este dispositivo" con **Instalar** y **No, gracias** en Chrome, Edge y similares, y las instrucciones "Agregá PuntoX a tu pantalla de inicio" en Safari de iPhone y iPad. No es un modal: tarjeta compacta que no tapa ni bloquea nada y no toma el foco. Aparece 3 s después de cargar, tanto en el login como en el dashboard. Va siempre arriba, en celular y en computadora (desde `md`, en la esquina superior derecha; en el dashboard, debajo del encabezado), así no tapa el formulario ni los botones. Entra con un deslizamiento suave de arriba hacia abajo y respeta `prefers-reduced-motion`.

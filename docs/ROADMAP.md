@@ -39,7 +39,6 @@ Menores:
 
 - [ ] **ESLint — warnings**: ~1100, mayormente `any` y variables sin usar.
 - [ ] **E2E del panel del superadmin** (`e2e/journey/00-admin-panel.spec.ts`, checklist en `e2e/journey/README-fase-00.md`): opcional, nunca se escribió. Hoy solo el `globalSetup` pasa por el panel.
-- [ ] **E2E sueltos** (`e2e/{caja,ventas,clientes,productos,...}/*.spec.ts`): smoke tests viejos que usan el usuario `E2E_USER` y se saltean si no hay sucursal. Decidir si se borran (las fases de `e2e/journey/` cubren lo mismo) o se pasan al comercio E2E.
 - [ ] **`pnpm check-env` desactualizado**: `scripts/check-env.js` controla variables de NextAuth que ya no se usan y no las reales (`NEXT_PUBLIC_SUPABASE_*`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`, `RESEND_API_KEY`, `AFIP_ENCRYPTION_KEY`). No hay `.env.example` (ver la lista en el [README](../README.md#variables-de-entorno)).
 - [ ] **Fallback de comercio en el cliente**: `resolveTenantId` en `src/components/auth/sessionProvider.tsx` usa `NEXT_PUBLIC_TENANT_ID` / `DEFAULT_TENANT_ID` si la sesión no trae comercio, contra la regla de [AGENTS.md](../AGENTS.md). El servidor no lo usa (toma el comercio de `app_metadata`), pero conviene quitarlo.
 - [ ] Refactor de pantallas largas: ventas, empleados, configuración.

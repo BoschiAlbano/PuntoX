@@ -22,7 +22,6 @@ Registro de los tests que **fallan** o **no se ejecutan**. Solo lista lo pendien
 | Test | Motivo |
 |---|---|
 | E2E 5.10 — paginación de clientes (`e2e/journey/04-clientes.spec.ts`) | Se saltea solo si el comercio de prueba tiene una sola página de clientes |
-| E2E sueltos fuera de `e2e/journey/` (`e2e/caja`, `ventas`, `clientes`, …) | Smoke tests anteriores a las fases; no forman parte de la verificación. Decidir si se borran o se migran (ver [ROADMAP](../docs/ROADMAP.md)) |
 
 ## 4. Cómo verificar
 
