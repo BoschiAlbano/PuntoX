@@ -19,7 +19,7 @@ Specs/
 
 Una funcionalidad grande puede agrupar sus specs en una carpeta con un `README.md` que hace de mapa (orden, dependencias y estado de cada una), como [portal-proveedores/](portal-proveedores/README.md).
 
-Las specs anteriores a esta carpeta siguen en [docs/features/](../docs/features/README.md). La del Portal de Proveedores queda como borrador de origen de sus specs.
+Las specs anteriores a esta carpeta siguen en [docs/features/](../docs/README.md). La del Portal de Proveedores queda como borrador de origen de sus specs.
 
 ---
 

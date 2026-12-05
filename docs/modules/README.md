@@ -1,6 +1,6 @@
 # 📦 Módulos de negocio — PuntoX
 
-Un documento por módulo, con la misma estructura: reglas de negocio, datos (Prisma), API, pantallas y componentes, y tests. Revisados contra el código el 02/12/2026.
+Un documento por módulo, con la misma estructura: reglas de negocio, datos (Prisma), API, pantallas y componentes, y tests. Revisados contra el código el 02/12/2026; productos, sucursales, notificaciones y planes se sumaron el 05/12/2026 al reordenar `docs/`.
 
 | Módulo | Documento | Qué cubre | APIs principales |
 |---|---|---|---|
@@ -10,15 +10,17 @@ Un documento por módulo, con la misma estructura: reglas de negocio, datos (Pri
 | 👥 Clientes | [clientes.md](clientes.md) | Clientes, DNI/CUIT, cuenta corriente | `/api/clientes`, `/api/CtaCteCliente` |
 | 🚚 Proveedores | [proveedores.md](proveedores.md) | Proveedores, CUIT, cuenta corriente | `/api/proveedores`, `/api/proveedores/cta-cte` |
 | 📦 Compras | [compras.md](compras.md) | Ingreso de mercadería, costos y precios | `/api/compras` |
-| 🏷️ Catálogo y stock | [../productos/README.md](../productos/README.md) | Artículos, combos, catálogos, stock por sucursal, fotos | `/api/productos`, `/api/marcas`, `/api/rubros`, … |
-| 🏢 Multi-sucursal | [../multi-sucursal/README.md](../multi-sucursal/README.md) | Sucursal activa, asignación, punto de venta | `/api/sucursales` |
+| 🏷️ Catálogo y stock | [productos.md](productos.md) | Artículos, combos, catálogos, stock por sucursal, fotos (las compartidas por código de barras: [productos-cache-imagenes.md](productos-cache-imagenes.md)) | `/api/productos`, `/api/marcas`, `/api/rubros`, … |
+| 🏢 Sucursales | [sucursales.md](sucursales.md) | Sucursal activa, asignación, punto de venta | `/api/sucursales` |
 | 👔 Empleados, roles y auditoría | [empleados-roles.md](empleados-roles.md) | Alta con contraseña o invitación, dueño, roles, bitácora | `/api/empleados`, `/api/roles`, `/api/auditoria-empleados` |
 | 🛡️ Permisos | [permisos.md](permisos.md) | `modulo:page/get/set`, verificación en API y en pantalla | `getAuthContext` |
 | 🔐 Autenticación y sesiones | [autenticacion.md](autenticacion.md) | Login, 2FA, sesiones, recuperar contraseña, invitaciones | `/api/auth/*` |
 | ⚙️ Configuración | [configuracion.md](configuracion.md) | Perfil, ventas, fiscal, seguridad, notificaciones | `/api/configuracion/*`, `/api/tenant` |
 | 📊 Dashboard y analíticas | [analiticas.md](analiticas.md) | Ventas netas, KPIs, gráficos, filtro por sucursal | `/api/dashboard/*`, `/api/analiticas/*` |
+| 🔔 Notificaciones | [notificaciones.md](notificaciones.md) | Alertas in-app (stock crítico, límite de cuenta corriente, descuadre de caja) y emails | `/api/notificaciones` |
+| 💎 Planes y suscripción | [saas.md](saas.md) | Planes y límites ([saas-planes.md](saas-planes.md)), avisos, gracia y bloqueo ([saas-avisos-vencimiento.md](saas-avisos-vencimiento.md)), panel del superadmin | `/api/admin/*` |
 
-El permiso de cada ruta está en [API.md](../API.md). Planes, suscripción y panel del superadmin: [saas/](../saas/README.md). Notificaciones y emails: [features/notificaciones.md](../features/notificaciones.md) y [email-templates/](../email-templates/README.md).
+El permiso de cada ruta está en [API.md](../API.md). Plantillas de email de Supabase Auth: [email-templates/](../email-templates/README.md). Patrones transversales (CRUD, tablas, rendimiento): [guias/](../guias/README.md).
 
 ## Patrón común
 

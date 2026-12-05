@@ -9,7 +9,7 @@
 | **Módulos relacionados** | Ventas, Comprobantes, Facturación Electrónica (ARCA), Caja › Cobros |
 | **Plan y tareas** | [plan.md](plan.md) · [task.md](task.md) |
 | **Depende de** | [SPEC-COMP-001](../datos-impresion-comprobante/spec.md) (foto de los datos de impresión) |
-| **Habilita** | Envío de la factura del proveedor en el Portal de Proveedores ([portal-proveedores-marketplace.md](../../docs/features/portal-proveedores-marketplace.md) §14.1) |
+| **Habilita** | Envío de la factura del proveedor en el Portal de Proveedores ([portal-proveedores-marketplace.md](../../docs/archivo/portal-proveedores-marketplace.md) §14.1) |
 
 ### Historial de cambios
 

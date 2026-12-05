@@ -53,7 +53,13 @@ Se informa en `CondicionIVAReceptorId` con los códigos de la tabla oficial de A
 | Nota de Débito | 10 | 2 | 7 | 12 |
 | Nota de Crédito | 6 | 3 | 8 | 13 |
 
-Las notas se envían con la factura asociada (`CbtesAsoc`).
+Las notas se envían con la factura asociada (`CbtesAsoc`), en el mismo `FECAESolicitar`:
+
+- `PtoVta` y `Nro` son los que **autorizó ARCA** (los de `FacturaElectronica`), no el número interno (`Comprobante.Numero`).
+- `Cuit` es el CUIT del propio comercio (`arcaConfig.cuit`), no el del cliente. Falta confirmar en homologación que ARCA lo acepta (ver [ROADMAP](../ROADMAP.md)).
+- Si el comercio usa ARCA y la factura asociada no tiene CAE, la nota **no se crea** (ARCA la rechazaría). Sin ARCA (por ejemplo, Plan Básico), las notas se crean igual, solo locales.
+
+La investigación completa está en [archivo/nota-credito-afip.md](../archivo/nota-credito-afip.md).
 
 ## 4. Reglas
 
@@ -99,6 +105,6 @@ Las notas se envían con la factura asociada (`CbtesAsoc`).
 
 ## 8. Documentación relacionada
 
-- [features/nota-credito-afip.md](../features/nota-credito-afip.md) — spec original de las Notas de Crédito.
+- [archivo/nota-credito-afip.md](../archivo/nota-credito-afip.md) — spec original de las Notas de Crédito.
 - [ventas.md](ventas.md) — emisión de comprobantes.
-- [saas/planes-saas.md](../saas/planes-saas.md) — ARCA por plan.
+- [saas-planes.md](saas-planes.md) — ARCA por plan.

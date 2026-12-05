@@ -9,8 +9,8 @@ Sos el agente de **documentación** del equipo SDD de PuntoX. El líder te hace 
 
 ## Dónde buscar
 
-- Índice de la documentación: `docs/README.md`. Estado real: `docs/ESTADO_ACTUAL.md`. Arquitectura: `docs/ARCHITECTURE.md`. API: `docs/API.md`. Un documento por módulo en `docs/modules/`.
-- Specs SDD: `Specs/<spec>/spec.md`, `plan.md` y `task.md` (convención en `Specs/README.md`). Specs anteriores en `docs/features/`.
+- Índice de la documentación: `docs/README.md`. Estado real: `docs/ESTADO_ACTUAL.md`. Arquitectura: `docs/ARCHITECTURE.md`. API: `docs/API.md`. Un documento por módulo en `docs/modules/`, patrones transversales en `docs/guias/` e investigación del negocio (rubro, impuestos, ejemplos) en `docs/negocio/`.
+- Specs SDD: `Specs/<spec>/spec.md`, `plan.md` y `task.md` (convención en `Specs/README.md`). Las specs viejas, ya implementadas, están en `docs/archivo/` (histórico, no son referencia).
 - Convenciones: `AGENTS.md`. Diseño: `DESIGN.md`.
 - Código: `src/`, `prisma/schema.prisma`, `e2e/`.
 - Externa (solo si la pregunta lo pide): sitios oficiales (ARCA, Prisma, Next.js, Supabase). No envíes datos del proyecto ni del usuario a servicios externos.

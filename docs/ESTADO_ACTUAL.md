@@ -42,19 +42,19 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Caja y gastos | 🟢 | Una caja por sucursal, arqueo con efectivo contado obligatorio, gastos por concepto, aviso si un gasto supera el efectivo, email de cierre | [modules/caja.md](modules/caja.md) |
 | Clientes y cuenta corriente | 🟢 | DNI o CUIT validado, condición de IVA, límite de crédito, cobros | [modules/clientes.md](modules/clientes.md) |
 | Proveedores y compras | 🟢 | CUIT validado, cuenta corriente, compras que suben stock y costos y recalculan precios | [modules/proveedores.md](modules/proveedores.md), [modules/compras.md](modules/compras.md) |
-| Catálogo y stock | 🟢 | Artículos y combos, códigos únicos, marcas/rubros/unidades sin repetidos, listas de precios, actualización masiva, stock por sucursal, fotos WebP y cache por código de barras | [productos/README.md](productos/README.md) |
-| Multi-sucursal | 🟢 | Sucursal activa por usuario, activar/desactivar, punto de venta propio, filtro en analíticas | [multi-sucursal/README.md](multi-sucursal/README.md) |
+| Catálogo y stock | 🟢 | Artículos y combos, códigos únicos, marcas/rubros/unidades sin repetidos, listas de precios, actualización masiva, stock por sucursal, fotos WebP y cache por código de barras | [modules/productos.md](modules/productos.md) |
+| Multi-sucursal | 🟢 | Sucursal activa por usuario, activar/desactivar, punto de venta propio, filtro en analíticas | [modules/sucursales.md](modules/sucursales.md) |
 | Empleados, roles y auditoría | 🟢 | Alta con contraseña o invitación por email, dueño del comercio protegido, roles con permisos, auditoría (también de eliminaciones) | [modules/empleados-roles.md](modules/empleados-roles.md) |
 | Permisos | 🟢 | Tres niveles por módulo; revisión de permisos de toda la API (27/11/2026) | [modules/permisos.md](modules/permisos.md) |
 | Autenticación y seguridad | 🟢 | Login del lado del servidor, límites de pedidos, bloqueo por intentos, 2FA, sesiones y dispositivos, recuperar contraseña | [modules/autenticacion.md](modules/autenticacion.md), [SECURITY.md](SECURITY.md) |
 | Configuración | 🟢 | Perfil del negocio (guardado atómico), preferencias de venta, datos fiscales, branding, seguridad, notificaciones | [modules/configuracion.md](modules/configuracion.md) |
 | Dashboard y analíticas | 🟢 | Ventas netas con NC y ND, hora Argentina, filtro por sucursal, alertas de stock, tarjetas de ARCA | [modules/analiticas.md](modules/analiticas.md) |
-| Notificaciones y emails | 🟢 | In-app (stock, crédito, seguridad, límite de plan, vencimiento); emails de resumen diario, cierre de caja y vencimiento | [features/notificaciones.md](features/notificaciones.md) |
-| Planes y suscripción | 🟢 | Básico / Intermedio / Pro con límites, avisos de vencimiento, 7 días de gracia y bloqueo | [saas/README.md](saas/README.md) |
-| Panel del superadmin | 🟢 | Comercios, planes, renovación, reset de tienda, transferir propiedad, cache de imágenes | [saas/README.md](saas/README.md) |
+| Notificaciones y emails | 🟢 | In-app (stock, crédito, seguridad, límite de plan, vencimiento); emails de resumen diario, cierre de caja y vencimiento | [modules/notificaciones.md](modules/notificaciones.md) |
+| Planes y suscripción | 🟢 | Básico / Intermedio / Pro con límites, avisos de vencimiento, 7 días de gracia y bloqueo | [modules/saas.md](modules/saas.md) |
+| Panel del superadmin | 🟢 | Comercios, planes, renovación, reset de tienda, transferir propiedad, cache de imágenes | [modules/saas.md](modules/saas.md) |
 | PWA instalable | 🟢 | Manifest con `id` y `start_url: /dashboard`; cartel para instalar en el login y el dashboard (Chrome, Edge y Safari de iPhone) que recuerda la respuesta en el navegador. Sin service worker (confirmado en Android y en la computadora) ni modo sin conexión. Falta probar en iPhone | [modules/autenticacion.md](modules/autenticacion.md) |
-| Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos, JSON-LD sin calificaciones inventadas. **Falta** verificar el dominio en Search Console | [SEO-GUIA.md](SEO-GUIA.md) |
-| Portal de Proveedores / Marketplace B2B | ⚪ | Spec `SPEC-PROV-001` escrita, sin código | [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) |
+| Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos, JSON-LD sin calificaciones inventadas. **Falta** verificar el dominio en Search Console | [guias/seo.md](guias/seo.md) |
+| Portal de Proveedores / Marketplace B2B | ⚪ | 22 specs SDD aprobadas (la 22 y la 23 se descartaron), sin código | [Specs/portal-proveedores/](../Specs/portal-proveedores/README.md) |
 
 **Descartado:** Factura E / Factura M (30/11/2026), desbloqueo automático por intentos (27/11/2026), cambio de email del usuario, envío de comprobantes y estados de cuenta por email (por ahora).
 

@@ -8,7 +8,7 @@
 | **Fecha de actualización** | 2026-12-03 |
 | **Módulos relacionados** | Ventas, Facturación Electrónica (ARCA), Notas de Crédito y Débito, Caja › Cobros, Comprobantes |
 | **Plan y tareas** | [plan.md](plan.md) · [task.md](task.md) |
-| **Habilita** | Link para compartir el comprobante y factura A4 en PDF (próxima spec; [portal-proveedores-marketplace.md](../../docs/features/portal-proveedores-marketplace.md) §14.1) |
+| **Habilita** | Link para compartir el comprobante y factura A4 en PDF (próxima spec; [portal-proveedores-marketplace.md](../../docs/archivo/portal-proveedores-marketplace.md) §14.1) |
 
 ### Historial de cambios
 

@@ -2,7 +2,7 @@
  * Hook genérico para APIs CRUD paginadas.
  * Soporta búsqueda, paginación, extraParams (ej: bajoStock) y transformer.
  * Usado por GenericCrud.
- * @see docs/ui/crud-tablas-genericas.md
+ * @see docs/guias/crud-tablas-genericas.md
  */
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";

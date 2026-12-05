@@ -113,7 +113,7 @@ Después el handler valida el body con **Zod**, opera con **Prisma** filtrando s
 - Cambiar de sucursal: `POST /api/sucursales/cambiar`. Un empleado sin sucursales asignadas va a `/not-branches`.
 - Por sucursal: **stock** (`ArticuloStock`), **caja** (`Caja`), **comprobantes**, **gastos** y **punto de venta de ARCA**. El catálogo (`Articulo`), clientes y proveedores son del comercio.
 
-Detalle en [multi-sucursal/README.md](multi-sucursal/README.md).
+Detalle en [modules/sucursales.md](modules/sucursales.md).
 
 ## 7. Permisos y roles
 
@@ -162,7 +162,7 @@ Detalle en [modules/permisos.md](modules/permisos.md).
 
 - **Grupos de rutas**: `(auth)` sin layout del panel, `(dashboard)` con sidebar y header del comercio, `(superAdmin)` con el panel de la plataforma.
 - **React Query** con presets en `src/lib/react-query/queryDefaults.ts`: datos estáticos (marcas, rubros…) 10 min de `staleTime`; listados `staleTime: 0` con refetch al montar y al volver a la ventana; analíticas 1 min. El dashboard refresca cada 2 min.
-- **CRUD**: `GenericCrud` + `GenericTable` + `useGenericApi` (ver [ui/crud-tablas-genericas.md](ui/crud-tablas-genericas.md)).
+- **CRUD**: `GenericCrud` + `GenericTable` + `useGenericApi` (ver [guias/crud-tablas-genericas.md](guias/crud-tablas-genericas.md)).
 - **Estado local**: Zustand para la venta y la compra en curso (`src/store/`).
 - **Diseño**: HeroUI con los tokens de [DESIGN.md](../DESIGN.md).
 
@@ -195,4 +195,4 @@ Todas exigen `Authorization: Bearer $CRON_SECRET`.
 - `PlanSaaS` define límites (sucursales, usuarios, artículos) y si incluye ARCA. `assertDentroDeLimite` corta con 403 al superarlos.
 - `Tenant.FechaVencimiento` maneja la suscripción: avisos a 7 y 1 día, 7 días de gracia y bloqueo total al día 8 (`src/lib/suscripcion/vencimiento.ts`).
 
-Detalle en [saas/README.md](saas/README.md).
+Detalle en [modules/saas.md](modules/saas.md).

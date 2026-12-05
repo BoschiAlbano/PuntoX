@@ -13,6 +13,8 @@ Este documento resume convenciones, arquitectura de componentes, hooks, base de 
 - **[docs/API.md](docs/API.md)** — Todas las rutas de la API con su permiso.
 - **[docs/SECURITY.md](docs/SECURITY.md)** — Controles de seguridad y reglas al programar.
 - **[docs/modules/README.md](docs/modules/README.md)** — Un documento por módulo de negocio.
+- **[docs/guias/README.md](docs/guias/README.md)** — Patrones transversales: CRUD y tablas, rendimiento, imágenes, SEO.
+- **docs/negocio/** — Investigación del rubro, impuestos (Ingresos Brutos) y ejemplos prácticos del Portal de Proveedores.
 - **[docs/TESTING.md](docs/TESTING.md)** — Vitest + las 14 fases E2E de Playwright.
 - **[DESIGN.md](DESIGN.md)** — Sistema de diseño visual Kinetic Retail Ops (tokens, colores, tipografía).
 - **[Specs/README.md](Specs/README.md)** — Specs SDD (una carpeta por spec con `spec.md`, `plan.md` y `task.md`) y el equipo de agentes.
@@ -105,7 +107,7 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 
 - **Tokens y Colores:** Acento primario `#0066FF` / `#67afc3`, acento secundario de acción `#FF6100` (ver [DESIGN.md](DESIGN.md)).
 - **Modales:** Siempre configurar `placement="center"`, `backdrop="opaque"` y `motionProps` estandarizados.
-- **HeroUI Table:** Ver [docs/ui/heroui-table-overrides.md](docs/ui/heroui-table-overrides.md) para las clases de slots y estilos.
+- **HeroUI Table:** Ver [docs/guias/heroui-table-overrides.md](docs/guias/heroui-table-overrides.md) para las clases de slots y estilos.
 
 ---
 
@@ -127,4 +129,4 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 
 ## 📝 Documentación
 
-Al terminar un cambio: tachar el ítem del [ROADMAP](docs/ROADMAP.md) y pasarlo al [CHANGELOG](docs/CHANGELOG.md) con la fecha, actualizar el documento del módulo y, si cambió una ruta, [docs/API.md](docs/API.md). Documentos que ya no reflejan el código van a [docs/archivo/](docs/archivo/README.md).
+Al terminar un cambio: tachar el ítem del [ROADMAP](docs/ROADMAP.md) y pasarlo al [CHANGELOG](docs/CHANGELOG.md) con la fecha, actualizar el documento del módulo y, si cambió una ruta, [docs/API.md](docs/API.md). Documentos que ya no reflejan el código van a [docs/archivo/](docs/archivo/README.md). Un documento nuevo va a `docs/modules/` (un módulo), `docs/guias/` (un patrón transversal) o `docs/negocio/` (conocimiento del negocio); las specs, solo en `Specs/`.

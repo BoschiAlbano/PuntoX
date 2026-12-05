@@ -11,10 +11,10 @@ Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md]
 ## 🔴 1. Antes de salir a producción
 
 - [ ] **A verificar con el contador: IVA contenido en el ticket** (Ley 27.743 de transparencia fiscal al consumidor). Hoy el ticket a consumidor final no lo informa. De paso, si el ticket tiene que mostrar la condición IVA del comercio, Ingresos Brutos y el inicio de actividades (hoy no los imprime; [SPEC-COMP-001](../Specs/datos-impresion-comprobante/spec.md) Q2).
-- [ ] **Definir límites y precios de cada plan.** Hoy son de ejemplo: $25.000 / $40.000 / $60.000; el Intermedio tiene 1 sucursal a propósito. Ver [saas/planes-saas.md](saas/planes-saas.md).
+- [ ] **Definir límites y precios de cada plan.** Hoy son de ejemplo: $25.000 / $40.000 / $60.000; el Intermedio tiene 1 sucursal a propósito. Ver [modules/saas-planes.md](modules/saas-planes.md).
 - [ ] **Probar en homologación de ARCA** lo que queda (el resto se probó el 03/12/2026, ver [CHANGELOG](CHANGELOG.md)):
   - una factura del modo "puesto de caja separado" cobrada **otro día** que el de emisión;
-  - una Nota de Crédito y una de Débito A sobre una factura autorizada ([features/nota-credito-afip.md](features/nota-credito-afip.md): falta confirmar el `Cuit` de `CbtesAsoc`).
+  - una Nota de Crédito y una de Débito A sobre una factura autorizada ([archivo/nota-credito-afip.md](archivo/nota-credito-afip.md): falta confirmar el `Cuit` de `CbtesAsoc`).
 - [ ] Agregar las redes reales (X, Instagram, LinkedIn) a la metadata y al JSON-LD de la landing cuando existan.
 
 ## 🔴 2. Seguridad — decisiones pendientes
@@ -31,8 +31,9 @@ Menores:
 
 ## 🟡 3. Funcionalidades nuevas
 
-- [ ] **Portal de Proveedores & Marketplace B2B** — spec `SPEC-PROV-001` escrita, sin código ([features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md)).
+- [ ] **Portal de Proveedores & Marketplace B2B** — 22 specs SDD aprobadas, sin código ([mapa en Specs/portal-proveedores/](../Specs/portal-proveedores/README.md)). El borrador de origen está en [archivo/](archivo/portal-proveedores-marketplace.md).
 - [ ] Notificaciones de pedidos B2B — después del Portal de Proveedores.
+- [ ] **Caja compartida por los empleados de la sucursal** (anotado el 05/12/2026, necesita su spec de núcleo). Hoy hay una caja abierta por sucursal, pero solo quien la abrió puede cobrar, vender cobrando o registrar gastos; los demás venden en diferido (puesto de caja separado) y cobra el cajero. Idea: que todos los usuarios con `caja:set` asignados a la sucursal usen la caja abierta, cada movimiento con su usuario (`Movimiento.UsuarioId` ya existe), y que la cierre una persona. Implica pasar la búsqueda de la caja de `UsuarioAperturaId` a "caja abierta de la sucursal" en ventas, cobros, Notas de Crédito y Débito, gastos, compras y cuenta corriente de proveedores, y revisar el aviso "caja abierta por otro". Los cobros en la calle no la necesitan: van como cobros a rendir (SPEC-CALLE-003).
 - [ ] Elegir la hora del resumen diario por comercio — **postergado hasta pasar a Vercel Pro** (cron cada hora). Idea: campo `HoraResumenDiario` en Configuración y un cron horario que procese los comercios cuya hora ya llegó (el resumen ya evita duplicados por fecha).
 
 ## 🟢 4. Calidad de código

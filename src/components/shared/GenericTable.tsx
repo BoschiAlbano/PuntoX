@@ -2,7 +2,7 @@
  * Tabla genérica: búsqueda, paginación, ordenamiento, selección masiva.
  * Menú "Más opciones": Exportar CSV/XLS, Imprimir.
  * Usado por GenericCrud.
- * @see docs/ui/crud-tablas-genericas.md
+ * @see docs/guias/crud-tablas-genericas.md
  */
 import {
   Table,

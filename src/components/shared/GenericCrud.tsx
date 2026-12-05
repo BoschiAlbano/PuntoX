@@ -3,7 +3,7 @@
 /**
  * CRUD genérico: orquesta API, tabla, formulario, modales y acciones masivas.
  * Usa GenericTable para la UI y useGenericApi para datos.
- * @see docs/ui/crud-tablas-genericas.md
+ * @see docs/guias/crud-tablas-genericas.md
  */
 import { useState, Key, useMemo, useEffect, useCallback, useRef } from "react";
 import { modalMotionProps } from "@/lib/motionConfig";

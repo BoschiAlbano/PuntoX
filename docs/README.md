@@ -1,6 +1,6 @@
 # 📚 Documentación — PuntoX
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 5 de diciembre de 2026
 
 Punto de entrada a toda la documentación. Si es la primera vez: leer **Estado actual → Arquitectura → AGENTS.md**, y después el módulo en el que vayas a trabajar.
 
@@ -22,19 +22,19 @@ Punto de entrada a toda la documentación. Si es la primera vez: leer **Estado a
 
 ---
 
-## 📂 Carpetas
+## 📂 Cómo está ordenada
+
+Cada carpeta responde una pregunta distinta. Si no sabés dónde va un documento nuevo, preguntate qué busca quien lo va a leer:
 
 ```
 docs/
-├── modules/          📦 Un documento por módulo de negocio (ventas, caja, clientes, ...)
-├── productos/        🏷️ Catálogo, stock por sucursal e imágenes
-├── multi-sucursal/   🏢 Sucursal activa, asignación y aislamiento
-├── saas/             💎 Planes, suscripción y panel del superadmin
-├── features/         🚀 Specs de funcionalidades (incluido el Portal de Proveedores)
-├── ui/               🎨 GenericCrud/GenericTable, modales, tablas HeroUI
-├── optimizaciones/   ⚡ React Query, caching de auth y permisos
+├── *.md              📍 Referencia general: estado, roadmap, changelog, arquitectura, API, seguridad, tests
+├── modules/          📦 ¿Cómo funciona el módulo X? Un documento por módulo, revisado contra el código
+├── guias/            🛠️ ¿Cómo hago X bien? Patrones transversales: CRUD, tablas, rendimiento, imágenes, SEO
+├── negocio/          🧭 ¿Qué necesita el negocio? Investigación del rubro, impuestos y ejemplos prácticos
 ├── email-templates/  📧 Plantillas de Supabase Auth
-└── archivo/          🗄️ Documentos históricos que ya no reflejan el código
+└── archivo/          🗄️ Documentos históricos que ya no reflejan el código (con el motivo)
+Specs/                📐 Specs SDD: qué se va a construir y qué se acordó (en la raíz del repo)
 testing/              🧪 Documentación de los tests unitarios (en la raíz del repo)
 e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz del repo)
 ```
@@ -51,62 +51,47 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 | 👥 Clientes y cuenta corriente | [modules/clientes.md](modules/clientes.md) |
 | 🚚 Proveedores y cuenta corriente | [modules/proveedores.md](modules/proveedores.md) |
 | 📦 Compras | [modules/compras.md](modules/compras.md) |
+| 🏷️ Catálogo y stock por sucursal | [modules/productos.md](modules/productos.md) · fotos compartidas por código de barras: [modules/productos-cache-imagenes.md](modules/productos-cache-imagenes.md) |
+| 🏢 Sucursales | [modules/sucursales.md](modules/sucursales.md) |
 | 👔 Empleados, roles y auditoría | [modules/empleados-roles.md](modules/empleados-roles.md) |
 | 🛡️ Permisos | [modules/permisos.md](modules/permisos.md) |
 | 🔐 Autenticación y sesiones | [modules/autenticacion.md](modules/autenticacion.md) |
 | ⚙️ Configuración del comercio | [modules/configuracion.md](modules/configuracion.md) |
 | 📊 Dashboard y analíticas | [modules/analiticas.md](modules/analiticas.md) |
+| 🔔 Notificaciones in-app y emails | [modules/notificaciones.md](modules/notificaciones.md) |
+| 💎 Planes, suscripción y superadmin | [modules/saas.md](modules/saas.md) · planes y límites: [modules/saas-planes.md](modules/saas-planes.md) · avisos y bloqueo: [modules/saas-avisos-vencimiento.md](modules/saas-avisos-vencimiento.md) |
 
-## 2. 🏷️ Catálogo y stock ([índice](productos/README.md))
+## 2. 🛠️ Guías ([índice](guias/README.md))
+
+| Guía | Qué cubre |
+|---|---|
+| [guias/crud-tablas-genericas.md](guias/crud-tablas-genericas.md) | `GenericCrud` + `GenericTable`: exportación, acciones masivas, paginación |
+| [guias/seleccion-masiva-cross-page.md](guias/seleccion-masiva-cross-page.md) | Selección masiva y su reinicio al filtrar o paginar |
+| [guias/heroui-table-overrides.md](guias/heroui-table-overrides.md) | Clases y slots de la tabla de HeroUI |
+| [guias/configuracion-colores-hero-ui.md](guias/configuracion-colores-hero-ui.md) | Tokens de HeroUI para claro y oscuro |
+| [guias/rendimiento.md](guias/rendimiento.md) | Reglas de rendimiento: paginar en la base, presets de React Query, consultas Prisma |
+| [guias/rendimiento-auth.md](guias/rendimiento-auth.md) | Cachés de la sesión, del usuario y de las sucursales en `getAuthContext` |
+| [guias/imagenes.md](guias/imagenes.md) | WebP en el navegador antes de subir a Supabase Storage |
+| [guias/seo.md](guias/seo.md) | Metadata, imagen para compartir, robots, sitemap y pendientes de la landing |
+
+## 3. 📐 Specs (SDD) ([índice](../Specs/README.md))
+
+| Spec | Estado |
+|---|---|
+| [datos-impresion-comprobante](../Specs/datos-impresion-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — foto de los datos del comprobante al emitir |
+| [link-compartir-comprobante](../Specs/link-compartir-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — link para compartir el comprobante y factura A4 en PDF |
+| [instalar-app-pwa](../Specs/instalar-app-pwa/spec.md) | 🟢 Implementada (05/12/2026) — cartel para instalar la app (PWA) en el login y el dashboard |
+| [portal-proveedores/](../Specs/portal-proveedores/README.md) | ✅ 22 specs aprobadas, sin código (la 22 y la 23 descartadas) — **próxima funcionalidad**. El proveedor como tenant que funciona igual que una tienda, Marketplace, pedidos que reservan stock, carga y entrega, comunicados y promociones, y preventa en la calle (cartera, rutas, pedidos, cobros a rendir, sin señal) |
+
+## 4. 🧭 Negocio
 
 | Documento | Qué cubre |
 |---|---|
-| [productos/stock-por-sucursal.md](productos/stock-por-sucursal.md) | Artículo compartido, cantidad por sucursal (`ArticuloStock`) |
-| [productos/cache-imagenes-plan.md](productos/cache-imagenes-plan.md) | Fotos por código de barras compartidas entre comercios |
-| [productos/optimizacion-imagenes.md](productos/optimizacion-imagenes.md) | WebP en el navegador antes de subir a Supabase Storage |
+| [negocio/portal-proveedores-ejemplos.md](negocio/portal-proveedores-ejemplos.md) | Ejemplos prácticos del Portal de Proveedores: casos de punta a punta que recorren todas las specs |
+| [negocio/portal-proveedores-investigacion.md](negocio/portal-proveedores-investigacion.md) | Investigación del rubro: cómo trabajan proveedores, preventistas y tiendas |
+| [negocio/ingresos-brutos.md](negocio/ingresos-brutos.md) | Ingresos Brutos en Argentina: regímenes, percepciones (ARBA y AGIP), padrón, factura electrónica e implicancias para la spec de percepciones |
 
-## 3. 🏢 Multi-sucursal
-
-[multi-sucursal/README.md](multi-sucursal/README.md) — qué es de cada sucursal, sucursal activa (`x-sucursal-id`), administración y límites del plan.
-
-## 4. 💎 SaaS ([índice](saas/README.md))
-
-| Documento | Qué cubre |
-|---|---|
-| [saas/planes-saas.md](saas/planes-saas.md) | Planes Básico / Intermedio / Pro y sus límites |
-| [saas/planes-saas-implementacion.md](saas/planes-saas-implementacion.md) | Implementación del enforcement (completa) |
-| [saas/avisos-vencimiento.md](saas/avisos-vencimiento.md) | Avisos, gracia y bloqueo de la suscripción |
-
-## 5. 🚀 Features ([índice](features/README.md))
-
-| Documento | Estado |
-|---|---|
-| [../Specs/datos-impresion-comprobante/spec.md](../Specs/datos-impresion-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — foto de los datos del comprobante al emitir (SDD: spec, plan y tareas en [Specs/](../Specs/README.md)) |
-| [../Specs/link-compartir-comprobante/spec.md](../Specs/link-compartir-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — link para compartir el comprobante y factura A4 en PDF |
-| [../Specs/instalar-app-pwa/spec.md](../Specs/instalar-app-pwa/spec.md) | 🟢 Implementada (05/12/2026) — cartel para instalar la app (PWA) en el login y el dashboard |
-| [../Specs/portal-proveedores/README.md](../Specs/portal-proveedores/README.md) | 🟡 Specs en escritura (24, por etapas) — **próxima funcionalidad** |
-| [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) | 📝 Borrador de origen de las specs del Portal de Proveedores |
-| [features/notificaciones.md](features/notificaciones.md) | 🟢 Notificaciones in-app y emails |
-| [features/nota-credito-afip.md](features/nota-credito-afip.md) | 🟢 Spec original de las Notas de Crédito |
-| [features/ventas-busqueda-tabs.md](features/ventas-busqueda-tabs.md) | 🟢 Pestañas Carrito / Buscar en ventas |
-
-## 6. 🎨 UI ([índice](ui/README.md))
-
-| Documento | Qué cubre |
-|---|---|
-| [ui/crud-tablas-genericas.md](ui/crud-tablas-genericas.md) | `GenericCrud` + `GenericTable`: exportación, acciones masivas, paginación |
-| [ui/formato-crud.md](ui/formato-crud.md) | Modales, formularios y colores de los CRUD |
-| [ui/consistencia-formato-paginas.md](ui/consistencia-formato-paginas.md) | Estructura de las páginas del panel |
-| [ui/heroui-table-overrides.md](ui/heroui-table-overrides.md) | Clases y slots de la tabla de HeroUI |
-| [ui/configuracion-colores-hero-ui.md](ui/configuracion-colores-hero-ui.md) | Tokens de HeroUI para claro y oscuro |
-| [ui/seleccion-masiva-cross-page.md](ui/seleccion-masiva-cross-page.md) | Selección masiva y su reinicio al filtrar o paginar |
-| [ui/ux-improvements.md](ui/ux-improvements.md) | Bitácora de mejoras de UX |
-
-## 7. ⚡ Rendimiento ([índice](optimizaciones/README.md))
-
-[optimizaciones/peticiones-http.md](optimizaciones/peticiones-http.md) · [optimizaciones/auth-optimizacion.md](optimizaciones/auth-optimizacion.md) · [optimizaciones/auth-resumen.md](optimizaciones/auth-resumen.md) · [optimizaciones/permisos-rendimiento.md](optimizaciones/permisos-rendimiento.md) · [optimizaciones/optimizaciones-generales.md](optimizaciones/optimizaciones-generales.md)
-
-## 8. 🧪 Testing
+## 5. 🧪 Testing
 
 | Documento | Qué cubre |
 |---|---|
@@ -114,20 +99,21 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 | [../testing/README.md](../testing/README.md) | Documentación de Vitest (guía, plan, informes) |
 | [../e2e/journey/README.md](../e2e/journey/README.md) | Estado de las 14 fases E2E |
 
-## 9. Otros
+## 6. Otros
 
 | Documento | Qué cubre |
 |---|---|
-| [SEO-GUIA.md](SEO-GUIA.md) | Metadata, imagen para compartir, robots, sitemap y pendientes de la landing |
 | [email-templates/README.md](email-templates/README.md) | Plantillas de email de Supabase Auth (recuperar contraseña, invitaciones) |
-| [archivo/README.md](archivo/README.md) | Documentos históricos y por qué se archivaron |
+| [archivo/README.md](archivo/README.md) | Documentos históricos y por qué se archivaron (incluye el borrador de origen del Portal de Proveedores y las specs viejas de Notas de Crédito y pestañas de ventas) |
 
 ---
 
 ## 🛠️ Mantener la documentación al día
 
-1. **Al terminar una funcionalidad o corrección**: tachar el ítem del [ROADMAP](ROADMAP.md), pasarlo al [CHANGELOG](CHANGELOG.md) con la fecha y actualizar el documento del módulo.
-2. **Al agregar o cambiar una ruta de API**: actualizar [API.md](API.md) y la tabla de API del módulo.
-3. **Al cambiar el estado de un módulo o de los tests**: actualizar [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
-4. **Si un documento queda viejo** y no vale la pena actualizarlo: moverlo a [archivo/](archivo/README.md) con una línea que explique por qué.
-5. Fechas siempre completas (`02/12/2026`) y en hora Argentina.
+1. **Funcionalidad nueva**: arranca con una spec en [Specs/](../Specs/README.md) (`spec.md` → `plan.md` → `task.md`). No se escriben specs en `docs/`.
+2. **Al terminar una funcionalidad o corrección**: tachar el ítem del [ROADMAP](ROADMAP.md), pasarlo al [CHANGELOG](CHANGELOG.md) con la fecha y actualizar el documento del módulo.
+3. **Al agregar o cambiar una ruta de API**: actualizar [API.md](API.md) y la tabla de API del módulo.
+4. **Al cambiar el estado de un módulo o de los tests**: actualizar [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
+5. **Documento nuevo**: módulo → `modules/`, patrón transversal → `guias/`, conocimiento del negocio → `negocio/`. Nada de bitácoras: lo que pasó va al CHANGELOG.
+6. **Si un documento queda viejo** y no vale la pena actualizarlo: moverlo a [archivo/](archivo/README.md) con una línea que explique por qué.
+7. Fechas siempre completas (`05/12/2026`) y en hora Argentina.

@@ -4,7 +4,7 @@
 
 Directorio de proveedores del comercio y su cuenta corriente: lo que se les compró a crédito y lo que se les pagó. Las compras en sí están en [compras.md](compras.md).
 
-> No confundir con el **Portal de Proveedores / Marketplace B2B** ([features/portal-proveedores-marketplace.md](../features/portal-proveedores-marketplace.md)), que es una funcionalidad nueva, todavía sin código.
+> No confundir con el **Portal de Proveedores / Marketplace B2B** ([specs en Specs/portal-proveedores/](../../Specs/portal-proveedores/README.md)), que es una funcionalidad nueva, todavía sin código.
 
 ---
 
