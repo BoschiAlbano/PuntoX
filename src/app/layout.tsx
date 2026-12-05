@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import Providers from "@/components/providers/providers";
+import { SCRIPT_CAPTURA_PWA } from "@/lib/pwa/capturaTemprana";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -101,6 +102,17 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" data-scroll-behavior="smooth">
+      <head>
+        {/*
+          SPEC-PWA-001 (R1, R2): escucha beforeinstallprompt antes que React.
+          Va como <script> común: con next/script (beforeInteractive) Next 16
+          lo ejecuta recién en la hidratación, después de los bundles.
+        */}
+        <script
+          id="puntox-pwa-captura"
+          dangerouslySetInnerHTML={{ __html: SCRIPT_CAPTURA_PWA }}
+        />
+      </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} ${plusJakartaSans.variable} antialiased`}
       >

@@ -14,6 +14,7 @@ Specs/
 |---|---|---|
 | [datos-impresion-comprobante](datos-impresion-comprobante/spec.md) | `SPEC-COMP-001` | 🟢 Implementada (03/12/2026) |
 | [link-compartir-comprobante](link-compartir-comprobante/spec.md) | `SPEC-COMP-002` | 🟢 Implementada (03/12/2026) |
+| [instalar-app-pwa](instalar-app-pwa/spec.md) | `SPEC-PWA-001` | 🟢 Implementada (05/12/2026) |
 | [portal-proveedores/](portal-proveedores/README.md) (24 specs por etapas) | `SPEC-VENT-001`, `SPEC-PROV-002`… | 🟡 Specs en escritura |
 
 Una funcionalidad grande puede agrupar sus specs en una carpeta con un `README.md` que hace de mapa (orden, dependencias y estado de cada una), como [portal-proveedores/](portal-proveedores/README.md).

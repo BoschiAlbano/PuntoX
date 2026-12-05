@@ -2,11 +2,11 @@
   "name": "Punto X - Sistema de Gestión Empresarial",
   "short_name": "Punto X",
   "description": "Software de gestión completo para negocios. Control de inventario, ventas, facturación y más.",
-  "start_url": "/",
+  "id": "/",
+  "start_url": "/dashboard",
   "display": "standalone",
   "background_color": "#0F2233",
   "theme_color": "#0F2233",
-  "orientation": "portrait-primary",
   "lang": "es",
   "scope": "/",
   "icons": [

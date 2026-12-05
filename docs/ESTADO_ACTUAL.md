@@ -52,6 +52,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Notificaciones y emails | 🟢 | In-app (stock, crédito, seguridad, límite de plan, vencimiento); emails de resumen diario, cierre de caja y vencimiento | [features/notificaciones.md](features/notificaciones.md) |
 | Planes y suscripción | 🟢 | Básico / Intermedio / Pro con límites, avisos de vencimiento, 7 días de gracia y bloqueo | [saas/README.md](saas/README.md) |
 | Panel del superadmin | 🟢 | Comercios, planes, renovación, reset de tienda, transferir propiedad, cache de imágenes | [saas/README.md](saas/README.md) |
+| PWA instalable | 🟢 | Manifest con `id` y `start_url: /dashboard`; cartel para instalar en el login y el dashboard (Chrome, Edge y Safari de iPhone) que recuerda la respuesta en el navegador. Sin service worker (confirmado en Android y en la computadora) ni modo sin conexión. Falta probar en iPhone | [modules/autenticacion.md](modules/autenticacion.md) |
 | Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos, JSON-LD sin calificaciones inventadas. **Falta** verificar el dominio en Search Console | [SEO-GUIA.md](SEO-GUIA.md) |
 | Portal de Proveedores / Marketplace B2B | ⚪ | Spec `SPEC-PROV-001` escrita, sin código | [features/portal-proveedores-marketplace.md](features/portal-proveedores-marketplace.md) |
 
@@ -63,8 +64,9 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 
 | Suite | Dónde | Estado |
 |---|---|---|
-| Unitarios y de integración | `src/**/*.test.ts(x)` — 213 archivos | 🟢 1643/1643 |
+| Unitarios y de integración | `src/**/*.test.ts(x)` — 219 archivos | 🟢 1786/1786 (05/12/2026) |
 | E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 154 tests | 🟢 153 + 1 salteado |
+| E2E del cartel de instalación | `e2e/pwa/cartel-instalar.spec.ts` — 5 tests, sin sesión | 🟢 5/5 (05/12/2026, fuera de la suite de 14 fases) |
 | E2E sueltos | `e2e/{caja,ventas,clientes,...}/*.spec.ts` — smoke tests viejos con el usuario `E2E_USER` | ⚪ no se corrieron en la verificación |
 
 Cómo correrlos y convenciones: [TESTING.md](TESTING.md).

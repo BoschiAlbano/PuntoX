@@ -1,6 +1,6 @@
 # Módulo: Autenticación y sesiones
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 5 de diciembre de 2026
 
 Cómo entra un usuario, cómo se mantiene y se cierra su sesión, el 2FA y la recuperación de la cuenta. Qué puede hacer una vez adentro está en [permisos.md](permisos.md); el panorama de seguridad, en [SECURITY.md](../SECURITY.md).
 
@@ -68,11 +68,21 @@ El registro público de Supabase está desactivado: no hay alta de cuentas por f
 
 `src/proxy.ts` (el antiguo `middleware.ts`, renombrado en Next 16) verifica la cookie de sesión de Supabase en cada página y manda a `/signin` si no hay sesión. Deja pasar la landing, el login, la recuperación de contraseña, `/auth/confirm`, `/api` (cada ruta se protege sola) y los archivos de SEO.
 
-## 7. Crear un superadmin
+## 7. Cartel para instalar la app
+
+Spec [SPEC-PWA-001](../../Specs/instalar-app-pwa/spec.md). En `/signin` (y en `/dashboard`) un cartel ofrece instalar PuntoX como app (`src/components/pwa/InstalarAppAviso.tsx`).
+
+- **Cuándo aparece**: 3 s después de cargar (en el login y en el dashboard), solo desde el navegador (no si ya se abrió como app instalada) y solo si el navegador avisa que se puede instalar (Chrome, Edge y similares, con "Instalar") o es Safari de iPhone o iPad (con las instrucciones de "Agregar a inicio"). En Firefox, Safari de Mac y navegadores dentro de otras apps no aparece.
+- **Se recuerda la respuesta en el navegador**: "No, gracias", la cruz o cancelar el diálogo guardan "rechazada" y no vuelve más; instalar guarda "instalada". Va en el `localStorage` (`puntox_pwa_instalacion`), no en la base: vale para todos los usuarios de esa computadora o celular. Si no se toca nada, vuelve a ofrecerse la próxima vez.
+- **Dónde va**: siempre arriba, en celular y en computadora (desde `md`, en la esquina superior derecha; en el dashboard, debajo del encabezado). Es compacto y entra con un deslizamiento suave de arriba hacia abajo. No es un modal ni toma el foco: el login se completa con el cartel visible.
+- **Sin service worker**: confirmado en Android y en la computadora, donde instala igual. Falta probar en iPhone.
+- **La app instalada** abre en `/dashboard` (`start_url` del manifest): con sesión entra al panel y sin sesión, al login.
+
+## 8. Crear un superadmin
 
 No hay pantalla: se asigna en la base un rol (`Perfiles`) con `Tipo = SUPERADMIN` al usuario (`PerfilUsuario`). Un administrador de comercio no puede crear ni editar roles de ese tipo.
 
-## 8. Archivos clave
+## 9. Archivos clave
 
 | Archivo | Qué hace |
 |---|---|
@@ -84,7 +94,9 @@ No hay pantalla: se asigna en la base un rol (`Perfiles`) con `Tipo = SUPERADMIN
 | `src/lib/auth/intentosFallidos.ts` | Intentos fallidos y bloqueo |
 | `src/lib/notificaciones/seguridad.ts` | Notificaciones de seguridad |
 | `src/app/auth/confirm/route.ts` | Validación de links de email |
+| `src/components/pwa/InstalarAppAviso.tsx` | Cartel para instalar la app |
+| `src/hooks/useInstalacionPwa.ts`, `src/lib/pwa/` | Estado del cartel, captura temprana del evento y reglas de cuándo mostrarlo |
 
-## 9. Tests
+## 10. Tests
 
-`src/app/api/auth/**/route.test.ts` (login, me, mfa-evento, recuperar-contrasena, registrar-sesion, session-status, sync-permissions), `src/lib/auth/*.test.ts`, `src/components/auth/CredentialsForm*.test.ts(x)`, `src/app/auth/confirm/route.test.ts`, `src/lib/notificaciones/seguridad.test.ts`, `src/lib/rateLimit.test.ts`. E2E: Fase 1 — `e2e/auth/login-completo.spec.ts`.
+`src/app/api/auth/**/route.test.ts` (login, me, mfa-evento, recuperar-contrasena, registrar-sesion, session-status, sync-permissions), `src/lib/auth/*.test.ts`, `src/components/auth/CredentialsForm*.test.ts(x)`, `src/app/auth/confirm/route.test.ts`, `src/lib/notificaciones/seguridad.test.ts`, `src/lib/rateLimit.test.ts`. `src/lib/pwa/*.test.ts`, `src/hooks/useInstalacionPwa.test.ts`, `src/components/pwa/InstalarAppAviso.test.tsx`. E2E: Fase 1 — `e2e/auth/login-completo.spec.ts`; cartel de instalación — `e2e/pwa/cartel-instalar.spec.ts`.

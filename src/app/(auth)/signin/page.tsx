@@ -1,6 +1,7 @@
 import CredentialsForm from "@/components/auth/CredentialsForm";
 import { BrandLockup } from "@/components/auth/BrandLockup";
 import { SigninEntrance } from "@/components/auth/SigninEntrance";
+import { InstalarAppAviso } from "@/components/pwa/InstalarAppAviso";
 import { ArrowLeft, Info } from "lucide-react";
 import { MotionConfig } from "framer-motion";
 import Link from "next/link";
@@ -164,6 +165,9 @@ export default function SignIn() {
             </div>
           </SigninEntrance>
         </main>
+
+        {/* Cartel para instalar la app: arriba y a los 3 s (SPEC-PWA-001, R5 y R6) */}
+        <InstalarAppAviso demoraMs={3000} />
       </div>
     </MotionConfig>
   );

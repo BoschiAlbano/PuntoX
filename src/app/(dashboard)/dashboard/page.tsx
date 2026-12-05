@@ -22,6 +22,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { modalMotionProps } from "@/lib/motionConfig";
+import { InstalarAppAviso } from "@/components/pwa/InstalarAppAviso";
 
 export default function DashboardPage() {
   // Modal "Alertas de Inventario Crítico": lo abre la tarjeta "Alertas"
@@ -592,6 +593,9 @@ export default function DashboardPage() {
           )}
         </ModalContent>
       </Modal>
+
+      {/* Cartel para instalar la app, arriba, debajo del encabezado, a los 3 s (SPEC-PWA-001, R5 y R6) */}
+      <InstalarAppAviso demoraMs={3000} bajoEncabezado />
     </div>
   );
 }
