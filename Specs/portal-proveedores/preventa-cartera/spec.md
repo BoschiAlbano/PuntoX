@@ -3,11 +3,12 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-CALLE-001` |
-| **Versión** | `1.1.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.2.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Perfil del proveedor, Perfiles y permisos, Empleados y usuarios, Clientes, Zonas de reparto, Vínculos (invitación) |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 18, etapa 4 (módulo de calle, opcional) |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `CALLE-8`; el panel muestra lo de `STOCK-7` y `STOCK-8` |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §5 (intro), §5.1, §5.2, §5.3 (zonas de venta y ruta), §5.7 (panel), §2.6.5 (`/portal-proveedor/preventa`, `zonas`, `cartera`), §7.2 (perfiles predefinidos), §8.2 (`CarteraCliente`, `ZonaVenta`) · `PROV-D20` |
 | **Depende de** | [SPEC-PROV-006](../pedidos-b2b-venta/spec.md) (el circuito de pedido y venta que la calle va a usar); usa [SPEC-PROV-002](../tenant-proveedor/spec.md) (plan y permisos), [SPEC-PROV-003](../vinculos-comerciales/spec.md) (invitación) y [SPEC-PROV-007](../fecha-entrega-zonas/spec.md) (zonas de reparto) |
 | **Habilita** | La vista de calle del preventista (spec 19) y la del repartidor (spec 20) |
@@ -15,10 +16,12 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D12 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D12 confirmadas y Q1 a Q6 resueltas con la propuesta (frecuencia cada 1, 2 o 4 semanas; preventista por cliente; zonas de venta distintas de las de reparto; sin mapa propio; perfiles Preventista y Repartidor; al apagar se conservan los datos). |
 | 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones: la autoventa (spec 22) y el ticket por Bluetooth (spec 23) se descartaron, la calle no factura (spec 19, 1.3.0) y la "caja de calle" pasó a ser cobros a rendir (spec 20). |
+| 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. **Acceso al depósito** (`CALLE-8`, nueva D13): todo lo de la calle pasa en el depósito de pedidos, y `getAuthContext` rechaza una sucursal que el usuario no tiene asignada; la pantalla de preventistas y repartidores lo muestra y lo asigna. **Panel** (D11): suma las cargas abiertas del preventista, los faltantes de mercadería con su costo (spec 19), los pedidos "Entregado sin facturar hace N días" (spec 9) y las rendiciones sin recibir (spec 20; antes decía "cajas sin rendir"). Escenarios nuevos. |
 
 ---
 
@@ -67,7 +70,8 @@ Relevado el 04/12/2026:
 - **Zonas de venta** (`/portal-proveedor/preventa/zonas`).
 - **Cartera** (`/portal-proveedor/preventa/cartera`): preventista, zona, días, frecuencia, orden, ubicación, horario y observaciones de cada cliente, con acciones masivas, e "Invitar a PuntoX".
 - La función **`rutaDelDia()`**.
-- El **panel de preventa** (`/portal-proveedor/preventa`), con lo que ya existe (cartera, pedidos, ventas y deuda). Las specs 19 y 20 le suman visitas, cobros y cajas.
+- El **panel de preventa** (`/portal-proveedor/preventa`), con lo que ya existe (cartera, pedidos, ventas y deuda). Las specs 19 y 20 le suman visitas, cobros, rendiciones, cargas y faltantes de mercadería.
+- El **acceso de la calle al depósito de pedidos** (D13).
 
 **No incluye:**
 - La vista `/calle`, las visitas, el pedido con origen `PREVENTISTA` y el comunicado `VISITA` (spec 19).
@@ -91,8 +95,9 @@ Relevado el 04/12/2026:
 | D8 | Ruta del día | `rutaDelDia(preventistaId, fecha)` en `src/lib/preventa/ruta.ts`, pura. Toma los clientes de su cartera:<br>• cuyo día de visita es el de la fecha;<br>• y que tocan por frecuencia, es decir, cuando las semanas desde la fecha de referencia son múltiplo de la frecuencia.<br>Los ordena por **orden en la ruta** y después por dirección. La usan el panel (D11) y la spec 19. Las fechas van en hora Argentina. | ✅ Confirmada (04/12/2026) |
 | D9 | Ubicación | Sin mapa propio: la ubicación se carga **pegando un link de Google Maps** (se toman las coordenadas) o, en la spec 19, con **"Guardar ubicación"** desde el teléfono en la visita. Se muestra "Abrir en Google Maps" con las coordenadas o, si no hay, con la dirección (Q4). | ✅ Confirmada (04/12/2026) |
 | D10 | Pantalla de cartera | `GenericCrud` sobre los clientes del comercio:<br>• **columnas:** cliente, localidad, zona, preventista, días, frecuencia, tienda en PuntoX (sí o no) y saldo;<br>• **filtros:** zona, preventista, "sin asignar", localidad y día;<br>• **acciones masivas:** asignar zona, preventista, días o frecuencia, y quitar de la cartera;<br>• **edición:** en modal;<br>• **cliente sin tienda en PuntoX:** **"Invitar a PuntoX"** (la invitación de la spec 6, por WhatsApp).<br>El orden de la ruta se ajusta en la vista "Ruta" de un preventista y un día, con subir y bajar. | ✅ Confirmada (04/12/2026) |
-| D11 | Panel de preventa | `/portal-proveedor/preventa`, por preventista y período:<br>• clientes en cartera;<br>• **clientes para visitar hoy** (D8);<br>• pedidos y monto vendido **a su cartera**;<br>• clientes con **deuda vencida** (spec 3) y su monto;<br>• clientes **sin compras** en los últimos 30 días.<br>Las specs 19 y 20 suman visitas, no visitados, cobros y cajas sin rendir. | ✅ Confirmada (04/12/2026) |
+| D11 | Panel de preventa | `/portal-proveedor/preventa`, por preventista y período:<br>• clientes en cartera;<br>• **clientes para visitar hoy** (D8);<br>• pedidos y monto vendido **a su cartera**;<br>• clientes con **deuda vencida** (spec 3) y su monto;<br>• clientes **sin compras** en los últimos 30 días.<br>Las specs 19 y 20 suman visitas, no visitados, cobros y rendiciones sin recibir. Desde 1.2.0 suman también: las **cargas abiertas** del preventista (salida, lo que lleva y lo entregado, spec 19); los **faltantes de mercadería** del período (bajas "Faltante en calle" a su nombre, con su costo, `STOCK-8`); y los pedidos **"Entregado sin facturar hace N días"** (spec 9, `STOCK-7`). | ✅ Confirmada (04/12/2026) · 1.2.0: ✅ aprobado (06/12/2026) |
 | D12 | Lo que ve cada uno | La administración (`preventa:get`) ve todo. El preventista **solo ve su cartera** en `/calle` (spec 19). Los perfiles predefinidos **no** incluyen las pantallas generales de Clientes o Cuentas corrientes, que muestran a todos los clientes. | ✅ Confirmada (04/12/2026) |
+| D13 | Acceso al depósito (1.2.0, `CALLE-8`) | Todo lo que hace la calle (pedidos, entregas en el momento, cobros a rendir, cargas) pasa **en el depósito de pedidos**, y `/calle` manda siempre su `x-sucursal-id`. Como `getAuthContext` rechaza una sucursal que el usuario no tiene asignada, el preventista y el repartidor necesitan el depósito en `UsuarioSucursal`. La pantalla de preventistas (y la de repartidores, spec 20) muestra la columna **"Depósito"** con "Sin acceso" y la acción **"Dar acceso al depósito"**, que lo suma sin cambiar su sucursal por defecto (salvo que no tenga ninguna). Al abrir `/calle` sin ese acceso: "Pedile al administrador que te dé acceso a Casa Central". Si el depósito cambia (`STOCK-12`), la misma pantalla marca a quienes les falta el nuevo. No toca la pantalla de usuarios del núcleo. | ✅ Aprobada (06/12/2026) |
 
 ---
 
@@ -157,7 +162,7 @@ model CarteraCliente {
 | `/api/portal-proveedor/preventa/cartera` | GET · PATCH | `preventa:get` / `preventa:set` | Listado paginado con filtros; edición de un cliente; `PATCH { ids, accion: ASIGNAR \| QUITAR, ... }` masivo (D10). |
 | `/api/portal-proveedor/preventa/ruta` | GET · PATCH | `preventa:get` / `preventa:set` | `?preventistaId=&fecha=` → `rutaDelDia()` (D8); `PATCH` reordenar. |
 | `/api/portal-proveedor/preventa/panel` | GET | `preventa:get` | D11. |
-| `/api/portal-proveedor/preventa/preventistas` | GET | `preventa:get` | Usuarios con `calle_preventa` (D4). |
+| `/api/portal-proveedor/preventa/preventistas` | GET · PATCH | `preventa:get` / `preventa:set` | Usuarios con `calle_preventa` (D4), con su acceso al depósito; `PATCH { usuarioId, accion: DAR_ACCESO_DEPOSITO }` (D13, 1.2.0). |
 
 Todas responden 403 si el comercio no es proveedor o el módulo está apagado. Van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.test.ts` y a `tipo-comercio-rutas.test.ts`.
 
@@ -246,6 +251,15 @@ Feature: Módulo de preventa: activación, zonas y cartera
   Scenario: Panel
     Given Juan con 3 clientes con deuda vencida
     Then el panel muestra "3 clientes con deuda vencida" con el monto
+
+  Scenario: Panel con la carga y los faltantes (1.2.0, con la spec 19)
+    Given Juan volvió con una caja de menos y tiene un pedido entregado sin facturar hace 2 días
+    Then el panel muestra "Faltantes: 1 caja de Coca-Cola ($12.000)" y "1 pedido entregado sin facturar hace 2 días"
+
+  Scenario: Preventista sin acceso al depósito (1.2.0)
+    Given Juan tiene el perfil Preventista y solo la sucursal Local Centro
+    Then la pantalla de preventistas lo muestra "Sin acceso" al depósito Casa Central
+    And al tocar "Dar acceso al depósito" puede trabajar en /calle y su sucursal por defecto no cambia
 ```
 
 ---

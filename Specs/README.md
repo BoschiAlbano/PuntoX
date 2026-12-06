@@ -15,11 +15,11 @@ Specs/
 | [datos-impresion-comprobante](datos-impresion-comprobante/spec.md) | `SPEC-COMP-001` | 🟢 Implementada (03/12/2026) |
 | [link-compartir-comprobante](link-compartir-comprobante/spec.md) | `SPEC-COMP-002` | 🟢 Implementada (03/12/2026) |
 | [instalar-app-pwa](instalar-app-pwa/spec.md) | `SPEC-PWA-001` | 🟢 Implementada (05/12/2026) |
-| [portal-proveedores/](portal-proveedores/README.md) (24 specs por etapas) | `SPEC-VENT-001`, `SPEC-PROV-002`… | 🟡 Specs en escritura |
+| [portal-proveedores/](portal-proveedores/README.md) (26 specs por etapas, 1 descartada, y su [flujo y reglas](portal-proveedores/flujo-y-reglas.md)) | `SPEC-VENT-001`, `SPEC-PROV-002`… | ✅ Specs aprobadas por el usuario el 06/12/2026 (las 4 y 5, de percepciones, pospuestas: `FISC-3`); sin código |
 
 Una funcionalidad grande puede agrupar sus specs en una carpeta con un `README.md` que hace de mapa (orden, dependencias y estado de cada una), como [portal-proveedores/](portal-proveedores/README.md).
 
-Las specs anteriores a esta carpeta siguen en [docs/features/](../docs/README.md). La del Portal de Proveedores queda como borrador de origen de sus specs.
+Las specs anteriores a esta carpeta ya no están en `docs/features/`: lo que hace hoy cada módulo está en [docs/modules/](../docs/modules/README.md) y lo que ya no refleja el código, en [docs/archivo/](../docs/archivo/README.md). Ahí está también el [borrador del Portal de Proveedores](../docs/archivo/portal-proveedores-marketplace.md), origen de sus specs.
 
 ---
 

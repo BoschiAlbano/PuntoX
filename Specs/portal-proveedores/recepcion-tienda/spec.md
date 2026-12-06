@@ -3,22 +3,25 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-009` |
-| **Versión** | `1.2.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.3.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Marketplace (tienda), Compras, Proveedores y su cuenta corriente, Artículos y precios, Stock por sucursal, Caja, Notificaciones, Pedidos B2B (proveedor) |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 12, etapa 2 |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `TIENDA-2` a `TIENDA-7` (la 3, con la spec 11; la 5, con la 13; la 6, con la 8) y, con las specs 6 y 8, de `VINC-3`; usa `CAJA-3` |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §3.6, §3.7 (`RecepcionConfirmada`), §2.6.2 (`/compras`), §2.6.4 (`/compras/marketplace/pedidos/[id]`), §8.2 (`AsociacionArticuloProveedor`, campos de recepción del pedido), §10.3 (`recibir`, `asociaciones`), §12 (escenarios de recepción y de unidad de venta) · `PROV-D5`, `PROV-D12` |
-| **Depende de** | [SPEC-VENT-001](../orquestacion-venta-compra/spec.md) (`crearCompra()` con `alConfirmar`), [SPEC-FISC-002](../percepciones-compras-reporte/spec.md) (factura del proveedor y percepciones sufridas en la compra), [SPEC-PROV-003](../vinculos-comerciales/spec.md) (proveedor local), [SPEC-PROV-004](../publicaciones-proveedor/spec.md) (unidad de venta), [SPEC-PROV-008](../entregas-hoja-carga/spec.md) (entrega, NC de la entrega y estado de pago) |
+| **Depende de** | [SPEC-VENT-001](../orquestacion-venta-compra/spec.md) (`crearCompra()` con `alConfirmar`), [SPEC-PROV-003](../vinculos-comerciales/spec.md) (proveedor local), [SPEC-PROV-004](../publicaciones-proveedor/spec.md) (unidad de venta), [SPEC-PROV-008](../entregas-hoja-carga/spec.md) (entrega, NC de la entrega y estado de pago). [SPEC-FISC-002](../percepciones-compras-reporte/spec.md) (factura del proveedor y percepciones sufridas en la compra) es **opcional**: sin ella, la compra se crea sin esos datos y los suma cuando se implemente (`FISC-3`). [SPEC-COMP-003](../devolucion-no-fiscal/spec.md), para recibir pedidos facturados con presupuesto o remito y sus devoluciones (`TIENDA-7`) |
 | **Habilita** | Devoluciones de la tienda (spec 13) y dashboard del proveedor (spec 16) |
 
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.3.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D14 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D14 confirmadas y Q1 a Q6 resueltas con la propuesta (confirmar desde el reparto; costo con IVA; Nota de Crédito de proveedor; recordatorio a las 48 h una vez; artículo nuevo con los datos de la factura; caja abierta obligatoria). |
 | 1.2.0 | 2026-12-04 | Cambio aprobado con la [SPEC-PROV-010](../devoluciones-cambios/spec.md) (su D12): la NC de proveedor suma `MueveStock` (en la recepción, `false`; en una devolución, `true`) y `SolicitudDevolucionId`. |
+| 1.3.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. **Contar y confirmar** (`TIENDA-2`, nueva D15): el repositor cuenta y guarda sin caja; confirma quien puede usar la caja de la sucursal de entrega (cambia la Q6). **Lo que confirma la tienda le llega al proveedor** y una diferencia se informa solo por lo que no cubre una NC o devolución (`TIENDA-3`, `TIENDA-4`, D10). **"Registrar pago"** cuando el proveedor registra un cobro después de la recepción, y "Registrar nota de crédito" para cualquier NC o devolución (`TIENDA-5`, nueva D16). **Saldo según el proveedor** (`TIENDA-6`). **Presupuestos y remitos** se reciben sin datos de factura fiscal (`TIENDA-7`, D7, D9). **Vínculo** bloqueado o cancelado: lo facturado se recibe igual (`VINC-3`, D1). La NC del proveedor al aceptar una diferencia sigue las reglas de la spec 11 (D11). La spec 5 pasa a opcional (`FISC-3`). Escenarios y tests nuevos. |
 
 ---
 
@@ -77,6 +80,7 @@ Relevado el 04/12/2026:
 - **Diferencias informadas** por la tienda, y su resolución por el proveedor.
 - La pantalla **"Artículos asociados"** para ver y corregir asociaciones y factores.
 - El **recordatorio** de recepciones sin confirmar.
+- **Contar y confirmar** como dos pasos (D15) y los avisos **"Registrar pago"** y "Registrar nota de crédito" (D16).
 - El origen "Marketplace" en `/compras`, con link al pedido.
 
 **No incluye:**
@@ -91,20 +95,22 @@ Relevado el 04/12/2026:
 
 | # | Tema | Decisión | Estado |
 |---|---|---|---|
-| D1 | Cuándo se confirma | Pedidos de la tienda en `EN_REPARTO`, `ENTREGADO` o `ENTREGADO_PARCIAL`, sin recepción confirmada (Q1). La recepción no es un estado del pedido: son campos (`RecepcionConfirmada`, fecha, usuario y compra), porque los clientes sin PuntoX nunca la completan. Se confirma **una vez**. | ✅ Confirmada (04/12/2026) |
+| D1 | Cuándo se confirma | Pedidos de la tienda en `EN_REPARTO`, `ENTREGADO` o `ENTREGADO_PARCIAL`, sin recepción confirmada (Q1). La recepción no es un estado del pedido: son campos (`RecepcionConfirmada`, fecha, usuario y compra), porque los clientes sin PuntoX nunca la completan. Se confirma **una vez**. Desde 1.3.0 (`VINC-3`): se confirma **con cualquier estado del vínculo**, también bloqueado o cancelado, porque lo facturado sigue su camino; lo mismo para registrar pagos y NC (D16). | ✅ Confirmada (04/12/2026) |
 | D2 | Pantalla de recepción | Un renglón por artículo de la factura, con:<br>• el artículo del proveedor (código, descripción y unidad: "Caja x 12");<br>• lo facturado y lo entregado (en cajas);<br>• **lo recibido**, editable y por defecto lo entregado;<br>• el **artículo de la tienda** y el **factor**;<br>• las **unidades que entran** (recibido × factor);<br>• el costo anterior y el nuevo, y el precio de venta resultante.<br>Arriba, la factura (letra, número, fecha, total, percepciones), las NC de la entrega y el estado de pago. | ✅ Confirmada (04/12/2026) |
 | D3 | Asociación | `AsociacionArticuloProveedor` (en la tienda): artículo del proveedor → artículo de la tienda, con su factor. Para cada renglón se busca, en orden:<br>1. la asociación guardada;<br>2. un artículo de la tienda con el **mismo código de barras** (si el del proveedor no es autogenerado);<br>3. si no hay, el renglón queda **"Sin asociar"**: buscar un artículo o **"Crear artículo"** (Q5).<br>No se confirma con renglones sin asociar. Al confirmar, las asociaciones nuevas o corregidas **se guardan**. | ✅ Confirmada (04/12/2026) |
 | D4 | Factor | Unidades de la tienda por cada unidad del proveedor. La primera vez se sugiere `UnidadesPorBulto` de la foto del renglón; la tienda lo puede cambiar. Por ejemplo, factor 1 si vende el display entero. Es un número mayor que 0, con hasta 2 decimales (por ejemplo, 5 para una horma de 5 kg que la tienda vende por kilo). Cambiarlo en una recepción **lo cambia para las próximas**. | ✅ Confirmada (04/12/2026) |
 | D5 | Costo | **Costo por unidad de la tienda** = lo que se paga por cada caja ÷ factor. Lo que se paga por caja es el subtotal del renglón en la factura (con IVA y con los descuentos prorrateados) ÷ lo facturado. **Las percepciones no van al costo** (spec 5). Es lo que hoy carga a mano la tienda en compras (Q2). | ✅ Confirmada (04/12/2026) |
 | D6 | Precios de venta | Igual que una compra de hoy (E1): se actualiza `PrecioCosto` y cada lista se recalcula con su porcentaje de ganancia. La pantalla muestra el precio nuevo de cada lista y deja cambiar el porcentaje antes de confirmar. | ✅ Confirmada (04/12/2026) |
-| D7 | La compra | `crearCompra()` en la tienda, con su sesión y su caja abierta (R8 de la spec 1):<br>• proveedor: el `Proveedor` local del vínculo (E4);<br>• sucursal: la de entrega del pedido, que tiene que ser la sucursal activa;<br>• renglones: los artículos de la tienda, con la **cantidad facturada × factor** y el costo de D5;<br>• total: el de la factura, percepciones incluidas;<br>• factura del proveedor y percepciones sufridas: copiadas de la factura de venta;<br>• **stock: entra lo recibido × factor**, no lo facturado (R2).<br>El `alConfirmar` marca el pedido como recibido en la misma transacción. Si la tienda ya había cargado esa factura a mano (duplicada, spec 5), se ofrece **"Marcar como recibido sin cargar la compra"**. | ✅ Confirmada (04/12/2026) |
-| D8 | Pago de la compra | Se sugiere con el estado de pago de la factura (spec 11):<br>• lo que el proveedor registró como cobrado, con su medio (efectivo, transferencia o cheque);<br>• el resto, a **cuenta corriente** con el proveedor.<br>La tienda lo puede corregir antes de confirmar. Lo que es efectivo sale de la caja abierta de quien confirma. | ✅ Confirmada (04/12/2026) |
-| D9 | NC de la entrega | Si el proveedor emitió una NC en la entrega (parcial, spec 11), la recepción crea en la tienda una **Nota de Crédito de proveedor**, un comprobante de compra nuevo (Q3) con:<br>• los renglones y montos de la NC, en unidades de la tienda;<br>• las percepciones devueltas;<br>• su número de NC del proveedor.<br>Resta de la deuda con el proveedor y de las percepciones sufridas. **No mueve stock**: el stock ya entró por lo recibido (R2). | ✅ Confirmada (04/12/2026) |
-| D10 | Diferencias informadas | Si lo recibido es menos que lo entregado, el renglón pide un **motivo** (`FALTANTE`, `ROTURA`, `VENCIDO`, `ERROR_PEDIDO`, `OTRO`) y un comentario. Entra al stock solo lo recibido. La compra sigue siendo la factura completa: la deuda no cambia hasta que el proveedor responda. El pedido queda con **"Diferencia informada"** y al proveedor le llega el aviso. | ✅ Confirmada (04/12/2026) |
-| D11 | El proveedor resuelve | En el pedido, con `pedidos_b2b:set`, el proveedor ve las diferencias y:<br>• **"Aceptar con NC"**: emite la NC por la diferencia con el núcleo de NC (spec 11). Elige si la mercadería volvió a su depósito: si no volvió, se registra una baja, como la rotura en reparto.<br>• **"Rechazar"**: con un comentario.<br>A la tienda le llega el aviso. Con la NC, la tienda toca **"Registrar nota de crédito"** y se crea su NC de proveedor (D9), sin mover stock. | ✅ Confirmada (04/12/2026) |
+| D7 | La compra | `crearCompra()` en la tienda, con su sesión y su caja abierta (R8 de la spec 1):<br>• proveedor: el `Proveedor` local del vínculo (E4);<br>• sucursal: la de entrega del pedido, que tiene que ser la sucursal activa;<br>• renglones: los artículos de la tienda, con la **cantidad facturada × factor** y el costo de D5;<br>• total: el de la factura, percepciones incluidas;<br>• factura del proveedor y percepciones sufridas: copiadas de la factura de venta (con la spec 5; sin ella, la compra va sin esos datos, `FISC-3`). Desde 1.3.0 (`TIENDA-7`): si el pedido se facturó con **presupuesto o remito**, la compra va **sin datos de factura fiscal ni percepciones** y la observación dice "Presupuesto N.º 120 de Distribuidora Norte"; el control de factura duplicada no aplica;<br>• **stock: entra lo recibido × factor**, no lo facturado (R2).<br>El `alConfirmar` marca el pedido como recibido en la misma transacción. Si la tienda ya había cargado esa factura a mano (duplicada, spec 5), se ofrece **"Marcar como recibido sin cargar la compra"**. La caja es la de la sucursal de entrega que puede usar quien confirma (`CAJA-3`, D15). | ✅ Confirmada (04/12/2026) |
+| D8 | Pago de la compra | Se sugiere con el estado de pago de la factura (spec 11):<br>• lo que el proveedor registró como cobrado, con su medio (efectivo, transferencia o cheque);<br>• el resto, a **cuenta corriente** con el proveedor.<br>La tienda lo puede corregir antes de confirmar. Lo que es efectivo sale de la caja abierta de quien confirma. Desde 1.3.0 (`TIENDA-5`): lo cobrado incluye los recibos a rendir de la calle (spec 20), que ya bajaron la deuda en el proveedor; si el proveedor registra un cobro **después** de la confirmación, lo resuelve D16. | ✅ Confirmada (04/12/2026) |
+| D9 | NC de la entrega | Si el proveedor emitió una NC en la entrega (parcial, spec 11), la recepción crea en la tienda una **Nota de Crédito de proveedor**, un comprobante de compra nuevo (Q3) con:<br>• los renglones y montos de la NC, en unidades de la tienda;<br>• las percepciones devueltas;<br>• su número de NC del proveedor.<br>Resta de la deuda con el proveedor y de las percepciones sufridas. **No mueve stock**: el stock ya entró por lo recibido (R2). Desde 1.3.0 (`TIENDA-7`): si en el proveedor fue una **devolución** no fiscal (spec 25), la NC de proveedor se crea sin datos fiscales ni percepciones. | ✅ Confirmada (04/12/2026) |
+| D10 | Diferencias informadas | Si lo recibido es menos que lo entregado, el renglón pide un **motivo** (`FALTANTE`, `ROTURA`, `VENCIDO`, `ERROR_PEDIDO`, `OTRO`) y un comentario. Entra al stock solo lo recibido. La compra sigue siendo la factura completa: la deuda no cambia hasta que el proveedor responda. El pedido queda con **"Diferencia informada"** y al proveedor le llega el aviso. Desde 1.3.0 (`TIENDA-3`, `TIENDA-4`): **una diferencia se informa solo por lo que no cubre una NC o devolución del proveedor**. Si la tienda confirma con el pedido `EN_REPARTO`, lo que falta frente a lo facturado todavía no es una diferencia: le llega al proveedor en la parada ("La tienda confirmó 4 de 5", spec 11, D17); si el proveedor marca el parcial, su NC lo cubre y la tienda la registra con "Registrar nota de crédito"; si marca entregado completo, lo que contó la tienda queda como diferencia informada para resolver (D11). Si la NC del parcial está por emitir (spec 11, D15), la tienda lo ve y no informa la diferencia. | ✅ Confirmada (04/12/2026) · 1.3.0: ✅ aprobado (06/12/2026) |
+| D11 | El proveedor resuelve | En el pedido, con `pedidos_b2b:set`, el proveedor ve las diferencias y:<br>• **"Aceptar con NC"**: emite la NC por la diferencia con el núcleo de NC (spec 11). Elige si la mercadería volvió a su depósito: si no volvió, se registra una baja, como la rotura en reparto. Desde 1.3.0, con las reglas de la spec 11: NC o devolución según el comprobante, en el depósito, a cuenta corriente, con `registrarBaja()`, y por emitir si quien acepta no puede usar la caja del depósito o la factura no tiene CAE (`STOCK-4`, `CTA-9`, `CAJA-6`, `COMP-3`).<br>• **"Rechazar"**: con un comentario.<br>A la tienda le llega el aviso. Con la NC, la tienda toca **"Registrar nota de crédito"** y se crea su NC de proveedor (D9), sin mover stock. | ✅ Confirmada (04/12/2026) |
 | D12 | Recordatorio | Tarea diaria `/api/cron/recepciones-pendientes`: a los pedidos entregados hace **48 h o más** sin confirmar, un aviso a la tienda ("Tenés 2 pedidos de Distribuidora Norte sin confirmar"), **una sola vez por pedido**. En el menú, "Mis pedidos" muestra cuántos hay sin confirmar (Q4). | ✅ Confirmada (04/12/2026) |
 | D13 | Artículos asociados | Pantalla `/compras/marketplace/asociaciones`: por proveedor, el artículo del proveedor, el de la tienda y el factor; cambiar el artículo o el factor, o borrar la asociación. Los cambios valen para las próximas recepciones, no para las confirmadas. | ✅ Confirmada (04/12/2026) |
 | D14 | Permisos y avisos | Confirmar pide `marketplace:set` y `compras:set`; las asociaciones, `marketplace:get` / `marketplace:set`. El proveedor ve "Recepción confirmada el 05/12 por la tienda" y las diferencias en el pedido. Avisos: al proveedor, la recepción con diferencias; a la tienda, la resolución y el recordatorio. | ✅ Confirmada (04/12/2026) |
+| D15 | Contar y confirmar (1.3.0, `TIENDA-2`) | La recepción tiene **dos pasos**. **Contar:** cualquier usuario con `marketplace:set` y `compras:set`, sin caja, carga lo recibido, los motivos y las asociaciones y toca **"Guardar conteo"**: se guardan en el pedido (`RecepcionContada`, fecha y usuario) y en `AsociacionArticuloProveedor`; no cambia stock, compra ni caja (R1). **Confirmar:** quien puede usar la caja abierta de la sucursal de entrega (`CAJA-3`) abre el conteo guardado, revisa el pago y toca **"Confirmar recepción"** (D7 a D10). Se puede contar y confirmar de una vez si quien cuenta tiene la caja. El conteo se puede corregir hasta que se confirma. Reemplaza la Q6 ("Abrí la caja para confirmar" antes de empezar). | ✅ Aprobada (06/12/2026) |
+| D16 | "Registrar pago" y "Registrar nota de crédito" (1.3.0, `TIENDA-5`) | Después de confirmar, en el detalle del pedido la tienda ve lo que el proveedor registró sobre esa factura y ella todavía no: **"Registrar pago"** (cobros del proveedor aplicados a la factura, con su medio) y **"Registrar nota de crédito"** (cualquier NC o devolución del proveedor de ese pedido: parcial, diferencia aceptada, anulación o devolución de la spec 13). Se calcula al abrir el pedido, leyendo por `recepcion.ts` lo cobrado y acreditado en el proveedor contra lo que la tienda ya registró para esa compra (el pago y la NC de proveedor guardan `PedidoB2BId`); el núcleo del proveedor no le avisa nada a la tienda (`SIS-4`). La tarea diaria de D12 avisa "Tenés 1 pago de Distribuidora Norte por registrar" una vez por movimiento. "Registrar pago" crea el pago al proveedor (tipo 9) con el monto y el medio sugeridos, de la caja de quien lo registra (`CAJA-3`); se puede corregir. Así la cuenta corriente con el proveedor de la tienda coincide con la del proveedor (`TIENDA-6`). | ✅ Aprobada (06/12/2026) |
 
 ---
 
@@ -151,6 +157,9 @@ model PedidoB2B {
   ComentarioRechazo    String?                    @db.VarChar(500)
   NotaCreditoDiferenciaId BigInt?                 // NC del proveedor (D11)
   RecordatorioEnviado  Boolean                    @default(false)
+  RecepcionContada     Boolean                    @default(false) // 1.3.0, D15
+  FechaConteo          DateTime?
+  UsuarioConteoId      BigInt?                    // usuario de la tienda
 }
 
 model DetallePedidoB2B {
@@ -169,6 +178,16 @@ model Comprobante_Compra {
   MueveStock      Boolean  @default(false)
   SolicitudDevolucionId BigInt?
 }
+
+/// 1.3.0 (D16): el pago al proveedor (tipo 9) que registra "Registrar pago"
+model Comprobante_CtaCteProveedor {
+  // ...campos actuales
+  PedidoB2BId     BigInt?  // pedido de origen, como en Comprobante_Compra
+  /// Cobro del proveedor que registra (su recibo); evita registrarlo dos veces (R11)
+  CobroProveedorId BigInt?
+
+  @@index([PedidoB2BId])
+}
 ```
 
 - **Nota de Crédito de proveedor:** `TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR` (el siguiente número libre; se fija en el plan). Usa `Comprobante` + `Comprobante_Compra` (factura del proveedor = la NC del proveedor) + `DetalleComprobante` + `TributoComprobante` (`Sufrido`, en negativo).
@@ -180,7 +199,8 @@ model Comprobante_Compra {
 | Ruta | Métodos | Permiso | Para qué |
 |---|---|---|---|
 | `/api/marketplace/pedidos/[id]/recepcion` | GET | `marketplace:get` | Arma la pantalla (D2): renglones con su asociación resuelta (D3), factor sugerido, costos y precios, NC de la entrega, pago sugerido (D8). |
-| `/api/marketplace/pedidos/[id]/recepcion` | POST | `marketplace:set` + `compras:set` | `{ renglones: [{ detalleId, articuloId, factor, cantidadRecibida, motivo?, comentario?, preciosLista? }], formasPago, soloMarcarRecibido? }` → D7, D9, D10 en una transacción. |
+| `/api/marketplace/pedidos/[id]/recepcion` | POST | `marketplace:set` + `compras:set` | `{ renglones: [{ detalleId, articuloId, factor, cantidadRecibida, motivo?, comentario?, preciosLista? }], formasPago, soloMarcarRecibido? }` → D7, D9, D10 en una transacción. Desde 1.3.0, `accion: CONTAR` guarda el conteo sin caja y `accion: CONFIRMAR` (por defecto) exige la caja de la sucursal de entrega (D15). |
+| `/api/marketplace/pedidos/[id]/pago` (1.3.0) | POST | `marketplace:set` + `compras:set` | "Registrar pago" (D16): el pago al proveedor por lo que el proveedor cobró y la tienda no registró. |
 | `/api/marketplace/pedidos/[id]/nota-credito` | POST | `marketplace:set` + `compras:set` | Registra en la tienda la NC con la que el proveedor aceptó la diferencia (D11). |
 | `/api/marketplace/asociaciones` | GET · PATCH · DELETE | `marketplace:get` / `marketplace:set` | D13. |
 | `/api/portal-proveedor/pedidos` (spec 8) | PATCH | `pedidos_b2b:set` + `ventas:set` | Suma `accion: ACEPTAR_DIFERENCIA \| RECHAZAR_DIFERENCIA` (D11). |
@@ -202,6 +222,8 @@ La tienda lee los datos del proveedor (factura, NC, percepciones, estado de pago
 7. **R7 — Sucursal de entrega:** la recepción se confirma con la sucursal de entrega del pedido como sucursal activa. Si no, responde 400 con "Cambiá a la sucursal Casa Central para recibir este pedido".
 8. **R8 — Lo recibido:** de 0 a lo entregado; menos que lo entregado pide motivo (D10). Recibir de más no se permite: se informa como comentario.
 9. **R9 — Recordatorio una vez:** `RecordatorioEnviado` hace la tarea idempotente.
+10. **R10 — Contar no toca nada (1.3.0, `TIENDA-2`):** guardar el conteo no cambia stock, compra, caja ni cuenta corriente; solo confirmar, con la caja de la sucursal de entrega.
+11. **R11 — Sin doble registro (1.3.0, `TIENDA-5`):** cada cobro o NC del proveedor se registra en la tienda una sola vez; lo ya registrado no vuelve a aparecer como pendiente.
 
 ### 5.4 Interfaz
 
@@ -211,8 +233,8 @@ La tienda lee los datos del proveedor (factura, NC, percepciones, estado de pago
   - arriba, la factura, las NC y el pago;
   - la tabla de renglones, con "Sin asociar" en naranja, el buscador de artículo y "Crear artículo";
   - el factor editable y las unidades que entran;
-  - abajo, el pago sugerido y **"Confirmar recepción"**.
-- Después de confirmar: "Recibido el 05/12" con link a la compra y, si hubo diferencias, su estado ("Informada", "Aceptada con NC 0003-00000890", "Rechazada: …").
+  - abajo, el pago sugerido, **"Guardar conteo"** y **"Confirmar recepción"** (este último, solo con la caja de la sucursal de entrega; si no, "Lo confirma quien tenga la caja abierta en Casa Central").
+- Después de confirmar: "Recibido el 05/12" con link a la compra y, si hubo diferencias, su estado ("Informada", "Aceptada con NC 0003-00000890", "Rechazada: …"). Desde 1.3.0, los botones **"Registrar pago"** y **"Registrar nota de crédito"** cuando el proveedor registró algo que la tienda todavía no (D16), y el saldo "Según Distribuidora Norte" (`TIENDA-6`).
 - **Compras** (`/compras`): la marca "Marketplace" con link al pedido; la NC de proveedor como un comprobante más.
 - **Artículos asociados** (D13): tabla por proveedor.
 
@@ -313,6 +335,36 @@ Feature: Recepción en la tienda
     Given una horma de queso de 5 kg que la tienda vende por kilo
     When confirma 2 hormas con factor 5
     Then entran 10 kg al stock
+
+  Scenario: Cuenta el repositor y confirma la cajera (1.3.0)
+    Given el repositor no tiene caja abierta
+    When cuenta 3 cajas, asocia el artículo y toca "Guardar conteo"
+    Then el stock de la tienda no cambia
+    And la cajera, con la caja abierta en la sucursal de entrega, abre el conteo y confirma
+    And entran 36 unidades y se crea la compra
+
+  Scenario: Confirma antes que el proveedor marque la parada
+    Given el pedido está EN_REPARTO con 5 cajas facturadas
+    When la tienda confirma 4 recibidas
+    Then no queda una diferencia informada
+    And la parada del proveedor muestra "La tienda confirmó 4 de 5"
+    And cuando el proveedor marca el parcial con NC, la tienda recibe "Registrar nota de crédito"
+
+  Scenario: Registrar pago
+    Given la tienda confirmó la recepción con el pago sugerido a cuenta corriente
+    When el proveedor registra después un cobro de $100.000 en efectivo de esa factura
+    Then la tienda ve "Registrar pago" por $100.000 en efectivo
+    And al registrarlo sale de su caja y su deuda con el proveedor baja $100.000
+    And el pago no vuelve a aparecer como pendiente
+
+  Scenario: Pedido facturado con presupuesto
+    Given el proveedor facturó el pedido con presupuesto
+    When la tienda confirma la recepción
+    Then la compra se crea sin datos de factura fiscal ni percepciones
+
+  Scenario: Vínculo bloqueado con un pedido en camino
+    Given el proveedor bloqueó el vínculo después de facturar el pedido
+    Then la tienda igual puede confirmar la recepción y registrar pagos y NC
 ```
 
 ---
@@ -321,9 +373,9 @@ Feature: Recepción en la tienda
 
 | Nivel | Qué cubre |
 |---|---|
-| Unitario (`src/lib/marketplace/recepcion.test.ts`) | Resolución de la asociación (D3, en orden), factor sugerido, costo (D5: descuento prorrateado, sin percepciones), unidades (R2), pago sugerido (D8), validación de lo recibido (R8). |
+| Unitario (`src/lib/marketplace/recepcion.test.ts`) | Resolución de la asociación (D3, en orden), factor sugerido, costo (D5: descuento prorrateado, sin percepciones), unidades (R2), pago sugerido (D8), validación de lo recibido (R8). 1.3.0: diferencia solo por lo que no cubre una NC (D10), pagos y NC por registrar (D16, R11), presupuesto o remito sin datos fiscales (D7). |
 | Unitario (`crearCompra.test.ts`, se amplía) | Stock por lo recibido distinto de lo facturado; NC de proveedor (haber, percepciones en negativo, sin stock); R6. |
-| API (`marketplace/pedidos/[id]/recepcion`, `nota-credito`, `asociaciones`, `portal-proveedor/pedidos` con diferencias, cron) | Cada camino de §6, permisos, multi-tenant (R4: la tienda no ve pedidos de otra tienda ni campos del proveedor fuera de la lista), R3, R7, R9. Se suman a `permisos-rutas.test.ts` y `tipo-comercio-rutas.test.ts`. |
+| API (`marketplace/pedidos/[id]/recepcion`, `nota-credito`, `pago`, `asociaciones`, `portal-proveedor/pedidos` con diferencias, cron) | Cada camino de §6, permisos, multi-tenant (R4: la tienda no ve pedidos de otra tienda ni campos del proveedor fuera de la lista), R3, R7, R9. 1.3.0: contar sin caja y confirmar sin caja → 400 (R10); registrar dos veces el mismo pago → 409 (R11); vínculo bloqueado permite confirmar. Se suman a `permisos-rutas.test.ts` y `tipo-comercio-rutas.test.ts`. |
 | API (`proveedores/cta-cte`, reporte de percepciones, se amplían) | La NC de proveedor en el haber y restando percepciones. |
 | Componente | Pantalla de recepción (sin asociar, factor, unidades, precios, pago), artículos asociados, diferencias del lado del proveedor. |
 | E2E | La fase 14 suma la recepción con conversión y la ve en compras y en el stock de la tienda. Toca compras, stock, caja y la cuenta del proveedor: suite completa al cerrar (fases de compras y proveedores incluidas). |
@@ -384,4 +436,4 @@ El usuario aprobó las seis propuestas.
 | Q3 | Hoy las compras **no tienen Nota de Crédito de proveedor**. ¿La agregamos, o la compra se registra ya neta de la NC? | **Agregarla**: la compra queda igual a la factura y la NC aparte, como los papeles. Así la cuenta con el proveedor coincide comprobante por comprobante y las percepciones sufridas quedan bien. La spec 13 (devoluciones) la va a usar. Cargarla a mano en compras queda para el ROADMAP. |
 | Q4 | ¿El recordatorio a las **48 h**, una sola vez? | **Sí**, una vez por pedido. Además, "Mis pedidos" muestra siempre cuántos hay sin confirmar. |
 | Q5 | Al **crear un artículo** desde la recepción, ¿qué se completa solo? | Descripción, código de barras (si no es autogenerado), alícuota de IVA y costo, tomados de la factura. La tienda elige el **rubro** y revisa los precios, que salen del margen de cada lista. El código interno es el siguiente de la tienda. |
-| Q6 | La recepción **necesita la caja abierta** (lo decidimos en la spec 1 para cualquier compra, aunque sea a cuenta corriente). ¿Lo mantenemos también acá, aunque reciba un repositor? | **Sí**, para no tener dos reglas. Si no hay caja abierta, la pantalla avisa "Abrí la caja para confirmar" antes de empezar. |
+| Q6 | La recepción **necesita la caja abierta** (lo decidimos en la spec 1 para cualquier compra, aunque sea a cuenta corriente). ¿Lo mantenemos también acá, aunque reciba un repositor? | **Sí**, para no tener dos reglas. Si no hay caja abierta, la pantalla avisa "Abrí la caja para confirmar" antes de empezar. **Cambiada en 1.3.0 (D15):** la caja se pide solo para confirmar; el repositor puede contar y guardar sin caja. |

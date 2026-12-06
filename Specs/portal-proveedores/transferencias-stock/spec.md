@@ -3,22 +3,25 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-STOCK-001` *(núcleo)* |
-| **Versión** | `1.1.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-05 |
+| **Versión** | `1.2.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Sucursales, Productos (stock por sucursal), Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md): spec 21, etapa 4 (núcleo compartido) |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `STOCK-13`; usa el disponible de `STOCK-1` (specs 8 y 19) |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md): §5.8 ("Transferencias de stock"), §2.6 (`/sucursales/transferencias`), §8.2 (`TransferenciaStock`, `DetalleTransferenciaStock`), §8.3 (regla 12) y §10 (ruta del núcleo y permiso) |
-| **Depende de** | Nada. Usa el disponible de la [spec 8](../pedidos-b2b-reserva/spec.md) (`Stock − CantidadReservada`), que se implementa antes. |
-| **Habilita** | — (sirve a cualquier comercio con varios locales o depósitos; la autoventa, que la iba a usar, se descartó) |
+| **Depende de** | Nada. Usa el disponible de la [spec 8](../pedidos-b2b-reserva/spec.md), que se implementa antes y lo calcula solo en `src/lib/stock/disponible.ts`: `Stock − CantidadReservada` y, desde la [spec 19](../calle-preventista/spec.md), `− CantidadEnCalle` (`STOCK-1`). |
+| **Habilita** | — (sirve a cualquier comercio con varios locales o depósitos; la autoventa de la spec 22 no la usa: vende desde la carga de la spec 19) |
 
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-05 | Primera versión: estados, envío y recepción atómicos, diferencias, anulación, permiso propio y sugerencia por stock mínimo. Preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-05 | Spec aprobada por el usuario: D1 a D15 confirmadas y Q1 a Q6 resueltas con la propuesta (permiso propio `transferencias`; lo faltante se pierde y queda registrado, sin recibir de más; siempre dos pasos; sugerencia por stock mínimo; hoja para imprimir; solo el origen anula). |
 | 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones: la autoventa (spec 22) y el ticket por Bluetooth (spec 23) se descartaron, la calle no factura (spec 19, 1.3.0) y la "caja de calle" pasó a ser cobros a rendir (spec 20). |
+| 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)), por la decisión del usuario del 05/12/2026 sobre la **carga del preventista**: lo que lleva sale del disponible. Falta que el usuario apruebe el texto. Una transferencia envía solo lo disponible, sin lo reservado **ni lo que está en la calle** (`STOCK-13`), con la misma expresión que `src/lib/stock/disponible.ts`, para que la fórmula no quede repetida. Cambian E8, D5, R3, R7, §6, §7, §11 y §12 (nueva 12.2). |
 
 ---
 
@@ -58,7 +61,7 @@ Relevado el 05/12/2026:
 | E5 | Los combos no tienen stock propio: la venta descuenta sus componentes. Un artículo con `DescuentaStock = false` no lleva stock. | `services/comprobantes.ts:236` |
 | E6 | `/sucursales` administra las sucursales con `sucursales:page/get/set`. No se puede desactivar la principal ni una con la caja abierta. | `api/sucursales/[id]/route.ts:164-180` |
 | E7 | La sucursal activa llega en el header `x-sucursal-id`, validada por `getAuthContext`: el administrador accede a todas las de su comercio y el empleado solo a las asignadas (`UsuarioSucursal`). | `src/lib/auth/getAuthUser.ts`, `verifyUserBranch.ts` |
-| E8 | Con la spec 8: `ArticuloStock.CantidadReservada` y el **disponible** (`Stock − CantidadReservada`) en el depósito de pedidos. | spec 8, D1 |
+| E8 | Con la spec 8: `ArticuloStock.CantidadReservada` y el **disponible** (`Stock − CantidadReservada`) en el depósito de pedidos. Con la spec 19 (1.5.0): `CantidadEnCalle`, lo que llevan las cargas de los preventistas, que también se resta (`STOCK-1`). | spec 8, D1; spec 19, D16 |
 | E9 | Hay notificaciones internas: `notificarUsuarios()` y `notificarAdministradores()`. También existe `isLowStock()` para el stock mínimo. | `src/lib/notificaciones/notificar.ts`, `src/lib/stock/lowStock.ts` |
 
 ---
@@ -94,7 +97,7 @@ Relevado el 05/12/2026:
 | D2 | Estados | `BORRADOR` → `ENVIADA` → `RECIBIDA`, o `ANULADA`.<br>• `BORRADOR`: se arma y se edita, sin tocar el stock.<br>• `ENVIADA`: ya no se edita.<br>• `RECIBIDA`: con la marca `ConDiferencias` si llegó menos de lo enviado.<br>Esto simplifica los estados del borrador (`RECIBIDA_CON_DIFERENCIAS` pasa a ser una marca). | ✅ Confirmada (05/12/2026) |
 | D3 | Quién y desde dónde | El **origen es la sucursal activa** (header `x-sucursal-id`). El destino es cualquier otra sucursal **activa** del comercio, aunque el usuario no esté asignado a ella. Para **recibir**, la sucursal activa tiene que ser el destino. El administrador lo hace todo cambiando de sucursal, como hoy. | ✅ Confirmada (05/12/2026) |
 | D4 | Qué se transfiere | Artículos del comercio que **descuentan stock** y **no son combos**: un combo se transfiere por sus componentes. Las cantidades pueden ser decimales, como el stock, siempre mayores que cero. Un artículo aparece una sola vez por transferencia. | ✅ Confirmada (05/12/2026) |
-| D5 | Enviar | En una transacción:<br>• descuenta cada renglón del origen con una **actualización condicional**: solo si el **disponible** (`Stock − CantidadReservada`) alcanza;<br>• si un renglón no alcanza, no se envía nada y se informan los renglones que faltan;<br>• nunca deja stock negativo, aunque el artículo lo permita;<br>• pasa a `ENVIADA` con el usuario y la fecha;<br>• avisa a los usuarios del destino (D10). | ✅ Confirmada (05/12/2026) |
+| D5 | Enviar | En una transacción:<br>• descuenta cada renglón del origen con una **actualización condicional**: solo si el **disponible** alcanza (`STOCK-1`: `Stock − CantidadReservada − CantidadEnCalle`, con la misma expresión de `src/lib/stock/disponible.ts`; `STOCK-13`);<br>• si un renglón no alcanza, no se envía nada y se informan los renglones que faltan;<br>• nunca deja stock negativo, aunque el artículo lo permita;<br>• pasa a `ENVIADA` con el usuario y la fecha;<br>• avisa a los usuarios del destino (D10). | ✅ Confirmada (05/12/2026) · lo en calle: ✅ aprobado (06/12/2026) |
 | D6 | Recibir | En una transacción:<br>• por renglón, la **cantidad recibida**, entre 0 y la enviada (precargada con la enviada);<br>• suma lo recibido al destino (crea el `ArticuloStock` si no existía);<br>• pasa a `RECIBIDA`, con `ConDiferencias` si algún renglón llegó con menos, el usuario, la fecha y una observación opcional.<br>Una transferencia se recibe **una sola vez**. | ✅ Confirmada (05/12/2026) |
 | D7 | Diferencias | Lo que no llegó **no vuelve a ningún stock**: ya salió del origen y no entró al destino. Queda registrado en la transferencia (enviada, recibida y diferencia por renglón) y en el filtro "Con diferencias". Si la mercadería aparece después, se corrige como hoy, editando el stock del artículo. No se puede recibir **más** de lo enviado (Q2). | ✅ Confirmada (05/12/2026) |
 | D8 | Anular | • `BORRADOR`: se anula sin efecto en el stock.<br>• `ENVIADA`: solo desde el origen; **devuelve todo al stock del origen** en una transacción y avisa al destino.<br>• `RECIBIDA`: no se anula; para deshacerla se hace otra transferencia en sentido contrario. | ✅ Confirmada (05/12/2026) |
@@ -180,11 +183,11 @@ Todas validan con Zod (`src/lib/validations/transferenciaStock.schema.ts`), toma
 
 1. **R1. Mismo comercio:** origen, destino y artículos son del comercio de la sesión; origen ≠ destino; ambas sucursales activas al crear y al enviar.
 2. **R2. Atómico:** enviar descuenta todos los renglones o ninguno; recibir suma todos o ninguno. Cada paso cambia el estado en la misma transacción.
-3. **R3. Sin stock negativo:** enviar usa una actualización condicional (`Stock − CantidadReservada >= cantidad`), así que dos envíos o una venta al mismo tiempo no dejan el origen en negativo.
+3. **R3. Sin stock negativo:** enviar usa una actualización condicional (`Stock − CantidadReservada − CantidadEnCalle >= cantidad`, la expresión de `disponible.ts`), así que dos envíos o una venta al mismo tiempo no dejan el origen en negativo.
 4. **R4. Una vez:** solo se envía un `BORRADOR`, y solo se recibe o se anula (con devolución) una `ENVIADA`. Las transiciones usan una actualización condicional del estado, y una segunda llamada responde 409.
 5. **R5. Desde la sucursal que corresponde:** crear, editar, enviar y anular, con la sucursal activa como origen; recibir, con la sucursal activa como destino. Si no, 403.
 6. **R6. Lo recibido no supera lo enviado:** `0 ≤ recibida ≤ enviada` por renglón.
-7. **R7. Lo reservado no se mueve:** en el depósito de pedidos, lo reservado por pedidos B2B (spec 8) no se puede enviar.
+7. **R7. Lo reservado y lo que está en la calle no se mueven (1.2.0, `STOCK-13`):** en el depósito de pedidos, lo reservado por pedidos B2B (spec 8) y lo que llevan las cargas de los preventistas (spec 19) no se puede enviar.
 8. **R8. Nada cambia en ventas ni costos:** una transferencia no crea comprobantes, no toca la caja ni las analíticas de ventas.
 
 ### 5.4 Interfaz
@@ -230,6 +233,11 @@ Feature: Transferencias de stock entre sucursales
 
   Scenario: Lo reservado no se envía
     Given el depósito de pedidos tiene 40 cajas con 30 reservadas
+    When se intenta enviar 15
+    Then responde 400 con "Yerba: hay 10 disponibles"
+
+  Scenario: Lo que está en la calle no se envía
+    Given el depósito de pedidos tiene 40 cajas, 10 reservadas y 20 en la carga de Juan
     When se intenta enviar 15
     Then responde 400 con "Yerba: hay 10 disponibles"
 
@@ -286,7 +294,7 @@ Feature: Transferencias de stock entre sucursales
 
 | Nivel | Qué cubre |
 |---|---|
-| Unitario (`src/lib/stock/transferencias.test.ts`) | Transiciones de estado (D2, R4); cálculo de diferencias; validaciones de renglones (D4, R6); sugerencia (D9) con mínimo de la sucursal o del artículo y tope del disponible. |
+| Unitario (`src/lib/stock/transferencias.test.ts`) | Transiciones de estado (D2, R4); cálculo de diferencias; validaciones de renglones (D4, R6); sugerencia (D9) con mínimo de la sucursal o del artículo y tope del disponible; desde 1.2.0, el disponible sin lo reservado ni lo en calle (R3, R7). |
 | Unitario con Prisma mockeado | Enviar con un renglón que no alcanza: no descuenta nada (R2, R3); anular una enviada devuelve todo; recibir crea el `ArticuloStock` que faltaba. |
 | API (`api/sucursales/transferencias/**`) | Cada camino de §6, permisos (`transferencias:get/set`), R1 y R5, multi-tenant con ids de otro comercio. Se suma a `permisos-rutas.test.ts`. `api/sucursales/[id]` con D13. |
 | Componente | Armado con buscador y sugerencia, confirmación al enviar, recepción con diferencias resaltadas, estado vacío con una sola sucursal. |
@@ -332,7 +340,7 @@ El de [AGENTS.md](../../../AGENTS.md). Las transacciones y las actualizaciones c
 
 - **Siempre:** enviar y recibir atómicos (R2); actualización condicional del stock (R3) y del estado (R4); tests de concurrencia del envío; la suite completa al cerrar.
 - **Preguntar antes:** dejar recibir más de lo enviado; que la diferencia vuelva sola al origen o se registre como baja; transferir combos; un historial general de stock.
-- **Nunca:** dejar stock negativo por una transferencia; mover lo reservado; sumar dos veces al destino; transferir entre comercios distintos.
+- **Nunca:** dejar stock negativo por una transferencia; mover lo reservado o lo que está en la calle; escribir otra vez la fórmula del disponible en lugar de usar `disponible.ts`; sumar dos veces al destino; transferir entre comercios distintos.
 
 ---
 
@@ -350,3 +358,11 @@ Todas se aprobaron con la propuesta.
 | Q4 | ¿Sumamos **"Completar con lo que le falta al destino"** según el stock mínimo? | **Sí**, como sugerencia editable, con tope en lo que tiene el origen. |
 | Q5 | ¿Hace falta la **hoja para imprimir**? | **Sí**, A4 desde el navegador, con una columna en blanco para anotar lo recibido. |
 | Q6 | ¿Quién puede **anular** una transferencia en camino? | **Solo el origen**, mientras no se recibió. La anulación devuelve el stock al origen. Si ya se recibió, se hace otra en sentido contrario. |
+
+### 12.2 De la revisión del flujo completo (05/12/2026)
+
+El usuario la **aprobó el 06/12/2026**.
+
+| # | Pregunta | Decisión |
+|---|---|---|
+| Q7 | ¿Se puede transferir lo que lleva un preventista en su carga? | **No**: está en la calle y no es disponible (`STOCK-13`). Sigue a la decisión del usuario sobre la carga del preventista (spec 19, D16). |

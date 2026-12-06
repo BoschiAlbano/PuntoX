@@ -3,11 +3,12 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-012` |
-| **Versión** | `1.1.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.2.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Marketplace (tienda), Portal del proveedor (comunicados), Notificaciones, Publicaciones, Vínculos, Superadmin (planes) |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 15, etapa 3 |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `VINC-2` |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §4.1 (seguir vs. ser cliente), §4.2 (comunicados), §4.4 (recepción en la tienda), §2.6.3 (`/portal-proveedor/comunicados`), §2.6.4 (`/compras/marketplace/novedades`), §8.2 (`SeguimientoProveedor`, `ComunicadoProveedor`), §9.2, §10.1 y §10.3, §12 ("Seguir a un proveedor") |
 | **Depende de** | [SPEC-PROV-011](../directorio-verificacion/spec.md) (directorio y visibilidad); usa [SPEC-PROV-003](../vinculos-comerciales/spec.md) (vínculos), [SPEC-PROV-004](../publicaciones-proveedor/spec.md) (publicaciones) y [SPEC-PROV-007](../fecha-entrega-zonas/spec.md) (zonas) |
 | **Habilita** | Promociones con comunicado (spec 16), cambios de precio con aviso (spec 17), aviso de visita del preventista (spec 18) |
@@ -15,9 +16,11 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D14 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D14 confirmadas y Q1 a Q6 resueltas con la propuesta (seguir inmediato; quien deja de seguir no recibe comunicados; programación por día a las 8:00; "Avisame cuando haya" sin seguir; el proveedor ve a sus seguidores sin datos de contacto; 3 comunicados manuales por día). |
+| 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. D14 decía "Invitar a ser cliente (spec 6)", pero la invitación de la spec 6 sale de un cliente del proveedor con CUIT, y un seguidor todavía no es cliente: el proveedor no tiene sus datos. Ahora el botón le manda a la tienda la sugerencia **"Pedí ser cliente"**, que abre la solicitud de la spec 6 con sus datos fiscales (`VINC-2`). Escenario nuevo. |
 
 ---
 
@@ -98,7 +101,7 @@ Relevado el 04/12/2026:
 | D11 | Novedades de la tienda | `/compras/marketplace/novedades`: los comunicados recibidos, del más nuevo al más viejo, con filtros por proveedor y tipo, marca de leído e imagen, y los artículos enlazados con "Ver" (abren el catálogo). Abrir una novedad la marca **leída**; abrir un artículo cuenta un **clic**. | ✅ Confirmada (04/12/2026) |
 | D12 | Preferencias | `/compras/marketplace/seguidos`: los proveedores que sigue, con "Dejar de seguir", "Silenciar" y los tipos. También desde la página del proveedor. | ✅ Confirmada (04/12/2026) |
 | D13 | Métricas | En el comunicado:<br>• **alcanzados**;<br>• **leídos**;<br>• **clics**;<br>• **pedidos** en los 7 días siguientes, de tiendas alcanzadas y con algún artículo enlazado.<br>Se calculan de `ComunicadoDestinatario` y los pedidos; no se guardan contadores sueltos. | ✅ Confirmada (04/12/2026) |
-| D14 | Seguidores y permisos | El proveedor ve **cuántos** lo siguen y la lista (nombre de fantasía y localidad, sin datos de contacto), con "Invitar a ser cliente" (spec 6) (Q5). Permisos: proveedor, módulo `comunicados` (`:page`, `:get`, `:set`); tienda, `marketplace:get` para ver novedades y `marketplace:set` para seguir y silenciar. Las notificaciones `COMUNICADO_PROVEEDOR` solo se muestran a usuarios con `marketplace:get` (cambio en la API de notificaciones, E1). | ✅ Confirmada (04/12/2026) |
+| D14 | Seguidores y permisos | El proveedor ve **cuántos** lo siguen y la lista (nombre de fantasía y localidad, sin datos de contacto), con "Invitar a ser cliente" (Q5). Desde 1.2.0 (`VINC-2`): como el seguidor todavía no es cliente y el proveedor no tiene sus datos fiscales, el botón **no crea una invitación de la spec 6**: le manda a la tienda una notificación **"Distribuidora Norte te invita a ser su cliente: Pedí ser cliente"**, que abre la **solicitud** de la spec 6 con los datos fiscales de la tienda ya cargados. El proveedor la aprueba como cualquier solicitud. Una sugerencia por seguidor cada 30 días. Permisos: proveedor, módulo `comunicados` (`:page`, `:get`, `:set`); tienda, `marketplace:get` para ver novedades y `marketplace:set` para seguir y silenciar. Las notificaciones `COMUNICADO_PROVEEDOR` solo se muestran a usuarios con `marketplace:get` (cambio en la API de notificaciones, E1). | ✅ Confirmada (04/12/2026) |
 
 ---
 
@@ -240,7 +243,7 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 **Proveedor — "Comunicados"** (`/portal-proveedor/comunicados`)
 - Listado con estado, tipo, fecha y métricas.
 - **"Nuevo comunicado"**: tipo, título, mensaje, imagen, artículos, audiencia (con "Le llega a N tiendas"), "Enviar ahora" o "Programar". Muestra el cupo del día ("Te quedan 2 hoy").
-- **Seguidores**: cantidad y lista, con "Invitar a ser cliente".
+- **Seguidores**: cantidad y lista, con "Invitar a ser cliente" (manda la sugerencia "Pedí ser cliente"; "Invitado el 05/12" mientras no pasen 30 días).
 - En **Publicaciones**: la casilla "Avisar a mis seguidores" al publicar.
 
 **Superadmin**
@@ -257,6 +260,13 @@ Feature: Seguir proveedores y comunicados
     Given "Kiosco Central" no es cliente de "Distribuidora Norte", que aparece en el directorio
     When toca "Seguir"
     Then la sigue al instante, sin aprobación
+
+  Scenario: Invitar a ser cliente a un seguidor (1.2.0)
+    Given "Kiosco Central" sigue a "Distribuidora Norte" y no es su cliente
+    When el proveedor toca "Invitar a ser cliente"
+    Then la tienda recibe "Distribuidora Norte te invita a ser su cliente" con "Pedí ser cliente"
+    And al tocarlo se abre la solicitud de la spec 6 con sus datos fiscales
+    And el proveedor no puede volver a invitarla hasta dentro de 30 días
 
   Scenario: El cliente aprobado sigue solo
     When el proveedor aprueba el vínculo de "Kiosco Central"

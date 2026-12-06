@@ -3,11 +3,12 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-003` |
-| **Versión** | `1.1.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.2.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Portal del proveedor, Marketplace (tienda), Clientes, Proveedores, Permisos, Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 6, etapa 1 |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `VINC-1` y, con las specs 8 y 12, de `VINC-3` |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §4.1, §2.6.3 (`/portal-proveedor/vinculos`), §2.6.4 (`/compras/marketplace/vincular/[token]`), §3.6 ("Proveedor local"), §5.2 ("Invitar a PuntoX"), §8.2 (`VinculoComercial`, `InvitacionVinculo`), §8.3 (reglas 1, 2, 5 y 9), §10.1 y §10.3 · `PROV-D9`, `PROV-D18` |
 | **Depende de** | [SPEC-PROV-002](../tenant-proveedor/spec.md) (tipo de comercio, `modulos.ts`, `tipoComercio` en `getAuthContext`, `PerfilProveedor`) |
 | **Habilita** | Publicaciones para clientes (spec 7), pedidos B2B (spec 8), cartera de preventa (spec 18) |
@@ -15,9 +16,11 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D12 propuestas y preguntas Q1 a Q5. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D12 y Q1 a Q5 tal como se propusieron. |
+| 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. D2 decía que lo que habilita cada estado lo definen las specs 7 y 8, y ninguna decía qué pasa con lo que ya estaba facturado o en camino. Nueva R11 (`VINC-3`): el estado del vínculo solo frena **lo nuevo**; lo ya facturado sigue su camino (entrega, cobro, recepción, pagos y NC). Escenarios nuevos. |
 
 ---
 
@@ -85,7 +88,7 @@ Relevado el 04/12/2026:
 | # | Tema | Decisión | Estado |
 |---|---|---|---|
 | D1 | El vínculo | `VinculoComercial` une un comercio `PROVEEDOR` con uno `TIENDA` (uno por par). Guarda el cliente del lado del proveedor (`PersonaClienteId`, al aprobarse; un cliente tiene como mucho un vínculo), la **sucursal de entrega** de la tienda, el estado, el origen (`SOLICITUD` o `INVITACION`), el mensaje de la solicitud y el último cambio (motivo, fecha y usuario). Solo una tienda puede ser cliente de un proveedor (`PROV-D9`). | ✅ Aprobada |
-| D2 | Estados | `PENDIENTE` → `APROBADO` o `RECHAZADO`. `APROBADO` → `SUSPENDIDO` o `BLOQUEADO` (el proveedor, con motivo). `SUSPENDIDO` o `BLOQUEADO` → `APROBADO` (reactivar). La tienda puede pasar a `CANCELADO` una solicitud pendiente o un vínculo aprobado o suspendido (Q3). Desde `RECHAZADO` o `CANCELADO`, una nueva solicitud o invitación reutiliza la misma fila y vuelve a empezar. `BLOQUEADO` solo lo levanta el proveedor. Lo que habilita cada estado lo definen las specs 7 y 8. | ✅ Aprobada |
+| D2 | Estados | `PENDIENTE` → `APROBADO` o `RECHAZADO`. `APROBADO` → `SUSPENDIDO` o `BLOQUEADO` (el proveedor, con motivo). `SUSPENDIDO` o `BLOQUEADO` → `APROBADO` (reactivar). La tienda puede pasar a `CANCELADO` una solicitud pendiente o un vínculo aprobado o suspendido (Q3). Desde `RECHAZADO` o `CANCELADO`, una nueva solicitud o invitación reutiliza la misma fila y vuelve a empezar. `BLOQUEADO` solo lo levanta el proveedor. Lo que habilita cada estado lo definen las specs 7 y 8, con un piso común desde 1.2.0: **el estado solo frena lo nuevo** (R11, `VINC-3`). | ✅ Aprobada |
 | D3 | Invitación | Desde la ficha de un cliente **con CUIT** (11 dígitos), el proveedor genera una `InvitacionVinculo`: token de 16 bytes aleatorios en base64url (como `EnlaceComprobante`, nunca el Id), de **un solo uso**, que **vence a los 30 días** (Q5) y se puede revocar. Generar una nueva revoca la anterior sin usar del mismo cliente. Se manda por **WhatsApp** (`wa.me` al teléfono del cliente, con el texto armado), por **email** (si el cliente tiene mail) o se **copia** el link. No se puede invitar a un cliente que ya tiene un vínculo aprobado, suspendido o bloqueado. | ✅ Aprobada |
 | D4 | Aceptar la invitación | La tienda, con sesión y `marketplace:set`, abre `/compras/marketplace/vincular/[token]`, ve al proveedor, elige su **sucursal de entrega** y su **proveedor local** (D7) y acepta. Si el **CUIT de la tienda** (`Configuracion.Cuit`) coincide con el del cliente invitado, el vínculo queda `APROBADO`, asociado a ese cliente. Si no coincide, queda `PENDIENTE` con origen `INVITACION`, para que el proveedor decida. La invitación queda usada en los dos casos. | ✅ Aprobada |
 | D5 | Sin sesión | El link es `/invitacion/[token]`, una **página pública** que muestra solo el nombre y el logo del proveedor y si la invitación sigue vigente. Ofrece "Ya uso PuntoX: entrar", que va al login y vuelve a `/compras/marketplace/vincular/[token]` (E5), y "Todavía no uso PuntoX", que abre WhatsApp al número comercial de PuntoX con un mensaje armado (proveedor e invitación). Como no hay registro público (E4), el superadmin da de alta a la tienda y ella acepta después con el mismo link, si no venció (Q1). | ✅ Aprobada |
@@ -198,6 +201,7 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 8. **R8 — Sucursal propia:** la sucursal de entrega es de la tienda de la sesión (`pertenencia.ts`); la lista de precios y el cliente, del proveedor de la sesión.
 9. **R9 — La página pública no expone datos:** solo el nombre y el logo del proveedor, y la vigencia. Nada del cliente invitado.
 10. **R10 — Lo que ya existe no cambia:** clientes, proveedores y compras que no participan de un vínculo quedan igual. Una tienda nunca ve la sección de vínculos del proveedor, ni al revés.
+11. **R11 — El estado solo frena lo nuevo (1.2.0, `VINC-3`):** `SUSPENDIDO` manda los pedidos nuevos a revisión; `BLOQUEADO` y `CANCELADO` no dejan pedir (spec 8). **Lo que ya está facturado sigue su camino** con cualquier estado: el proveedor lo entrega, lo cobra y emite NC o devoluciones; la tienda ve el pedido y su comprobante, confirma la recepción y registra pagos y NC (spec 12). Los pedidos sin facturar quedan como estaban: el proveedor decide si los factura o los rechaza.
 
 ### 5.4 Interfaz
 
@@ -293,6 +297,17 @@ Feature: Vínculos comerciales
   Scenario: La tienda cancela
     When la tienda cancela un vínculo aprobado
     Then queda CANCELADO y el cliente del proveedor y su historial siguen igual
+
+  Scenario: Bloquear no frena lo ya facturado (1.2.0)
+    Given un pedido de "Kiosco Central" facturado y en reparto
+    When el proveedor bloquea el vínculo
+    Then la tienda no puede enviar pedidos nuevos
+    And el pedido facturado se entrega y se cobra, y la tienda puede confirmar su recepción
+
+  Scenario: La tienda cancela con un pedido en camino
+    Given un pedido facturado que todavía no llegó
+    When la tienda cancela el vínculo
+    Then el pedido sigue en "Mis pedidos" y la tienda puede confirmar su recepción y registrar pagos y NC
 
   Scenario: Volver a pedir después de un rechazo
     Given un vínculo RECHAZADO

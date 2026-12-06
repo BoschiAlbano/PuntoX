@@ -3,11 +3,12 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-005` |
-| **Versión** | `1.2.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.6.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Marketplace (tienda), Portal del proveedor, Stock por sucursal, Ventas (POS), Clientes y cuenta corriente, Notificaciones, Permisos |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 8, etapa 1 |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `STOCK-1` (lo reservado), `STOCK-2`, `STOCK-10`, `STOCK-12` y `CTA-8`; con la spec 7, de `STOCK-11`; con las specs 6 y 12, de `VINC-3`; con la 12, de `TIENDA-6` |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §3.2 (carrito y checkout), §3.2.1, §3.3 (salvo el vencimiento), §3.7 (hasta `PENDIENTE`), §3.8 ("En el portal"), §2.6.3, §2.6.4, §8.1 (`CantidadReservada`), §8.2 (`PedidoB2B`, `DetallePedidoB2B`), §8.3 (reglas 6 y 8), §10.1 y §10.3 · `PROV-D7` (la reserva), `PROV-D10`, `PROV-D11`, `PROV-D13` (la parte del portal), `PROV-D19` |
 | **Depende de** | [SPEC-PROV-004](../publicaciones-proveedor/spec.md) (publicaciones y catálogo), [SPEC-CTA-001](../plazo-pago-deuda-vencida/spec.md) (saldo y deuda vencida), [SPEC-PROV-003](../vinculos-comerciales/spec.md) (vínculos), [SPEC-FISC-001](../percepciones-venta/spec.md) (percepción estimada, Q5) |
 | **Habilita** | Generar la venta desde el pedido y vencimiento de reservas (spec 9), fecha de entrega (spec 10) |
@@ -15,10 +16,15 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.6.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D14 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D14 y Q1 a Q6 tal como se propusieron. |
 | 1.2.0 | 2026-12-05 | Cambio aprobado con la [SPEC-CALLE-002](../calle-preventista/spec.md) (su D7): `OrigenPedidoB2B` suma `PREVENTISTA` y el pedido guarda `PreventistaUsuarioId`. Se arma como el `INTERNO`, pero con un motivo de revisión queda `EN_REVISION` (el preventista no decide). |
+| 1.3.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. **Disponible con lo que está en la calle** (`STOCK-1`, D1): la spec 19 suma `CantidadEnCalle`. **Artículos que no descuentan stock** (`STOCK-11`, D1). **Stock por debajo de lo comprometido** (`STOCK-10`, nueva D15). **Depósito en uso** (`STOCK-12`, nueva D16): cierra la R6 de la spec 2. **Contra entrega** (`CTA-2`, `CTA-4`, `CTA-8`): no exige la cuenta corriente activa y, entregado y sin pagar, cuenta como deuda vencida desde el día siguiente (D6, D7). **Vínculo** (`VINC-3`): lo enviado no cambia de estado cuando cambia el vínculo (D7, nueva R10). **Saldo según el proveedor** (`TIENDA-6`, D13). Se corrige el comentario repetido de `PREVENTISTA` en el enum. Escenarios y tests nuevos. D8 y D9 suman las notas de las specs 19 (un pedido entregado en el momento no se rechaza ni se cancela) y 20 (cancelar o rechazar libera los cobros que esperan su factura). |
+| 1.4.0 | 2026-12-06 | Cambio propuesto a pedido del usuario, al revisar el día completo de un proveedor con local ([flujo-y-reglas](../flujo-y-reglas.md) 1.1.0); falta que apruebe el texto. **Forma de entrega** (nueva D17): reparto o **retiro en el local**, con `PedidoB2B.FormaEntrega` y `PerfilProveedor.PermiteRetiro`; ruta, R11, interfaz, escenarios, tests y Q7 a Q9. La entrega en el local es de la spec 11 (D18) y la fecha para retirar, de la spec 10 (D11). |
+| 1.5.0 | 2026-12-06 | Por la spec 22 (autoventa, que volvió por decisión del usuario del 06/12/2026): se anota el origen **`AUTOVENTA`**. Es un pedido que nace entregado desde la carga, nunca queda en revisión y no reserva en el depósito. Falta que el usuario apruebe el texto. |
+| 1.6.0 | 2026-12-06 | **Decisión del usuario: una tabla única de estados del pedido.** Esta spec pasa a ser la dueña del ciclo de vida: la tabla de transiciones vive en [flujo-y-reglas §4.1](../flujo-y-reglas.md) y en código en `transicionarPedido()` (nueva D18, `SIS-5`); cada cambio y cada hecho queda en el **historial** `PedidoB2BEvento`, que el proveedor y la tienda ven como línea de tiempo (nueva D19); el pago y la plata de la calle no son estados del pedido (nueva D20). Cambian R3, el modelo, §6 y §7. Falta que el usuario apruebe el texto. |
 
 ---
 
@@ -64,6 +70,8 @@ Relevado el 04/12/2026:
 - El **pedido `INTERNO`** que carga el proveedor (teléfono, WhatsApp), también para clientes que no usan PuntoX.
 - **Mis pedidos** de la tienda, con cancelación, y lo que le debe a cada proveedor.
 - La configuración de pedidos en el perfil del proveedor.
+- La **forma de entrega** del pedido: reparto o **retiro en el local** (D17, 1.4.0).
+- El aviso al bajar el stock por debajo de lo comprometido (D15) y el bloqueo del depósito de pedidos en uso (D16).
 - El módulo de permisos `pedidos_b2b`.
 
 **No incluye:**
@@ -79,20 +87,26 @@ Relevado el 04/12/2026:
 
 | # | Tema | Decisión | Estado |
 |---|---|---|---|
-| D1 | Reserva | `ArticuloStock.CantidadReservada` en el **depósito de pedidos**. **Disponible = Stock − CantidadReservada.** El stock físico no cambia al reservar. Reservar es una actualización **condicional y atómica** ("sumá la reserva solo si el disponible alcanza"), dentro de la transacción del pedido; si no alcanza, nada se reserva y se informa lo que queda (regla 6 de §8.3 del borrador). Los artículos que no descuentan stock no reservan. | ✅ Aprobada |
+| D1 | Reserva | `ArticuloStock.CantidadReservada` en el **depósito de pedidos**. **Disponible = Stock − CantidadReservada.** El stock físico no cambia al reservar. Reservar es una actualización **condicional y atómica** ("sumá la reserva solo si el disponible alcanza"), dentro de la transacción del pedido; si no alcanza, nada se reserva y se informa lo que queda (regla 6 de §8.3 del borrador). Los artículos que no descuentan stock no reservan ni se controla su disponible: siempre se pueden pedir y nunca quedan "a reponer" (`STOCK-11`). Desde la spec 19 también se resta lo que lleva el preventista: **Disponible = Stock − CantidadReservada − CantidadEnCalle** (`STOCK-1`), calculado solo en `src/lib/stock/disponible.ts`. | ✅ Aprobada · `STOCK-11` y en calle: ✅ aprobada (06/12/2026) |
 | D2 | El POS no vende lo reservado | `PROV-D19`: la venta del POS controla contra el **disponible**, no contra el stock. El buscador del POS muestra el disponible y "(N reservadas)" si hay. Con un artículo que permite stock negativo, la venta sigue pasando, como hoy, pero avisa (Q2). El control queda en una función del núcleo, `disponibleParaVenta()`, que la spec 9 usa para que el pedido que se factura cuente con su propia reserva. | ✅ Aprobada |
 | D3 | Carrito | Un carrito **por proveedor**, guardado en el navegador del usuario de la tienda (Q4). Cada cambio se valida en el servidor con `POST /api/marketplace/carrito/validar`, que devuelve precios vigentes, disponible, errores por renglón (mínimo, múltiplo, sin stock), total, monto mínimo y lo que falta, y la **percepción estimada** (Q5). | ✅ Aprobada |
 | D4 | Cantidades | En la unidad de venta del proveedor (cajas). Cada renglón respeta el **mínimo** y el **múltiplo** de la publicación. Si el pedido supera el disponible, se rechaza el renglón, salvo que la publicación permita pedir sin stock: en ese caso se reserva lo disponible y el resto queda **sin reserva**, marcado "a reponer". | ✅ Aprobada |
 | D5 | Monto mínimo | `PerfilProveedor.MontoMinimoPedido` (0 = sin mínimo), uno solo para todas las tiendas (`PROV-D11`). Se compara con el **total del pedido con IVA y sin percepciones**, recalculado en el servidor con los precios del momento del envío. Si no llega, el pedido **no se envía**, sea cual sea su origen (`PROV-D10`), con el código `MONTO_MINIMO_NO_ALCANZADO`, el mínimo y lo que falta. El pedido guarda el mínimo aplicado. | ✅ Aprobada |
-| D6 | Condición de pago | `CTA_CTE` (si el cliente tiene la cuenta corriente activa), `CONTRA_ENTREGA` (si el proveedor la acepta, por defecto sí) o `ANTICIPADO` (si el proveedor la acepta, por defecto no). Lo que acepta el proveedor va en su perfil; lo del cliente, en su ficha (como decidió la spec 6). El pedido guarda la elegida (Q1). | ✅ Aprobada |
-| D7 | Cuándo entra en revisión | El pedido de una tienda con vínculo `APROBADO` queda `PENDIENTE` y reserva al enviarse, salvo que se cumpla alguno de estos motivos, que lo dejan `EN_REVISION` sin reserva: `VINCULO_SUSPENDIDO`; `DEUDA_VENCIDA` (días de atraso mayores a `PerfilProveedor.DiasToleranciaDeudaVencida`, por defecto 0, con el cálculo de la spec 3); `SUPERA_CREDITO` (solo en cuenta corriente y si el cliente tiene límite: total mayor a límite − saldo − pedidos en curso a cuenta corriente); `REVISION_MANUAL` (el proveedor activó "Revisar todos los pedidos"). Se guarda el primero según ese orden y un detalle con todos ("Debe $85.000 vencidos hace 12 días"). Con vínculo `BLOQUEADO`, `PENDIENTE`, `RECHAZADO` o `CANCELADO` no se puede pedir. | ✅ Aprobada |
-| D8 | Aceptar y rechazar | El proveedor **acepta** un pedido `EN_REVISION`: reserva lo disponible de cada renglón y lo que falta queda sin reserva y marcado (Q6); el pedido pasa a `PENDIENTE`. **Rechaza** un pedido `EN_REVISION` o `PENDIENTE` con motivo, y libera lo reservado. | ✅ Aprobada |
-| D9 | Cancelar | La tienda cancela un pedido `EN_REVISION` o `PENDIENTE`, y se libera lo reservado. No puede editar un pedido enviado. | ✅ Aprobada |
+| D6 | Condición de pago | `CTA_CTE` (si el cliente tiene la cuenta corriente activa), `CONTRA_ENTREGA` (si el proveedor la acepta, por defecto sí) o `ANTICIPADO` (si el proveedor la acepta, por defecto no). Lo que acepta el proveedor va en su perfil; lo del cliente, en su ficha (como decidió la spec 6). El pedido guarda la elegida (Q1). Desde 1.3.0: `CONTRA_ENTREGA` **no exige** la cuenta corriente activa; la deuda queda igual en la cuenta del cliente y vence el día de la entrega (`CTA-2`, `CTA-4`). | ✅ Aprobada |
+| D7 | Cuándo entra en revisión | El pedido de una tienda con vínculo `APROBADO` queda `PENDIENTE` y reserva al enviarse, salvo que se cumpla alguno de estos motivos, que lo dejan `EN_REVISION` sin reserva: `VINCULO_SUSPENDIDO`; `DEUDA_VENCIDA` (días de atraso mayores a `PerfilProveedor.DiasToleranciaDeudaVencida`, por defecto 0, con el cálculo de la spec 3; incluye un contra entrega entregado y sin pagar, que vence el día de la entrega y cuenta desde el día siguiente, `CTA-8`); `SUPERA_CREDITO` (solo en cuenta corriente y si el cliente tiene límite: total mayor a límite − saldo − pedidos en curso a cuenta corriente, que son los `PENDIENTE` sin facturar; los facturados ya están en el saldo); `REVISION_MANUAL` (el proveedor activó "Revisar todos los pedidos"). Se guarda el primero según ese orden y un detalle con todos ("Debe $85.000 vencidos hace 12 días"). Con vínculo `BLOQUEADO`, `PENDIENTE`, `RECHAZADO` o `CANCELADO` no se puede pedir. Desde 1.3.0 (`VINC-3`): cambiar el estado del vínculo **no cambia los pedidos ya enviados** (R10). | ✅ Aprobada |
+| D8 | Aceptar y rechazar | El proveedor **acepta** un pedido `EN_REVISION`: reserva lo disponible de cada renglón y lo que falta queda sin reserva y marcado (Q6); el pedido pasa a `PENDIENTE`. **Rechaza** un pedido `EN_REVISION` o `PENDIENTE` con motivo, y libera lo reservado. Con las specs 19 y 20: un pedido entregado en el momento y sin facturar **no se rechaza** (spec 19, D9), y rechazar un pedido con cobros que esperan su factura los libera (spec 20, D14). | ✅ Aprobada · notas de las specs 19 y 20: ✅ aprobada (06/12/2026) |
+| D9 | Cancelar | La tienda cancela un pedido `EN_REVISION` o `PENDIENTE`, y se libera lo reservado. No puede editar un pedido enviado. Con las specs 19 y 20: un pedido entregado en el momento y sin facturar **no se cancela** ("Ya se entregó: se factura o se deshace la entrega", spec 19, D9), y cancelar un pedido con cobros que esperan su factura los libera (spec 20, D14). | ✅ Aprobada · notas de las specs 19 y 20: ✅ aprobada (06/12/2026) |
 | D10 | Pedido interno | El proveedor carga un pedido `INTERNO` para **cualquier cliente suyo**, use o no PuntoX (si está vinculado, la tienda lo ve en "Mis pedidos"). Puede usar cualquier artículo activo por unidad, publicado o no; los publicados respetan su mínimo y múltiplo. Respeta el monto mínimo (D5). Queda `PENDIENTE` y reserva al guardarse; si hay un motivo de D7, la pantalla lo **avisa antes de guardar** y el proveedor decide (Q3). | ✅ Aprobada |
 | D11 | Precios y renglones | Cada renglón guarda una **foto** del artículo (código, descripción, código de barras, unidad de venta y unidades por bulto) y el **precio unitario con IVA** de la lista del cliente en el momento del envío. El total nunca se toma del navegador (R2). | ✅ Aprobada |
 | D12 | Número | Numeración propia por proveedor (`PED-000123`), con `PerfilProveedor.UltimoNumeroPedido` incrementado en la misma transacción. | ✅ Aprobada |
-| D13 | Lo que debe la tienda | En la página del proveedor y en el carrito, la tienda ve su **saldo y lo vencido** con ese proveedor (la cuenta de su cliente en el proveedor, con el cálculo de la spec 3). Es un dato de la propia tienda; no ve nada más de la cuenta del proveedor. | ✅ Aprobada |
+| D13 | Lo que debe la tienda | En la página del proveedor y en el carrito, la tienda ve su **saldo y lo vencido** con ese proveedor (la cuenta de su cliente en el proveedor, con el cálculo de la spec 3). Es un dato de la propia tienda; no ve nada más de la cuenta del proveedor. Desde 1.3.0 (`TIENDA-6`): se rotula **"Según Distribuidora Norte"**, porque es la cuenta del proveedor y puede no coincidir con la que la tienda lleva en su sistema (se concilian con los avisos de la spec 12); incluye los cobros a rendir ya registrados y lo que está "A cuenta de pedidos sin facturar" (spec 3, D10). | ✅ Aprobada |
 | D14 | Avisos y permisos | Avisos con `notificarAdministradores()`: al proveedor, pedido nuevo (en revisión, con el motivo) y pedido cancelado; a la tienda, pedido aceptado (y lo que quedó sin reserva), rechazado (con el motivo) y pedido interno cargado a su nombre. Módulo `pedidos_b2b` (proveedor): `:page`, `:get`, `:set`. La tienda pide y cancela con `marketplace:set`. | ✅ Aprobada |
+| D15 | Stock por debajo de lo comprometido (1.3.0, `STOCK-10`) | Al editar el stock de un artículo en una sucursal (Productos) y, cuando exista una pantalla de bajas manuales, al registrar una baja a mano, si el stock nuevo queda por debajo de lo **reservado más lo que está en la calle**, la pantalla avisa ("Hay 8 reservadas para pedidos y 18 en la calle: el stock quedaría por debajo") y pide confirmación; la API lo rechaza si no viene `confirmarBajoComprometido: true`. Si se confirma, **los pedidos conservan su reserva** (no se reasigna nada), el disponible queda negativo, el catálogo muestra "Sin stock" y la caja ve el faltante al facturar (spec 9). Las bajas que hacen los flujos (rotura en una entrega, faltante de la carga) no preguntan: ya descuentan lo que corresponde. Es un control del núcleo sobre columnas del núcleo: no pregunta por el tipo de comercio y, sin pedidos, no aparece nunca. | ✅ Aprobada (06/12/2026) |
+| D16 | Depósito en uso (1.3.0, `STOCK-12`) | El depósito de pedidos **no se puede cambiar** en el perfil mientras tenga pedidos abiertos (en cualquier estado salvo `CANCELADO`, `RECHAZADO`, `ENTREGADO`, `ENTREGADO_PARCIAL` y `ANULADO`, así los estados que sumen otras specs quedan abiertos sin tocar esta regla) o, con la spec 19, cargas de preventista abiertas: "Hay 3 pedidos sin entregar en Casa Central: terminalos antes de cambiar el depósito". La pantalla de sucursales **no deja desactivar** la sucursal que es el depósito de pedidos: "Es el depósito de pedidos: cambialo antes en el perfil". Una sola función, `depositoEnUso()` en `src/lib/proveedor/`, que usan las dos pantallas. Cierra la R6 de la spec 2. | ✅ Aprobada (06/12/2026) |
+| D17 | Forma de entrega (1.4.0) | Cada pedido tiene su **forma de entrega**: `REPARTO`, como hasta ahora, o `RETIRO`: el cliente lo pasa a buscar por el depósito del pedido. `RETIRO` se ofrece solo si el proveedor prende **"Los clientes pueden retirar en el local"** (`PerfilProveedor.PermiteRetiro`, apagado por defecto). La tienda la elige en el carrito ("Que me lo traigan" o "Lo retiro en Casa Central", con la dirección de esa sucursal); en el pedido interno y en el del preventista, la elige quien lo carga. No cambia nada más: el mismo monto mínimo, la misma reserva, los mismos motivos de revisión y la misma condición de pago. Después de enviado, la tienda no la cambia (D9); el proveedor sí, mientras el pedido no esté en una carga ni entregado ("Cambiar a retiro" o "Cambiar a reparto"), y la tienda recibe el aviso. La entrega en el local es de la spec 11 (D18) y la fecha para retirar, de la spec 10 (D11). | ✅ Aprobada (06/12/2026) |
+| D18 | Ciclo de vida único (1.6.0, `SIS-5`) | **Decisión del usuario (06/12/2026): una sola tabla de estados del pedido.** Las transiciones válidas son **solo** las de la tabla de [flujo-y-reglas §4.1](../flujo-y-reglas.md) (T1 a T18), que reemplaza a las listas sueltas de esta spec (R3), de la 9 (R2) y de la 11 (R2). En código viven en un solo lugar, `src/lib/pedidos/estado.ts`:<br>• `TRANSICIONES`: la tabla, como datos (desde, acción, hacia, condición);<br>• `transicionarPedido(tx, { pedidoId, accion, usuarioId, datos? })`: busca la fila de la tabla para el estado actual y la acción; si no existe, **409** con el estado actual ("El pedido está FACTURADO: no se puede cancelar"). Si existe, hace la **actualización condicional** (`where: { Id, Estado: desde }`): si otro usuario lo cambió antes, 409 y no hace nada. En la misma transacción registra el evento (D19).<br>**Ninguna ruta ni función cambia `PedidoB2B.Estado` directo**: las specs 9, 11, 19, 20 y 22 llaman a `transicionarPedido()` dentro de su propia transacción. Un test recorre el código y falla si encuentra una escritura de `Estado` fuera de `estado.ts`. | ✅ Aprobada (06/12/2026) |
+| D19 | Historial del pedido (1.6.0, `SIS-5`) | `PedidoB2BEvento`: **cada cambio de estado y cada hecho importante** del pedido, con fecha, acción, estado anterior y nuevo (si cambió), usuario (vacío = tarea automática), comprobante o carga relacionados y un detalle corto. Los hechos que no cambian el estado se registran con `registrarEventoPedido()` (la lista está en flujo-y-reglas §4.1). Se ve como **línea de tiempo**:<br>• el **proveedor**, en el detalle del pedido: todo, con el nombre de cada usuario;<br>• la **tienda**, en "Mis pedidos": solo los eventos marcados `VisibleTienda` (enviado, aceptado, rechazado, facturado, fecha de entrega, en reparto, entregado, no entregado, anulado, cobro registrado) y sin nombres de empleados: "Distribuidora Norte".<br>El historial **no se edita ni se borra**: corregir algo es otro evento. Los detalles de los GET de pedidos (proveedor y tienda) lo devuelven. | ✅ Aprobada (06/12/2026) |
+| D20 | Tres estados, no uno (1.6.0) | El estado del pedido sigue **la mercadería**. **El pago no es un estado del pedido**: se lee de la factura (sin factura, pendiente, pago parcial, pagada, vencida; spec 3 y spec 11, D10) y **la plata de la calle**, de la rendición (a rendir o rendida; spec 20). `resumenPedido()` en `estado.ts` arma los tres para las pantallas: "Entregado · Pagada · Rendido". Así se pueden ver sin combinar estados: entregado y sin cobrar, cobrado y sin rendir, pagado por anticipado y sin entregar. | ✅ Aprobada (06/12/2026) |
 
 ---
 
@@ -109,11 +123,69 @@ enum EstadoPedidoB2B {
   // FACTURADO: spec 9 · EN_REPARTO, ENTREGADO, ENTREGADO_PARCIAL, NO_ENTREGADO, ANULADO: spec 11
 }
 
+/// 1.6.0 (D19): lo que puede pasarle a un pedido. Las que cambian el estado son las de
+/// la tabla de flujo-y-reglas §4.1; las demás son hechos sin cambio de estado.
+enum AccionPedidoB2B {
+  // cambian el estado (T1 a T18)
+  ENVIAR
+  CREAR_INTERNO
+  AUTOVENTA
+  ENVIAR_A_ENTREGAS
+  ACEPTAR
+  RECHAZAR
+  CANCELAR
+  FACTURAR
+  DESHACER_ENTREGA
+  ARMAR_CARGA
+  QUITAR_DE_CARGA
+  ENTREGAR
+  ENTREGAR_PARCIAL
+  NO_ENTREGAR
+  ENTREGAR_EN_LOCAL
+  ANULAR
+  // hechos sin cambio de estado
+  ENTREGADO_EN_CALLE
+  AGREGAR
+  CAMBIAR_FORMA_ENTREGA
+  FECHA_ENTREGA
+  RESERVA_VENCIDA
+  VOLVER_A_RESERVAR
+  AVISO_FACTURA
+  COBRO_REGISTRADO
+  NC_POR_EMITIR
+  NC_EMITIDA
+  PAPELES_ENTREGADOS
+  RECEPCION_CONFIRMADA
+}
+
+/// 1.6.0 (D19): historial del pedido. No se edita ni se borra.
+model PedidoB2BEvento {
+  Id             BigInt           @id @default(autoincrement())
+  TenantId       BigInt           // el proveedor
+  PedidoId       BigInt
+  Fecha          DateTime         @default(now())
+  Accion         AccionPedidoB2B
+  EstadoAnterior EstadoPedidoB2B?
+  EstadoNuevo    EstadoPedidoB2B?
+  UsuarioId      BigInt?          // vacío: tarea automática
+  ComprobanteId  BigInt?          // factura, NC, devolución, remito o recibo
+  RepartoId      BigInt?          // la carga (spec 11) o CargaPreventistaId (spec 19)
+  Detalle        String?          @db.VarChar(300)
+  VisibleTienda  Boolean          @default(false)
+
+  @@index([TenantId, PedidoId, Fecha])
+}
+
 enum OrigenPedidoB2B {
   MARKETPLACE
   INTERNO
-  PREVENTISTA       // 1.2.0, SPEC-CALLE-002
-  // PREVENTISTA: spec 19
+  PREVENTISTA       // 1.2.0, SPEC-CALLE-002 (spec 19)
+  AUTOVENTA         // 1.5.0, SPEC-CALLE-004 (spec 22): nace entregado desde la carga
+}
+
+enum FormaEntregaPedido { // 1.4.0 (D17)
+  REPARTO
+  RETIRO
 }
 
 enum CondicionPagoPedido {
@@ -133,7 +205,7 @@ enum MotivoRevisionPedido {
 model ArticuloStock {
   // ...campos actuales
   /// Comprometido por pedidos B2B pendientes de facturar (SPEC-PROV-005 D1).
-  /// Disponible = Stock - CantidadReservada
+  /// Disponible = Stock - CantidadReservada - CantidadEnCalle (la última, spec 19)
   CantidadReservada Decimal @default(0) @db.Decimal(18, 2)
 }
 
@@ -145,6 +217,7 @@ model PerfilProveedor {
   DiasToleranciaDeudaVencida Int     @default(0)
   RevisarTodosLosPedidos     Boolean @default(false)
   UltimoNumeroPedido         Int     @default(0)
+  PermiteRetiro              Boolean @default(false) // 1.4.0: los clientes pueden retirar en el local (D17)
 }
 
 /// Pedido de una tienda a un proveedor (SPEC-PROV-005)
@@ -159,6 +232,7 @@ model PedidoB2B {
   Estado              EstadoPedidoB2B
   DepositoId          BigInt                // donde reserva (y factura, spec 9)
   CondicionPago       CondicionPagoPedido
+  FormaEntrega        FormaEntregaPedido    @default(REPARTO) // 1.4.0: reparto o retiro en el local (D17)
   Total               Decimal               @db.Decimal(18, 2) // con IVA, sin percepciones
   MontoMinimoAplicado Decimal               @db.Decimal(18, 2)
   NotasTienda         String?               @db.VarChar(500)
@@ -204,11 +278,12 @@ Relaciones con `Tenant` (las dos), `Persona_Cliente`, `Sucursal` y `Articulo`. L
 | Ruta | Métodos | Permiso | Tipo | Para qué |
 |---|---|---|---|---|
 | `/api/marketplace/carrito/validar` | POST | `marketplace:get` | Tienda | `{ proveedorId, renglones: [{ articuloId, cantidad }] }` → precios, disponible, errores, total, mínimo, percepción estimada y lo que debe (D3, D13). No guarda nada. |
-| `/api/marketplace/pedidos` | GET · POST | `marketplace:get` / `marketplace:set` | Tienda | Mis pedidos (paginado, `?estado=&proveedorId=`, `?Id=` el detalle). `POST { proveedorId, renglones, condicionPago, sucursalEntregaId, notas }` envía (D4 a D7, D11). |
+| `/api/marketplace/pedidos` | GET · POST | `marketplace:get` / `marketplace:set` | Tienda | Mis pedidos (paginado, `?estado=&proveedorId=`, `?Id=` el detalle). `POST { proveedorId, renglones, condicionPago, sucursalEntregaId, notas, formaEntrega }` (`formaEntrega` desde 1.4.0) envía (D4 a D7, D11). |
 | `/api/marketplace/pedidos` | PATCH | `marketplace:set` | Tienda | `{ id, accion: CANCELAR }` (D9). |
 | `/api/portal-proveedor/pedidos` | GET | `pedidos_b2b:get` | Proveedor | Bandeja paginada (`?estado=&origen=&q=&clienteId=`); `?Id=` el detalle con renglones, reservas y motivo. |
 | `/api/portal-proveedor/pedidos` | POST | `pedidos_b2b:set` | Proveedor | Pedido `INTERNO` (D10). `?validar=true` devuelve los avisos sin guardar. |
 | `/api/portal-proveedor/pedidos` | PATCH | `pedidos_b2b:set` | Proveedor | `{ id, accion: ACEPTAR \| RECHAZAR, motivo? }` (D8). |
+| `/api/portal-proveedor/pedidos` (1.4.0) | PATCH | `pedidos_b2b:set` | Proveedor | `{ id, accion: CAMBIAR_FORMA_ENTREGA, formaEntrega }` (D17); el POST del pedido interno también recibe `formaEntrega`. |
 | `/api/portal-proveedor/perfil` (de la spec 2) | — | Administrador | Proveedor | Suma los campos de pedidos de `PerfilProveedor`. |
 
 Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.test.ts` y a `tipo-comercio-rutas.test.ts`.
@@ -217,13 +292,15 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 
 1. **R1 — Reserva atómica:** reservar y liberar son actualizaciones condicionales dentro de la transacción que cambia el pedido. La reserva nunca queda desfasada del pedido; `CantidadReservada` nunca baja de 0.
 2. **R2 — El servidor calcula:** precios, total, mínimo, motivos de revisión y disponible se calculan en el servidor al enviar; nunca se toman del body.
-3. **R3 — Transiciones válidas:** solo las de §3.7 del borrador hasta `PENDIENTE`, `CANCELADO` y `RECHAZADO`; otra responde 409 con el estado actual.
+3. **R3 — Transiciones válidas:** solo las de la tabla única de [flujo-y-reglas §4.1](../flujo-y-reglas.md), con `transicionarPedido()` (D18); otra responde 409 con el estado actual, sin cambiar nada ni registrar eventos. Desde 1.6.0 reemplaza a la lista de §3.7 del borrador.
 4. **R4 — Cada lado filtra por su tenant:** la tienda ve y cancela solo sus pedidos (`TiendaTenantId = sesión`); el proveedor, solo los suyos (`ProveedorTenantId = sesión`). La tienda solo pide a un proveedor con el que tiene un vínculo que lo permite (D7).
 5. **R5 — El crédito se calcula en la transacción:** el saldo, lo vencido y los pedidos en curso se leen dentro de la misma transacción que crea el pedido (regla 8 de §8.3).
-6. **R6 — Disponible único:** el catálogo, el carrito, el POS y la pantalla de stock usan la misma definición (D1). El catálogo de la spec 7 pasa a restar lo reservado.
+6. **R6 — Disponible único:** el catálogo, el carrito, el POS y la pantalla de stock usan la misma definición (D1). El catálogo de la spec 7 pasa a restar lo reservado (y, con la spec 19, lo que está en la calle).
 7. **R7 — El POS no vende lo reservado:** `disponibleParaVenta()` en `crearVenta()` (D2).
 8. **R8 — Fotos inmutables:** los datos guardados en el renglón no cambian si después cambian el artículo, el precio o la publicación.
 9. **R9 — Lo que no participa no cambia:** sin pedidos, el POS, el stock y las ventas se comportan igual que hoy.
+10. **R10 — Lo enviado no depende del vínculo (1.3.0, `VINC-3`):** suspender, bloquear o cancelar el vínculo no cambia el estado de los pedidos ya enviados. La tienda los sigue viendo y puede cancelar los `EN_REVISION` o `PENDIENTE`; el proveedor decide si los factura o los rechaza; lo facturado sigue su camino.
+11. **R11 — Retiro solo si el proveedor lo ofrece (1.4.0):** un pedido `RETIRO` a un proveedor con `PermiteRetiro` apagado responde 400 "Este proveedor no ofrece retiro en el local". La forma de entrega no cambia con el pedido en una carga o entregado (409).
 
 ### 5.4 Interfaz
 
@@ -231,6 +308,7 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 - **Catálogo y página del proveedor (spec 7):** en cada tarjeta, cantidad (de a múltiplo, desde el mínimo) y "Agregar". Un ícono de carrito con el total de renglones.
 - **`/compras/marketplace/carrito`**: una sección por proveedor con sus renglones, errores por renglón, total, la **barra hacia el mínimo** ("Te faltan $12.400 para el mínimo de $100.000"), la percepción estimada ("más $3.630 de percepción estimada, se calcula en la factura"), lo que debe y lo vencido; condición de pago, sucursal de entrega y notas; **"Enviar pedido"**, deshabilitado con el motivo mientras no llegue al mínimo o haya errores.
 - **`/compras/marketplace/pedidos`** y **`/[id]`**: estado ("En revisión del proveedor", "Pendiente", "Rechazado: …"), renglones con lo reservado y lo que quedó "a reponer", y "Cancelar pedido".
+- **Carrito y Mis pedidos (1.4.0, D17):** si el proveedor ofrece retiro, "¿Cómo lo recibís?": "Que me lo traigan" o "Lo retiro en Casa Central", con la dirección. El pedido muestra su forma de entrega.
 
 **Proveedor**
 - **Menú Proveedor → "Pedidos"**, con un número de pedidos en revisión.
@@ -238,10 +316,13 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 - **`/portal-proveedor/pedidos/[id]`**: cliente, tienda y sucursal de entrega, condición de pago, renglones (pedido, reservado, a reponer), motivo y detalle de la revisión; "Aceptar" y "Rechazar". El botón "Generar venta" llega con la spec 9.
 - **`/portal-proveedor/pedidos/new`**: elegir cliente y artículos, con los mismos controles que el carrito y los avisos de D7 antes de guardar.
 - **Perfil comercial:** sección "Pedidos": monto mínimo, condiciones aceptadas, tolerancia de deuda vencida y "Revisar todos los pedidos".
+- **Forma de entrega (1.4.0, D17):** en el perfil, "Los clientes pueden retirar en el local"; en la bandeja y el detalle, la columna "Entrega" (reparto o retiro) y "Cambiar a retiro" o "Cambiar a reparto"; en el pedido interno, la forma de entrega.
 
 **Núcleo**
 - **POS:** el buscador muestra el disponible y "(N reservadas)"; el mensaje de stock insuficiente habla del disponible.
 - **Stock por sucursal:** columna "Reservado" cuando hay algo reservado.
+- **Productos (D15):** el aviso "Hay 8 reservadas para pedidos y 18 en la calle" con "Confirmar".
+- **Sucursales y perfil (D16):** los mensajes de depósito en uso.
 
 ---
 
@@ -343,6 +424,71 @@ Feature: Pedidos B2B con reserva
   Scenario: Sin pedidos, nada cambia
     Given un comercio sin pedidos B2B
     Then el POS y el stock funcionan igual que hoy
+
+  Scenario: Contra entrega sin pagar cuenta como deuda vencida (1.3.0)
+    Given la tolerancia es 0 y un pedido contra entrega de $40.000 entregado el 03/12 sin pagar
+    When la tienda envía otro pedido el 04/12
+    Then queda EN_REVISION con DEUDA_VENCIDA y "Debe $40.000 vencidos hace 1 día"
+    And si lo envía el mismo 03/12, no entra en revisión por esa deuda
+
+  Scenario: Contra entrega sin cuenta corriente activa
+    Given un cliente sin la cuenta corriente activa y un proveedor que acepta contra entrega
+    Then puede enviar el pedido contra entrega pero no a cuenta corriente
+
+  Scenario: Artículo que no descuenta stock
+    Given un artículo publicado con DescuentaStock en falso
+    When la tienda pide 50
+    Then el pedido queda PENDIENTE sin reserva para ese renglón y sin "a reponer"
+
+  Scenario: Editar el stock por debajo de lo comprometido
+    Given 30 cajas en el depósito, 8 reservadas y 18 en la calle
+    When alguien edita el stock a 20
+    Then ve "Hay 8 reservadas para pedidos y 18 en la calle: el stock quedaría por debajo"
+    And si confirma, el stock queda en 20, las reservas no cambian y el catálogo muestra "Sin stock"
+
+  Scenario: Depósito en uso
+    Given 3 pedidos facturados sin entregar en Casa Central, el depósito de pedidos
+    When el administrador quiere cambiar el depósito a Depósito Sur
+    Then ve "Hay 3 pedidos sin entregar en Casa Central: terminalos antes de cambiar el depósito"
+    And no puede desactivar Casa Central en Sucursales
+
+  Scenario: Pedido pendiente con el vínculo bloqueado
+    Given un pedido PENDIENTE de "Almacén Don Pepe"
+    When el proveedor bloquea el vínculo
+    Then el pedido sigue PENDIENTE con su reserva
+    And la tienda lo ve y lo puede cancelar, y el proveedor lo puede facturar o rechazar
+
+  Scenario: Pedido para retirar en el local (1.4.0)
+    Given el proveedor ofrece retiro en el local
+    When la tienda envía un pedido con "Lo retiro en Casa Central"
+    Then el pedido queda para retirar y reserva igual que uno con reparto
+    And respeta el mismo monto mínimo
+
+  Scenario: El proveedor no ofrece retiro (1.4.0)
+    Given el proveedor no ofrece retiro en el local
+    Then el carrito no muestra la opción
+    And un pedido para retirar responde 400 "Este proveedor no ofrece retiro en el local"
+
+  Scenario: Cambiar la forma de entrega (1.4.0)
+    Given un pedido PENDIENTE con reparto
+    When el proveedor lo cambia a retiro
+    Then el pedido queda para retirar y la tienda recibe el aviso
+
+  Scenario: Transición que no está en la tabla (1.6.0)
+    Given un pedido FACTURADO
+    When la tienda intenta cancelarlo
+    Then la ruta responde 409 con "El pedido está FACTURADO: no se puede cancelar"
+    And el estado no cambia y no se registra ningún evento
+
+  Scenario: Dos usuarios a la vez (1.6.0)
+    Given un pedido EN_REVISION
+    When el proveedor lo acepta y la tienda lo cancela al mismo tiempo
+    Then gana el primero y el segundo recibe 409 con el estado nuevo
+
+  Scenario: Línea de tiempo (1.6.0)
+    Given el pedido PED-000123 se envió, se aceptó, se facturó, salió en la carga N.º 15 y se entregó
+    Then el proveedor ve los cinco eventos con fecha, hora y usuario
+    And la tienda ve los mismos eventos sin nombres de empleados, y no ve los internos
 ```
 
 ---
@@ -351,9 +497,13 @@ Feature: Pedidos B2B con reserva
 
 | Nivel | Qué cubre |
 |---|---|
-| Unitario (`src/lib/pedidos/revision.test.ts`) | D7: cada motivo, el orden, el detalle, crédito con pedidos en curso, contra entrega sin control de crédito. |
+| Unitario (`src/lib/pedidos/estado.test.ts`, 1.6.0) | Cada fila de la tabla (T1 a T18) y cada transición que no está (409); la actualización condicional con dos usuarios; el evento en la misma transacción; `VisibleTienda`; `resumenPedido()`. Un test que busca escrituras de `Estado` fuera de `estado.ts`. |
+| Unitario (`src/lib/pedidos/revision.test.ts`) | D7: cada motivo, el orden, el detalle, crédito con pedidos en curso (solo los `PENDIENTE`), contra entrega sin control de crédito, contra entrega entregado y sin pagar como deuda vencida desde el día siguiente (`CTA-8`). |
 | Unitario (`src/lib/pedidos/carrito.test.ts`) | Mínimo y múltiplo, monto mínimo y faltante, pedir sin stock, total sin percepciones. |
-| Unitario (`src/lib/stock/disponible.test.ts`) | Disponible, `disponibleParaVenta()` con y sin pedido propio, stock negativo permitido (D2). |
+| API (1.4.0) | Forma de entrega: retiro con y sin `PermiteRetiro` (R11), cambio por el proveedor (en una carga o entregado, 409), aviso a la tienda, pedido interno con retiro. |
+| Unitario (`src/lib/stock/disponible.test.ts`) | Disponible, `disponibleParaVenta()` con y sin pedido propio, stock negativo permitido (D2), artículo que no descuenta stock (`STOCK-11`). |
+| Unitario (`src/lib/proveedor/depositoEnUso.test.ts`) | D16: pedidos en cada estado (abiertos y cerrados), otro depósito, multi-tenant. |
+| API (`productos`, `sucursales`, `portal-proveedor/perfil`, se amplían) | D15: sin confirmación → 400 con lo comprometido; con confirmación, guarda; sin pedidos, igual que hoy. D16: cambiar el depósito o desactivar la sucursal en uso → 400. |
 | Integración (base de prueba) | Reserva condicional con dos pedidos concurrentes por el último stock; liberar en cancelar y rechazar; `CantidadReservada` nunca negativa (R1). |
 | API (`marketplace/carrito/validar`, `marketplace/pedidos`, `portal-proveedor/pedidos`) | Cada camino de §6, 409 de R3, multi-tenant (R4), permisos y tipo de comercio. Se suman a `permisos-rutas.test.ts` y `tipo-comercio-rutas.test.ts`. |
 | API (`comprobantes/route.test.ts`, se amplía) | El POS controla contra el disponible (R7) y, sin reservas, igual que hoy (R9). |
@@ -379,7 +529,9 @@ pnpm prisma:migrate        # CantidadReservada, PerfilProveedor y pedidos (la ap
 | Archivo | Qué |
 |---|---|
 | `prisma/schema.prisma` + migración `…_pedidos_b2b` | §5.1. |
-| `src/lib/stock/disponible.ts` (nuevo) | Disponible, reservar y liberar (D1), `disponibleParaVenta()` (D2). |
+| `src/lib/stock/disponible.ts` (nuevo) | Disponible, reservar y liberar (D1), `disponibleParaVenta()` (D2), lo comprometido para el aviso de D15. |
+| `src/lib/proveedor/depositoEnUso.ts` (nuevo), `src/app/api/portal-proveedor/perfil`, `src/app/api/sucursales/route.ts` (`DELETE`) | D16. |
+| `src/app/api/productos/route.ts` y su formulario | El aviso de D15. |
 | `src/lib/pedidos/carrito.ts`, `revision.ts`, `crearPedido.ts`, `numero.ts` (nuevos) | D3 a D12. |
 | `src/lib/ventas/crearVenta.ts` | Control contra el disponible (R7). |
 | `src/lib/marketplace/catalogo.ts` | Resta lo reservado (R6). |
@@ -419,3 +571,13 @@ El de [AGENTS.md](../../../AGENTS.md). La reserva condicional se escribe como un
 | Q4 | ¿El carrito se guarda en el navegador o en la base? | **En el navegador**, por usuario y proveedor, como el carrito del POS. Es más simple y alcanza para la etapa 1. Si las tiendas piden seguir el carrito en otro dispositivo, se pasa a la base. |
 | Q5 | ¿El carrito muestra la **percepción**? | **Sí, estimada**, con el mismo cálculo de la spec 4 y los datos del proveedor, y aclarando que se calcula en la factura. No suma al mínimo. Así la tienda no se sorprende con el total de la factura. |
 | Q6 | Al **aceptar** un pedido en revisión sin stock suficiente, ¿qué pasa? | **Reserva lo disponible** y lo que falta queda "a reponer", visible para los dos. Al facturar (spec 9) el proveedor factura lo que tenga. Es más simple que obligarlo a editar cantidades antes de aceptar. |
+
+### 12.2 Preguntas de la 1.4.0 (06/12/2026)
+
+**Aprobadas por el usuario el 06/12/2026**, con la propuesta.
+
+| # | Pregunta | Decisión |
+|---|---|---|
+| Q7 | ¿El retiro en el local viene prendido? | **Apagado**: lo prende el proveedor que tiene un local o un depósito donde atender. |
+| Q8 | ¿El pedido para retirar tiene otro monto mínimo? | **No**: el mismo mínimo para los dos. |
+| Q9 | ¿Se puede retirar en otra sucursal que no sea el depósito del pedido? | **No**: se retira donde está la mercadería (`STOCK-4`). Varios depósitos de salida siguen fuera del alcance. |

@@ -3,23 +3,26 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-FISC-001` |
-| **Versión** | `1.2.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD) — el contador valida V1 a V10 (§12.2) antes del plan |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.2.2` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Configuración fiscal, Artículos, Clientes, Ventas (POS), Facturación Electrónica (ARCA), Notas de Crédito y de Débito, Comprobantes (ticket y PDF), Analíticas |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 4, etapa 1 (núcleo compartido) |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `FISC-1`; `FISC-3` dice qué pasa mientras el contador no valida; la calle usa el cálculo (`CALLE-3`) |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §3.4 (paso 5), §3.11, §8.1, §8.2, §10.1 (núcleo) · [investigación](../../../docs/negocio/portal-proveedores-investigacion.md) G7 · `PROV-D17` |
 | **Marco fiscal** | [Ingresos Brutos en Argentina](../../../docs/negocio/ingresos-brutos.md) (investigación del 04/12/2026: DN B 1/2004 de ARBA, resoluciones de AGIP, WSFEv1) |
 | **Depende de** | [SPEC-VENT-001](../orquestacion-venta-compra/spec.md) (`crearVenta()` calcula los tributos) |
-| **Habilita** | Percepciones sufridas y reportes ([SPEC-FISC-002](../percepciones-compras-reporte/spec.md)), "Generar venta" con tributos (spec 9) |
+| **Habilita** | Percepciones sufridas y reportes ([SPEC-FISC-002](../percepciones-compras-reporte/spec.md)), "Generar venta" con tributos (spec 9), el monto a cobrar de un pedido en la calle (specs 19 y 20) |
 
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.2.2 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento del código, decisiones D1 a D10 propuestas, preguntas abiertas Q1 a Q6 y validaciones del contador V1 a V9. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**, con los ajustes de la [investigación de Ingresos Brutos](../../../docs/negocio/ingresos-brutos.md): la base es el total de la factura, con la opción de restar el IVA al comprador RI y las otras percepciones (D1, antes V1); el cliente con CUIT que no figura en el padrón paga la alícuota del régimen (8 % ARBA, 6 % AGIP sugeridos) (D6); el certificado de exclusión le gana al padrón (D2, antes V7); la NC por descuento devuelve o no la percepción según el régimen (D9). Nuevas: la percepción es **opcional**, con la opción "Soy agente de percepción" apagada por defecto (D11); el régimen aplica según la provincia de entrega (D12); los montos y alícuotas son configuración y no constantes del código (D13). Q1 a Q6 aprobadas. V1 a V9 reescritas según lo investigado y V10 nueva (AGIP). |
 | 1.2.0 | 2026-12-04 | Por [SPEC-FISC-002](../percepciones-compras-reporte/spec.md) D5, aprobada por el usuario: `TributoComprobante` suma `ProvinciaId` (provincia de una percepción sufrida) y `CodigoTributoArca` y `BaseImponible` pasan a opcionales. Las practicadas los guardan siempre (R13). |
+| 1.2.1 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)), sin cambiar decisiones; falta que el usuario apruebe el texto. La devolución no fiscal (spec 25) no lleva tributos, como el presupuesto y el remito (`FISC-1`). Mientras el contador no valide, las specs 9 y 12 se implementan sin percepciones y las suman después (`FISC-3`). La calle usa `calcularTributos()` para estimar las percepciones del monto a cobrar de un pedido (`CALLE-3`, nueva R14). |
 
 ---
 
@@ -41,6 +44,8 @@ Va en el primer lanzamiento (`PROV-D17`): la distribuidora que es agente está *
 **Éxito:** "Distribuidora Norte" es agente de percepción de IIBB de ARBA. Prende "Soy agente de percepción", da de alta el régimen de ARBA e importa el padrón del mes. "Kiosco Central", de Quilmes, queda con 3 %. Al facturarle, el POS muestra la percepción antes de cobrar, la factura la suma al total, ARCA la autoriza con `Tributos` e `ImpTrib`, el ticket y el PDF la muestran, y la cuenta corriente se debita con el total.
 
 > **Antes del plan:** el contador valida V1 a V10 (§12.2) y se prueba en homologación de ARCA un comprobante con tributos. Lo que el contador cambie entra a esta spec como una versión nueva, antes de escribir el plan.
+>
+> **Mientras tanto (`FISC-3`):** el portal no espera a esta spec. "Generar venta" (spec 9) y la recepción (spec 12) se implementan **sin percepciones** y las suman cuando esta spec se implemente: `crearVenta()` ya es el único lugar donde se calcularán, así que no hay que tocar los flujos del portal.
 
 ---
 
@@ -88,7 +93,7 @@ Relevado el 04/12/2026:
 - Otras jurisdicciones con padrón: se cargan a mano.
 - La exclusión por **bienes de uso** (art. 340 de ARBA) y la resta de impuestos internos en la base (art. 342, bebidas vendidas a fabricantes): posteriores.
 - El IVA contenido de la Ley 27.743 (ya está en el ROADMAP; ver V8).
-- Tributos en presupuestos y remitos: solo en facturas y sus notas (D6).
+- Tributos en presupuestos, remitos y devoluciones no fiscales (spec 25): solo en facturas y sus notas (D6, `FISC-1`).
 
 ---
 
@@ -253,6 +258,7 @@ Si `/api/configuracion/fiscal` no existe como ruta propia, el plan define dónde
 11. **R11 — Provincia:** un régimen con provincia solo percibe si la operación es en ella (D12).
 12. **R12 — Sin números fiscales en el cálculo:** mínimos, alícuotas y códigos salen del régimen o de la alícuota del cliente; el código del cálculo no tiene montos ni porcentajes fijos (D13).
 13. **R13 — Tributo practicado completo:** todo `TributoComprobante` con `Sufrido = false` guarda `CodigoTributoArca`, `BaseImponible` y su régimen (o el tipo `IMPUESTO_INTERNO`). Los opcionales son solo para las percepciones sufridas de la spec 5.
+14. **R14 — Estimación para la calle (1.2.1, `CALLE-3`):** el monto a cobrar de un pedido que se entrega antes de facturarse (spec 19) incluye las percepciones que devuelve `calcularTributos()` con los datos del pedido y la fecha del día. Es una **estimación**: lo que vale es la factura que emite la caja, y si da distinto, la diferencia queda en la cuenta corriente del cliente. Mientras rija `FISC-3`, la estimación es cero.
 
 ### 5.4 Interfaz
 

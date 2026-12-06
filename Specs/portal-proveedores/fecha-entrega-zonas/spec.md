@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-007` |
-| **Versión** | `1.1.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.3.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Portal del proveedor (reparto), Marketplace (carrito y pedidos), Sucursales, Permisos |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 10, etapa 2 |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §3.2.2, §2.6.3 (`/portal-proveedor/reparto`), §8.2 (`ZonaReparto`; `PerfilProveedor`: `HorarioCorte`, `DiasPreparacion`, `TiempoEntregaEstimadoDias`), §10.1 y §10.3, escenarios "Fecha de entrega" · `PROV-D16` |
@@ -15,9 +15,12 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.3.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D10 propuestas y preguntas Q1 a Q5. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D10 y Q1 a Q5 tal como se propusieron. |
+| 1.2.0 | 2026-12-06 | Cambio propuesto a pedido del usuario ([flujo-y-reglas](../flujo-y-reglas.md) 1.1.0); falta que apruebe el texto. **Fecha para retirar** (nueva D11): un pedido para retirar en el local (spec 8, D17) no usa zona ni días de reparto; está listo desde el día base más los días de preparación, salteando las fechas sin reparto. R8, interfaz, escenarios, tests y Q6 y Q7. |
+| 1.3.0 | 2026-12-06 | **Decisión del usuario (06/12/2026): el aviso de facturado dice siempre el día de entrega** (spec 9, D10), no solo cuando se corrió (D8). Si al armar la carga la fecha es otra, el pedido toma la de la carga y la tienda recibe el aviso (spec 11, D14). Cada cambio de fecha queda en el historial del pedido (spec 8, D19). Falta que el usuario apruebe el texto. |
 
 ---
 
@@ -58,6 +61,7 @@ Relevado el 04/12/2026:
 - El **cálculo de la fecha estimada**, en una función pura.
 - La fecha y la zona en el **carrito**, en el **pedido** (marketplace e interno) y su **recálculo al facturar**.
 - `Sucursal.LocalidadId` (opcional), para saber dónde se entrega (Q1).
+- La **fecha para retirar** de un pedido que se retira en el local (D11, 1.2.0).
 - La pantalla `/portal-proveedor/reparto` y el módulo de permisos `reparto`.
 
 **No incluye:**
@@ -80,9 +84,10 @@ Relevado el 04/12/2026:
 | D5 | Fuera de zona | Si la localidad no está en ninguna zona: con días estimados fuera de zona, fecha = día base + esos días, con la leyenda "Fuera de las zonas de reparto: fecha aproximada"; sin ese dato, no hay fecha y se ve "Fuera de las zonas de reparto: consultá con el proveedor". **El pedido se puede enviar igual** (Q3). | ✅ Aprobada |
 | D6 | Sin zonas | Un proveedor sin zonas no muestra fecha en ningún lado: todo queda como en las specs 8 y 9. La función es opcional. | ✅ Aprobada |
 | D7 | En el carrito | `carrito/validar` (spec 8) suma la fecha estimada y el texto: "Si pedís antes de las 18 h, te llega el viernes 11/12"; pasado el corte, "Te llega el martes 15/12". La página del proveedor muestra "Reparte en tu zona: martes y viernes". | ✅ Aprobada |
-| D8 | En el pedido | Al **enviar** (o guardar el interno) se calcula en el servidor y se guardan `FechaEntregaEstimada` y `ZonaRepartoId`. Al **facturar** (spec 9) se recalcula con la hora de la factura: si da **más tarde**, se actualiza y el aviso de "facturado" incluye la nueva fecha; si da antes, queda la guardada (Q4). | ✅ Aprobada |
+| D8 | En el pedido | Al **enviar** (o guardar el interno) se calcula en el servidor y se guardan `FechaEntregaEstimada` y `ZonaRepartoId`. Al **facturar** (spec 9) se recalcula con la hora de la factura: si da **más tarde**, se actualiza; si da antes, queda la guardada (Q4). **Desde 1.3.0 (decisión del usuario, 06/12/2026), el aviso de "facturado" incluye siempre la fecha** (spec 9, D10); si se corrió, dice "Cambió la fecha de entrega: ahora llega el jueves 17/12". Al armar la carga, si su fecha es otra, la fecha del pedido pasa a ser la de la carga (spec 11, D14). Cada cambio queda en el historial (`FECHA_ENTREGA`, spec 8, D19). | ✅ Aprobada |
 | D9 | Pantallas | **`/portal-proveedor/reparto`**: zonas con `GenericCrud` (nombre, días, localidades con buscador; una localidad que ya está en otra zona se marca y no se deja elegir) y la configuración de D2, con una **vista previa** ("Un pedido de Quilmes que entra hoy a las 19 h llega el martes 15/12"). La bandeja de pedidos y "Mis pedidos" suman la fecha estimada y la zona. **Sucursales** suma el campo "Localidad" (opcional). | ✅ Aprobada |
 | D10 | Permisos | Módulo `reparto` (proveedor): `:page`, `:get`, `:set`. La fecha en el carrito usa `marketplace:get`. | ✅ Aprobada |
+| D11 | Fecha para retirar (1.2.0) | Si el pedido es para **retirar en el local** (spec 8, D17), `calcularFechaEntrega()` recibe `formaEntrega: RETIRO` y no mira zonas ni días de reparto: la fecha es el **día base** (D4, con el corte) **más los días de preparación**, corrida al siguiente día que no sea una fecha sin reparto, que vale como día sin atención. No guarda zona (`ZonaRepartoId` vacío) y funciona aunque el proveedor no tenga zonas (excepción a D6) o la tienda esté fuera de ellas (D5 no aplica). Textos: en el carrito, "Listo para retirar en Casa Central desde el martes 15/12"; en Mis pedidos y en la bandeja, "Para retirar desde el martes 15/12". Se guarda en `FechaEntregaEstimada` y se recalcula al facturar como en D8, solo para adelante. Si el proveedor cambia la forma de entrega (spec 8, D17), se recalcula en ese momento. | ✅ Aprobada (06/12/2026) |
 
 ---
 
@@ -173,6 +178,7 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 5. **R5 — La fecha solo se corre para adelante:** al facturar se actualiza solo si es posterior (D8).
 6. **R6 — Sin zonas, nada cambia:** D6.
 7. **R7 — Multi-tenant:** zonas, configuración y fechas sin reparto son del comercio de la sesión; la tienda solo ve el resultado del cálculo y los días de reparto de su zona.
+8. **R8 — Retiro sin zona (1.2.0):** un pedido para retirar nunca usa zona ni días de reparto, y su fecha sale de la misma función (R1).
 
 ### 5.4 Interfaz
 
@@ -181,6 +187,7 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 - **Carrito**: debajo del total de cada proveedor, "Si pedís antes de las 18 h, te llega el viernes 11/12" (o el texto de fuera de zona).
 - **Página del proveedor (tienda)**: "Reparte en tu zona: martes y viernes · Corte 18 h".
 - **Mis pedidos**: "Entrega estimada: viernes 11/12".
+- **Retiro en el local (1.2.0, D11):** en el carrito, "Listo para retirar en Casa Central desde el martes 15/12"; en Mis pedidos y en la bandeja, "Para retirar desde el martes 15/12".
 - **Sucursales**: campo "Localidad" en el formulario, con el aviso "Tus proveedores la usan para calcular cuándo te entregan".
 
 ---
@@ -249,6 +256,21 @@ Feature: Fecha de entrega
   Scenario: Hora Argentina
     Given el servidor corre en UTC y en Argentina son las 22 h del jueves
     Then se calcula como jueves después del corte, no como viernes
+
+  Scenario: Fecha para retirar (1.2.0)
+    Given el corte es a las 18 h y la preparación es de 1 día
+    When una tienda pide el lunes 14/12 a las 10 h para retirar en el local
+    Then ve "Listo para retirar en Casa Central desde el martes 15/12"
+    And el pedido no guarda zona
+
+  Scenario: Retiro con una fecha sin reparto (1.2.0)
+    Given el martes 15/12 está cargado como fecha sin reparto
+    When una tienda pide el lunes 14/12 a las 10 h para retirar
+    Then la fecha para retirar es el miércoles 16/12
+
+  Scenario: Retiro sin zonas (1.2.0)
+    Given un proveedor sin zonas que ofrece retiro en el local
+    Then el pedido para retirar muestra su fecha igual
 ```
 
 ---
@@ -258,6 +280,7 @@ Feature: Fecha de entrega
 | Nivel | Qué cubre |
 |---|---|
 | Unitario (`src/lib/reparto/fechaEntrega.test.ts`) | D4 y D5 completos: antes, en y después del corte; sin corte; preparación 0, 1 y 3; fechas sin reparto seguidas; cruce de semana, mes y año; fuera de zona con y sin días; hora Argentina frente a UTC (R2). |
+| Unitario (1.2.0) | D11: retiro antes y después del corte, con fechas sin reparto seguidas, sin zonas y fuera de zona; recálculo al cambiar la forma de entrega. |
 | API (`portal-proveedor/reparto/**`) | Zonas (localidad repetida, baja que libera localidades), configuración, vista previa; permisos, tipo de comercio y multi-tenant. Se suman a `permisos-rutas.test.ts` y `tipo-comercio-rutas.test.ts`. |
 | API (`marketplace/carrito/validar`, `marketplace/pedidos`, `portal-proveedor/pedidos`, `comprobantes` con pedido) | Fecha y zona en el carrito y en el pedido; recálculo solo hacia adelante al facturar (R5); sin zonas, igual que antes (R6). |
 | API (`sucursales`) | `LocalidadId` opcional. |
@@ -319,3 +342,12 @@ El de [AGENTS.md](../../../AGENTS.md). Las fechas se manejan como días en hora 
 | Q3 | Si la tienda está **fuera de las zonas**, ¿puede pedir? | **Sí**: la zona solo estima la fecha. El proveedor puede cargar unos días aproximados para fuera de zona; si no, la tienda ve "consultá con el proveedor". Si un proveedor quiere no recibir pedidos de fuera de zona, se suma después. |
 | Q4 | Al facturar, ¿la fecha se recalcula? | **Sí, pero solo para adelante**: si se factura tarde y la fecha se corre, se actualiza y la tienda se entera en el aviso de facturado; nunca se adelanta, para no prometer algo que el reparto no hace. |
 | Q5 | ¿Los días de preparación son corridos o hábiles? | **Corridos**: el día de entrega ya lo deciden los días de reparto y las fechas sin reparto. Es más simple de entender ("1 día de preparación: lo de hoy sale mañana"). |
+
+### 12.2 Preguntas de la 1.2.0 (06/12/2026)
+
+**Aprobadas por el usuario el 06/12/2026**, con la propuesta.
+
+| # | Pregunta | Decisión |
+|---|---|---|
+| Q6 | ¿Las fechas sin reparto también cierran el retiro? | **Sí**: son días sin entregas ni retiros (feriado, inventario). Si hace falta distinguirlos, se suma después un tipo de fecha. |
+| Q7 | ¿Se muestra un horario de atención para retirar? | **No en esta spec**: se muestra la dirección de la sucursal; el horario lo puede escribir el proveedor en la descripción de su perfil. |

@@ -3,11 +3,12 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-004` |
-| **Versión** | `1.1.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.2.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Portal del proveedor, Artículos, Listas de precios, Stock por sucursal, Marketplace (tienda), Permisos |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 7, etapa 1 |
+| **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): muestra el disponible de `STOCK-1` y es dueña, con la spec 8, de `STOCK-11`; `TIENDA-1` (lista cerrada de campos) |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §3.1, §3.2 (página del proveedor y catálogo), §2.6.3 (`/portal-proveedor/publicaciones`), §2.6.4, §8.2 (`PublicacionArticulo`), §8.3 (regla 3), §10.1 y §10.3 · `PROV-D12` (la parte del proveedor) |
 | **Depende de** | [SPEC-PROV-003](../vinculos-comerciales/spec.md) (vínculos y sus estados), [SPEC-PROV-002](../tenant-proveedor/spec.md) (`PerfilProveedor.DepositoPedidosId`, módulo `publicaciones`) |
 | **Habilita** | Carrito y pedidos (spec 8), catálogo público (spec 14), promociones (spec 16) |
@@ -15,9 +16,11 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D11 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D11 y Q1 a Q6 tal como se propusieron. |
+| 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. D5: el disponible también resta lo que lleva el preventista en su carga (`STOCK-1`, spec 19), y un artículo que no descuenta stock se puede publicar, no reserva y no muestra cantidad aunque la publicación diga `EXACTO` (`STOCK-11`). Escenario nuevo. |
 
 ---
 
@@ -77,7 +80,7 @@ Relevado el 04/12/2026:
 | D2 | Visibilidad | `SOLO_CLIENTES` (por defecto) o `PAUSADA` (no se muestra y conserva la configuración). `PUBLICA` la agrega la spec 14 (Q1). | ✅ Aprobada |
 | D3 | Unidad de venta | El artículo del proveedor **es** la unidad que vende (la caja). La publicación dice cómo se llama (`NombreUnidadVenta`, por defecto "Unidad") y cuántas unidades trae (`UnidadesPorBulto`, por defecto 1). El catálogo muestra "Caja x 12", el precio de la caja y el precio por unidad (precio ÷ unidades). Las cantidades del pedido, la reserva y la factura van en cajas (`PROV-D12`); la conversión a las unidades de la tienda es de la spec 12. | ✅ Aprobada |
 | D4 | Mínimo y múltiplo | `CantidadMinima` y `MultiploVenta`, enteros, en la unidad de venta (por defecto 1 y 1). La cantidad mínima tiene que ser múltiplo del múltiplo ("mínimo 2 de a 2", no "mínimo 3 de a 2"). Se muestran en el catálogo; los controla el carrito (spec 8). | ✅ Aprobada |
-| D5 | Stock que ve la tienda | El **disponible** del depósito de pedidos (`PerfilProveedor.DepositoPedidosId`): hoy su `ArticuloStock`; la spec 8 le resta lo reservado. `MostrarStock`: `EXACTO` ("38 cajas") o `RANGO` (por defecto): "Disponible", "Pocas unidades" (disponible menor o igual al `StockMinimo` del artículo) o "Sin stock". Un artículo que no descuenta stock siempre figura "Disponible". `PermitePedirSinStock` se guarda acá y lo usa la spec 8. | ✅ Aprobada |
+| D5 | Stock que ve la tienda | El **disponible** del depósito de pedidos (`PerfilProveedor.DepositoPedidosId`): hoy su `ArticuloStock`; la spec 8 le resta lo reservado y la spec 19 lo que está en la calle (**Disponible = Stock − Reservado − En calle**, `STOCK-1`). `MostrarStock`: `EXACTO` ("38 cajas") o `RANGO` (por defecto): "Disponible", "Pocas unidades" (disponible menor o igual al `StockMinimo` del artículo) o "Sin stock". Un artículo que no descuenta stock (`DescuentaStock = false`) **se puede publicar**, no reserva (spec 8), no muestra cantidad aunque la publicación diga `EXACTO` y siempre figura "Disponible" (`STOCK-11`). `PermitePedirSinStock` se guarda acá y lo usa la spec 8. | ✅ Aprobada · en calle y `STOCK-11`: ✅ aprobada (06/12/2026) |
 | D6 | Precio que ve la tienda | El de **su lista** (`Persona_Cliente.ListaPrecioId` del cliente asociado al vínculo) o, si no tiene, el de la **lista por defecto** del proveedor, como en el POS (E3). Un artículo sin precio en esa lista **no se muestra** a esa tienda, y el proveedor lo ve marcado en sus publicaciones (Q3). El precio se muestra con IVA, y a la tienda Responsable Inscripta también sin IVA (Q5). | ✅ Aprobada |
 | D7 | Quién ve el catálogo | La tienda con un vínculo `APROBADO` o `SUSPENDIDO` (la suspensión afecta los pedidos, spec 8, no el catálogo; Q4). Con `PENDIENTE`, `RECHAZADO`, `BLOQUEADO` o `CANCELADO`, nada. Si la suscripción del proveedor está bloqueada, su catálogo no se muestra ("El proveedor no está disponible por ahora", Q6). | ✅ Aprobada |
 | D8 | Lectura entre comercios | La tienda **nunca** lee `Articulo` del proveedor directamente: una sola función, `src/lib/marketplace/catalogo.ts`, arma el catálogo con una **lista cerrada de campos** (descripción, descripción larga o detalle, foto, código de barras, marca, rubro, alícuota de IVA, precio de la lista que corresponde, unidad de venta, mínimo, múltiplo y stock según D5). Nunca `PrecioCosto`, `Ubicacion`, el stock de otras sucursales ni otras listas (regla 3 de §8.3 del borrador). | ✅ Aprobada |
@@ -219,6 +222,15 @@ Feature: Publicaciones y catálogo para clientes
     Given MostrarStock EXACTO y 38 cajas en el depósito de pedidos
     Then la tienda ve "38 cajas"
     And no ve el stock de otras sucursales
+
+  Scenario: Artículo que no descuenta stock (1.2.0)
+    Given un artículo con DescuentaStock en falso, publicado con MostrarStock EXACTO
+    Then la tienda ve "Disponible", sin cantidad
+    And puede pedirlo aunque su ArticuloStock sea 0
+
+  Scenario: Lo que está en la calle no se ofrece (1.2.0, con la spec 19)
+    Given 38 cajas en el depósito, 10 reservadas y 18 en la carga de un preventista
+    Then la tienda ve "10 cajas" con MostrarStock EXACTO
 
   Scenario: Campos privados
     When la tienda pide el catálogo

@@ -6,6 +6,7 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 |---|---|
 | **Borrador de origen** (archivado el 05/12/2026) | [docs/archivo/portal-proveedores-marketplace.md](../../docs/archivo/portal-proveedores-marketplace.md) (`SPEC-PROV-001`, v2.6.0) e [investigación del rubro](../../docs/negocio/portal-proveedores-investigacion.md) |
 | **Ejemplos prácticos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso de punta a punta que recorre todas las specs |
+| **Flujo y reglas** | [flujo-y-reglas.md](flujo-y-reglas.md): cómo trabaja el portal de punta a punta y las reglas transversales (caja, stock, cuenta corriente, comprobantes, tienda y calle), cada una con su spec dueña. ✅ Aprobado el 06/12/2026 |
 | **Fecha de la división** | 2026-12-03 |
 | **Convenciones** | [Specs/README.md](../README.md) (fases, equipo de agentes, E2E) |
 
@@ -16,7 +17,8 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 - El **borrador** ([docs/archivo/portal-proveedores-marketplace.md](../../docs/archivo/portal-proveedores-marketplace.md)) fue el origen del contenido de cada spec. **Las specs aprobadas son la referencia** de su parte. Con todas definidas, el borrador se archivó el 05/12/2026: ya no se usa para programar.
 - Las decisiones del borrador se citan como **`PROV-D<n>`** (por ejemplo, `PROV-D19`) para no confundirlas con las decisiones propias de cada spec (`D1`, `D2`…). La tabla de abajo dice qué spec toma cada una.
 - Las specs del **núcleo compartido** (marcadas *núcleo*) llevan el ID de su módulo y no el de proveedores, porque también las usan las tiendas. Ninguna de ellas pregunta por el tipo de comercio (regla 1 de §2.5 del borrador).
-- Orden: se implementa en el orden de la tabla. Una spec puede empezar cuando las de su columna **Depende de** están 🟢.
+- Las **reglas transversales** (`CAJA-3`, `STOCK-1`, `CALLE-2`…) están en [flujo-y-reglas.md](flujo-y-reglas.md). Cada regla tiene una spec dueña; para cambiarla, se cambia primero ahí y en esa spec, con su historial, y después el código.
+- Orden: se implementa en el orden de [Orden de trabajo](#orden-de-trabajo-plan-tareas-e-implementación). Una spec puede empezar cuando las de su columna **Depende de** están 🟢.
 
 **Estados:** ⚪ Por escribir · 🟡 Borrador o cambios en revisión · ✅ Spec aprobada · 🔵 En implementación · 🟢 Implementada · ❌ Descartada
 
@@ -27,45 +29,103 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 | # | Spec | ID | Contenido | Depende de | Estado |
 |---|---|---|---|---|---|
 | **Etapa 0 — Preparación** | | | *Nada visible: el núcleo queda listo para el proveedor.* | | |
-| 1 | [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `SPEC-VENT-001` *(núcleo)* | `crearVenta()` y `crearCompra()` fuera de las rutas, con sucursal explícita y gancho `alConfirmar`. Sin cambios visibles, salvo la sucursal del header `x-sucursal-id`. | — | ✅ |
+| 1 | [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `SPEC-VENT-001` *(núcleo)* | `crearVenta()` y `crearCompra()` fuera de las rutas, con sucursal explícita y gancho `alConfirmar`. Sin cambios visibles, salvo la sucursal del header `x-sucursal-id`. Desde 1.2.0, la caja de la sucursal de la operación (`CAJA-3`) y `descuentaStock`. | — | ✅ |
+| 26 | [caja-compartida](caja-compartida/spec.md) | `SPEC-CAJA-001` *(núcleo)* | **Caja compartida**: con la opción prendida, todos los usuarios de la sucursal con `caja:set` usan la caja abierta (el mostrador, la facturación de pedidos, los pendientes y las rendiciones), cada movimiento con su usuario y un solo arqueo; apagada, todo como hoy. Arregla además el control de pendientes del cierre, que hoy mira todas las sucursales. Nueva (06/12/2026): va antes de la 9. | 1 | ✅ |
 | 2 | [tenant-proveedor](tenant-proveedor/spec.md) | `SPEC-PROV-002` | `Tenant.Tipo`, alta y superadmin, Plan Proveedor, módulos por tipo de comercio (menú, pantallas, API, roles y onboarding) y `PerfilProveedor` básico. | — | ✅ |
-| **Etapa 1 — La distribuidora con sus clientes** | | | *El proveedor invita a sus clientes, publica para ellos, recibe pedidos que reservan stock y los factura en un clic, con percepciones y plazo de pago.* | | |
-| 3 | [plazo-pago-deuda-vencida](plazo-pago-deuda-vencida/spec.md) | `SPEC-CTA-001` *(núcleo)* | Plazo de pago por cliente, vencimiento en el comprobante, saldo único de la cuenta corriente y deuda vencida en cuentas corrientes, listado de clientes, POS y resumen diario; desde 1.2.0, cobro aplicado a una factura y estado de pago. | 1 | ✅ |
-| 4 | [percepciones-venta](percepciones-venta/spec.md) | `SPEC-FISC-001` *(núcleo)* | "Soy agente de percepción" (opcional), regímenes por provincia, padrón (ARBA y AGIP), certificados, impuestos internos, `TributoComprobante`, `Tributos` e `ImpTrib` a ARCA, NC y ND. Marco: [Ingresos Brutos](../../docs/negocio/ingresos-brutos.md). Requiere validar V1–V10 con el contador antes del plan. | 1 | ✅ |
-| 5 | [percepciones-compras-reporte](percepciones-compras-reporte/spec.md) | `SPEC-FISC-002` *(núcleo)* | Factura del proveedor y percepciones sufridas en la compra (sin tocar el costo), reportes de sufridas y practicadas en `/reportes/percepciones` y permiso `reportes_fiscales`. | 1, 4 | ✅ |
+| **Etapa 1 — La distribuidora con sus clientes** | | | *El proveedor invita a sus clientes, publica para ellos, recibe pedidos que reservan stock y los factura en un clic, con plazo de pago (las percepciones, pospuestas).* | | |
+| 3 | [plazo-pago-deuda-vencida](plazo-pago-deuda-vencida/spec.md) | `SPEC-CTA-001` *(núcleo)* | Plazo de pago por cliente, vencimiento en el comprobante, saldo único de la cuenta corriente y deuda vencida en cuentas corrientes, listado de clientes, POS y resumen diario; desde 1.2.0, cobro aplicado a una factura y estado de pago. Desde 1.3.0, imputación al comprobante de origen, vencimiento elegido por quien llama y cobros que esperan su factura. | 1 | ✅ |
+| 4 | [percepciones-venta](percepciones-venta/spec.md) | `SPEC-FISC-001` *(núcleo)* | "Soy agente de percepción" (opcional), regímenes por provincia, padrón (ARBA y AGIP), certificados, impuestos internos, `TributoComprobante`, `Tributos` e `ImpTrib` a ARCA, NC y ND. Marco: [Ingresos Brutos](../../docs/negocio/ingresos-brutos.md). Requiere validar V1–V10 con el contador antes del plan. | 1 | ✅ ⏸️ pospuesta |
+| 5 | [percepciones-compras-reporte](percepciones-compras-reporte/spec.md) | `SPEC-FISC-002` *(núcleo)* | Factura del proveedor y percepciones sufridas en la compra (sin tocar el costo), reportes de sufridas y practicadas en `/reportes/percepciones` y permiso `reportes_fiscales`. | 1, 4 | ✅ ⏸️ pospuesta |
 | 6 | [vinculos-comerciales](vinculos-comerciales/spec.md) | `SPEC-PROV-003` | `VinculoComercial` y sus estados, invitación por link (con página pública), `Proveedor.ProveedorTenantId`, búsqueda por CUIT, solicitudes, `/portal-proveedor/vinculos` y "Mis proveedores" de la tienda. | 2 | ✅ |
 | 7 | [publicaciones-proveedor](publicaciones-proveedor/spec.md) | `SPEC-PROV-004` | `PublicacionArticulo` con unidad de venta por bulto, mínimo y múltiplo, pantalla de publicaciones, y en la tienda el catálogo de sus proveedores vinculados (con su precio) y la página de cada uno. | 6 | ✅ |
-| 8 | [pedidos-b2b-reserva](pedidos-b2b-reserva/spec.md) | `SPEC-PROV-005` | `PedidoB2B`, carrito, MOQ y múltiplos, monto mínimo, `CantidadReservada` y stock disponible (también en el POS), reserva mixta, `EN_REVISION`, bandeja, pedidos `INTERNO` y condición de pago. | 3, 7 | ✅ |
-| 9 | [pedidos-b2b-venta](pedidos-b2b-venta/spec.md) | `SPEC-PROV-006` | "Generar venta" (POS en modo pedido) con `crearVenta()`, forma de pago según la condición, vencimiento de reservas (tarea diaria) y "volver a reservar". Fase E2E 14 de la etapa 1. Desde 1.2.0, los pedidos también se facturan desde Caja › Cobros, y el entregado en la calle pasa directo a entregado. | 1, 4, 8 | ✅ |
+| 8 | [pedidos-b2b-reserva](pedidos-b2b-reserva/spec.md) | `SPEC-PROV-005` | `PedidoB2B`, carrito, MOQ y múltiplos, monto mínimo, `CantidadReservada` y stock disponible (también en el POS), reserva mixta, `EN_REVISION`, bandeja, pedidos `INTERNO` y condición de pago. Desde 1.4.0, reparto o **retiro en el local**. | 3, 7 | ✅ |
+| 9 | [pedidos-b2b-venta](pedidos-b2b-venta/spec.md) | `SPEC-PROV-006` | "Generar venta" (POS en modo pedido) con `crearVenta()`, forma de pago según la condición, vencimiento de reservas (tarea diaria) y "volver a reservar". Fase E2E 14 de la etapa 1. Desde 1.2.0, los pedidos también se facturan desde Caja › Cobros, y el entregado en la calle pasa directo a entregado. Desde 1.4.0, en un pedido cualquier comprobante descuenta stock (`STOCK-3`) y el contra entrega vence el día de la entrega. | 1, 3, 8 (4 opcional: sin percepciones hasta que valide el contador, `FISC-3`) | ✅ |
 | **Etapa 2 — Entrega, recepción y devoluciones** | | | *La tienda deja de cargar la compra a mano.* | | |
-| 10 | [fecha-entrega-zonas](fecha-entrega-zonas/spec.md) | `SPEC-PROV-007` | `ZonaReparto`, horario de corte, fechas sin reparto y fecha estimada en el carrito y el pedido; `Sucursal.LocalidadId`. | 8 | ✅ |
-| 11 | [entregas-hoja-carga](entregas-hoja-carga/spec.md) | `SPEC-PROV-008` | `Reparto`, pantalla de entregas, hoja de carga, entregado, parcial (NC con motivo) y no entregado; cobro al entregar aplicado a la factura (spec 3 en 1.2.0); si no paga, queda en la cuenta corriente. | 9, 10 | ✅ |
-| 12 | [recepcion-tienda](recepcion-tienda/spec.md) | `SPEC-PROV-009` | Confirmación de la tienda, `AsociacionArticuloProveedor` con factor de conversión, compra con `crearCompra()`, Nota de Crédito de proveedor, diferencias informadas y recordatorio. | 5, 11 | ✅ |
+| 10 | [fecha-entrega-zonas](fecha-entrega-zonas/spec.md) | `SPEC-PROV-007` | `ZonaReparto`, horario de corte, fechas sin reparto y fecha estimada en el carrito y el pedido; `Sucursal.LocalidadId`. Desde 1.2.0, la fecha **para retirar en el local**. | 8 | ✅ |
+| 25 | [devolucion-no-fiscal](devolucion-no-fiscal/spec.md) | `SPEC-COMP-003` *(núcleo)* | **Devolución** no fiscal (`DEVOLUCION = 11`) para corregir presupuestos y remitos de venta, como la NC corrige facturas; `crearNotaCredito()` y `crearDevolucion()` con sucursal explícita; `DescontoStock`. La necesitan los parciales, las anulaciones y las devoluciones de pedidos facturados con presupuesto o remito (`COMP-2`, `STOCK-5`). Nueva (05/12/2026): va antes de la 11. | 1, 3 | ✅ |
+| 11 | [entregas-hoja-carga](entregas-hoja-carga/spec.md) | `SPEC-PROV-008` | `Reparto`, pantalla de entregas, hoja de carga, entregado, parcial (NC con motivo) y no entregado; cobro al entregar aplicado a la factura (spec 3 en 1.2.0); si no paga, queda en la cuenta corriente. Desde 1.3.0, pendientes para la caja (`CAJA-6`), `registrarBaja()` del núcleo y anulación con NC o devolución. Desde 1.4.0, **entregar en el local** lo que el cliente pasa a buscar. | 9, 10, 25 | ✅ |
+| 12 | [recepcion-tienda](recepcion-tienda/spec.md) | `SPEC-PROV-009` | Confirmación de la tienda, `AsociacionArticuloProveedor` con factor de conversión, compra con `crearCompra()`, Nota de Crédito de proveedor, diferencias informadas y recordatorio. Desde 1.3.0, contar y confirmar (`TIENDA-2`), "Registrar pago" y "Registrar nota de crédito" (`TIENDA-5`). | 11, 25 (5 opcional, `FISC-3`) | ✅ |
 | 13 | [devoluciones-cambios](devoluciones-cambios/spec.md) | `SPEC-PROV-010` | `SolicitudDevolucion`, bandejas de la tienda y del proveedor, retiro en la carga, resolución (NC o cambio) y reporte. | 11, 12 | ✅ |
 | **Etapa 3 — Marketplace abierto** | | | *Directorio, catálogo público, seguir y comunicados. Suma tiendas nuevas.* | | |
 | 14 | [directorio-verificacion](directorio-verificacion/spec.md) | `SPEC-PROV-011` | Verificación por el superadmin, "Aparecer en el directorio", visibilidad `PUBLICA`, categorías comunes, directorio y catálogo general. | 7 | ✅ |
 | 15 | [seguir-comunicados](seguir-comunicados/spec.md) | `SPEC-PROV-012` | `SeguimientoProveedor`, comunicados con audiencias, envío por lotes, productos nuevos agrupados, "Avisame cuando haya", novedades y silencios. | 14 | ✅ |
 | 16 | [promociones-proveedor](promociones-proveedor/spec.md) | `SPEC-PROV-013` | `PromocionProveedor` (porcentaje o precio especial) con vigencia, audiencia y topes; aplicación en el carrito, el pedido y la factura; comunicado. | 8, 15 | ✅ |
 | 17 | [precios-programados](precios-programados/spec.md) | `SPEC-PREC-001` *(núcleo)* | Cambios de precio con fecha de vigencia e historial de las actualizaciones masivas, tarea diaria, pantalla "Cambios de precio", aviso en el carrito y comunicado `CAMBIO_PRECIO`. | 15 (solo el comunicado) | ✅ |
-| **Etapa 4 — Módulo de calle (opcional)** | | | *Preventa (la calle toma pedidos y puede entregarlos; factura la caja), reparto desde el teléfono, cobros a rendir y trabajo sin señal.* | | |
+| **Etapa 4 — Módulo de calle (opcional)** | | | *Preventa (la calle toma pedidos y puede entregarlos con la carga del preventista; factura la caja), autoventa desde la carga, reparto desde el teléfono, cobros a rendir y trabajo sin señal. Orden: 18, 19 (parte 1), 20, 19 (parte 2: carga y entrega en el momento, D20), 22, 24; la 21 cuando haga falta.* | | |
 | 18 | [preventa-cartera](preventa-cartera/spec.md) | `SPEC-CALLE-001` | Activación del módulo, perfiles predefinidos, permisos de calle, zonas de venta, cartera, ruta del día y panel de preventa. | 9 | ✅ |
-| 19 | [calle-preventista](calle-preventista/spec.md) | `SPEC-CALLE-002` | Vista `/calle`: ruta del día, ficha, visitas, pedido `PREVENTISTA`, **entrega en el momento** (con remito de entrega por link; lo factura la caja), devoluciones, aviso de visita y pedido previo. | 18 | ✅ |
-| 20 | [calle-reparto-caja](calle-reparto-caja/spec.md) | `SPEC-CALLE-003` | Repartidor desde el teléfono y **cobros a rendir** (sin otra caja): el recibo sale en la calle, la plata entra en la caja del local al recibir la rendición; cambio, gastos a rendir y faltantes. | 11, 19 | ✅ |
-| 21 | [transferencias-stock](transferencias-stock/spec.md) | `SPEC-STOCK-001` *(núcleo)* | `TransferenciaStock`: el origen envía (baja su stock) y el destino recibe lo que llegó (con diferencias), anulación, "Completar con lo que le falta al destino", hoja para imprimir, permiso `transferencias` y `/sucursales/transferencias`. | — | ✅ |
-| 22 | ~~autoventa~~ | ~~`SPEC-CALLE-004`~~ | **Descartada (05/12/2026)**: el usuario decidió que en la calle solo se toman pedidos y la caja los factura y cobra; si el preventista lleva mercadería, entrega el pedido en el momento (spec 19, 1.3.0). Sin camión como sucursal ni venta en la calle. | — | ❌ |
+| 19 | [calle-preventista](calle-preventista/spec.md) | `SPEC-CALLE-002` | Vista `/calle`: ruta del día, ficha, visitas, pedido `PREVENTISTA`, **entrega en el momento con la carga del preventista** (remito de entrega con tipo propio y cobro a rendir; lo factura la caja), devoluciones, aviso de visita y pedido previo. | 18; la parte 2 (carga y entrega en el momento), también 11 y 20 | ✅ |
+| 20 | [calle-reparto-caja](calle-reparto-caja/spec.md) | `SPEC-CALLE-003` | Repartidor desde el teléfono y **cobros a rendir** (sin otra caja): el recibo sale en la calle, la plata entra en la caja del local al recibir la rendición; cambio, gastos a rendir y faltantes. Desde 1.4.0, cobros que esperan la factura del pedido, cada medio en la rendición y anular un cobro a rendir. | 11, 19 (parte 1) | ✅ |
+| 21 | [transferencias-stock](transferencias-stock/spec.md) | `SPEC-STOCK-001` *(núcleo)* | `TransferenciaStock`: el origen envía (baja su stock) y el destino recibe lo que llegó (con diferencias), anulación, "Completar con lo que le falta al destino", hoja para imprimir, permiso `transferencias` y `/sucursales/transferencias`. Desde 1.2.0, tampoco envía lo que está en la calle (`STOCK-13`). | — | ✅ |
+| 22 | [autoventa](autoventa/spec.md) | `SPEC-CALLE-004` | **Volvió el 06/12/2026 (decisión del usuario).** "Vender" en `/calle` desde la carga, a cualquier cliente del comercio o a un alta rápida; pedido `AUTOVENTA` ya entregado, con remito de entrega y cobro a rendir; con deuda vencida o sin crédito, solo al contado. **Factura la caja.** | 19 (parte 2), 20 | ✅ |
 | 23 | ~~ticket-bluetooth~~ | ~~`SPEC-CALLE-005`~~ | **Descartada (05/12/2026)**: sin factura en la calle no hay ticket que imprimir; el detalle de lo entregado se manda por WhatsApp (spec 19). | — | ❌ |
 | 24 | [calle-sin-conexion](calle-sin-conexion/spec.md) | `SPEC-CALLE-006` | Paquete del día en el teléfono, cola de operaciones sin señal (visita, pedido, entrega en el momento, paradas, cobros, gastos) con clave única, sincronización con las reglas del servidor, "Para revisar" y service worker solo para `/calle`. Sin facturar en la calle, así que **sin CAEA**. | 19, 20 | ✅ |
+
+## Orden de trabajo: plan, tareas e implementación
+
+Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **`plan.md`** y su **`task.md`**, que se escriben **de a una y justo antes de implementarla**: el plan nombra archivos y funciones reales, y casi todas se apoyan en el código que deja la anterior. Por eso no se escriben todos los planes de entrada.
+
+**Ciclo de cada paso** (detalle en [Specs/README.md](../README.md#fases)):
+1. El líder escribe el `plan.md` y el usuario lo aprueba.
+2. El líder escribe el `task.md`, con las fases E2E afectadas, y el usuario lo aprueba.
+3. Tarea por tarea: implementa `sdd-implementador`, escribe los tests `sdd-tests` y valida el líder contra la spec.
+4. Cierre: `pnpm test`, `npx tsc --noEmit`, `npx eslint src --quiet`, las fases E2E afectadas, la documentación y un commit. La spec pasa a 🟢.
+5. Recién entonces empieza el paso siguiente. Mientras corren los E2E de un paso se puede ir escribiendo el plan del siguiente.
+
+| Paso | Spec | Qué deja listo | Espera a | Plan y tareas |
+|---|---|---|---|---|
+| **Etapa 0 — Preparación** | | | | |
+| 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, `buscarCajaAbierta()` y la caja de la sucursal (`CAJA-3`). Sin cambios visibles. | — | ⚪ |
+| 2 | 26 · [caja-compartida](caja-compartida/spec.md) | La opción "Caja compartida" y el arreglo del control de pendientes del cierre. | Paso 1 | ⚪ |
+| 3 | 2 · [tenant-proveedor](tenant-proveedor/spec.md) | El comercio proveedor: tipo, Plan Proveedor, módulos y `PerfilProveedor`. | — | ⚪ |
+| **Etapa 1 — La distribuidora con sus clientes** | | | | |
+| 4 | 3 · [plazo-pago-deuda-vencida](plazo-pago-deuda-vencida/spec.md) | Plazo de pago, saldo único, deuda vencida y cobros aplicados a una factura o que esperan su factura. | Paso 1 | ⚪ |
+| 5 | 6 · [vinculos-comerciales](vinculos-comerciales/spec.md) | Invitaciones y vínculos entre proveedor y tienda. | Paso 3 | ⚪ |
+| 6 | 7 · [publicaciones-proveedor](publicaciones-proveedor/spec.md) | Publicaciones y el catálogo de cada proveedor en la tienda. | Paso 5 | ⚪ |
+| 7 | 8 · [pedidos-b2b-reserva](pedidos-b2b-reserva/spec.md) | Pedidos con reserva, revisión, retiro en el local y la **tabla única de estados** con su historial (`SIS-5`). | Pasos 4 y 6 | ⚪ |
+| 8 | 9 · [pedidos-b2b-venta](pedidos-b2b-venta/spec.md) | La caja factura los pedidos, sin percepciones (`FISC-3`); aviso con el día de entrega. **Hito: E2E fase 14**, el circuito de la etapa 1 completo. | Pasos 2, 4 y 7 | ⚪ |
+| **Etapa 2 — Entrega, recepción y devoluciones** | | | | |
+| 9 | 10 · [fecha-entrega-zonas](fecha-entrega-zonas/spec.md) | Zonas, horario de corte, fechas sin reparto y fecha de entrega o de retiro. | Paso 7 | ⚪ |
+| 10 | 25 · [devolucion-no-fiscal](devolucion-no-fiscal/spec.md) | La devolución que corrige presupuestos y remitos. | Pasos 1 y 4 | ⚪ |
+| 11 | 11 · [entregas-hoja-carga](entregas-hoja-carga/spec.md) | Cargas, paradas, parciales, entregar en el local, pendientes para la caja y `registrarBaja()`. | Pasos 8, 9 y 10 | ⚪ |
+| 12 | 12 · [recepcion-tienda](recepcion-tienda/spec.md) | La tienda cuenta, confirma y la compra entra sola. | Pasos 10 y 11 | ⚪ |
+| 13 | 13 · [devoluciones-cambios](devoluciones-cambios/spec.md) | Devoluciones y cambios entre tienda y proveedor. **Hito:** de punta a punta, del pedido a la recepción y la devolución. | Pasos 11 y 12 | ⚪ |
+| **Etapa 3 — Marketplace abierto** | | | | |
+| 14 | 14 · [directorio-verificacion](directorio-verificacion/spec.md) | Verificación, directorio y catálogo público. | Paso 6 | ⚪ |
+| 15 | 15 · [seguir-comunicados](seguir-comunicados/spec.md) | Seguir proveedores y comunicados. | Paso 14 | ⚪ |
+| 16 | 16 · [promociones-proveedor](promociones-proveedor/spec.md) | Promociones en el carrito, el pedido y la factura. | Pasos 7 y 15 | ⚪ |
+| 17 | 17 · [precios-programados](precios-programados/spec.md) | Cambios de precio con fecha y su comunicado. | Paso 15 | ⚪ |
+| **Etapa 4 — Módulo de calle** | | | | |
+| 18 | 18 · [preventa-cartera](preventa-cartera/spec.md) | Módulo, perfiles, permisos, zonas de venta, cartera y panel. | Paso 8 | ⚪ |
+| 19 | 19 · [calle-preventista](calle-preventista/spec.md), parte 1 | `/calle`: ruta, ficha, visitas, pedido del preventista y devolución. | Paso 18 | ⚪ |
+| 20 | 20 · [calle-reparto-caja](calle-reparto-caja/spec.md) | Repartidor en el teléfono, cobros a rendir y rendición al cajero de turno. | Pasos 11 y 19 | ⚪ |
+| 21 | 19 · [calle-preventista](calle-preventista/spec.md), parte 2 | Carga, entrega en el momento, remito de entrega y cobro al entregar (D20). | Paso 20 | ⚪ |
+| 22 | 22 · [autoventa](autoventa/spec.md) | Vender desde la carga y alta rápida de clientes. | Paso 21 | ⚪ |
+| 23 | 24 · [calle-sin-conexion](calle-sin-conexion/spec.md) | Trabajo sin señal. **Hito:** el día completo del ejemplo 7. | Paso 22 | ⚪ |
+| **Cuando haga falta** | | | | |
+| — | 21 · [transferencias-stock](transferencias-stock/spec.md) | Transferencias entre sucursales. No depende de nadie: entra cuando un comercio la necesite. | — | ⚪ |
+| — | 4 · [percepciones-venta](percepciones-venta/spec.md) y 5 · [percepciones-compras-reporte](percepciones-compras-reporte/spec.md) | **Pospuestas** (decisión del usuario, 06/12/2026; `FISC-3`). Se retoman con el contador (V1 a V10 y V1 a V4) y después se suman a las specs 9 y 12. | El usuario | ⏸️ |
+
+En la última columna: ⚪ sin escribir · 🟡 plan o tareas para aprobar · 🔵 en implementación · 🟢 implementada.
+
+**Por qué este orden:**
+- **El núcleo primero** (pasos 1 y 2): todo lo demás vende, cobra o compra a través de `crearVenta()`, `crearCompra()` y `buscarCajaAbierta()`. Hacerlos antes evita tocar dos veces las mismas rutas.
+- **Una etapa usable por vez:** al final de la etapa 1 un proveedor ya trabaja con sus clientes, aunque falten el reparto y la calle.
+- **La calle al final:** es un módulo opcional y se apoya en la entrega (paso 11) y en los cobros a rendir (paso 20). La spec 19 se parte en dos porque su segunda parte necesita la 20.
+
+---
 
 **Ya cubierto por otra spec:** el envío de la factura por WhatsApp con link público (§14.1 del borrador) lo resolvió [SPEC-COMP-002](../link-compartir-comprobante/spec.md).
 
 **Notas del usuario para las specs que vienen:**
 - **Cobro de lo entregado** (04/12/2026): la tienda pide, el pedido queda pendiente de pago, el proveedor entrega con la factura y cobra, y después registra en el sistema que la factura se pagó y con qué medio. Se reparte así:
   - spec 8: la condición de pago del pedido (cuenta corriente, contra entrega o anticipado);
-  - spec 9 (✅): la venta sigue esa condición. A cuenta corriente, deuda con el vencimiento del plazo del cliente; **contra entrega, a cuenta corriente sin vencimiento** (si no paga, queda así en la cuenta corriente); anticipado, se cobra en la venta;
-  - spec 11: al marcar la entrega, registrar el cobro y su medio (efectivo, transferencia, cheque), con la caja abierta. **Decidido (✅ 04/12/2026):** el cobro se aplica **a esa factura**, que queda Pagada, Pago parcial o Pendiente (spec 3 en 1.2.0, su D8); si la tienda no paga en la entrega, la factura queda en la cuenta corriente;
-  - spec 20 (✅): el repartidor cobra desde el teléfono como **cobro a rendir**: el recibo sale en el momento y la plata entra en la caja del local al recibir la rendición.
+  - spec 9: la venta sigue esa condición. A cuenta corriente, deuda con el vencimiento del plazo del cliente; **contra entrega, a cuenta corriente sin vencimiento hasta la entrega, y vence el día en que se entrega** (decisión del usuario del 05/12/2026, `CTA-4`; antes no vencía nunca); anticipado, se cobra en la venta;
+  - spec 11: al marcar la entrega, registrar el cobro y su medio (efectivo, transferencia, cheque), con la caja abierta de la sucursal; sin ella, queda como "Cobro por registrar" (`CAJA-6`). **Decidido (✅ 04/12/2026):** el cobro se aplica **a esa factura**, que queda Pagada, Pago parcial o Pendiente (spec 3 en 1.2.0, su D8); si la tienda no paga en la entrega, la factura queda en la cuenta corriente;
+  - spec 20: el repartidor cobra desde el teléfono como **cobro a rendir**: el recibo sale en el momento y la plata entra en la caja del local al recibir la rendición. Desde el 05/12/2026, **todo lo que se cobra en la calle es un cobro a rendir**, también lo que el preventista cobra al entregar en el momento, que espera la factura del pedido (`CALLE-2`).
+- **Revisión del flujo completo** (05/12/2026): el usuario decidió la **carga del preventista** (lo que lleva sale del disponible y se concilia a la vuelta), que **todo lo que se cobra en la calle es un cobro a rendir**, que **en un pedido la factura, el presupuesto y el remito descuentan stock** (con la devolución no fiscal de la spec 25) y que **el contra entrega vence el día de la entrega**. Las reglas que salen de eso y los cambios en cada spec están en [flujo-y-reglas.md](flujo-y-reglas.md).
+- **Proveedor con local** (06/12/2026): revisando un día completo (mostrador, Marketplace, preventistas y repartidores en la misma sucursal), el usuario pidió sumar la **caja compartida** (spec 26) y el **retiro en el local** (specs 8, 10 y 11), y después la **rendición al cajero de turno**, la **autoventa** (spec 22), la **tabla única de estados** y el **día de entrega en el aviso**. Todo aprobado el 06/12/2026. El día está contado en el [ejemplo 7](../../docs/negocio/portal-proveedores-ejemplos.md).
 
-**Posteriores** (sin spec por ahora, §13 y §14.2 del borrador): pedido sugerido según stock mínimo, comisiones de preventistas, comunicados por email y WhatsApp, varios depósitos de salida por pedido, bonificaciones del rubro, COT, catálogo por link y comisión por venta.
+**Posteriores** (sin spec por ahora, §13 y §14.2 del borrador): pedido sugerido según stock mínimo, comisiones de preventistas, comunicados por email y WhatsApp, varios depósitos de salida por pedido, bonificaciones del rubro, COT, catálogo por link y comisión por venta. Fuera del portal, en el núcleo ([flujo-y-reglas §2.3](flujo-y-reglas.md)): historial de movimientos de stock, pantalla de bajas manuales y anular recibos de la oficina. La caja compartida ya tiene spec (la 26).
 
 ---
 
@@ -94,7 +154,7 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 | PROV-D18 | Lanzamiento por etapas | este mapa |
 | PROV-D19 | El POS no vende stock reservado | 8 |
 | PROV-D20 | Preventa incluida en el Plan Proveedor | 2, 18 |
-| PROV-D21 | Autoventa con el camión como sucursal `VEHICULO` | ❌ Descartada (05/12/2026) |
-| PROV-D22 | En la calle, sin crédito o con deuda vencida: contado | No aplica: la calle no vende; el crédito manda el pedido a revisión (19) |
+| PROV-D21 | Autoventa con el camión como sucursal `VEHICULO` | ❌ Descartada (05/12/2026). La autoventa volvió el 06/12/2026 sin camión como sucursal: vende desde la carga y factura la caja (spec 22) |
+| PROV-D22 | En la calle, sin crédito o con deuda vencida: contado | En la autoventa, sí: solo al contado (spec 22, `CALLE-9`). En el pedido del preventista, el crédito lo manda a revisión (19) |
 | PROV-D23 | Ticket por Bluetooth y por WhatsApp | ❌ Descartada (05/12/2026); el detalle por WhatsApp queda en la 19 |
 | PROV-D24 | Diferencias en la entrega con NC y código de motivo | 11, 13 |

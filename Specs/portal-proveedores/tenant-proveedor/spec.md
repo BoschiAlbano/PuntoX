@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-002` |
-| **Versión** | `1.1.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-03 |
+| **Versión** | `1.1.4` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | SaaS (tenants y planes), Superadmin, Permisos y roles, Menú, Onboarding, Configuración |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 2, etapa 0 |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §1.4, §1.5, §2.3–2.5, §2.6.2, §7.1, §8.1, §8.2 (`PerfilProveedor`), §10.1 · `PROV-D1`, `PROV-D2`, `PROV-D9`, `PROV-D20` (solo el plan) |
@@ -15,10 +15,13 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.1.4 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-03 | Borrador: relevamiento del código, decisiones D1 a D10 propuestas y preguntas abiertas Q1 a Q4. |
 | 1.1.0 | 2026-12-03 | Spec aprobada por el usuario: D1 a D10 confirmadas y Q1 a Q4 resueltas con la propuesta. |
 | 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones: la autoventa (spec 22) y el ticket por Bluetooth (spec 23) se descartaron, la calle no factura (spec 19, 1.3.0) y la "caja de calle" pasó a ser cobros a rendir (spec 20). |
+| 1.1.2 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. La R6 deja de remitir "a la spec 8" sin regla: el depósito de pedidos **no se puede cambiar ni desactivar** mientras tenga pedidos sin facturar o sin entregar, o cargas de preventista abiertas (`STOCK-12`, dueña la spec 8). Esta spec guarda y valida el depósito; el bloqueo lo suma la spec 8, que es la que crea los pedidos. Sin cambios de decisiones. |
+| 1.1.3 | 2026-12-06 | Se actualiza una referencia, sin cambiar decisiones: la autoventa volvió (spec 22) y define su permiso `calle_autoventa`. |
 
 ---
 
@@ -153,7 +156,7 @@ Migración: `Tenant.Tipo` arranca en `TIENDA` para todos los comercios existente
 3. **R3 — La seguridad está en la API:** el menú y `ProtectRoute` solo ocultan; quien decide es `getAuthContext` con `tipoComercio`.
 4. **R4 — Plan coherente:** un comercio solo puede tener un plan de su tipo o sin tipo, en el alta y en cada cambio de plan. Si el plan es de otro tipo, responde 400 "Ese plan es para proveedores" (o "…para tiendas").
 5. **R5 — Permisos coherentes:** el rol de un comercio solo puede tener claves de los módulos de su tipo. Un administrador de tienda no puede guardar un rol con `publicaciones:set`.
-6. **R6 — Depósito de pedidos:** tiene que ser una sucursal **activa** del mismo comercio, validada con `src/lib/tenant/pertenencia.ts`. Qué pasa con los pedidos si después se desactiva esa sucursal lo define la spec 8.
+6. **R6 — Depósito de pedidos:** tiene que ser una sucursal **activa** del mismo comercio, validada con `src/lib/tenant/pertenencia.ts`. Cuando existan pedidos (spec 8), el depósito **no se puede cambiar ni desactivar** mientras tenga pedidos sin facturar o sin entregar, o cargas de preventista abiertas ([`STOCK-12`](../flujo-y-reglas.md#52-stock)): esa validación la suma la spec 8 en esta misma pantalla y en la de sucursales.
 7. **R7 — Multi-tenant:** el perfil se lee y se guarda con el `tenantId` de la sesión, nunca del body.
 8. **R8 — Sin cambios para las tiendas:** para un comercio `TIENDA`, el menú, las pantallas, el onboarding, el editor de roles y la API se comportan igual que antes.
 
@@ -183,7 +186,7 @@ Los permisos del borrador (§7.1) se implementan como módulos de tres niveles (
 | `DEVOLUCIONES_GESTIONAR` | `devoluciones` | Proveedor | 13 |
 | `COMUNICADOS_CREAR` | `comunicados` | Proveedor | 15 (también lo usan las promociones, spec 16) |
 
-`_VER` pasa a `:page` y `:get`, y `_EDITAR`, `_GESTIONAR`, `_PEDIR` y `_CREAR` pasan a `:set`. Los permisos del módulo de calle (`PREVENTA_*`, `REPARTO_OPERAR`) se definen en sus specs (18 a 20). Los de autoventa no se usan: la autoventa se descartó.
+`_VER` pasa a `:page` y `:get`, y `_EDITAR`, `_GESTIONAR`, `_PEDIR` y `_CREAR` pasan a `:set`. Los permisos del módulo de calle (`PREVENTA_*`, `REPARTO_OPERAR`) se definen en sus specs (18 a 20). El de autoventa (`calle_autoventa`) lo define la spec 22.
 
 ---
 

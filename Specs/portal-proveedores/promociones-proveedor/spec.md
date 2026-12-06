@@ -3,21 +3,23 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-013` |
-| **Versión** | `1.1.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.1.2` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-06 |
 | **Módulos relacionados** | Portal del proveedor (promociones), Marketplace (catálogo, carrito, pedidos), POS en modo pedido, Comunicados |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 16, etapa 3 |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §4.3, §4.2 (tipo `PROMOCION`), §2.6.4 (inicio del Marketplace: promociones destacadas), §8.2 (`PromocionProveedor`, `PromocionProveedorArticulo`; `DetallePedidoB2B.PromocionId`) |
 | **Depende de** | [SPEC-PROV-005](../pedidos-b2b-reserva/spec.md) (carrito y pedido), [SPEC-PROV-012](../seguir-comunicados/spec.md) (comunicado `PROMOCION` y audiencias); usa [SPEC-PROV-006](../pedidos-b2b-venta/spec.md) (facturar el pedido) y [SPEC-PROV-011](../directorio-verificacion/spec.md) (catálogo público) |
-| **Habilita** | Pedidos de la calle con promociones (specs 19 y 22) |
+| **Habilita** | Pedidos de la calle con promociones (spec 19) |
 
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.1.2 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D13 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D13 confirmadas y Q1 a Q6 resueltas con la propuesta (la promoción por cantidad vale pero no se suma; la factura respeta el precio del pedido; lo agregado al facturar va a precio de lista; sin promociones en el mostrador; el comunicado cuenta para el límite; sin "llevá 10, pagá 9"). |
+| 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones; falta que el usuario apruebe el texto. La autoventa (spec 22) se descartó: los pedidos de la calle con promociones son solo de la spec 19. Que el pedido ya enviado conserva su precio cuando termina una promoción queda también en [flujo-y-reglas](../flujo-y-reglas.md) §6.7. |
 
 ---
 
@@ -336,6 +338,6 @@ El usuario aprobó las seis propuestas.
 | Q1 | El artículo puede tener además la **promoción por cantidad** de hoy ("llevando 6, 10 % off"). ¿Se aplica también en el Marketplace? ¿Se suma a la otra? | **Se aplica**, como en el mostrador, pero **no se suma**: si un renglón alcanza las dos, se toma el menor precio. |
 | Q2 | Si la promoción **termina** mientras el pedido espera ser facturado, ¿qué precio lleva la factura? | **El del pedido**, con la promoción. La tienda pidió cuando estaba vigente. |
 | Q3 | Lo que el proveedor **agrega al facturar** en el POS, ¿lleva la promoción? | **No automáticamente**: toma el precio de la lista del cliente, como ahora. El proveedor lo puede bajar a mano, con sus permisos. |
-| Q4 | ¿Las promociones valen también para las ventas del **mostrador** del proveedor (POS sin pedido)? | **No en esta spec**: son del Marketplace. Los pedidos que tome el preventista en la calle sí las van a usar (specs 19 y 22), porque son pedidos. |
+| Q4 | ¿Las promociones valen también para las ventas del **mostrador** del proveedor (POS sin pedido)? | **No en esta spec**: son del Marketplace. Los pedidos que tome el preventista en la calle sí las van a usar (spec 19), porque son pedidos. |
 | Q5 | El comunicado de la promoción, ¿cuenta para el **límite de 3 por día**? | **Sí**: lo decide el proveedor, como un comunicado escrito a mano. El cupo se controla al guardar la promoción, como en cualquier programado (R4 de la spec 15): si ese día ya no tiene cupo, la pantalla lo avisa y se puede elegir otro día para el aviso. |
 | Q6 | ¿Hace falta **"llevá 10, pagá 9"** o regalos? | **No por ahora**: el porcentaje y el precio especial cubren la mayoría de los casos. Si hace falta, va en otra spec. |
