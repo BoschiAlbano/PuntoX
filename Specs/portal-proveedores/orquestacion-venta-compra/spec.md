@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-VENT-001` |
-| **Versión** | `1.2.1` |
+| **Versión** | `1.3.0` |
 | **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Fecha de actualización** | 2026-12-07 |
 | **Módulos relacionados** | Ventas, Compras, Caja, Cuenta corriente, Gastos, Facturación Electrónica (ARCA), Stock |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 1, etapa 0 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `CAJA-2` a `CAJA-5` y da la opción `descuentaStock` que usa `STOCK-3` |
@@ -22,6 +22,7 @@
 | 1.1.0 | 2026-12-03 | Spec aprobada por el usuario: D1 a D7 confirmadas. **Q1:** la caja abierta es obligatoria para cualquier movimiento de dinero, en efectivo o no; que la compra en cuenta corriente la exija es correcto y deja de figurar como rareza (nueva R8). La venta diferida sigue sin exigirla al vendedor. **Q2:** las rutas pasan a usar la sucursal del header `x-sucursal-id` (y la `EsDefault` si no viene), como la Nota de Crédito: es el **único cambio visible** de la spec (D6, R9). **Q3:** el gancho va también en `crearCompra()`. |
 | 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones: la autoventa (spec 22) y el ticket por Bluetooth (spec 23) se descartaron, la calle no factura (spec 19, 1.3.0) y la "caja de calle" pasó a ser cobros a rendir (spec 20). |
 | 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. **Caja de la sucursal** (`CAJA-3` a `CAJA-5`): el relevamiento encontró que cada ruta busca la caja a su manera y que la mayoría no mira la sucursal (E11), así que una venta de una sucursal puede entrar en la caja abierta en otra. Pasa a estar **dentro** del alcance (antes decía que no): un helper del núcleo busca la caja abierta del usuario **en la sucursal de la operación** y lo usan todas las rutas que mueven plata; un usuario no puede tener dos cajas abiertas; el cobro de cuenta corriente y el pago a proveedores toman la sucursal del header (nueva D8, R8, nueva R10, escenarios y tests). Es un paso aparte, después del de la sucursal. **Opción `descuentaStock`** en `crearVenta()` (D3): la decisión del usuario del 05/12/2026 de que un pedido descuente stock con cualquier comprobante, sin mirar la configuración (`STOCK-3`), necesita que quien llama pueda pedirlo. |
+| 1.3.0 | 2026-12-07 | Decisiones del usuario durante la implementación, a partir de los tests de caracterización (tareas 1 y 2). **E12:** la ruta de ventas llama a `createCuentaCorrienteCliente` con la sucursal y la caja invertidas (`comprobantes/route.ts:478-488` contra `services/comprobantes.ts:781`). Hoy ninguna pantalla usa ese camino. **Se corrige en `crearVenta()`** (tarea 4) para que el núcleo no herede el error. **E13:** sin sucursal `EsDefault`, la venta falla con un 500 genérico (`TypeError`) y el 401 "Error, Sucursal no encontrada" nunca sale. **Desde la sucursal del header** (tarea 5), sin ninguna sucursal responde ese 401. Los dos son cambios visibles a propósito, sumados a R1. |
 
 ---
 
@@ -125,7 +126,7 @@ Con la caja de la sucursal (D8, paso aparte), cambian también estas rutas, sin 
 
 ### 5.3 Reglas
 
-1. **R1 — Sin cambios visibles:** para el mismo body, la misma sesión, la misma sucursal y la misma base, cada ruta devuelve el mismo status y el mismo cuerpo que antes, y deja la base en el mismo estado. Las únicas diferencias son de dónde sale la sucursal (R9) y la caja de la sucursal (R10).
+1. **R1 — Sin cambios visibles:** para el mismo body, la misma sesión, la misma sucursal y la misma base, cada ruta devuelve el mismo status y el mismo cuerpo que antes, y deja la base en el mismo estado. Las únicas diferencias son de dónde sale la sucursal (R9), la caja de la sucursal (R10) y las dos correcciones decididas el 07/12/2026: el orden de sucursal y caja en la cuenta corriente de cliente (E12) y el 401 de una venta sin sucursal (E13).
 2. **R2 — Una sola transacción:** el comprobante, sus renglones, el stock, la caja, la cuenta corriente, el contador y lo que haga `alConfirmar` se confirman juntos o no se confirma nada.
 3. **R3 — Orden:** primero las validaciones (sin escribir nada), después la transacción con el gancho al final, y después de confirmarla: aviso de stock bajo y ARCA en la venta, y resolución del aviso de stock bajo en la compra.
 4. **R4 — Multi-tenant:** las funciones reciben el `tenantId` y filtran por él todas las lecturas (cliente, artículos, proveedor, configuración), igual que hoy. Nunca lo sacan de `datos`.

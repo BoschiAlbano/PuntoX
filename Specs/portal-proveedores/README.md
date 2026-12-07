@@ -74,7 +74,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | Paso | Spec | Qué deja listo | Espera a | Plan y tareas |
 |---|---|---|---|---|
 | **Etapa 0 — Preparación** | | | | |
-| 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, `buscarCajaAbierta()` y la caja de la sucursal (`CAJA-3`). Sin cambios visibles. | — | ⚪ |
+| 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, `buscarCajaAbierta()` y la caja de la sucursal (`CAJA-3`). Sin cambios visibles. | — | 🔵 [plan](orquestacion-venta-compra/plan.md) y [tareas](orquestacion-venta-compra/task.md) |
 | 2 | 26 · [caja-compartida](caja-compartida/spec.md) | La opción "Caja compartida" y el arreglo del control de pendientes del cierre. | Paso 1 | ⚪ |
 | 3 | 2 · [tenant-proveedor](tenant-proveedor/spec.md) | El comercio proveedor: tipo, Plan Proveedor, módulos y `PerfilProveedor`. | — | ⚪ |
 | **Etapa 1 — La distribuidora con sus clientes** | | | | |
