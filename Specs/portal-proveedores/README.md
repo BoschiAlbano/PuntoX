@@ -6,7 +6,7 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 |---|---|
 | **Borrador de origen** (archivado el 05/12/2026) | [docs/archivo/portal-proveedores-marketplace.md](../../docs/archivo/portal-proveedores-marketplace.md) (`SPEC-PROV-001`, v2.6.0) e [investigación del rubro](../../docs/negocio/portal-proveedores-investigacion.md) |
 | **Ejemplos prácticos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso de punta a punta que recorre todas las specs |
-| **Flujo y reglas** | [flujo-y-reglas.md](flujo-y-reglas.md): cómo trabaja el portal de punta a punta y las reglas transversales (caja, stock, cuenta corriente, comprobantes, tienda y calle), cada una con su spec dueña. ✅ Aprobado el 06/12/2026 |
+| **Flujo y reglas** | [flujo-y-reglas.md](flujo-y-reglas.md): cómo trabaja el portal de punta a punta y las reglas transversales (caja, stock, cuenta corriente, comprobantes, tienda y calle), cada una con su spec dueña. ✅ Aprobado el 06/12/2026 (1.4.1, con T19 y T5, el 09/12/2026) |
 | **Fecha de la división** | 2026-12-03 |
 | **Convenciones** | [Specs/README.md](../README.md) (fases, equipo de agentes, E2E) |
 

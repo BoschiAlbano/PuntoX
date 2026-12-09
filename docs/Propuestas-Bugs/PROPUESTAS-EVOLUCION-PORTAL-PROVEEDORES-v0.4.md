@@ -366,23 +366,40 @@ Metodología acordada: una herramienta desarrolla y otra audita según riesgo, c
 
 Completar una fila por propuesta o grupo. Estados sugeridos: **PENDIENTE / APROBADA PARA DISEÑO / APROBADA PARA IMPLEMENTACIÓN / REFORMULAR / POSPUESTA / DESCARTADA / YA RESUELTA**. Una aprobación de diseño no es autorización de implementación.
 
-| Grupo / IDs | Decisión | Responsable | Hito | Observaciones |
+**Completado el 09/12/2026** después de contrastar el documento con el repositorio (`master` posterior a [SPEC-COR-001](../../Specs/correcciones-auditoria/spec.md)). La columna **Decisión** dice lo que ya se decidió; la columna **Recomendación**, lo que se propone y todavía hay que acordar. "Aprobada" significa que el cambio ya está escrito en la spec y el usuario aprobó su texto el 09/12/2026; se implementa cuando le toque a esa spec.
+
+| Grupo / IDs | Decisión | Recomendación | Hito | Observaciones |
 |---|---|---|---|---|
-| Integridad TEC-01–10 | PENDIENTE | — | — | |
-| Estados y permisos DIS-01–05/12–15, OFF-01 | PENDIENTE | — | — | |
-| Caja DIS-06 | PENDIENTE | — | — | |
-| Tenant y despacho DIS-07/08, FUN-23 | PENDIENTE | — | — | |
-| Precios y comunicados DIS-09–11 | PENDIENTE | — | — | |
-| Compra recurrente FUN-01/02 | PENDIENTE | — | — | |
-| Promociones FUN-03–06 | PENDIENTE | — | — | |
-| Condiciones y crédito FUN-07/FIN-04 | PENDIENTE | — | — | |
-| Retiro y recepción FUN-08/11 | PENDIENTE | — | — | |
-| Adquisición/comparador FUN-09/10 | PENDIENTE | — | — | |
-| Finanzas FUN-12–17, FIN-01–08 | PENDIENTE | — | — | |
-| Fiscal FUN-18/26/27 | PENDIENTE | — | — | |
-| Inventario FUN-19–22/25, AUD-INV-01/02 | PENDIENTE | — | — | |
-| Logística FUN-24, AUD-LOG-01/02 | PENDIENTE | — | — | |
-| Analíticas FUN-28–34, AUD-ANA-01/02 | PENDIENTE | — | — | |
+| TEC-01 Stock en ventas simultáneas | **YA RESUELTA (parcial)** | Lo que falta, con la spec 8 | H0–H1 | SPEC-COR-001 (tarea 10): la venta descuenta con una actualización condicional y rechaza si no alcanza, también por componente de combo. Falta proteger el **disponible** (stock − reservado − en la calle): es la R1 y la D2 de la [spec 8](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md). |
+| TEC-05 Numeración simultánea | **YA RESUELTA** | — | H0 | SPEC-COR-001 (tarea 9): lock transaccional por tenant y tipo antes de buscar el contador. |
+| TEC-02, TEC-06 Caja por tenant y sucursal | **YA PLANIFICADA** | Terminar SPEC-VENT-001 (tareas 6–9) antes que cualquier spec nueva | H0 | Sin trabajo duplicado. El cierre de caja con una sucursal sin acceso sigue en el ROADMAP (2b). |
+| TEC-08 Pruebas con base aislada | PENDIENTE | **Sí**, antes de las reservas B2B | H0 | Lo concurrente de SPEC-COR-001 se probó solo con la base simulada. Aclarar con el equipo qué base usa cada uno: el documento dice que la base es compartida con producción y la del `.env` local es de desarrollo. |
+| TEC-03 Importes recalculados en el servidor | PENDIENTE | **Sí**, antes de facturar pedidos B2B | H1 | El pedido B2B ya lo exige (R2 de la spec 8); falta verificar venta y compra de hoy. |
+| TEC-07 Idempotencia | PENDIENTE | Sí, antes de reintentos automáticos | H1 | La calle ya tiene `OperacionCalle` (spec 20, D17); faltan mostrador, compras y cobros. |
+| TEC-04 Timeout de la transacción | PENDIENTE | **No** sin medir antes | — | Coincide con el documento. |
+| TEC-09 Errores de dominio | PENDIENTE | Baja prioridad | H5 | Limpieza; no bloquea nada. |
+| TEC-10 Aviso fiscal y recuperación | **YA RESUELTA (parcial)** | Lo que falta, con los avisos B2B | H1 | SPEC-COR-001 (tarea 1): resultado incierto de ARCA → PENDIENTE y recuperación del CAE antes de reemitir. Falta el aviso deduplicado de la spec 9. |
+| DIS-01 Entrega sin señal de un pedido facturado | **APROBADA** (texto de la spec aprobado el 09/12/2026) | Implementar con su spec | H4 | Confirmada: faltaba la transición. [flujo-y-reglas](../../Specs/portal-proveedores/flujo-y-reglas.md) 1.4.0 suma **T19** y aclara T5 (no reservar lo ya entregado); [spec 24](../../Specs/portal-proveedores/calle-sin-conexion/spec.md) 1.3.0, Q11. |
+| DIS-02 Permisos de autoventa en gastos y rendición | **APROBADA** (texto de la spec aprobado el 09/12/2026) | Implementar con su spec | H4 | Confirmada. [Spec 20](../../Specs/portal-proveedores/calle-reparto-caja/spec.md) 1.6.0: `calle_autoventa:set` en `/api/calle/gastos` y `/api/calle/rendicion` (D13, §5.2). |
+| DIS-04 Autoventa sin señal | **APROBADA** (texto de la spec aprobado el 09/12/2026) | Implementar con su spec | H4 | Confirmada: la spec 22 (Q3) la dejó para la 24, que no la tenía. [Spec 24](../../Specs/portal-proveedores/calle-sin-conexion/spec.md) 1.3.0: D19, tipos `AUTOVENTA` y `ALTA_RAPIDA`, Q12 y Q13. |
+| DIS-03, DIS-05, DIS-12–15, OFF-01 Contratos de calle | PENDIENTE | Una sola revisión de las specs de calle **antes de planificar la etapa 4**, no ahora | H4 | No verificados; no bloquean las etapas 0 a 3. |
+| DIS-06 Suplencia de caja | PENDIENTE | Revisar antes de un piloto con caja compartida | H4 | Hoy es una decisión deliberada (`CAJA-7`). |
+| DIS-07, DIS-08, FUN-23 Tenant y depósito | **YA RESUELTA** (decisión vigente) | Mantener tipo único y depósito único; reabrir solo con un cliente real | — | Decididos en las specs 2 y 8. |
+| DIS-09–11 Precios programados, cupos y comunicados | PENDIENTE | Verificar al planificar las specs 15 a 17 | H3 | Sin segunda verificación concluyente. |
+| FUN-01 Repetir pedido | **APROBADA** (texto de la spec aprobado el 09/12/2026) | Implementar con su spec | H1 | [Spec 8](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) 1.7.0: D21, Q10 y Q11. Sin ruta nueva. |
+| FUN-02 Reposición sugerida | PENDIENTE | Después de la recepción (spec 12) | H3 | Usa `StockMinimo` y el factor de la asociación. |
+| FUN-11 Alertas de costo en la recepción | **APROBADA** (texto de la spec aprobado el 09/12/2026) | Implementar con su spec | H2 | [Spec 12](../../Specs/portal-proveedores/recepcion-tienda/spec.md) 1.4.0: D17, R12, Q7 y Q8. Solo informa; no bloquea. |
+| FUN-08 Facturar y entregar en el local | PENDIENTE | Verificar primero | H2 | Ya existe en parte: T16 `ENTREGAR_EN_LOCAL` y el retiro (spec 8, D17). |
+| FUN-03, FUN-04 Bonificaciones y escalas | PENDIENTE | Diseñar con el contador; no construir todavía | H3 | Tocan factura, costo y recepción. |
+| FUN-05, FUN-06 Combos y pronto pago | PENDIENTE | Posponer | H5 | — |
+| FUN-07, FIN-04 Condiciones por cliente y crédito comprometido | PENDIENTE | Verificar lo que ya cubren las specs 3 y 8 | H1 | La spec 8 (D6) ya guarda en la ficha del cliente las condiciones que acepta; el documento lo daba por global. |
+| FUN-09, FUN-10 Catálogo público y comparador | PENDIENTE | Posponer hasta validar el Marketplace básico | H5 | — |
+| FUN-12 Recordatorios de vencimiento | PENDIENTE | **Sí**, cuando la cuenta corriente esté implementada | H3 | Barata; sin integración bancaria. |
+| FUN-13–17, FIN-01–08 Finanzas | PENDIENTE | Posponer PSP, QR, links y ECHEQ. Verificar FIN-01 (saldo a favor) con la spec 3 | H4–H5 | FUN-17 solo si se aceptan cheques. |
+| FUN-18, FUN-26, FUN-27 Fiscal | PENDIENTE | Consultar al contador antes del piloto | — | Las specs 4 y 5 siguen pospuestas. |
+| FUN-19–22, FUN-25, AUD-INV-01/02 Inventario | PENDIENTE | Posponer; escaneo como piloto | H5 | — |
+| FUN-24, AUD-LOG-01/02 Logística | PENDIENTE | Custodia antes de cambios de repartidor; rutas, posponer | H4–H5 | — |
+| FUN-28–34, AUD-ANA-01/02 Analíticas | PENDIENTE | FUN-32 (clientes inactivos) y el diccionario de métricas primero | H3 | Conservar los datos desde el principio. |
 
 **Resultado esperado de la evaluación:** segmento objetivo, correcciones aceptadas, funcionalidades priorizadas, decisiones pendientes de contador/usuarios, responsables y próxima spec a trabajar. Actualizar documentación y plan SDD solamente después del acuerdo.
 

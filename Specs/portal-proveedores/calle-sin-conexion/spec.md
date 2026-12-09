@@ -3,24 +3,26 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-CALLE-006` |
-| **Versión** | `1.2.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.3.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026 y los cambios de la 1.3.0 el 09/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-09 |
 | **Módulos relacionados** | Módulo de calle (`/calle`), Pedidos B2B, Entregas, Cobros a rendir, PWA |
 | **Mapa** | [Portal de Proveedores](../README.md): spec 24, la última de la etapa 4 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `CALLE-7`; comparte `STOCK-9` y `CALLE-5`; usa `STOCK-8` y `CALLE-4` (spec 19) y `CALLE-2` (spec 20) |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md): §5.5 ("Conectividad": cola local y sincronización), §13 (etapa 4, "Preventa y autoventa sin conexión") · `PROV-D3`. **Sin CAEA**: la calle no factura (spec 19, 1.3.0), así que la facturación sin señal del borrador ya no hace falta. |
-| **Depende de** | [SPEC-CALLE-002](../calle-preventista/spec.md) (preventista en `/calle`) y [SPEC-CALLE-003](../calle-reparto-caja/spec.md) (repartidor y cobros a rendir); toca la decisión D9 de [SPEC-PWA-001](../../instalar-app-pwa/spec.md) (sin service worker) |
+| **Depende de** | [SPEC-CALLE-002](../calle-preventista/spec.md) (preventista en `/calle`) y [SPEC-CALLE-003](../calle-reparto-caja/spec.md) (repartidor y cobros a rendir); desde 1.3.0, [SPEC-CALLE-004](../autoventa/spec.md) (autoventa, D19); toca la decisión D9 de [SPEC-PWA-001](../../instalar-app-pwa/spec.md) (sin service worker) |
 | **Habilita** | — |
 
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-05 | Primera versión: paquete del día en el teléfono, cola de operaciones con clave única, sincronización con las reglas del servidor, service worker solo para `/calle`. Preguntas Q1 a Q7. |
 | 1.1.0 | 2026-12-05 | Spec aprobada por el usuario: D1 a D17 confirmadas y Q1 a Q7 resueltas con la propuesta. Sobre Q1, el usuario **autoriza usar el service worker en toda la app si hace falta**: se arranca solo con `/calle` (lo único que necesita trabajar sin señal), y extenderlo ya no pide preguntar, solo anotarlo en la spec que lo use. |
 | 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)), con dos decisiones del usuario del 05/12/2026: la **carga del preventista** y **todo lo que se cobra en la calle es un cobro a rendir**. Falta que el usuario apruebe el texto. **Carga sin señal** (nueva D18, `STOCK-8`, `STOCK-9`, `CALLE-4`): el paquete trae la carga; sin señal se entrega solo lo que queda en ella; al sincronizar, lo entregado sale de la carga y no queda "a reponer"; se define qué pasa si el pedido cae en revisión, ya se facturó o la carga ya se cerró (con `corregirBaja()`). **Cerrar sesión** (D14, `CALLE-7`): con cobros, gastos, entregas o paradas sin enviar no se puede (la Q7 pasa a la Q8). **Clave de envío** (D8): `OperacionCalle` la crea la spec 20 (D17) y esta spec le suma la cola. El ejemplo de §1 ya no anota lo cobrado: es un cobro a rendir. Cambian §1, el estado actual, el alcance, D2, D3, D8, D10, D11, D14, el modelo, la interfaz, §6, §7, §8, §9, §11 y §12 (nueva 12.2). |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
+| 1.3.0 | 2026-12-09 | Propuesta desde las [propuestas de evolución v0.4](../../../docs/Propuestas-Bugs/PROPUESTAS-EVOLUCION-PORTAL-PROVEEDORES-v0.4.md) (DIS-01, DIS-04); falta que el usuario apruebe el texto. **Autoventa sin señal** (nueva D19): la spec 22 (Q3) la dejó para esta spec, que no la tenía; `OperacionCalle.Tipo` suma `AUTOVENTA` y `ALTA_RAPIDA`. **Entrega sin señal de un pedido facturado:** usa la transición nueva T19 de [flujo-y-reglas](../flujo-y-reglas.md) 1.4.0. Preguntas Q11 a Q13. |
+| 1.3.1 | 2026-12-09 | **Aprobada por el usuario** (09/12/2026): aprobó el texto completo y las preguntas tal como se propusieron. Sin cambios de contenido. |
 
 ---
 
@@ -121,6 +123,7 @@ Relevado el 05/12/2026:
 | D16 | Panel | El panel de preventa suma, por persona, el **último envío del teléfono** ("hace 2 h") y las operaciones que llegaron con más de un día de atraso. | ✅ Confirmada (05/12/2026) |
 | D17 | Dónde se guarda | IndexedDB, con la librería **`idb`** (muy chica, solo una capa sobre IndexedDB) o sin librería (Q5). Límites: el paquete del día se arma solo con las listas de precios de su cartera, y las fotos de la cola tienen un tope de 100; al llegar al tope se pide conectarse. | ✅ Confirmada (05/12/2026) |
 | D18 | Carga y entrega sin señal (1.2.0, `STOCK-8`, `STOCK-9`, `CALLE-4`, `CALLE-7`) | • El paquete del preventista trae **su carga abierta**. Sin señal, "Entregado en el momento" deja entregar solo lo que le queda según el paquete ("Te quedan 3 en la carga") y lo descuenta enseguida de "Mi carga", con la marca "Sin enviar".<br>• Al sincronizar valen la carga y las reglas del servidor (D9): lo entregado sale de la carga y pasa a la reserva del pedido. Un pedido tomado y entregado sin señal **no queda "a reponer"** ni manda ese aviso (`STOCK-9`).<br>• Si el pedido **cae en revisión** al sincronizar, la entrega se aplica igual, porque la mercadería ya la tiene el cliente: sale de la carga y el pedido queda en revisión con la marca "Entregado" (Q4). La administración lo acepta para que pase a la caja o, si la mercadería vuelve, deshace la entrega (spec 19, D19); no lo puede rechazar (spec 19, D9).<br>• Si el pedido **ya se facturó** y no salió en el reparto, la entrega se aplica: sale de la carga, el pedido pasa a `ENTREGADO` (sale de "Para entregar"), se fija el vencimiento del contra entrega (`CTA-4`) y el cobro se aplica a la factura, sin esperar. El stock no se toca, porque bajó al facturar.<br>• Si la **carga ya se cerró** (la vuelta se registró antes de sincronizar), la entrega se aplica contra el faltante de esa carga: la baja "Faltante en calle" baja en lo entregado y ese stock vuelve (`corregirBaja()`, §5.1). Así el preventista no queda con un faltante de lo que entregó.<br>• Si no se puede aplicar (el pedido salió en el reparto, se entregó, se canceló o se anuló, o la carga no alcanza), va a **"Para revisar"** con el motivo y la mercadería sigue contando en su carga hasta que se resuelva: la administración marca "No entregado" la parada del reparto, o arma un pedido interno con lo entregado, y el preventista reenvía la entrega.<br>La pantalla de la vuelta (spec 19, D17) muestra "Último envío del teléfono de Juan: hace 2 h" (D16), para no cerrar la carga con entregas sin enviar. | ✅ Aprobada (06/12/2026) |
+| D19 | Autoventa sin señal (1.3.0, spec 22 Q3) | Con las reglas que fijó la spec 22 (Q3) y las de la entrega sin señal (D18):<br>• se vende **solo lo que queda en la carga** según el paquete (`CALLE-4`), y se descuenta enseguida de "Mi carga" con la marca "Sin enviar";<br>• **contado**, siempre; **cuenta corriente**, solo si según el paquete el cliente no tiene deuda vencida y le alcanza el crédito (como Q4);<br>• el **alta rápida** sin señal se guarda en el teléfono y se crea al sincronizar, antes que la venta que la usa (`ALTA_RAPIDA` y después `AUTOVENTA`, en ese orden en la cola); si el CUIT o DNI ya existe, la venta se asigna al cliente existente (el 409 de la spec 22) y queda con la marca "Para revisar: alta rápida" (Q12);<br>• al sincronizar valen las reglas del servidor (D9) y la operación se aplica igual, porque la mercadería ya la tiene el cliente: el pedido queda `PENDIENTE`, entregado en la calle (T3), nunca en revisión. Si el cliente ya no estaba al día, la marca "Para revisar: vendida sin señal" se ve en "Pedidos para facturar" y la caja decide al facturar (Q13);<br>• el cobro es un cobro a rendir, como siempre (`CALLE-2`). Cerrar sesión con autoventas sin enviar no se permite (`CALLE-7`). | ✅ Aprobada (09/12/2026) |
 
 ---
 
@@ -141,7 +144,7 @@ model OperacionCalle {
   TenantId         BigInt
   UsuarioId        BigInt
   Clave            String               @db.VarChar(40)   // generada en el teléfono
-  Tipo             String               @db.VarChar(30)   // VISITA, PEDIDO, ENTREGA, DEVOLUCION, PARADA, COBRO, GASTO, PAPELES, UBICACION
+  Tipo             String               @db.VarChar(30)   // VISITA, PEDIDO, ENTREGA, DEVOLUCION, PARADA, COBRO, GASTO, PAPELES, UBICACION, AUTOVENTA, ALTA_RAPIDA (1.3.0)
   Estado           EstadoOperacionCalle
   FechaDispositivo DateTime
   FechaRecepcion   DateTime             @default(now())
@@ -380,3 +383,13 @@ Eran propuestas de esta revisión (la carga en el paquete sigue a la decisión d
 | Q8 | ¿Se puede cerrar sesión con cobros o entregas sin enviar? (reemplaza la Q7 para esas operaciones) | **Propuesta: no** (`CALLE-7`). Perderlas deja un recibo sin registrar con la plata en manos del preventista, o mercadería entregada que su carga sigue contando. Con visitas, pedidos, devoluciones o papeles, se avisa como antes (D14). |
 | Q9 | ¿Qué pasa con una entrega sin señal que llega cuando la vuelta de la carga ya se registró? | **Propuesta:** se aplica contra el faltante de esa carga: la baja baja y el stock vuelve (D18). |
 | Q10 | ¿Y si al sincronizar el pedido ya se facturó, salió en el reparto o se canceló? | **Propuesta:** facturado y sin salir, se aplica y el pedido pasa a entregado; en los otros casos, "Para revisar", con la salida que propone D18. |
+
+### 12.3 Preguntas de la 1.3.0 (09/12/2026)
+
+El usuario las **aprobó el 09/12/2026** tal como se propusieron.
+
+| # | Pregunta | Propuesta |
+|---|---|---|
+| Q11 | Un pedido facturado que se entrega sin señal con **menos** de lo facturado (no le alcanzó la carga), ¿cómo queda? | **`ENTREGADO_PARCIAL`** con el motivo "Faltante en la carga" y la NC por emitir en la caja, como la entrega parcial del reparto (T14, T19). |
+| Q12 | Un alta rápida sin señal con un CUIT o DNI que ya existe, ¿qué pasa? | **La venta va al cliente existente** y queda "Para revisar: alta rápida", para que la administración confirme que es el mismo. No se crea un duplicado. |
+| Q13 | Una autoventa a cuenta corriente sin señal de un cliente que, al sincronizar, ya no estaba al día, ¿qué pasa? | **Se aplica igual** (la mercadería ya se entregó) con la marca "Para revisar: vendida sin señal"; la caja decide al facturar. La autoventa nunca queda en revisión (T3). |
