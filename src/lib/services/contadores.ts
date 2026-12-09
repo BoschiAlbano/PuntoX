@@ -1,5 +1,6 @@
 import prisma from "@/DB/prisma";
 import { Prisma } from "../../../prisma/generated/prisma";
+import { bloquearClave } from "@/lib/db/lock";
 
 /**
  * Obtiene y reserva el próximo número de comprobante para un tipo específico.
@@ -17,7 +18,18 @@ export async function getNextNumeroComprobante(
   sucursalId?: bigint | null,
   tx?: Prisma.TransactionClient,
 ): Promise<number> {
-  const db = tx || prisma;
+  // El lock advisory solo sirve dentro de una transacción: si no viene `tx`, abrimos una.
+  if (!tx) {
+    return prisma.$transaction((t) =>
+      getNextNumeroComprobante(tenantId, tipoComprobante, sucursalId, t),
+    );
+  }
+
+  // Serializa "buscar y crear" el contador: sin esto, dos pedidos simultáneos
+  // del mismo comercio y tipo podían crear dos contadores o repetir el número.
+  // La clave va sin sucursal a propósito: la búsqueda de abajo, sin sucursal,
+  // encuentra el contador de cualquiera, así que tienen que competir por el mismo lock.
+  await bloquearClave(tx, `contador:${tenantId}:${tipoComprobante}`);
 
   // Buscar contador existente
   // Nota: Mantenemos la lógica actual que ignora SucursalId si no se pasa,
@@ -35,7 +47,7 @@ export async function getNextNumeroComprobante(
     whereInput.SucursalId = sucursalId;
   }
 
-  let contador = await db.contador.findFirst({
+  let contador = await tx.contador.findFirst({
     where: whereInput,
   });
 
@@ -45,7 +57,7 @@ export async function getNextNumeroComprobante(
   // Vamos a ajustar para que sea más predecible: Si no existe, crea e inicia.
 
   if (!contador) {
-    contador = await db.contador.create({
+    contador = await tx.contador.create({
       data: {
         TenantId: tenantId,
         TipoComprobante: tipoComprobante,
@@ -56,7 +68,7 @@ export async function getNextNumeroComprobante(
     });
   }
 
-  const contadorActualizado = await db.contador.update({
+  const contadorActualizado = await tx.contador.update({
     where: { Id: contador.Id },
     data: {
       Valor: { increment: 1 },

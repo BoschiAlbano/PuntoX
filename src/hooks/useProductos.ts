@@ -322,16 +322,24 @@ export function useProductos({
     mutationFn: async ({
       productoId,
       cantidad,
+      stockAnterior,
     }: {
       productoId: number;
+      /** Stock final (anterior + lo que se suma) */
       cantidad: number;
+      /** Stock que el navegador leyó: el servidor aplica solo la diferencia */
+      stockAnterior: number;
     }) => {
       const response = await fetch("/api/productos", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ Id: productoId, Stock: cantidad }),
+        body: JSON.stringify({
+          Id: productoId,
+          Stock: cantidad,
+          StockAnterior: stockAnterior,
+        }),
       });
 
       if (!response.ok) {

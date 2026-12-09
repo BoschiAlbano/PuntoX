@@ -573,7 +573,12 @@ export async function PATCH(req: NextRequest) {
       articulo.Id,
     );
 
+    // Path de la foto anterior en el bucket: se borra después de que la base confirme (R6)
+    let fotoViejaABorrar: string | null = null;
+
     const producto = await prisma.$transaction(async (tx) => {
+      // Si la transacción se reintenta, no arrastramos un path de la corrida anterior
+      fotoViejaABorrar = null;
       // 1. Update PreciosLista (Only if provided)
       if (validarProducto.PreciosLista && validarProducto.PreciosLista.length > 0) {
         // Eliminar precios anteriores (podrías hacer upsert, pero recrear es más fácil si envían todo)
@@ -682,15 +687,6 @@ export async function PATCH(req: NextRequest) {
           try {
             const supabase = getSupabaseServiceClient();
 
-            // Borrar foto vieja si era de supabase
-            if (articulo.Foto && typeof articulo.Foto === "string" && articulo.Foto.includes("/articulos/")) {
-              const urlParts = articulo.Foto.split("/articulos/");
-              if (urlParts.length > 1) {
-                const oldPath = urlParts[1];
-                await supabase.storage.from("articulos").remove([oldPath]);
-              }
-            }
-
             const b64Data = b64.includes("base64,") ? b64.split("base64,")[1] : b64;
             const rawBuffer = Buffer.from(b64Data, "base64");
             const optimized = await optimizeImageToWebp(rawBuffer);
@@ -706,6 +702,18 @@ export async function PATCH(req: NextRequest) {
             if (!error) {
               const { data } = supabase.storage.from("articulos").getPublicUrl(fileName);
               articuloData.Foto = data.publicUrl;
+
+              // La foto vieja se borra recién cuando la transacción termine bien
+              if (
+                articulo.Foto &&
+                typeof articulo.Foto === "string" &&
+                articulo.Foto.includes("/articulos/")
+              ) {
+                const urlParts = articulo.Foto.split("/articulos/");
+                if (urlParts.length > 1) {
+                  fotoViejaABorrar = urlParts[1];
+                }
+              }
 
               await guardarEnCacheSiCorresponde({
                 codigoBarra: validarProducto.CodigoBarra ?? articulo.CodigoBarra,
@@ -768,6 +776,20 @@ export async function PATCH(req: NextRequest) {
       // 3. Update ArticuloStock (Sucursal Branch Stock)
       // Only if Stock is provided and SucursalId is available
       if (sucursalId && validarProducto.Stock !== undefined) {
+        // Con StockAnterior se aplica solo la diferencia (INV-02): si mientras tanto hubo
+        // ventas, no se pisan. Sin StockAnterior, valor absoluto como siempre.
+        // Se redondea a 3 decimales (productos por peso) para no arrastrar ruido de punto flotante.
+        const delta =
+          validarProducto.StockAnterior !== undefined
+            ? Math.round((validarProducto.Stock - validarProducto.StockAnterior) * 1000) / 1000
+            : null;
+        const stockUpdate =
+          delta === null
+            ? { Stock: validarProducto.Stock }
+            : delta === 0
+              ? {}
+              : { Stock: { increment: delta } };
+
         // Also update StockMinimo/Ubicacion if provided
         await tx.articuloStock.upsert({
           where: {
@@ -785,7 +807,7 @@ export async function PATCH(req: NextRequest) {
             Ubicacion: validarProducto.Ubicacion ?? null,
           },
           update: {
-            Stock: validarProducto.Stock,
+            ...stockUpdate,
             ...(validarProducto.StockMinimo !== undefined && {
               StockMinimo: validarProducto.StockMinimo,
             }),
@@ -798,6 +820,22 @@ export async function PATCH(req: NextRequest) {
 
       return articuloUpdate;
     });
+
+    // La base ya confirmó: recién ahora se borra la foto vieja del bucket.
+    // Si falla, no rompe la respuesta (queda un archivo huérfano).
+    const pathFotoVieja = fotoViejaABorrar as string | null;
+    if (pathFotoVieja) {
+      try {
+        const { error: errorBorrado } = await getSupabaseServiceClient()
+          .storage.from("articulos")
+          .remove([pathFotoVieja]);
+        if (errorBorrado) {
+          console.warn("No se pudo borrar la foto vieja del producto:", errorBorrado);
+        }
+      } catch (e) {
+        console.warn("No se pudo borrar la foto vieja del producto:", e);
+      }
+    }
 
     // Resolver notificaciones de stock bajo si se actualizó el stock
     if (sucursalId && validarProducto.Stock !== undefined) {

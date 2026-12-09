@@ -61,13 +61,13 @@ const OBJETIVOS: {
     key: "todas_las_listas",
     label: "Todas las listas",
     icon: <Layers className="w-4 h-4" />,
-    desc: "Modifica el precio final de todas las listas de precio.",
+    desc: "Modifica el % de ganancia de todas las listas y recalcula el precio final desde el costo.",
   },
   {
     key: "lista_especifica",
     label: "Lista especifica",
     icon: <List className="w-4 h-4" />,
-    desc: "Modifica el precio final de una sola lista.",
+    desc: "Modifica el % de ganancia de una sola lista y recalcula su precio final desde el costo.",
   },
 ];
 
@@ -307,7 +307,13 @@ export function PanelRegla({
         {/* Valor */}
         <Input
           type="number"
-          label={esPorcentaje(regla.tipo) ? "Porcentaje" : "Monto"}
+          label={
+            esPorcentaje(regla.tipo)
+              ? "Porcentaje"
+              : regla.objetivo === "costo"
+                ? "Monto"
+                : "Puntos de ganancia"
+          }
           placeholder="0"
           variant="bordered"
           min={0}
@@ -322,12 +328,14 @@ export function PanelRegla({
           }
           description={(() => {
             const sign = regla.tipo.startsWith("incremento") ? "+" : "-";
-            const unit = esPorcentaje(regla.tipo) ? "%" : "$";
-            return `Se aplicara ${sign}${regla.valor}${unit} sobre ${
-              regla.objetivo === "costo"
-                ? "el precio de costo"
-                : "el precio final de lista"
-            }`;
+            if (regla.objetivo === "costo") {
+              const unit = esPorcentaje(regla.tipo) ? "%" : "$";
+              return `Se aplicara ${sign}${regla.valor}${unit} sobre el precio de costo`;
+            }
+            // Sobre listas el ajuste va al % de ganancia, no al precio final
+            return esPorcentaje(regla.tipo)
+              ? `Se aplicara ${sign}${regla.valor}% sobre la ganancia actual de la lista (ej: 20% de ganancia con +10% pasa a 22%). El precio final se recalcula desde el costo.`
+              : `Se aplicara ${sign}${regla.valor} puntos de ganancia (ej: 20% de ganancia con +5 pasa a 25%). El precio final se recalcula desde el costo.`;
           })()}
         />
 

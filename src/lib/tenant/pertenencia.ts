@@ -1,4 +1,5 @@
 import prisma from "@/DB/prisma";
+import type { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
 
 type Id = bigint | number | string;
@@ -83,4 +84,39 @@ export async function assertReferenciasDelTenant(
   }
 
   await Promise.all(checks);
+}
+
+/** Ids financieros que llegan en las formas de pago de un comprobante. */
+export interface ReferenciasFinancieras {
+  tarjetaIds?: (Id | null | undefined)[];
+  chequeIds?: (Id | null | undefined)[];
+}
+
+/** Cliente de Prisma o de una transacción: solo lo que usa el helper. */
+type DbFinanciero = Pick<Prisma.TransactionClient, "tarjeta" | "cheque">;
+
+const sinVacios = (ids: (Id | null | undefined)[] = []): Id[] =>
+  ids.filter((i): i is Id => i != null);
+
+/**
+ * Verifica que las tarjetas y los cheques de las formas de pago sean del
+ * comercio. Sin esto, una venta o un pago podía vincularse a la tarjeta o al
+ * cheque de OTRO comercio. Lanza 400 si alguno no corresponde.
+ *
+ * Ignora ids null/undefined. `db` acepta un cliente de transacción para
+ * validar antes de la primera escritura.
+ */
+export async function assertReferenciasFinancieras(
+  tenantId: Id,
+  refs: ReferenciasFinancieras,
+  db: DbFinanciero = prisma,
+): Promise<void> {
+  const TenantId = BigInt(tenantId);
+  const tarjetaIds = sinVacios(refs.tarjetaIds);
+  const chequeIds = sinVacios(refs.chequeIds);
+
+  await Promise.all([
+    verificar(tarjetaIds, (ids) => db.tarjeta.count({ where: { Id: { in: ids }, TenantId } }), "Tarjeta no válida"),
+    verificar(chequeIds, (ids) => db.cheque.count({ where: { Id: { in: ids }, TenantId } }), "Cheque no válido"),
+  ]);
 }

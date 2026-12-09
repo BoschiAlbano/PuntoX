@@ -12,7 +12,10 @@ import {
   getArcaConfig,
   getUltimoComprobanteAutorizado,
 } from "@/lib/services/arca.service";
-import { TIPO_COMPROBANTE_LOCAL_A_AFIP } from "@/lib/constants/afip";
+import {
+  ESTADO_FACTURA_ELECTRONICA,
+  TIPO_COMPROBANTE_LOCAL_A_AFIP,
+} from "@/lib/constants/afip";
 import { parseArcaObservations } from "@/lib/constants/arca-errors";
 import { planIncluyeAFIP } from "@/lib/planes/features";
 
@@ -27,7 +30,10 @@ function parseDateFromString(dateStr: string): Date {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({ req, permission: SET_PERMISSIONS.VENTAS });
+    const { tenantId, sucursalId: sucursalHeaderId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.VENTAS,
+    });
     if (!tenantId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
@@ -89,12 +95,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userDb = await prisma.usuario.findFirst({
-      where: { TenantId: tenantIdBigInt, EstaEliminado: false },
-      include: { Sucursales: { take: 1 } },
-    });
-    const defaultSucursalId = userDb?.Sucursales[0]?.SucursalId;
-
     const resultados: any[] = [];
     let exitosos = 0;
     let fallidos = 0;
@@ -127,18 +127,42 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      if (comprobante.FacturaElectronica?.Estado === "AUTORIZADO") {
+      if (
+        comprobante.FacturaElectronica?.Estado ===
+        ESTADO_FACTURA_ELECTRONICA.AUTORIZADO
+      ) {
         resultados.push({ id, status: "skipped", message: "Ya autorizado" });
         continue;
       }
 
-      const sucursalId = comprobante.SucursalId || defaultSucursalId;
+      // Sucursal del comprobante; si es viejo y no la tiene, la del header
+      // (0 = no vino el header)
+      const sucursalId =
+        comprobante.SucursalId ??
+        (sucursalHeaderId ? BigInt(sucursalHeaderId) : null);
 
       if (!sucursalId) {
         resultados.push({
           id,
           status: "error",
           message: "Sin sucursal asignada",
+        });
+        fallidos++;
+        continue;
+      }
+
+      // Con una autorización pendiente no se cambia fecha ni tipo: cambiarlos
+      // dejaría la FE guardada distinta del comprobante.
+      if (
+        comprobante.FacturaElectronica?.Estado ===
+          ESTADO_FACTURA_ELECTRONICA.PENDIENTE &&
+        (fechaUniforme || tipoComprobante)
+      ) {
+        resultados.push({
+          id,
+          status: "error",
+          message:
+            "Tiene una autorización pendiente de verificar: reprocesalo primero sin cambiar fecha ni tipo",
         });
         fallidos++;
         continue;
@@ -166,15 +190,8 @@ export async function POST(req: NextRequest) {
         comprobante.TipoComprobante = tipoComprobante;
       }
 
-      if (comprobante.FacturaElectronica) {
-        await prisma.facturaElectronicaIva.deleteMany({
-          where: { FacturaElectronicaId: comprobante.FacturaElectronica.Id },
-        });
-        await prisma.facturaElectronica.delete({
-          where: { Id: comprobante.FacturaElectronica.Id },
-        });
-      }
-
+      // La FE previa (PENDIENTE o RECHAZADA) no se borra acá: la recupera o la
+      // limpia autorizarComprobante después de consultar a ARCA.
       let result;
       try {
         result = await autorizarComprobante(
@@ -183,91 +200,24 @@ export async function POST(req: NextRequest) {
           sucursalId,
         );
       } catch (err: any) {
-        if (err.code === "P2002") {
-          console.error(
-            `[bulk-reprocesar] P2002 comprobante ${id}, limpiando FEs conflictivas y reintentando...`,
-          );
-
-          const cbteTipoAfip =
-            TIPO_COMPROBANTE_LOCAL_A_AFIP[comprobante.TipoComprobante];
-          if (cbteTipoAfip) {
-            let puntoVenta = 1;
-            const cfg = await prisma.configuracion.findFirst({
-              where: { TenantId: tenantIdBigInt },
-            });
-            if (cfg?.PuntoVenta) puntoVenta = Number(cfg.PuntoVenta);
-
-            const conflictingFes = await prisma.facturaElectronica.findMany({
-              where: {
-                TenantId: tenantIdBigInt,
-                CbteTipo: cbteTipoAfip,
-                PuntoVenta: puntoVenta,
-                Estado: { not: "AUTORIZADO" },
-                ComprobanteId: { not: comprobanteId },
-              },
-            });
-            for (const fe of conflictingFes) {
-              await prisma.facturaElectronicaIva.deleteMany({
-                where: { FacturaElectronicaId: fe.Id },
-              });
-              await prisma.facturaElectronica.delete({
-                where: { Id: fe.Id },
-              });
-            }
-            console.warn(
-              `[bulk-reprocesar] Eliminadas ${conflictingFes.length} FEs conflictivas para tipo ${cbteTipoAfip} PDV ${puntoVenta}`,
-            );
-
-            try {
-              result = await autorizarComprobante(
-                comprobanteId,
-                tenantIdBigInt,
-                sucursalId,
-              );
-            } catch (retryErr: any) {
-              console.error(
-                `[bulk-reprocesar] Retry también falló comprobante ${id}:`,
-                retryErr.message,
-              );
-              const errorMsg =
-                retryErr.code === "P2002"
-                  ? "Conflicto de número de comprobante. Ya existe un comprobante con ese número en ARCA."
-                  : `Error inesperado: ${retryErr.message}`;
-              comprobantesFallidos.push({
-                comprobanteId,
-                sucursalId: BigInt(sucursalId),
-                errorMessage: errorMsg,
-              });
-              resultados.push({ id, status: "error", message: errorMsg });
-              fallidos++;
-              continue;
-            }
-          } else {
-            const errorMsg = "Tipo de comprobante sin mapeo AFIP";
-            comprobantesFallidos.push({
-              comprobanteId,
-              sucursalId: BigInt(sucursalId),
-              errorMessage: errorMsg,
-            });
-            resultados.push({ id, status: "error", message: errorMsg });
-            fallidos++;
-            continue;
-          }
-        } else {
-          console.error(
-            `[bulk-reprocesar] Error inesperado comprobante ${id}:`,
-            err.message,
-          );
-          const errorMsg = `Error inesperado: ${err.message}`;
-          comprobantesFallidos.push({
-            comprobanteId,
-            sucursalId: BigInt(sucursalId),
-            errorMessage: errorMsg,
-          });
-          resultados.push({ id, status: "error", message: errorMsg });
-          fallidos++;
-          continue;
-        }
+        // Un P2002 (o cualquier excepción) es error de este ítem: no se borran
+        // FE de otros comprobantes y el lote sigue.
+        console.error(
+          `[bulk-reprocesar] Error en comprobante ${id}:`,
+          err.message,
+        );
+        const errorMsg =
+          err.code === "P2002"
+            ? "Conflicto de número de comprobante. Ya existe un comprobante con ese número en ARCA."
+            : `Error inesperado: ${err.message}`;
+        comprobantesFallidos.push({
+          comprobanteId,
+          sucursalId,
+          errorMessage: errorMsg,
+        });
+        resultados.push({ id, status: "error", message: errorMsg });
+        fallidos++;
+        continue;
       }
 
       if (result.success) {
@@ -278,12 +228,20 @@ export async function POST(req: NextRequest) {
           result.errores || result.observaciones || "Rechazado por ARCA",
         );
         if (result.facturaElectronicaId) {
-          await prisma.facturaElectronicaIva.deleteMany({
-            where: { FacturaElectronicaId: result.facturaElectronicaId },
-          });
-          await prisma.facturaElectronica.delete({
+          // Una FE PENDIENTE (resultado incierto ante ARCA) no se toca: se
+          // verifica en el próximo reproceso. Solo se limpia la rechazada.
+          const feActual = await prisma.facturaElectronica.findUnique({
             where: { Id: result.facturaElectronicaId },
+            select: { Estado: true },
           });
+          if (feActual?.Estado !== ESTADO_FACTURA_ELECTRONICA.PENDIENTE) {
+            await prisma.facturaElectronicaIva.deleteMany({
+              where: { FacturaElectronicaId: result.facturaElectronicaId },
+            });
+            await prisma.facturaElectronica.delete({
+              where: { Id: result.facturaElectronicaId },
+            });
+          }
         }
         comprobantesFallidos.push({
           comprobanteId,

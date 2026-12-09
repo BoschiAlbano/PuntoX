@@ -184,6 +184,7 @@ export default function ProductoForm({
   onCancel,
 }: ProductoFormProps) {
   const [formData, setFormData] = useState<Partial<Producto>>(defaultProducto);
+  const stockAlAbrirRef = useRef<number | undefined>(undefined);
   const [activeSection, setActiveSection] = useState<SectionKey>("general");
 
   const queryClient = useQueryClient();
@@ -473,6 +474,8 @@ export default function ProductoForm({
   const { setOverride } = useBreadcrumbStore();
 
   useEffect(() => {
+    // Stock con el que se abrió el formulario: se manda como StockAnterior al editar
+    stockAlAbrirRef.current = (fullProduct ?? initialData)?.Stock;
     if (fullProduct) {
       setFormData(fullProduct);
       if (pathname) {
@@ -495,6 +498,9 @@ export default function ProductoForm({
 
   const handleSubmit = () => {
     const dataToSubmit = { ...formData, EsCombo: false, ComponentesCombo: [] };
+    if (initialData && stockAlAbrirRef.current !== undefined) {
+      dataToSubmit.StockAnterior = stockAlAbrirRef.current;
+    }
     if (fotoPreview) dataToSubmit.Foto = fotoPreview;
     onSubmit(dataToSubmit);
   };

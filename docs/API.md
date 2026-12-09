@@ -41,34 +41,34 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda de productos del punto de venta (código exacto o texto) |
 | `/api/ventas/clientes` | GET | `clientes:get` | Búsqueda de clientes del punto de venta (máx. 50) |
 | `/api/contadores` | GET | Según el tipo de comprobante | Próximo número de comprobante |
-| `/api/facturacion/electronica/[id]/reprocesar` | POST | `ventas:set` | Reintenta el CAE de un comprobante |
-| `/api/facturacion/electronica/bulk-reprocesar` | POST | `ventas:set` | Reintenta en lote los comprobantes sin CAE |
+| `/api/facturacion/electronica/[id]/reprocesar` | POST | `ventas:set` | Reintenta el CAE de un comprobante con la sucursal del comprobante (o del header); 400 si no hay ninguna |
+| `/api/facturacion/electronica/bulk-reprocesar` | POST | `ventas:set` | Reintenta en lote los comprobantes sin CAE; no cambia fecha ni tipo de uno con FE PENDIENTE |
 | `/api/tarjetas` | GET | `caja:get` | Tarjetas configuradas |
 
 ## Caja, gastos y cobros
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/caja` | GET · POST · PATCH | `caja:get` / `caja:set` | Caja actual; POST abre; PATCH cierra (o agrega un gasto) |
+| `/api/caja` | GET · POST · PATCH | `caja:get` / `caja:set` | Caja actual; POST abre (403 si `?sucursalId=` no es accesible); PATCH cierra (409 si ya estaba cerrada) o agrega un gasto |
 | `/api/cajas` | GET | `caja:get` | Historial de cajas |
-| `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja |
+| `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja; PUT y DELETE responden 409 si el gasto ya fue modificado o eliminado |
 | `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto (sin nombres repetidos) |
 | `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro de la sucursal activa (modo "puesto de caja separado"), de la más vieja a la más nueva |
-| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente en la caja abierta del usuario (misma sucursal) y autorizarla en ARCA; devuelve `datosImpresion` para el ticket |
+| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente en la caja abierta del usuario (misma sucursal) y autorizarla en ARCA; devuelve `datosImpresion` para el ticket. 409 si ya fue cobrada |
 
 ## Clientes
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
 | `/api/clientes` | GET · POST · PATCH · DELETE | `clientes:get` / `clientes:set` | CRUD de clientes (`?Id=` trae uno) |
-| `/api/CtaCteCliente` | GET · POST | `clientes:get` / `clientes:set` | Cuenta corriente: movimientos y pagos |
+| `/api/CtaCteCliente` | GET · POST | `clientes:get` / `clientes:set` | Cuenta corriente: movimientos y pagos (404 si el cliente no es del comercio) |
 
 ## Proveedores y compras
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
 | `/api/proveedores` | GET · POST · PATCH · DELETE | `proveedores:get` / `proveedores:set` | CRUD de proveedores (`?Id=` trae uno) |
-| `/api/proveedores/cta-cte` | GET · POST | `proveedores:get` / `proveedores:set` | Cuenta corriente del proveedor y pagos |
+| `/api/proveedores/cta-cte` | GET · POST | `proveedores:get` / `proveedores:set` | Cuenta corriente del proveedor y pagos (404 si el proveedor no es del comercio) |
 | `/api/compras` | POST | `compras:set` | Registrar una compra (stock, costos, pagos) |
 | `/api/compras/productos` | GET | `compras:get` | Búsqueda de productos con precio de costo |
 
@@ -76,13 +76,13 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/productos` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | CRUD de artículos y combos (filtros, bajo stock) |
+| `/api/productos` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | CRUD de artículos y combos (filtros, bajo stock). PATCH con `StockAnterior` aplica la diferencia de stock |
 | `/api/productos/[id]` | GET | `productos:get` | Un artículo con stock y precios |
 | `/api/productos/con-precios` | GET | `productos:get` | Artículos con sus precios por lista |
 | `/api/productos/ultimo-codigo` | GET | `productos:get` | Próximo código interno libre |
 | `/api/productos/buscar-foto` | GET | `productos:get` | Foto por código de barras (cache propio u OpenFoodFacts) |
 | `/api/productos/buscar-foto-texto` | GET | `productos:get` | Foto por descripción (OpenFoodFacts) |
-| `/api/precios/actualizar-masivo` | PATCH | `productos:set` | Actualización masiva de precios o costos |
+| `/api/precios/actualizar-masivo` | PATCH | `productos:set` | Actualización masiva de costos o del % de ganancia de las listas (sin costo, el artículo se omite) |
 | `/api/listas-precios` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Listas de precios |
 | `/api/marcas` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Marcas (sin nombres repetidos) |
 | `/api/rubros` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Rubros (sin nombres repetidos) |
@@ -147,7 +147,7 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/notificaciones` | GET · POST · PATCH | Sesión (escritura: administrador) | Notificaciones in-app del usuario |
+| `/api/notificaciones` | GET · POST · PATCH | Sesión (escritura: administrador) | Notificaciones in-app del usuario (POST: 400 si `UsuarioId` no es del comercio) |
 | `/api/suscripcion/estado` | GET | Sesión | Estado de la suscripción para el banner |
 
 ## Datos geográficos y fiscales (públicos)

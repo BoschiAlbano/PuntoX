@@ -4,8 +4,90 @@ import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { verifyUserBranchAccess } from "@/lib/sucursal/verifyUserBranch";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
 import { PERMISSIONS, SET_PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import type { Prisma } from "../../../../prisma/generated/prisma";
+
+type Tx = Prisma.TransactionClient;
+
+/** Campo de `Caja` con el total de salidas de cada medio de pago. */
+const CAMPO_SALIDA_CAJA: Record<number, keyof Prisma.CajaUpdateInput> = {
+  [TIPO_PAGO.EFECTIVO]: "TotalSalidaEfectivo",
+  [TIPO_PAGO.TARJETA]: "TotalSalidaTarjeta",
+  [TIPO_PAGO.CHEQUE]: "TotalSalidaCheque",
+  [TIPO_PAGO.CUENTA_CORRIENTE]: "TotalSalidaCtaCte",
+  [TIPO_PAGO.TRANSFERENCIA]: "TotalSalidaTransf",
+};
+
+/**
+ * Arma el `data` del `caja.update` para los totales de salida. Si hay varios pagos del
+ * mismo medio, se suman en un solo `increment`/`decrement` (no se pisan). Con un pago
+ * por medio el resultado es el mismo de siempre.
+ */
+function totalesSalidaCaja(
+  pagos: { tipoPago: number; monto: number }[],
+  operacion: "increment" | "decrement",
+): Prisma.CajaUpdateInput {
+  const acumulado = new Map<keyof Prisma.CajaUpdateInput, number>();
+  for (const p of pagos) {
+    const campo = CAMPO_SALIDA_CAJA[p.tipoPago];
+    if (!campo) continue;
+    const previo = acumulado.get(campo);
+    // Redondeo a centavos solo al sumar, para no arrastrar error de coma flotante
+    acumulado.set(
+      campo,
+      previo === undefined ? p.monto : Math.round((previo + p.monto) * 100) / 100,
+    );
+  }
+
+  const data: Record<string, { increment: number } | { decrement: number }> = {};
+  for (const [campo, monto] of acumulado) {
+    data[campo] = operacion === "increment" ? { increment: monto } : { decrement: monto };
+  }
+  return data as Prisma.CajaUpdateInput;
+}
+
+/**
+ * Mueve el `DetalleCaja` del medio de pago por un gasto (misma lógica que el pago a proveedores).
+ * - "salida": el gasto saca plata, el detalle baja (`decrement`) o se crea con monto negativo.
+ * - "reversa": se deshace una salida, el detalle sube (`increment`). Si no hay fila para
+ *   ese medio no hay nada que revertir, así que no se crea ninguna.
+ */
+async function moverDetalleCaja(
+  tx: Tx,
+  params: {
+    cajaId: bigint;
+    tenantId: bigint;
+    tipoPago: number;
+    monto: number;
+    modo: "salida" | "reversa";
+  },
+) {
+  const { cajaId, tenantId, tipoPago, monto, modo } = params;
+  if (!(monto > 0)) return;
+
+  const existente = await tx.detalleCaja.findFirst({
+    where: { CajaId: cajaId, TipoPago: tipoPago, TenantId: tenantId, EstaEliminado: false },
+  });
+
+  if (existente) {
+    await tx.detalleCaja.update({
+      where: { Id: existente.Id },
+      data: { Monto: modo === "salida" ? { decrement: monto } : { increment: monto } },
+    });
+  } else if (modo === "salida") {
+    await tx.detalleCaja.create({
+      data: {
+        CajaId: cajaId,
+        TipoPago: tipoPago,
+        TenantId: tenantId,
+        EstaEliminado: false,
+        Monto: -monto,
+      },
+    });
+  }
+}
 
 export const createGastoSchema = z.object({
   conceptoGastoId: z.number(),
@@ -211,26 +293,23 @@ export async function POST(req: NextRequest) {
       });
 
       // 3. Actualizar totales de la CAJA (Salidas)
-      const updates: any = {};
-
-      data.pagos.forEach((p) => {
-        if (p.tipoPago === TIPO_PAGO.EFECTIVO) {
-          updates.TotalSalidaEfectivo = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.TARJETA) {
-          updates.TotalSalidaTarjeta = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.CHEQUE) {
-          updates.TotalSalidaCheque = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
-          updates.TotalSalidaCtaCte = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.TRANSFERENCIA) {
-          updates.TotalSalidaTransf = { increment: p.monto };
-        }
-      });
+      const updates = totalesSalidaCaja(data.pagos, "increment");
 
       if (Object.keys(updates).length > 0) {
         await tx.caja.update({
           where: { Id: cajaAbierta.Id },
           data: updates,
+        });
+      }
+
+      // 4. Detalle de caja por medio de pago (salida = monto negativo)
+      for (const p of data.pagos) {
+        await moverDetalleCaja(tx, {
+          cajaId: cajaAbierta.Id,
+          tenantId: BigInt(tenantId),
+          tipoPago: p.tipoPago,
+          monto: p.monto,
+          modo: "salida",
         });
       }
 
@@ -278,7 +357,7 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Buscar el gasto y sus pagos para poder restar los totales
+    // Buscar el gasto (404 y caja cerrada); los pagos a revertir se leen dentro de la transacción
     const gasto = await prisma.gasto.findFirst({
       where: {
         Id: BigInt(gastoId),
@@ -286,9 +365,6 @@ export async function DELETE(req: NextRequest) {
         EstaEliminado: false,
       },
       include: {
-        FormaPago: {
-          where: { EstaEliminado: false },
-        },
         Caja: true, // Para verificar estado de la caja si es necesario
       },
     });
@@ -311,24 +387,27 @@ export async function DELETE(req: NextRequest) {
     }
 
     await prisma.$transaction(async (tx) => {
+      // 0. Reclamar la baja: primera escritura, condicional. Si otro DELETE/PUT ya
+      // tocó el gasto, no hay filas y no se revierte nada (evita descontar dos veces).
+      const reclamo = await tx.gasto.updateMany({
+        where: { Id: gasto.Id, TenantId: BigInt(tenantId), EstaEliminado: false },
+        data: { EstaEliminado: true },
+      });
+      if (reclamo.count === 0) {
+        throw createError.conflict("El gasto ya fue modificado o eliminado");
+      }
+
+      // Pagos vigentes leídos ya con el gasto reclamado (un PUT concurrente pudo cambiarlos)
+      const pagos = await tx.formaPago.findMany({
+        where: { GastoId: gasto.Id, TenantId: BigInt(tenantId), EstaEliminado: false },
+      });
+
       // 1. Revertir totales de la CAJA -> RESTAR lo que se había sumado a salida
       // Como estamos eliminando el gasto, la "Salida" disminuye, por lo tanto "decrement".
-      const updates: any = {};
-
-      gasto.FormaPago.forEach((p) => {
-        const monto = Number(p.Monto);
-        if (p.TipoPago === TIPO_PAGO.EFECTIVO) {
-          updates.TotalSalidaEfectivo = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.TARJETA) {
-          updates.TotalSalidaTarjeta = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.CHEQUE) {
-          updates.TotalSalidaCheque = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
-          updates.TotalSalidaCtaCte = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.TRANSFERENCIA) {
-          updates.TotalSalidaTransf = { decrement: monto };
-        }
-      });
+      const updates = totalesSalidaCaja(
+        pagos.map((p) => ({ tipoPago: p.TipoPago, monto: Number(p.Monto) })),
+        "decrement",
+      );
 
       if (Object.keys(updates).length > 0) {
         await tx.caja.update({
@@ -337,15 +416,20 @@ export async function DELETE(req: NextRequest) {
         });
       }
 
-      // 2. Soft Delete FormaPago
+      // 2. Revertir el detalle de caja por medio de pago
+      for (const p of pagos) {
+        await moverDetalleCaja(tx, {
+          cajaId: gasto.CajaId,
+          tenantId: BigInt(tenantId),
+          tipoPago: p.TipoPago,
+          monto: Number(p.Monto),
+          modo: "reversa",
+        });
+      }
+
+      // 3. Soft Delete FormaPago (el gasto ya quedó eliminado con el reclamo)
       await tx.formaPago.updateMany({
         where: { GastoId: gasto.Id },
-        data: { EstaEliminado: true },
-      });
-
-      // 3. Soft Delete Gasto
-      await tx.gasto.update({
-        where: { Id: gasto.Id },
         data: { EstaEliminado: true },
       });
     });
@@ -388,9 +472,6 @@ export async function PUT(req: NextRequest) {
         EstaEliminado: false,
       },
       include: {
-        FormaPago: {
-          where: { EstaEliminado: false },
-        },
         Caja: true,
       },
     });
@@ -428,28 +509,58 @@ export async function PUT(req: NextRequest) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // 0. Reclamar el gasto: primera escritura, condicional (EstaEliminado = false).
+      // Ya aplica los datos nuevos del gasto; si otro DELETE/PUT lo tocó antes, no hay
+      // filas y se corta con 409 sin tocar la caja. Mientras dura la transacción la fila
+      // queda bloqueada, así que un PUT/DELETE concurrente espera y ve el resultado ya confirmado.
+      const reclamo = await tx.gasto.updateMany({
+        where: {
+          Id: gastoExistente.Id,
+          TenantId: BigInt(tenantId),
+          EstaEliminado: false,
+        },
+        data: {
+          ConceptoGastoId: BigInt(data.conceptoGastoId),
+          Descripcion: data.descripcion,
+          Monto: montoTotal,
+          // Fecha: se mantiene la original
+        },
+      });
+      if (reclamo.count === 0) {
+        throw createError.conflict("El gasto ya fue modificado o eliminado");
+      }
+
+      // Pagos anteriores vigentes, leídos con el gasto ya reclamado (no el dato previo a la transacción)
+      const pagosAnteriores = await tx.formaPago.findMany({
+        where: {
+          GastoId: gastoExistente.Id,
+          TenantId: BigInt(tenantId),
+          EstaEliminado: false,
+        },
+      });
+
       // 1. Revertir impacto de pagos ANTERIORES en la caja (Restar lo sumado)
       // Como eran salidas, "revertir" significa DECREMENTAR la salida.
-      const reverseUpdates: any = {};
-      gastoExistente.FormaPago.forEach((p) => {
-        const monto = Number(p.Monto);
-        if (p.TipoPago === TIPO_PAGO.EFECTIVO) {
-          reverseUpdates.TotalSalidaEfectivo = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.TARJETA) {
-          reverseUpdates.TotalSalidaTarjeta = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.CHEQUE) {
-          reverseUpdates.TotalSalidaCheque = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
-          reverseUpdates.TotalSalidaCtaCte = { decrement: monto };
-        } else if (p.TipoPago === TIPO_PAGO.TRANSFERENCIA) {
-          reverseUpdates.TotalSalidaTransf = { decrement: monto };
-        }
-      });
+      const reverseUpdates = totalesSalidaCaja(
+        pagosAnteriores.map((p) => ({ tipoPago: p.TipoPago, monto: Number(p.Monto) })),
+        "decrement",
+      );
 
       if (Object.keys(reverseUpdates).length > 0) {
         await tx.caja.update({
           where: { Id: gastoExistente.CajaId },
           data: reverseUpdates,
+        });
+      }
+
+      // 1b. Revertir el detalle de caja de los pagos anteriores
+      for (const p of pagosAnteriores) {
+        await moverDetalleCaja(tx, {
+          cajaId: gastoExistente.CajaId,
+          tenantId: BigInt(tenantId),
+          tipoPago: p.TipoPago,
+          monto: Number(p.Monto),
+          modo: "reversa",
         });
       }
 
@@ -459,15 +570,9 @@ export async function PUT(req: NextRequest) {
         data: { EstaEliminado: true },
       });
 
-      // 3. Actualizar datos del Gasto principal
-      const gastoActualizado = await tx.gasto.update({
-        where: { Id: gastoExistente.Id },
-        data: {
-          ConceptoGastoId: BigInt(data.conceptoGastoId),
-          Descripcion: data.descripcion,
-          Monto: montoTotal,
-          // Fecha: new Date(), // Opcional: ¿Actualizamos la fecha al editar? Generalmente mejor mantener la original o tener FechaModificacion. Mantengamos original por ahora.
-        },
+      // 3. Gasto ya actualizado en el reclamo (paso 0): se relee para devolverlo
+      const gastoActualizado = await tx.gasto.findFirstOrThrow({
+        where: { Id: gastoExistente.Id, TenantId: BigInt(tenantId) },
       });
 
       // 4. Crear NUEVAS Formas de Pago
@@ -482,25 +587,23 @@ export async function PUT(req: NextRequest) {
       });
 
       // 5. Aplicar impacto de NUEVOS pagos en la caja (Sumar a salida)
-      const forwardUpdates: any = {};
-      data.pagos.forEach((p) => {
-        if (p.tipoPago === TIPO_PAGO.EFECTIVO) {
-          forwardUpdates.TotalSalidaEfectivo = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.TARJETA) {
-          forwardUpdates.TotalSalidaTarjeta = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.CHEQUE) {
-          forwardUpdates.TotalSalidaCheque = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
-          forwardUpdates.TotalSalidaCtaCte = { increment: p.monto };
-        } else if (p.tipoPago === TIPO_PAGO.TRANSFERENCIA) {
-          forwardUpdates.TotalSalidaTransf = { increment: p.monto };
-        }
-      });
+      const forwardUpdates = totalesSalidaCaja(data.pagos, "increment");
 
       if (Object.keys(forwardUpdates).length > 0) {
         await tx.caja.update({
           where: { Id: gastoExistente.CajaId }, // La caja no cambia
           data: forwardUpdates,
+        });
+      }
+
+      // 6. Detalle de caja de los NUEVOS pagos (salida = monto negativo)
+      for (const p of data.pagos) {
+        await moverDetalleCaja(tx, {
+          cajaId: gastoExistente.CajaId,
+          tenantId: BigInt(tenantId),
+          tipoPago: p.tipoPago,
+          monto: p.monto,
+          modo: "salida",
         });
       }
 

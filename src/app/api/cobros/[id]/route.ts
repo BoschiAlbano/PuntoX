@@ -3,6 +3,7 @@ import { z } from "zod";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
 import {
   ESTADO_FACTURA,
   TIPO_COMPROBANTE_VENTA,
@@ -207,6 +208,17 @@ export async function POST(
 
     // Ejecutar en transacción
     const result = await prisma.$transaction(async (tx) => {
+      // Reclamo del cobro: primera escritura de la transacción. Si dos pedidos
+      // llegan a la vez, solo uno pasa la factura de PENDIENTE a CONFIRMADO; el
+      // otro no encuentra filas y se corta antes de crear pagos o movimientos.
+      const reclamo = await tx.comprobante_Factura.updateMany({
+        where: { Id: comprobanteId, Estado: ESTADO_FACTURA.PENDIENTE },
+        data: { Estado: ESTADO_FACTURA.CONFIRMADO },
+      });
+      if (reclamo.count === 0) {
+        throw createError.conflict("Este comprobante ya fue cobrado");
+      }
+
       // Cambiar cliente si corresponde (solo desde Consumidor Final)
       if (nuevoClienteId) {
         const personaActual = factura.Persona_Cliente?.Persona;
@@ -322,12 +334,6 @@ export async function POST(
           });
         }
       }
-
-      // Confirmar comprobante
-      await tx.comprobante_Factura.update({
-        where: { Id: comprobanteId },
-        data: { Estado: ESTADO_FACTURA.CONFIRMADO },
-      });
 
       // Preparar datos del ticket
       const detalles = comprobante.DetalleComprobante;

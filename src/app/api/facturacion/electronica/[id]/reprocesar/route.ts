@@ -15,7 +15,10 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { tenantId } = await getAuthContext({ req, permission: SET_PERMISSIONS.VENTAS });
+    const { tenantId, sucursalId: sucursalHeaderId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.VENTAS,
+    });
     if (!tenantId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
@@ -78,20 +81,11 @@ export async function POST(
       );
     }
 
-    // Autorizar
-    // Asumimos que sucursalId es la primera del usuario si no tenemos de dónde sacarla,
-    // o mejor buscar la caja asociada.
-    // En este diseño, el sucursalId es requerido por autorizarComprobante.
-    // Vamos a buscar la sucursal del comprobante a través de la venta original, pero Comprobante no tiene SucursalId directo.
-    // Como alternativa, buscamos la primera sucursal activa del tenant por simplicidad o permitimos enviarlo en el body.
-
-    // Buscar la sucursalId desde el usuario que hizo el request
-    const userDb = await prisma.usuario.findFirst({
-      where: { TenantId: tenantIdBigInt, EstaEliminado: false },
-      include: { Sucursales: { take: 1 } },
-    });
-
-    const sucursalId = userDb?.Sucursales[0]?.SucursalId;
+    // Sucursal del comprobante; si es viejo y no la tiene, la del header
+    // x-sucursal-id (0 = no vino)
+    const sucursalId =
+      comprobante.SucursalId ??
+      (sucursalHeaderId ? BigInt(sucursalHeaderId) : null);
     if (!sucursalId) {
       return NextResponse.json(
         { error: "No se pudo determinar la sucursal" },

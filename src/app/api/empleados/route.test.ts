@@ -32,10 +32,12 @@ vi.mock("@/DB/prisma", () => ({
     tenant: { findUnique: vi.fn() },
   },
 }));
+// Spies compartidos: permiten verificar si se borró (o no) la foto del bucket
+const { storageRemove } = vi.hoisted(() => ({ storageRemove: vi.fn() }));
 vi.mock("@/lib/supabase/serviceClient", () => ({
   getSupabaseServiceClient: vi.fn(() => ({
     auth: { admin: { deleteUser: vi.fn().mockResolvedValue({}) } },
-    storage: { from: vi.fn(() => ({ remove: vi.fn().mockResolvedValue({}) })) },
+    storage: { from: vi.fn(() => ({ remove: storageRemove })) },
   })),
 }));
 vi.mock("@/lib/errors/handler", () => ({
@@ -461,5 +463,121 @@ describe("DELETE /api/empleados", () => {
         valorAnterior: expect.objectContaining({ empleadoId: "30", usuarioId: "40" }),
       }),
     );
+  });
+
+  describe("foto del empleado en el borrado definitivo (A29, R6)", () => {
+    const FOTO = "https://xyz.supabase.co/storage/v1/object/public/empleados/tenant-1/ana.webp";
+
+    /** Prepara un empleado con foto, listo para borrarse. */
+    const prepararEmpleadoConFoto = (foto: string | null = FOTO) => {
+      vi.mocked(getAuthContext).mockResolvedValue({
+        tenantId: 1,
+        usuarioId: 2,
+        isAdministrador: true,
+        isSuperAdmin: false,
+        permissions: [],
+      } as any);
+      vi.mocked(prisma.persona.findFirst)
+        .mockResolvedValueOnce({
+          Persona_Empleado: {
+            Id: 30n,
+            Usuario: [
+              { Id: 40n, AuthUserId: "auth-40", PerfilUsuario: [{ Perfiles: { Tipo: "EMPLEADO" } }] },
+            ],
+          },
+        } as any)
+        .mockResolvedValueOnce({
+          Nombre: "Ana",
+          Apellido: "Pérez",
+          Mail: "ana@ejemplo.com",
+          Persona_Empleado: { Foto: foto },
+        } as any);
+      vi.mocked(prisma.tenant.findUnique).mockResolvedValue({ UsuarioDuenoId: 5n } as any);
+      vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+        Persona_Empleado: { Id: 99n },
+      } as any);
+    };
+
+    const pedirBorrado = () =>
+      DELETE(
+        new NextRequest("http://localhost:3000/api/empleados", {
+          method: "DELETE",
+          body: JSON.stringify({ personaId: 30 }),
+        }),
+      );
+
+    beforeEach(() => {
+      vi.mocked(registrarAuditoria).mockClear();
+      storageRemove.mockReset();
+      storageRemove.mockResolvedValue({});
+      vi.mocked(prisma.$transaction).mockReset();
+      vi.mocked(prisma.persona.findFirst).mockReset();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    it("con el borrado en la base exitoso, borra la foto del bucket", async () => {
+      prepararEmpleadoConFoto();
+      vi.mocked(prisma.$transaction).mockResolvedValue(undefined as any);
+
+      const res = await pedirBorrado();
+
+      expect(res.status).toBe(200);
+      expect(storageRemove).toHaveBeenCalledTimes(1);
+      expect(storageRemove).toHaveBeenCalledWith(["tenant-1/ana.webp"]);
+    });
+
+    it("con 409 (el borrado físico falla por FK), la foto NO se borra", async () => {
+      prepararEmpleadoConFoto();
+      vi.mocked(prisma.$transaction).mockRejectedValue(
+        new Error("Foreign key constraint failed"),
+      );
+
+      const res = await pedirBorrado();
+
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/No se puede eliminar/);
+      expect(storageRemove).not.toHaveBeenCalled();
+      // Tampoco se audita un borrado que no ocurrió
+      expect(registrarAuditoria).not.toHaveBeenCalled();
+    });
+
+    it("la foto se borra DESPUÉS de que la transacción de la base terminó (orden)", async () => {
+      prepararEmpleadoConFoto();
+      const orden: string[] = [];
+      vi.mocked(prisma.$transaction).mockImplementation((async () => {
+        orden.push("base");
+      }) as any);
+      storageRemove.mockImplementation(async () => {
+        orden.push("storage");
+        return {};
+      });
+
+      const res = await pedirBorrado();
+
+      expect(res.status).toBe(200);
+      expect(orden).toEqual(["base", "storage"]);
+    });
+
+    it("si el borrado de la foto falla, igual responde 200 (la base ya confirmó)", async () => {
+      prepararEmpleadoConFoto();
+      vi.mocked(prisma.$transaction).mockResolvedValue(undefined as any);
+      storageRemove.mockRejectedValue(new Error("storage caído"));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const res = await pedirBorrado();
+
+      expect(res.status).toBe(200);
+      expect(storageRemove).toHaveBeenCalledTimes(1);
+    });
+
+    it("sin foto no toca el storage", async () => {
+      prepararEmpleadoConFoto(null);
+      vi.mocked(prisma.$transaction).mockResolvedValue(undefined as any);
+
+      const res = await pedirBorrado();
+
+      expect(res.status).toBe(200);
+      expect(storageRemove).not.toHaveBeenCalled();
+    });
   });
 });

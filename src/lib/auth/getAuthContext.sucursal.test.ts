@@ -95,6 +95,55 @@ describe("getAuthContext - x-sucursal-id", () => {
   });
 });
 
+describe("getAuthContext - sucursal asignada pero dada de baja (A11)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    invalidateUserCache("auth-1");
+    conTenant(1);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({
+      EstaActivo: true,
+      FechaVencimiento: null,
+    } as any);
+    conPerfil("EMPLEADO");
+  });
+
+  it("el count exige que la sucursal sea del comercio y no esté eliminada", async () => {
+    vi.mocked(prisma.usuarioSucursal.count).mockResolvedValue(1);
+    const id = String(n++);
+    await getAuthContext({ req: pedido(id) });
+    expect(prisma.usuarioSucursal.count).toHaveBeenCalledWith({
+      where: {
+        UsuarioId: 10n,
+        SucursalId: BigInt(id),
+        TenantId: 1n,
+        Sucursal: { TenantId: 1n, EstaEliminado: false },
+      },
+    });
+  });
+
+  it("sucursal dada de baja (count 0): 403 'No tienes acceso a la sucursal solicitada'", async () => {
+    vi.mocked(prisma.usuarioSucursal.count).mockResolvedValue(0);
+    await expect(getAuthContext({ req: pedido(String(n++)) })).rejects.toMatchObject({
+      statusCode: 403,
+      message: "No tienes acceso a la sucursal solicitada",
+    });
+  });
+
+  it("sucursal vigente asignada (count 1): devuelve el contexto con esa sucursal", async () => {
+    vi.mocked(prisma.usuarioSucursal.count).mockResolvedValue(1);
+    const id = n++;
+    const ctx = await getAuthContext({ req: pedido(String(id)) });
+    expect(ctx.sucursalId).toBe(id);
+    expect(ctx.isAdministrador).toBe(false);
+  });
+
+  it("sin header x-sucursal-id no consulta asignaciones (sucursalId 0)", async () => {
+    const ctx = await getAuthContext({ req: new NextRequest("http://localhost/api/x") });
+    expect(ctx.sucursalId).toBe(0);
+    expect(prisma.usuarioSucursal.count).not.toHaveBeenCalled();
+  });
+});
+
 describe("getAuthContext - suscripción del comercio", () => {
   const hace = (dias: number) => new Date(Date.now() - dias * 24 * 60 * 60 * 1000);
   let tenant = 500;

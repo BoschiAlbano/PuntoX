@@ -51,6 +51,30 @@ vi.mock("@/utilities/fotoDefault", () => ({
   fotoDefault: vi.fn(() => Buffer.from("")),
 }));
 
+// Storage de Supabase: se registran las llamadas para verificar el orden foto/transacción (R6)
+const storageMocks = vi.hoisted(() => ({
+  upload: vi.fn(),
+  getPublicUrl: vi.fn(),
+  remove: vi.fn(),
+  from: vi.fn(),
+}));
+vi.mock("@/lib/supabase/serviceClient", () => ({
+  getSupabaseServiceClient: () => ({ storage: { from: storageMocks.from } }),
+}));
+vi.mock("@/lib/utils/imageOptimizer", () => ({
+  optimizeImageToWebp: vi.fn(async () => ({
+    buffer: Buffer.from("x"),
+    extension: "webp",
+    contentType: "image/webp",
+  })),
+}));
+vi.mock("@/lib/services/imagenProductoCache", () => ({
+  guardarEnCacheSiCorresponde: vi.fn(async () => undefined),
+}));
+vi.mock("@/lib/services/notificaciones", () => ({
+  resolveStockNotifications: vi.fn(async () => undefined),
+}));
+
 const authOk = {
   tenantId: 1,
   sucursalId: 1,
@@ -429,5 +453,232 @@ describe("Código de barras único entre productos activos", () => {
     );
     expect(res.status).toBe(409);
     expect(prisma.articulo.update).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * SPEC-COR-001 Tarea 11 (A22, A23, A24; INV-02, STO-01, D4, R6):
+ * el stock se edita por diferencia y la foto vieja se borra después de la transacción.
+ */
+describe("PATCH /api/productos: stock por diferencia (INV-02, A22, A23)", () => {
+  let upsert: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      sucursalId: 3,
+      usuarioId: 7,
+      isSuperAdmin: false,
+    } as any);
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue({
+      Id: BigInt(1),
+      Codigo: 100,
+      CodigoBarra: "111",
+      EstaEliminado: false,
+      Foto: null,
+    } as any);
+    upsert = vi.fn().mockResolvedValue({});
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
+      cb({
+        articulo: { update: vi.fn().mockResolvedValue({ Id: 1 }) },
+        articuloStock: { upsert },
+      }),
+    );
+  });
+
+  const patch = (body: Record<string, unknown>) =>
+    PATCH(
+      new NextRequest("http://localhost:3000/api/productos", {
+        method: "PATCH",
+        body: JSON.stringify({ Id: 1, ...body }),
+      }),
+    );
+
+  it("10 -> 12 con StockAnterior aplica increment 2 (y create con el Stock)", async () => {
+    const res = await patch({ Stock: 12, StockAnterior: 10 });
+    expect(res.status).toBe(201);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.update.Stock).toEqual({ increment: 2 });
+    expect(arg.create).toMatchObject({
+      ArticuloId: 1,
+      SucursalId: 3n,
+      TenantId: 1n,
+      Stock: 12,
+    });
+  });
+
+  it("10 -> 7 con StockAnterior aplica increment negativo (-3)", async () => {
+    await patch({ Stock: 7, StockAnterior: 10 });
+    expect(upsert.mock.calls[0][0].update.Stock).toEqual({ increment: -3 });
+  });
+
+  it("decimales (productos por peso): 1.5 -> 1.25 aplica increment -0.25 sin ruido de punto flotante", async () => {
+    await patch({ Stock: 1.25, StockAnterior: 1.5 });
+    expect(upsert.mock.calls[0][0].update.Stock).toEqual({ increment: -0.25 });
+  });
+
+  it("decimales: 0.1 -> 0.3 da increment 0.2 exacto (no 0.19999999999999998)", async () => {
+    await patch({ Stock: 0.3, StockAnterior: 0.1 });
+    expect(upsert.mock.calls[0][0].update.Stock).toEqual({ increment: 0.2 });
+  });
+
+  it("diferencia 0: el update no lleva Stock (no pisa ventas hechas mientras tanto)", async () => {
+    await patch({ Stock: 10, StockAnterior: 10 });
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.update).not.toHaveProperty("Stock");
+  });
+
+  it("diferencia 0 con StockMinimo y Ubicacion: se actualizan sin tocar Stock", async () => {
+    await patch({ Stock: 10, StockAnterior: 10, StockMinimo: 5, Ubicacion: "A-1" });
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.update).toEqual({ StockMinimo: 5, Ubicacion: "A-1" });
+  });
+
+  it("sin StockAnterior: Stock absoluto como antes (retrocompatible)", async () => {
+    await patch({ Stock: 12 });
+    const arg = upsert.mock.calls[0][0];
+    expect(arg.update.Stock).toBe(12);
+    expect(arg.create.Stock).toBe(12);
+  });
+
+  it("con StockAnterior pero sin Stock: no se toca ArticuloStock", async () => {
+    await patch({ Descripcion: "Nuevo nombre", StockAnterior: 10 });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("StockAnterior no numérico: 400 de validación y no abre transacción", async () => {
+    const res = await patch({ Stock: 12, StockAnterior: "diez" });
+    expect(res.status).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/productos: foto vieja después de la transacción (R6, A24)", () => {
+  const FOTO_VIEJA = "https://x.supabase.co/storage/v1/object/public/articulos/1/art-1.webp";
+  const orden: string[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    orden.length = 0;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      sucursalId: 3,
+      usuarioId: 7,
+      isSuperAdmin: false,
+    } as any);
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue({
+      Id: BigInt(1),
+      Codigo: 100,
+      CodigoBarra: "111",
+      EstaEliminado: false,
+      Foto: FOTO_VIEJA,
+    } as any);
+    storageMocks.from.mockReturnValue({
+      upload: storageMocks.upload,
+      getPublicUrl: storageMocks.getPublicUrl,
+      remove: storageMocks.remove,
+    });
+    storageMocks.upload.mockImplementation(async () => {
+      orden.push("upload");
+      return { error: null };
+    });
+    storageMocks.getPublicUrl.mockReturnValue({
+      data: { publicUrl: "https://x.supabase.co/storage/v1/object/public/articulos/1/art-nueva.webp" },
+    });
+    storageMocks.remove.mockImplementation(async () => {
+      orden.push("remove");
+      return { error: null };
+    });
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
+      const r = await cb({
+        articulo: { update: vi.fn().mockResolvedValue({ Id: 1 }) },
+        articuloStock: { upsert: vi.fn().mockResolvedValue({}) },
+      });
+      orden.push("transaction-ok");
+      return r;
+    });
+  });
+
+  const patchFoto = (body: Record<string, unknown> = {}) =>
+    PATCH(
+      new NextRequest("http://localhost:3000/api/productos", {
+        method: "PATCH",
+        body: JSON.stringify({
+          Id: 1,
+          Foto: "data:image/png;base64,AAAA",
+          ...body,
+        }),
+      }),
+    );
+
+  it("borra la foto vieja del bucket DESPUÉS de que la transacción termina bien", async () => {
+    const res = await patchFoto();
+    expect(res.status).toBe(201);
+    expect(storageMocks.remove).toHaveBeenCalledTimes(1);
+    expect(storageMocks.remove).toHaveBeenCalledWith(["1/art-1.webp"]);
+    expect(orden.indexOf("transaction-ok")).toBeLessThan(orden.indexOf("remove"));
+  });
+
+  it("si la transacción falla, NO borra la foto vieja", async () => {
+    vi.mocked(prisma.$transaction).mockRejectedValue(new Error("deadlock"));
+    const res = await patchFoto();
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(storageMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("si falla la subida de la foto nueva, NO borra la foto vieja", async () => {
+    storageMocks.upload.mockResolvedValue({ error: { message: "bucket caído" } });
+    const res = await patchFoto();
+    expect(res.status).toBe(201);
+    expect(storageMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("si el remove devuelve error, la respuesta sigue siendo OK", async () => {
+    storageMocks.remove.mockResolvedValue({ error: { message: "no se pudo" } });
+    const res = await patchFoto();
+    expect(res.status).toBe(201);
+  });
+
+  it("si el remove tira una excepción, la respuesta sigue siendo OK", async () => {
+    storageMocks.remove.mockRejectedValue(new Error("red caída"));
+    const res = await patchFoto();
+    expect(res.status).toBe(201);
+  });
+
+  it("sin foto nueva (URL http existente), no sube ni borra nada", async () => {
+    const res = await patchFoto({ Foto: FOTO_VIEJA });
+    expect(res.status).toBe(201);
+    expect(storageMocks.upload).not.toHaveBeenCalled();
+    expect(storageMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("la foto vieja que no es del bucket de artículos no se borra", async () => {
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue({
+      Id: BigInt(1),
+      Codigo: 100,
+      CodigoBarra: "111",
+      EstaEliminado: false,
+      Foto: "https://otro-sitio.com/foto.png",
+    } as any);
+    const res = await patchFoto();
+    expect(res.status).toBe(201);
+    expect(storageMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("si la transacción se reintenta, borra una sola vez la foto vieja", async () => {
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
+      const tx = {
+        articulo: { update: vi.fn().mockResolvedValue({ Id: 1 }) },
+        articuloStock: { upsert: vi.fn().mockResolvedValue({}) },
+      };
+      await cb(tx); // primer intento (descartado)
+      return cb(tx); // reintento
+    });
+    await patchFoto();
+    expect(storageMocks.remove).toHaveBeenCalledTimes(1);
   });
 });

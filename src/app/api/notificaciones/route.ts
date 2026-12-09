@@ -160,6 +160,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // El destinatario, si viene, tiene que ser un usuario de este comercio.
+    if (UsuarioId) {
+      const idDestino = /^\d+$/.test(String(UsuarioId))
+        ? BigInt(String(UsuarioId))
+        : null;
+      const destino =
+        idDestino === null
+          ? null
+          : await prisma.usuario.findFirst({
+              where: { Id: idDestino, TenantId: BigInt(tenantId) },
+              select: { Id: true },
+            });
+      if (!destino) {
+        return NextResponse.json(
+          { error: "Usuario no válido para este comercio" },
+          { status: 400 },
+        );
+      }
+    }
+
     // Prevencion de spam: si EntidadTipo y EntidadId existen, verificamos si hay una "No Leída"
     if (EntidadTipo && EntidadId) {
       const existing = await prisma.notificacion.findFirst({

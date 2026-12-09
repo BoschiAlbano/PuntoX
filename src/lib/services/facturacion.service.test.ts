@@ -556,10 +556,12 @@ describe("autorizarComprobante — foto de impresión al autorizar (SPEC-COMP-00
       Estado: "PENDIENTE",
       CbteNumero: 4,
       CAE: null,
+      DocTipo: 99,
+      DocNro: "0",
     } as any);
     vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
     vi.mocked(getVoucherInfo).mockResolvedValue({
-      ResultGet: { ImpTotal: 1210, CodAutorizacion: "75999999999999", FchVto: "20261210" },
+      ResultGet: { ImpTotal: 1210, DocTipo: 99, DocNro: 0, CodAutorizacion: "75999999999999", FchVto: "20261210" },
     } as any);
 
     const r = await autorizarComprobante(1n, 1n, 1n);
@@ -681,10 +683,12 @@ describe("autorizarComprobante — foto de impresión al autorizar (SPEC-COMP-00
       Estado: "PENDIENTE",
       CbteNumero: 4,
       CAE: null,
+      DocTipo: 99,
+      DocNro: "0",
     } as any);
     vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
     vi.mocked(getVoucherInfo).mockResolvedValue({
-      ResultGet: { ImpTotal: 1210, CodAutorizacion: "75999999999999", FchVto: "20261210" },
+      ResultGet: { ImpTotal: 1210, DocTipo: 99, DocNro: 0, CodAutorizacion: "75999999999999", FchVto: "20261210" },
     } as any);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(tomarFotoComprobante).mockRejectedValueOnce(new Error("falló"));
@@ -964,5 +968,351 @@ describe("autorizarComprobante — día del comprobante en hora Argentina (SPEC-
 
     expect(cbteFchInformado()).toMatch(/^\d{8}$/);
     expect(cbteFchInformado()).toBe("20260105");
+  });
+});
+
+describe("autorizarComprobante — resultado incierto y recuperación de CAE (SPEC-COR-001 A1, A2, D6, D7)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getArcaConfig).mockResolvedValue({
+      cuit: 20123456786,
+      cert: "cert",
+      key: "key",
+      production: false,
+    } as any);
+    vi.mocked(getPuntoVentaSucursal).mockResolvedValue(1);
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.facturaElectronica.create).mockResolvedValue({ Id: 40n } as any);
+    vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({
+      Id: 40n,
+      CbteNumero: 5,
+    } as any);
+    vi.mocked(autorizarVoucher).mockResolvedValue({
+      Resultado: "A",
+      CAE: "75123456789012",
+      CAEFchVto: "20261210",
+    } as any);
+    vi.mocked(tomarFotoComprobante).mockResolvedValue({} as any);
+  });
+
+  /** Factura B de $1210 a Consumidor Final (DocTipo 99, DocNro 0). */
+  const facturaB = {
+    Id: 1n,
+    TenantId: 1n,
+    SucursalId: 1n,
+    TipoComprobante: 2,
+    Numero: 1,
+    Fecha: new Date("2026-11-30T12:00:00Z"),
+    SubTotal: 0,
+    Descuento: 0,
+    Total: 1210,
+    Iva21: 0,
+    Iva105: 0,
+    Comprobante_Factura: null,
+    DetalleComprobante: [
+      {
+        Cantidad: 1,
+        Precio: 1210,
+        SubTotal: 1210,
+        Iva: 21,
+        Articulo: { Iva: { Porcentaje: 21 } },
+      },
+    ],
+  };
+
+  /** FE PENDIENTE guardada antes de un corte: número 4, Consumidor Final. */
+  const fePendiente = (extra: Record<string, unknown> = {}) => ({
+    Id: 40n,
+    Estado: "PENDIENTE",
+    CbteNumero: 4,
+    CAE: null,
+    DocTipo: 99,
+    DocNro: "0",
+    ...extra,
+  });
+
+  const respuestaArca = (resultGet: Record<string, unknown>) => ({ ResultGet: resultGet });
+
+  const updatesConEstado = (estado: string) =>
+    vi
+      .mocked(prisma.facturaElectronica.update)
+      .mock.calls.filter(([args]) => (args as any).data?.Estado === estado);
+
+  describe("A1/D6: createVoucher lanza una excepción", () => {
+    it("deja la FE PENDIENTE con el mensaje en Observaciones y no la pasa a RECHAZADO", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaB as any);
+      vi.mocked(autorizarVoucher).mockRejectedValueOnce(new Error("ETIMEDOUT contra ARCA"));
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(prisma.facturaElectronica.update).toHaveBeenCalledWith({
+        where: { Id: 40n },
+        data: { Observaciones: "ETIMEDOUT contra ARCA" },
+      });
+      expect(updatesConEstado("RECHAZADO")).toHaveLength(0);
+      expect(updatesConEstado("AUTORIZADO")).toHaveLength(0);
+      // y no se borra nada: el registro es la pista para verificar después
+      expect(prisma.facturaElectronica.delete).not.toHaveBeenCalled();
+    });
+
+    it("responde success:false, explica que quedó PENDIENTE de verificación en ARCA y devuelve el id de la FE", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaB as any);
+      vi.mocked(autorizarVoucher).mockRejectedValueOnce(new Error("ETIMEDOUT contra ARCA"));
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r.success).toBe(false);
+      expect(r.errores).toContain("ETIMEDOUT contra ARCA");
+      expect(r.errores).toContain("quedó PENDIENTE de verificación en ARCA");
+      expect(r.facturaElectronicaId).toBe(40n);
+      expect(r.cae).toBeUndefined();
+    });
+
+    it("no retoma la foto de impresión", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaB as any);
+      vi.mocked(autorizarVoucher).mockRejectedValueOnce(new Error("timeout"));
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(tomarFotoComprobante).not.toHaveBeenCalled();
+    });
+
+    it("si ARCA responde un rechazo explícito (Resultado R, sin excepción), sigue pasando a RECHAZADO", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaB as any);
+      vi.mocked(autorizarVoucher).mockResolvedValueOnce({
+        Resultado: "R",
+        Errores: "[10015] Documento inválido",
+      } as any);
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r.success).toBe(false);
+      expect(updatesConEstado("RECHAZADO")).toHaveLength(1);
+    });
+
+    it("en un reintento sobre una FE PENDIENTE que ARCA nunca procesó (último número menor) reemite con número nuevo y vuelve a dejar PENDIENTE si lanza", async () => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaB as any);
+      vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(
+        fePendiente({ CbteNumero: 5 }) as any,
+      );
+      vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+      vi.mocked(autorizarVoucher).mockRejectedValueOnce(new Error("timeout"));
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      // ultimoNumero (4) < CbteNumero (5): no hay nada que consultar
+      expect(getVoucherInfo).not.toHaveBeenCalled();
+      expect(vi.mocked(autorizarVoucher).mock.calls[0][1].CbteDesde).toBe(5);
+      expect(r.success).toBe(false);
+      expect(r.errores).toContain("quedó PENDIENTE de verificación en ARCA");
+      expect(updatesConEstado("RECHAZADO")).toHaveLength(0);
+    });
+  });
+
+  describe("A2/D7: FE PENDIENTE con ultimoNumero >= CbteNumero", () => {
+    beforeEach(() => {
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaB as any);
+      vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(fePendiente() as any);
+      vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+    });
+
+    it("si coinciden ImpTotal, DocTipo, DocNro y hay CodAutorizacion, recupera el CAE sin llamar a autorizarVoucher", async () => {
+      vi.mocked(getVoucherInfo).mockResolvedValue(
+        respuestaArca({
+          ImpTotal: 1210,
+          DocTipo: 99,
+          DocNro: 0,
+          CodAutorizacion: "75999999999999",
+          FchVto: "20261210",
+        }) as any,
+      );
+      vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({
+        Id: 40n,
+        CbteNumero: 4,
+      } as any);
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(getVoucherInfo).toHaveBeenCalledWith(expect.anything(), 1, 6, 4);
+      expect(autorizarVoucher).not.toHaveBeenCalled();
+      expect(prisma.facturaElectronica.delete).not.toHaveBeenCalled();
+      expect(prisma.facturaElectronica.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { Id: 40n },
+          data: expect.objectContaining({
+            CAE: "75999999999999",
+            Estado: "AUTORIZADO",
+            Resultado: "A",
+          }),
+        }),
+      );
+      expect(r).toMatchObject({
+        success: true,
+        cae: "75999999999999",
+        cbteNumero: 4,
+        facturaElectronicaId: 40n,
+      });
+    });
+
+    it("recupera también cuando ARCA ya avanzó (ultimoNumero mayor que el de la FE) y el comprobante es nuestro", async () => {
+      vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(9);
+      vi.mocked(getVoucherInfo).mockResolvedValue(
+        respuestaArca({
+          ImpTotal: "1210.00",
+          DocTipo: "99",
+          DocNro: "0",
+          CodAutorizacion: "75999999999999",
+          FchVto: "20261210",
+        }) as any,
+      );
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r.success).toBe(true);
+      expect(r.cae).toBe("75999999999999");
+      expect(autorizarVoucher).not.toHaveBeenCalled();
+    });
+
+    it("recupera un comprobante a un cliente con CUIT cuando DocNro coincide (la FE guarda el DocNro como texto)", async () => {
+      vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(
+        fePendiente({ DocTipo: 80, DocNro: "20123456786" }) as any,
+      );
+      vi.mocked(getVoucherInfo).mockResolvedValue(
+        respuestaArca({
+          ImpTotal: 1210,
+          DocTipo: 80,
+          DocNro: 20123456786,
+          CodAutorizacion: "75111111111111",
+          FchVto: "20261210",
+        }) as any,
+      );
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r.success).toBe(true);
+      expect(autorizarVoucher).not.toHaveBeenCalled();
+    });
+
+    it("si DocNro difiere, no es nuestro: borra la FE stale y reemite con el número siguiente al último de ARCA", async () => {
+      vi.mocked(getVoucherInfo).mockResolvedValue(
+        respuestaArca({
+          ImpTotal: 1210,
+          DocTipo: 99,
+          DocNro: 20123456786,
+          CodAutorizacion: "75999999999999",
+          FchVto: "20261210",
+        }) as any,
+      );
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(prisma.facturaElectronicaIva.deleteMany).toHaveBeenCalledWith({
+        where: { FacturaElectronicaId: 40n },
+      });
+      expect(prisma.facturaElectronica.delete).toHaveBeenCalledWith({ where: { Id: 40n } });
+      expect(autorizarVoucher).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(autorizarVoucher).mock.calls[0][1]).toMatchObject({
+        CbteDesde: 5,
+        CbteHasta: 5,
+      });
+      // el CAE ajeno no se adopta
+      expect(r.cae).toBe("75123456789012");
+      expect(prisma.facturaElectronica.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ CAE: "75999999999999" }),
+        }),
+      );
+    });
+
+    it("si DocTipo difiere, no es nuestro: borra la FE stale y reemite", async () => {
+      vi.mocked(getVoucherInfo).mockResolvedValue(
+        respuestaArca({
+          ImpTotal: 1210,
+          DocTipo: 80,
+          DocNro: 0,
+          CodAutorizacion: "75999999999999",
+          FchVto: "20261210",
+        }) as any,
+      );
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(prisma.facturaElectronica.delete).toHaveBeenCalledWith({ where: { Id: 40n } });
+      expect(autorizarVoucher).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(autorizarVoucher).mock.calls[0][1].CbteDesde).toBe(5);
+    });
+
+    it("si ImpTotal difiere, no es nuestro: borra la FE stale y reemite", async () => {
+      vi.mocked(getVoucherInfo).mockResolvedValue(
+        respuestaArca({
+          ImpTotal: 999,
+          DocTipo: 99,
+          DocNro: 0,
+          CodAutorizacion: "75999999999999",
+          FchVto: "20261210",
+        }) as any,
+      );
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(prisma.facturaElectronica.delete).toHaveBeenCalledWith({ where: { Id: 40n } });
+      expect(autorizarVoucher).toHaveBeenCalledTimes(1);
+    });
+
+    it("si ARCA no devuelve DocTipo ni DocNro (no se puede confirmar), no se adopta el CAE", async () => {
+      vi.mocked(getVoucherInfo).mockResolvedValue(
+        respuestaArca({ ImpTotal: 1210, CodAutorizacion: "75999999999999", FchVto: "20261210" }) as any,
+      );
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(prisma.facturaElectronica.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ CAE: "75999999999999" }),
+        }),
+      );
+      expect(autorizarVoucher).toHaveBeenCalledTimes(1);
+    });
+
+    it("si ARCA devuelve null (el comprobante no existe), reemite con número nuevo", async () => {
+      vi.mocked(getVoucherInfo).mockResolvedValue(null);
+
+      await autorizarComprobante(1n, 1n, 1n);
+
+      expect(prisma.facturaElectronica.delete).toHaveBeenCalledWith({ where: { Id: 40n } });
+      expect(autorizarVoucher).toHaveBeenCalledTimes(1);
+    });
+
+    it("si getVoucherInfo lanza: success:false con 'No se pudo verificar en ARCA', la FE sigue PENDIENTE y no se borra ni se reemite", async () => {
+      vi.mocked(getVoucherInfo).mockRejectedValue(new Error("socket hang up"));
+
+      const r = await autorizarComprobante(1n, 1n, 1n);
+
+      expect(r.success).toBe(false);
+      expect(r.errores).toContain("No se pudo verificar en ARCA");
+      expect(r.facturaElectronicaId).toBe(40n);
+      expect(prisma.facturaElectronica.delete).not.toHaveBeenCalled();
+      expect(prisma.facturaElectronicaIva.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.facturaElectronica.create).not.toHaveBeenCalled();
+      expect(prisma.facturaElectronica.update).not.toHaveBeenCalled();
+      expect(autorizarVoucher).not.toHaveBeenCalled();
+      expect(tomarFotoComprobante).not.toHaveBeenCalled();
+    });
+  });
+
+  it("A2: con una FE PENDIENTE y ultimoNumero menor que su CbteNumero no consulta el comprobante (ARCA no lo procesó)", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaB as any);
+    vi.mocked(prisma.facturaElectronica.findUnique).mockResolvedValue(
+      fePendiente({ CbteNumero: 8 }) as any,
+    );
+    vi.mocked(getUltimoComprobanteAutorizado).mockResolvedValue(4);
+
+    await autorizarComprobante(1n, 1n, 1n);
+
+    expect(getVoucherInfo).not.toHaveBeenCalled();
+    expect(autorizarVoucher).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(autorizarVoucher).mock.calls[0][1].CbteDesde).toBe(5);
   });
 });

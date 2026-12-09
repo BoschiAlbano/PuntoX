@@ -81,6 +81,7 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 | [datos-impresion-comprobante](../Specs/datos-impresion-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — foto de los datos del comprobante al emitir |
 | [link-compartir-comprobante](../Specs/link-compartir-comprobante/spec.md) | 🟢 Implementada (03/12/2026) — link para compartir el comprobante y factura A4 en PDF |
 | [instalar-app-pwa](../Specs/instalar-app-pwa/spec.md) | 🟢 Implementada (05/12/2026) — cartel para instalar la app (PWA) en el login y el dashboard |
+| [correcciones-auditoria](../Specs/correcciones-auditoria/spec.md) | 🟢 Implementada (09/12/2026) — correcciones confirmadas de la [auditoría correctiva](Propuestas-Bugs/AUDITORIA-CORRECTIVA-PUNTOX.md): ARCA, pertenencia multi-tenant, caja, cobros, gastos, stock y precios |
 | [portal-proveedores/](../Specs/portal-proveedores/README.md) | ✅ 22 specs aprobadas, sin código (la 22 y la 23 descartadas) — **próxima funcionalidad**. El proveedor como tenant que funciona igual que una tienda, Marketplace, pedidos que reservan stock, carga y entrega, comunicados y promociones, y preventa en la calle (cartera, rutas, pedidos, cobros a rendir, sin señal) |
 
 ## 4. 🧭 Negocio

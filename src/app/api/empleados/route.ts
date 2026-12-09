@@ -1583,8 +1583,8 @@ export async function DELETE(req: NextRequest) {
     const usuarioAfectadoId =
       persona.Persona_Empleado?.Usuario?.[0]?.Id || null;
 
-    // Limpiar foto del bucket antes de borrar registros en BD
-    await deleteEmpleadoFotoFromStorage(personaCompleta?.Persona_Empleado?.Foto ?? null);
+    // Referencia a la foto, guardada antes de borrar (después el registro ya no existe)
+    const fotoABorrar = personaCompleta?.Persona_Empleado?.Foto ?? null;
 
     await ejecutarBorradoFisico(
       () =>
@@ -1608,6 +1608,10 @@ export async function DELETE(req: NextRequest) {
         }),
       "No se puede eliminar: el empleado tiene ventas, movimientos de caja o registros de auditoría asociados. Podés bloquearlo en su lugar.",
     );
+
+    // Recién con el borrado hecho se limpia la foto del bucket (si hubo 409, no se toca).
+    // El helper atrapa sus propios errores: no rompe la respuesta.
+    await deleteEmpleadoFotoFromStorage(fotoABorrar);
 
     // Registrar auditoría después de borrar en BD pero antes de Supabase.
     // El empleado y su usuario ya no existen: referenciarlos violaría las

@@ -82,4 +82,81 @@ describe("GET /api/cobros", () => {
     const where = vi.mocked(prisma.comprobante.count).mock.calls[0][0]?.where;
     expect(where).not.toHaveProperty("OR");
   });
+
+  // SPEC-COR-001, Tarea 6 (A15): clienteId es el de la factura, no el Id del comprobante.
+  describe("clienteId (A15)", () => {
+    function comprobante(
+      factura: Record<string, unknown> | null,
+      overrides: Record<string, unknown> = {},
+    ) {
+      return {
+        Id: BigInt(55),
+        Numero: BigInt(12),
+        TipoComprobante: 2,
+        Fecha: new Date("2026-12-02T12:00:00Z"),
+        SubTotal: 1000,
+        Descuento: 0,
+        Total: 1000,
+        Comprobante_Factura: factura,
+        DetalleComprobante: [],
+        ...overrides,
+      };
+    }
+
+    it("devuelve el ClienteId de la factura, distinto del Id del comprobante", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(contexto(3));
+      vi.mocked(prisma.comprobante.count).mockResolvedValue(1);
+      vi.mocked(prisma.comprobante.findMany).mockResolvedValue([
+        comprobante({
+          ClienteId: BigInt(777),
+          Estado: 1,
+          Persona_Cliente: {
+            ActivarCtaCte: true,
+            Persona: { Id: BigInt(777), Nombre: "Ana", Apellido: "Pérez", Dni: "123" },
+          },
+        }),
+      ] as any);
+
+      const res = await GET(new NextRequest("http://localhost:3000/api/cobros"));
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.data[0].id).toBe(55);
+      expect(data.data[0].clienteId).toBe(777);
+      expect(data.data[0].clienteId).not.toBe(data.data[0].id);
+    });
+
+    it("cada comprobante lleva el clienteId de su propia factura", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(contexto(3));
+      vi.mocked(prisma.comprobante.count).mockResolvedValue(2);
+      vi.mocked(prisma.comprobante.findMany).mockResolvedValue([
+        comprobante({ ClienteId: BigInt(5), Estado: 1, Persona_Cliente: null }),
+        comprobante(
+          { ClienteId: BigInt(8), Estado: 1, Persona_Cliente: null },
+          { Id: BigInt(56) },
+        ),
+      ] as any);
+
+      const data = await (
+        await GET(new NextRequest("http://localhost:3000/api/cobros"))
+      ).json();
+
+      expect(data.data.map((c: any) => [c.id, c.clienteId])).toEqual([
+        [55, 5],
+        [56, 8],
+      ]);
+    });
+
+    it("sin factura asociada, clienteId es null", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(contexto(3));
+      vi.mocked(prisma.comprobante.count).mockResolvedValue(1);
+      vi.mocked(prisma.comprobante.findMany).mockResolvedValue([comprobante(null)] as any);
+
+      const data = await (
+        await GET(new NextRequest("http://localhost:3000/api/cobros"))
+      ).json();
+
+      expect(data.data[0].clienteId).toBeNull();
+    });
+  });
 });

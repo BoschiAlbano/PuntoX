@@ -15,7 +15,8 @@ El turno de caja de cada sucursal: apertura con fondo inicial, todo el dinero qu
 5. **Aviso de efectivo insuficiente**: si un gasto o una compra en efectivo supera el efectivo de la caja, avisa y deja confirmar.
 6. **Montos máximos** de apertura, cierre y gastos: 999.999.999.999 (`MONTO_CAJA_MAX`).
 7. **Conceptos de gasto sin repetir** (sin distinguir mayúsculas, acentos ni espacios).
-8. **Email al cerrar** (si el comercio activó `NotificacionesCierreCaja`): arqueo, ventas por medio de pago, salidas y ganancia, a los administradores, enviado en segundo plano (`src/lib/caja/emailCierre.ts`).
+8. **Sin carreras** ([SPEC-COR-001](../../Specs/correcciones-auditoria/spec.md)): abrir caja toma un lock de Postgres por comercio y sucursal (`src/lib/db/lock.ts`); cerrar, confirmar un cobro y editar o borrar un gasto reclaman el registro con una escritura condicional y responden 409 si otro pedido llegó antes. Los gastos mueven también `DetalleCaja`. Abrir con un `?sucursalId=` sin acceso responde 403.
+9. **Email al cerrar** (si el comercio activó `NotificacionesCierreCaja`): arqueo, ventas por medio de pago, salidas y ganancia, a los administradores, enviado en segundo plano (`src/lib/caja/emailCierre.ts`).
 
 ### Ganancia
 - `Caja.Ganancia` se guarda al cerrar.

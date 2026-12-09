@@ -6,6 +6,8 @@ import {
   ESTADO_FACTURA,
 } from "@/lib/constants/comprobantes";
 import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
+import { assertReferenciasFinancieras } from "@/lib/tenant/pertenencia";
+import { createError } from "@/lib/errors/types";
 
 // Types
 export type TransactionClient = Omit<
@@ -161,6 +163,28 @@ async function createBaseComprobante(
   clienteId: number, // Added param
   cajaId?: bigint,
 ) {
+  // Validaciones previas a cualquier escritura (R1, R2)
+  for (const fp of data.formasPago) {
+    // D3: la deuda va siempre al cliente del comprobante
+    if (
+      fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE &&
+      fp.clienteId != null &&
+      BigInt(fp.clienteId) !== BigInt(clienteId)
+    ) {
+      throw createError.validation(
+        "La cuenta corriente tiene que ser del cliente de la venta",
+      );
+    }
+  }
+  await assertReferenciasFinancieras(
+    tenantId,
+    {
+      tarjetaIds: data.formasPago.map((fp) => fp.tarjetaId),
+      chequeIds: data.formasPago.map((fp) => fp.chequeId),
+    },
+    tx,
+  );
+
   // Totals
   const subtotal = data.detalles.reduce((sum, d) => sum + d.subtotal, 0);
   const descuento = data.descuento || 0;
@@ -196,17 +220,61 @@ async function createBaseComprobante(
   const articulos = await tx.articulo.findMany({
     where: { Id: { in: articleIds }, TenantId: tenantId },
     select: { 
-      Id: true, 
+      Id: true,
+      Descripcion: true,
       DescuentaStock: true,
+      PermiteStockNegativo: true,
       EsCombo: true,
       ArticulosCombo: {
         select: {
           ComponenteId: true,
           CantidadRequerida: true,
+          Componente: {
+            select: { Descripcion: true, PermiteStockNegativo: true },
+          },
         }
       }
     },
   });
+
+  /**
+   * Descuenta stock de forma atómica. Si el artículo no permite stock negativo,
+   * el `updateMany` con `Stock >= cantidad` evita que dos ventas simultáneas
+   * dejen el stock en negativo; sin filas afectadas se revierte la transacción (INV-01).
+   */
+  const descontarStock = async (
+    articuloId: bigint,
+    cantidad: number,
+    permiteNegativo: boolean,
+    descripcion: string,
+  ) => {
+    if (!permiteNegativo) {
+      const r = await tx.articuloStock.updateMany({
+        where: {
+          ArticuloId: articuloId,
+          SucursalId: sucursalId,
+          Stock: { gte: cantidad },
+        },
+        data: { Stock: { decrement: cantidad } },
+      });
+      if (r.count === 0) {
+        throw createError.validation(`Stock insuficiente para ${descripcion}`);
+      }
+      return;
+    }
+    await tx.articuloStock.upsert({
+      where: {
+        ArticuloId_SucursalId: { ArticuloId: articuloId, SucursalId: sucursalId },
+      },
+      update: { Stock: { decrement: cantidad } },
+      create: {
+        ArticuloId: articuloId,
+        SucursalId: sucursalId,
+        TenantId: tenantId,
+        Stock: -cantidad,
+      },
+    });
+  };
 
   // Create Details & Update Stock
   for (const detalle of data.detalles) {
@@ -237,6 +305,15 @@ async function createBaseComprobante(
           // Si es combo, descontar stock a sus componentes
           for (const componente of art.ArticulosCombo) {
             const cantidadDescontar = detalle.cantidad * Number(componente.CantidadRequerida);
+            if (!isNotaCredito) {
+              await descontarStock(
+                componente.ComponenteId,
+                cantidadDescontar,
+                componente.Componente?.PermiteStockNegativo ?? false,
+                `${componente.Componente?.Descripcion ?? "un componente"} (combo ${art.Descripcion})`,
+              );
+              continue;
+            }
             await tx.articuloStock.upsert({
               where: {
                 ArticuloId_SucursalId: {
@@ -246,38 +323,47 @@ async function createBaseComprobante(
               },
               update: {
                 Stock: {
-                  [isNotaCredito ? "increment" : "decrement"]: cantidadDescontar,
+                  increment: cantidadDescontar,
                 },
               },
               create: {
                 ArticuloId: componente.ComponenteId,
                 SucursalId: sucursalId,
                 TenantId: tenantId,
-                Stock: isNotaCredito ? cantidadDescontar : -cantidadDescontar,
+                Stock: cantidadDescontar,
               },
             });
           }
         } else {
           // Si no es combo, descontar normalmente
-          await tx.articuloStock.upsert({
-            where: {
-              ArticuloId_SucursalId: {
+          if (!isNotaCredito) {
+            await descontarStock(
+              art.Id,
+              detalle.cantidad,
+              art.PermiteStockNegativo,
+              art.Descripcion,
+            );
+          } else {
+            await tx.articuloStock.upsert({
+              where: {
+                ArticuloId_SucursalId: {
+                  ArticuloId: art.Id,
+                  SucursalId: sucursalId,
+                },
+              },
+              update: {
+                Stock: {
+                  increment: detalle.cantidad,
+                },
+              },
+              create: {
                 ArticuloId: art.Id,
                 SucursalId: sucursalId,
+                TenantId: tenantId,
+                Stock: detalle.cantidad,
               },
-            },
-            update: {
-              Stock: {
-                [isNotaCredito ? "increment" : "decrement"]: detalle.cantidad,
-              },
-            },
-            create: {
-              ArticuloId: art.Id,
-              SucursalId: sucursalId,
-              TenantId: tenantId,
-              Stock: isNotaCredito ? detalle.cantidad : -detalle.cantidad,
-            },
-          });
+            });
+          }
         }
       }
     }
@@ -309,7 +395,7 @@ async function createBaseComprobante(
       await tx.formaPago_CtaCte.create({
         data: {
           Id: fp.Id,
-          ClienteId: BigInt(formaPago.clienteId || clienteId), // Use passed clienteId as fallback
+          ClienteId: BigInt(clienteId), // Siempre el cliente del comprobante (D3)
         },
       });
     } else if (formaPago.tipoPago === TIPO_PAGO.CHEQUE && formaPago.chequeId) {
@@ -842,6 +928,16 @@ export async function registrarPagoCuentaCorriente(
   formasPago: z.infer<typeof formaPagoSchema>[],
   numero: number,
 ) {
+  // 0. Tarjetas y cheques del comercio, antes de escribir nada (R1, R2)
+  await assertReferenciasFinancieras(
+    tenantId,
+    {
+      tarjetaIds: formasPago.map((fp) => fp.tarjetaId),
+      chequeIds: formasPago.map((fp) => fp.chequeId),
+    },
+    tx,
+  );
+
   // 1. Crear Comprobante
   const fecha = new Date();
   const comprobante = await tx.comprobante.create({

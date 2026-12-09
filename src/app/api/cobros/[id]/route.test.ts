@@ -42,7 +42,10 @@ vi.mock("@/lib/comprobantes/datosImpresion", async (importOriginal) => ({
 }));
 vi.mock("@/DB/prisma", () => {
   const tx = {
-    comprobante_Factura: { update: vi.fn() },
+    comprobante_Factura: {
+      update: vi.fn(),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
     comprobante: { update: vi.fn() },
     formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
     formaPago_CtaCte: { create: vi.fn() },
@@ -217,7 +220,10 @@ describe("POST /api/cobros/[id]", () => {
       let movimiento: any;
       vi.mocked(prisma.$transaction).mockImplementationOnce(async (fn: any) =>
         fn({
-          comprobante_Factura: { update: vi.fn() },
+          comprobante_Factura: {
+            update: vi.fn(),
+            updateMany: vi.fn(async () => ({ count: 1 })),
+          },
           comprobante: { update: vi.fn() },
           formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
           formaPago_CtaCte: { create: vi.fn() },
@@ -408,6 +414,216 @@ describe("POST /api/cobros/[id]", () => {
 
       expect(res.status).toBe(400);
       expect(datosImpresionDeComprobanteONulo).not.toHaveBeenCalled();
+    });
+  });
+
+  // SPEC-COR-001, Tarea 6 (A14, D9): la factura se reclama con un updateMany
+  // condicional como primera escritura de la transacción.
+  describe("una sola confirmación del cobro (A14, D9)", () => {
+    function armarTx(count: number) {
+      return {
+        comprobante_Factura: {
+          update: vi.fn(),
+          updateMany: vi.fn(async () => ({ count })),
+        },
+        comprobante: { update: vi.fn() },
+        formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
+        formaPago_CtaCte: { create: vi.fn() },
+        movimiento: { create: vi.fn() },
+        caja: { update: vi.fn() },
+        detalleCaja: { findFirst: vi.fn(async () => null), update: vi.fn(), create: vi.fn() },
+      };
+    }
+
+    /** Todas las escrituras de tx salvo el updateMany de reclamo. */
+    function otrasEscrituras(tx: ReturnType<typeof armarTx>) {
+      return [
+        tx.comprobante_Factura.update,
+        tx.comprobante.update,
+        tx.formaPago.create,
+        tx.formaPago_CtaCte.create,
+        tx.movimiento.create,
+        tx.caja.update,
+        tx.detalleCaja.update,
+        tx.detalleCaja.create,
+      ];
+    }
+
+    function usarTx(tx: ReturnType<typeof armarTx>) {
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (fn: any) => fn(tx));
+    }
+
+    const conCtaCteYCambios = {
+      formasPago: [
+        { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
+        { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 600 },
+      ],
+      clienteId: 9,
+      tipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_A,
+    };
+
+    beforeEach(() => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1" });
+      vi.mocked(prisma.persona_Cliente.findFirst).mockResolvedValue({
+        ActivarCtaCte: true,
+        TieneLimiteCompra: false,
+        MontoMaximoCtaCte: 0,
+      } as any);
+    });
+
+    it("con count 0 responde 409 'Este comprobante ya fue cobrado'", async () => {
+      usarTx(armarTx(0));
+
+      const res = await cobrar();
+      const data = await res.json();
+
+      expect(res.status).toBe(409);
+      expect(data.error.message).toBe("Este comprobante ya fue cobrado");
+    });
+
+    it("con count 0 no crea pagos, movimientos ni toca la caja", async () => {
+      const tx = armarTx(0);
+      usarTx(tx);
+
+      await cobrar(conCtaCteYCambios);
+
+      expect(tx.comprobante_Factura.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.formaPago.create).not.toHaveBeenCalled();
+      expect(tx.formaPago_CtaCte.create).not.toHaveBeenCalled();
+      expect(tx.movimiento.create).not.toHaveBeenCalled();
+      expect(tx.caja.update).not.toHaveBeenCalled();
+      expect(tx.detalleCaja.findFirst).not.toHaveBeenCalled();
+      expect(tx.detalleCaja.update).not.toHaveBeenCalled();
+      expect(tx.detalleCaja.create).not.toHaveBeenCalled();
+    });
+
+    it("con count 0 no cambia el cliente ni el tipo de comprobante", async () => {
+      const tx = armarTx(0);
+      usarTx(tx);
+
+      await cobrar(conCtaCteYCambios);
+
+      expect(tx.comprobante_Factura.update).not.toHaveBeenCalled();
+      expect(tx.comprobante.update).not.toHaveBeenCalled();
+    });
+
+    it("con count 0 no autoriza en ARCA ni calcula datos de impresión", async () => {
+      usarTx(armarTx(0));
+
+      await cobrar();
+
+      expect(autorizarComprobante).not.toHaveBeenCalled();
+      expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+      expect(datosImpresionDeComprobanteONulo).not.toHaveBeenCalled();
+    });
+
+    it("el reclamo filtra por Id y Estado PENDIENTE y pasa a CONFIRMADO", async () => {
+      const tx = armarTx(1);
+      usarTx(tx);
+
+      await cobrar();
+
+      expect(tx.comprobante_Factura.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.comprobante_Factura.updateMany).toHaveBeenCalledWith({
+        where: { Id: BigInt(55), Estado: ESTADO_FACTURA.PENDIENTE },
+        data: { Estado: ESTADO_FACTURA.CONFIRMADO },
+      });
+    });
+
+    it("el updateMany se llama antes que cualquier otra escritura de la transacción", async () => {
+      const tx = armarTx(1);
+      usarTx(tx);
+
+      const res = await cobrar(conCtaCteYCambios);
+      expect(res.status).toBe(200);
+
+      const ordenReclamo = tx.comprobante_Factura.updateMany.mock.invocationCallOrder[0];
+      const escrituras = otrasEscrituras(tx);
+      // El caso de prueba dispara cliente, tipo, pagos, ctacte, movimiento y caja
+      const llamadas = escrituras.flatMap((fn) => fn.mock.invocationCallOrder);
+      expect(llamadas.length).toBeGreaterThanOrEqual(6);
+      for (const orden of llamadas) {
+        expect(ordenReclamo).toBeLessThan(orden);
+      }
+    });
+
+    it("con count 1 el flujo es el de siempre: pagos, movimiento y caja", async () => {
+      const tx = armarTx(1);
+      usarTx(tx);
+
+      const res = await cobrar({
+        formasPago: [
+          { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
+          { tipoPago: TIPO_PAGO.TARJETA, monto: 600 },
+        ],
+      });
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.cobro).toMatchObject({ comprobanteId: 55, total: 1000 });
+      expect(tx.formaPago.create).toHaveBeenCalledTimes(2);
+      expect(tx.movimiento.create).toHaveBeenCalledTimes(1);
+      expect(tx.caja.update).toHaveBeenCalledTimes(2);
+      expect(tx.detalleCaja.create).toHaveBeenCalledTimes(2);
+    });
+
+    it("con count 1 y CtaCte crea el vínculo a nombre del cliente nuevo", async () => {
+      const tx = armarTx(1);
+      usarTx(tx);
+
+      const res = await cobrar(conCtaCteYCambios);
+
+      expect(res.status).toBe(200);
+      expect(tx.formaPago_CtaCte.create).toHaveBeenCalledWith({
+        data: { Id: BigInt(900), ClienteId: BigInt(9) },
+      });
+      expect(tx.comprobante_Factura.update).toHaveBeenCalledWith({
+        where: { Id: BigInt(55) },
+        data: { ClienteId: BigInt(9) },
+      });
+      expect(tx.comprobante.update).toHaveBeenCalledWith({
+        where: { Id: BigInt(55) },
+        data: { TipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_A },
+      });
+    });
+
+    it("ya no confirma la factura con un update al final de la transacción", async () => {
+      const tx = armarTx(1);
+      usarTx(tx);
+
+      await cobrar();
+
+      // Sin cambio de cliente, comprobante_Factura.update no se usa para nada
+      expect(tx.comprobante_Factura.update).not.toHaveBeenCalled();
+    });
+
+    it("dos cobros del mismo comprobante: uno confirma y el otro recibe 409 sin escribir", async () => {
+      // El estado de la factura vive en la base: el primer reclamo lo gana
+      let pendiente = true;
+      const crear = () => {
+        const tx = armarTx(1);
+        tx.comprobante_Factura.updateMany = vi.fn(async () => {
+          const count = pendiente ? 1 : 0;
+          pendiente = false;
+          return { count };
+        });
+        return tx;
+      };
+      const tx1 = crear();
+      const tx2 = crear();
+      usarTx(tx1);
+      usarTx(tx2);
+
+      const res1 = await cobrar();
+      const res2 = await cobrar();
+
+      expect(res1.status).toBe(200);
+      expect(res2.status).toBe(409);
+      expect(tx1.formaPago.create).toHaveBeenCalledTimes(1);
+      expect(tx1.movimiento.create).toHaveBeenCalledTimes(1);
+      expect(tx2.formaPago.create).not.toHaveBeenCalled();
+      expect(tx2.movimiento.create).not.toHaveBeenCalled();
     });
   });
 });

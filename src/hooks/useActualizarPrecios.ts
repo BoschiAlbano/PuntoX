@@ -6,6 +6,7 @@ import {
   TipoObjetivo,
   ActualizarPreciosMasivoInput,
 } from "@/lib/validations/actualizar-precios.schema";
+import { aplicarRedondeo } from "@/lib/precios/redondeo";
 import { Producto } from "@/lib/validations/producto.schema";
 import { dynamicDataQueryOptions } from "@/lib/react-query/queryDefaults";
 import { addToast } from "@heroui/react";
@@ -57,21 +58,7 @@ function redondearPrecioPuro(
   redondeoTipo: TipoRedondeo,
 ): number {
   if (!redondear) return Math.round(precio * 100) / 100;
-  switch (redondeoTipo) {
-    case "ceil":
-      return Math.ceil(precio);
-    case "ceil_99": {
-      const base = Math.floor(precio / 100);
-      const resto = precio % 100;
-      return resto <= 99 && precio === base * 100 + 99
-        ? precio
-        : (base + 1) * 100 - 1;
-    }
-    case "floor":
-      return Math.floor(precio);
-    default:
-      return Math.round(precio * 100) / 100;
-  }
+  return aplicarRedondeo(precio, redondeoTipo);
 }
 
 export interface PreviewResumen {
@@ -264,6 +251,17 @@ export function useActualizarPrecios() {
       }
 
       // ── Objetivo: LISTAS ─────────────────────────────────────────────────
+      // Igual que el servidor: sin costo no se puede recalcular el precio
+      // desde el % de ganancia, así que el artículo se omite en la preview.
+      if (!(articulo.PrecioCosto > 0)) {
+        return {
+          ...articulo,
+          PrecioCostoOriginal: articulo.PrecioCosto,
+          EsSimulacion: false,
+          PreciosListaOriginal: articulo.PreciosLista,
+        };
+      }
+
       return {
         ...articulo,
         PrecioCostoOriginal: articulo.PrecioCosto,

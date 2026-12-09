@@ -202,9 +202,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Los pagos no cuadran" }, { status: 400 });
     }
 
+    // El proveedor tiene que ser del comercio (puede estar dado de baja: se le puede pagar deuda igual).
+    const proveedor = await prisma.proveedor.findFirst({
+      where: { Id: BigInt(proveedorId), TenantId: tenantIdBigInt },
+      select: { Id: true },
+    });
+    if (!proveedor) {
+      return NextResponse.json({ error: "Proveedor no encontrado" }, { status: 404 });
+    }
+
     const resultado = await prisma.$transaction(async (tx) => {
       const fecha = new Date();
-      
+
       const numero = await getNextNumeroComprobante(
         tenantIdBigInt,
         TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,
