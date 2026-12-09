@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-005` |
-| **Versión** | `1.6.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.7.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026 y los cambios de la 1.7.0 el 09/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-09 |
 | **Módulos relacionados** | Marketplace (tienda), Portal del proveedor, Stock por sucursal, Ventas (POS), Clientes y cuenta corriente, Notificaciones, Permisos |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 8, etapa 1 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `STOCK-1` (lo reservado), `STOCK-2`, `STOCK-10`, `STOCK-12` y `CTA-8`; con la spec 7, de `STOCK-11`; con las specs 6 y 12, de `VINC-3`; con la 12, de `TIENDA-6` |
@@ -16,7 +16,6 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.6.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D14 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D14 y Q1 a Q6 tal como se propusieron. |
@@ -25,6 +24,9 @@
 | 1.4.0 | 2026-12-06 | Cambio propuesto a pedido del usuario, al revisar el día completo de un proveedor con local ([flujo-y-reglas](../flujo-y-reglas.md) 1.1.0); falta que apruebe el texto. **Forma de entrega** (nueva D17): reparto o **retiro en el local**, con `PedidoB2B.FormaEntrega` y `PerfilProveedor.PermiteRetiro`; ruta, R11, interfaz, escenarios, tests y Q7 a Q9. La entrega en el local es de la spec 11 (D18) y la fecha para retirar, de la spec 10 (D11). |
 | 1.5.0 | 2026-12-06 | Por la spec 22 (autoventa, que volvió por decisión del usuario del 06/12/2026): se anota el origen **`AUTOVENTA`**. Es un pedido que nace entregado desde la carga, nunca queda en revisión y no reserva en el depósito. Falta que el usuario apruebe el texto. |
 | 1.6.0 | 2026-12-06 | **Decisión del usuario: una tabla única de estados del pedido.** Esta spec pasa a ser la dueña del ciclo de vida: la tabla de transiciones vive en [flujo-y-reglas §4.1](../flujo-y-reglas.md) y en código en `transicionarPedido()` (nueva D18, `SIS-5`); cada cambio y cada hecho queda en el **historial** `PedidoB2BEvento`, que el proveedor y la tienda ven como línea de tiempo (nueva D19); el pago y la plata de la calle no son estados del pedido (nueva D20). Cambian R3, el modelo, §6 y §7. Falta que el usuario apruebe el texto. |
+| 1.6.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
+| 1.7.0 | 2026-12-09 | Propuesta desde las [propuestas de evolución v0.4](../../../docs/Propuestas-Bugs/PROPUESTAS-EVOLUCION-PORTAL-PROVEEDORES-v0.4.md) (FUN-01); falta que el usuario apruebe el texto. **Repetir pedido** (nueva D21): la tienda arma el carrito con los renglones de un pedido anterior, validado como cualquier cambio del carrito; sin ruta nueva. La tabla de estados suma T19 ([flujo-y-reglas](../flujo-y-reglas.md) 1.4.0). Preguntas Q10 y Q11. |
+| 1.7.1 | 2026-12-09 | **Aprobada por el usuario** (09/12/2026): aprobó el texto completo y las preguntas tal como se propusieron. Sin cambios de contenido. |
 
 ---
 
@@ -107,6 +109,7 @@ Relevado el 04/12/2026:
 | D18 | Ciclo de vida único (1.6.0, `SIS-5`) | **Decisión del usuario (06/12/2026): una sola tabla de estados del pedido.** Las transiciones válidas son **solo** las de la tabla de [flujo-y-reglas §4.1](../flujo-y-reglas.md) (T1 a T18), que reemplaza a las listas sueltas de esta spec (R3), de la 9 (R2) y de la 11 (R2). En código viven en un solo lugar, `src/lib/pedidos/estado.ts`:<br>• `TRANSICIONES`: la tabla, como datos (desde, acción, hacia, condición);<br>• `transicionarPedido(tx, { pedidoId, accion, usuarioId, datos? })`: busca la fila de la tabla para el estado actual y la acción; si no existe, **409** con el estado actual ("El pedido está FACTURADO: no se puede cancelar"). Si existe, hace la **actualización condicional** (`where: { Id, Estado: desde }`): si otro usuario lo cambió antes, 409 y no hace nada. En la misma transacción registra el evento (D19).<br>**Ninguna ruta ni función cambia `PedidoB2B.Estado` directo**: las specs 9, 11, 19, 20 y 22 llaman a `transicionarPedido()` dentro de su propia transacción. Un test recorre el código y falla si encuentra una escritura de `Estado` fuera de `estado.ts`. | ✅ Aprobada (06/12/2026) |
 | D19 | Historial del pedido (1.6.0, `SIS-5`) | `PedidoB2BEvento`: **cada cambio de estado y cada hecho importante** del pedido, con fecha, acción, estado anterior y nuevo (si cambió), usuario (vacío = tarea automática), comprobante o carga relacionados y un detalle corto. Los hechos que no cambian el estado se registran con `registrarEventoPedido()` (la lista está en flujo-y-reglas §4.1). Se ve como **línea de tiempo**:<br>• el **proveedor**, en el detalle del pedido: todo, con el nombre de cada usuario;<br>• la **tienda**, en "Mis pedidos": solo los eventos marcados `VisibleTienda` (enviado, aceptado, rechazado, facturado, fecha de entrega, en reparto, entregado, no entregado, anulado, cobro registrado) y sin nombres de empleados: "Distribuidora Norte".<br>El historial **no se edita ni se borra**: corregir algo es otro evento. Los detalles de los GET de pedidos (proveedor y tienda) lo devuelven. | ✅ Aprobada (06/12/2026) |
 | D20 | Tres estados, no uno (1.6.0) | El estado del pedido sigue **la mercadería**. **El pago no es un estado del pedido**: se lee de la factura (sin factura, pendiente, pago parcial, pagada, vencida; spec 3 y spec 11, D10) y **la plata de la calle**, de la rendición (a rendir o rendida; spec 20). `resumenPedido()` en `estado.ts` arma los tres para las pantallas: "Entregado · Pagada · Rendido". Así se pueden ver sin combinar estados: entregado y sin cobrar, cobrado y sin rendir, pagado por anticipado y sin entregar. | ✅ Aprobada (06/12/2026) |
+| D21 | Repetir pedido (1.7.0, FUN-01) | En **Mis pedidos** y en el detalle de un pedido, **"Repetir pedido"** suma al carrito de ese proveedor los renglones del pedido, con **lo pedido** de cada uno:<br>• no copia precios: el carrito se valida con `POST /api/marketplace/carrito/validar` (D3), así que valen el precio, el disponible, el mínimo y el múltiplo **de hoy**;<br>• una cantidad que ya no cumple el mínimo o el múltiplo se sube a la siguiente válida, con el aviso "Ajustado al múltiplo de 6";<br>• un artículo que ya no está publicado, o un proveedor con el vínculo que ya no permite pedir, no se suma: "2 artículos ya no están disponibles" con su nombre;<br>• si el carrito de ese proveedor ya tiene renglones, pregunta "Sumar al carrito" o "Reemplazar el carrito" (Q10).<br>No envía nada: la tienda revisa y toca "Enviar pedido". Sirve con pedidos en cualquier estado (Q11). Sin ruta nueva: usa el detalle (`GET ?Id=`) y la validación del carrito. | ✅ Aprobada (09/12/2026) |
 
 ---
 
@@ -126,7 +129,7 @@ enum EstadoPedidoB2B {
 /// 1.6.0 (D19): lo que puede pasarle a un pedido. Las que cambian el estado son las de
 /// la tabla de flujo-y-reglas §4.1; las demás son hechos sin cambio de estado.
 enum AccionPedidoB2B {
-  // cambian el estado (T1 a T18)
+  // cambian el estado (T1 a T19)
   ENVIAR
   CREAR_INTERNO
   AUTOVENTA
@@ -308,6 +311,7 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 - **Catálogo y página del proveedor (spec 7):** en cada tarjeta, cantidad (de a múltiplo, desde el mínimo) y "Agregar". Un ícono de carrito con el total de renglones.
 - **`/compras/marketplace/carrito`**: una sección por proveedor con sus renglones, errores por renglón, total, la **barra hacia el mínimo** ("Te faltan $12.400 para el mínimo de $100.000"), la percepción estimada ("más $3.630 de percepción estimada, se calcula en la factura"), lo que debe y lo vencido; condición de pago, sucursal de entrega y notas; **"Enviar pedido"**, deshabilitado con el motivo mientras no llegue al mínimo o haya errores.
 - **`/compras/marketplace/pedidos`** y **`/[id]`**: estado ("En revisión del proveedor", "Pendiente", "Rechazado: …"), renglones con lo reservado y lo que quedó "a reponer", y "Cancelar pedido".
+- **Repetir pedido (1.7.0, D21):** el botón "Repetir pedido" en cada fila y en el detalle; lleva al carrito con los avisos de lo ajustado y lo que ya no está.
 - **Carrito y Mis pedidos (1.4.0, D17):** si el proveedor ofrece retiro, "¿Cómo lo recibís?": "Que me lo traigan" o "Lo retiro en Casa Central", con la dirección. El pedido muestra su forma de entrega.
 
 **Proveedor**
@@ -480,6 +484,14 @@ Feature: Pedidos B2B con reserva
     Then la ruta responde 409 con "El pedido está FACTURADO: no se puede cancelar"
     And el estado no cambia y no se registra ningún evento
 
+  Scenario: Repetir un pedido (1.7.0, D21)
+    Given "Almacén Don Pepe" pidió la semana pasada 5 cajas de Coca-Cola a $10.000 y 2 de Sprite
+    And hoy la Coca-Cola está a $10.500 y la Sprite ya no está publicada
+    When toca "Repetir pedido" con el carrito vacío
+    Then el carrito tiene 5 cajas de Coca-Cola a $10.500
+    And ve "1 artículo ya no está disponible: Sprite"
+    And no se envió ningún pedido
+
   Scenario: Dos usuarios a la vez (1.6.0)
     Given un pedido EN_REVISION
     When el proveedor lo acepta y la tienda lo cancela al mismo tiempo
@@ -497,7 +509,7 @@ Feature: Pedidos B2B con reserva
 
 | Nivel | Qué cubre |
 |---|---|
-| Unitario (`src/lib/pedidos/estado.test.ts`, 1.6.0) | Cada fila de la tabla (T1 a T18) y cada transición que no está (409); la actualización condicional con dos usuarios; el evento en la misma transacción; `VisibleTienda`; `resumenPedido()`. Un test que busca escrituras de `Estado` fuera de `estado.ts`. |
+| Unitario (`src/lib/pedidos/estado.test.ts`, 1.6.0) | Cada fila de la tabla (T1 a T19) y cada transición que no está (409); la actualización condicional con dos usuarios; el evento en la misma transacción; `VisibleTienda`; `resumenPedido()`. Un test que busca escrituras de `Estado` fuera de `estado.ts`. |
 | Unitario (`src/lib/pedidos/revision.test.ts`) | D7: cada motivo, el orden, el detalle, crédito con pedidos en curso (solo los `PENDIENTE`), contra entrega sin control de crédito, contra entrega entregado y sin pagar como deuda vencida desde el día siguiente (`CTA-8`). |
 | Unitario (`src/lib/pedidos/carrito.test.ts`) | Mínimo y múltiplo, monto mínimo y faltante, pedir sin stock, total sin percepciones. |
 | API (1.4.0) | Forma de entrega: retiro con y sin `PermiteRetiro` (R11), cambio por el proveedor (en una carga o entregado, 409), aviso a la tienda, pedido interno con retiro. |
@@ -581,3 +593,12 @@ El de [AGENTS.md](../../../AGENTS.md). La reserva condicional se escribe como un
 | Q7 | ¿El retiro en el local viene prendido? | **Apagado**: lo prende el proveedor que tiene un local o un depósito donde atender. |
 | Q8 | ¿El pedido para retirar tiene otro monto mínimo? | **No**: el mismo mínimo para los dos. |
 | Q9 | ¿Se puede retirar en otra sucursal que no sea el depósito del pedido? | **No**: se retira donde está la mercadería (`STOCK-4`). Varios depósitos de salida siguen fuera del alcance. |
+
+### 12.3 Preguntas de la 1.7.0 (09/12/2026)
+
+El usuario las **aprobó el 09/12/2026** tal como se propusieron.
+
+| # | Pregunta | Propuesta |
+|---|---|---|
+| Q10 | Si el carrito de ese proveedor ya tiene renglones, ¿"Repetir pedido" suma o reemplaza? | **Pregunta**: "Sumar al carrito" o "Reemplazar el carrito". Pisarlo sin avisar haría perder lo que la tienda estaba armando. |
+| Q11 | ¿Se puede repetir un pedido rechazado o cancelado? | **Sí**: lo que se repite es la lista de artículos, no el pedido. Muchas veces se cancela para volver a pedir. |

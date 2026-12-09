@@ -194,3 +194,104 @@ describe("POST /api/comprobantes/nota-debito", () => {
     expect(createNotaDebito).not.toHaveBeenCalled();
   });
 });
+
+// ---------------------------------------------------------------------------
+// SPEC-VENT-001 Tarea 8 (D8, R10): la caja se busca en la sucursal del
+// comprobante con buscarCajaAbierta; si el usuario la tiene abierta en otra
+// sucursal, 400 con el aviso del helper y sin escribir nada.
+// ---------------------------------------------------------------------------
+describe("POST /api/comprobantes/nota-debito: caja por sucursal (D8, R10)", () => {
+  const MENSAJE_OTRA = "Tu caja está abierta en Sucursal Norte: cambiá a esa sucursal";
+
+  /** `caja.findFirst` según la consulta: en la sucursal (`SucursalId` = valor) o en otra (`{ not }`). */
+  function cajas(opciones: { enSucursal?: unknown; enOtra?: unknown }) {
+    vi.mocked(prisma.caja.findFirst).mockImplementation((async (args: any) =>
+      args.where.SucursalId?.not !== undefined
+        ? (opciones.enOtra ?? null)
+        : (opciones.enSucursal ?? null)) as any);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 2,
+      sucursalId: 4,
+    } as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+      Id: 2n,
+      EmpleadoId: 3n,
+      Sucursales: [{ SucursalId: 9n }],
+    } as any);
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura() as any);
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+    vi.mocked(createNotaDebito).mockResolvedValue({
+      Id: 8n,
+      Numero: 7,
+      Total: 1210,
+      Fecha: new Date("2026-11-30T12:00:00Z"),
+    } as any);
+  });
+
+  it("caja abierta en otra sucursal: 400 con el mensaje del helper, sin transacción ni escrituras", async () => {
+    cajas({ enOtra: { Id: 20n, SucursalId: 5n, Sucursal: { Nombre: "Sucursal Norte" } } });
+
+    const res = await POST(pedido({}));
+
+    expect(res.status).toBe(400);
+    expect(await mensaje(res)).toBe(MENSAJE_OTRA);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(createNotaDebito).not.toHaveBeenCalled();
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+  });
+
+  it("caja en la sucursal del header: la busca con esa sucursal, el usuario y el comercio, y la usa", async () => {
+    cajas({ enSucursal: { Id: 10n, SucursalId: 4n } });
+
+    const res = await POST(pedido({}));
+
+    expect(res.status).toBe(201);
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    const where = vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where;
+    expect(where).toMatchObject({
+      TenantId: 1n,
+      UsuarioAperturaId: 2n,
+      SucursalId: 4n,
+      FechaCierre: null,
+    });
+    expect(createNotaDebito).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ sucursalId: 4n, cajaId: 10n }),
+    );
+  });
+
+  it("sin header usa la sucursal EsDefault del usuario también para buscar la caja", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 2,
+      sucursalId: undefined,
+    } as any);
+    cajas({ enSucursal: { Id: 11n, SucursalId: 9n } });
+
+    const res = await POST(pedido({}));
+
+    expect(res.status).toBe(201);
+    const where = vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where;
+    expect(where).toMatchObject({ SucursalId: 9n });
+    expect(createNotaDebito).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ sucursalId: 9n, cajaId: 11n }),
+    );
+  });
+
+  it("sin ninguna caja abierta: su mensaje de siempre, sin transacción", async () => {
+    cajas({});
+
+    const res = await POST(pedido({}));
+
+    expect(res.status).toBe(400);
+    expect(await mensaje(res)).toBe("No tenés una caja abierta");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(createNotaDebito).not.toHaveBeenCalled();
+  });
+});

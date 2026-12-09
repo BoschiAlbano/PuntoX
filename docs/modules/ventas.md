@@ -52,8 +52,10 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 
 ## 3. Reglas al emitir (`POST /api/comprobantes`)
 
+La ruta es una capa fina: sesión, sucursal (header o predeterminada), validación y `crearVenta()` (`src/lib/ventas/crearVenta.ts`, [SPEC-VENT-001](../../Specs/portal-proveedores/orquestacion-venta-compra/spec.md)), que concentra las reglas de abajo y acepta un gancho `alConfirmar(tx, comprobante)` dentro de la transacción.
+
 1. Todo en **una transacción**: comprobante, renglones, pagos, tabla específica del tipo, stock, caja y contador.
-2. **Caja abierta del usuario** obligatoria (ver [caja.md](caja.md)), salvo las facturas del modo "puesto de caja separado", que quedan **pendientes** y se cobran en Caja › Cobros.
+2. **Caja abierta del usuario en la sucursal de la venta** obligatoria (ver [caja.md](caja.md); con la caja en otra sucursal, 400 "Tu caja está abierta en {sucursal}: cambiá a esa sucursal"), salvo las facturas del modo "puesto de caja separado", que quedan **pendientes** y se cobran en Caja › Cobros.
 3. **Stock por sucursal** (`ArticuloStock`): las tres facturas siguen `Configuracion.FacturaDescuentaStock`; presupuestos y remitos, `PresupuestoDescuentaStock` y `RemitoDescuentaStock` (`comprobanteDescuentaStock` en `src/lib/comprobantes/reglasVenta.ts`), además de `Articulo.DescuentaStock`. Si el comprobante descuenta y `Articulo.PermiteStockNegativo` es falso, se valida antes que alcance; si no descuenta, no se valida.
 4. **Numeración** por tipo de comprobante y sucursal (`Contador`, único por `(TenantId, SucursalId, TipoComprobante)`; `src/lib/services/contadores.ts`).
 5. **Pertenencia**: el cliente tiene que ser del comercio.
@@ -71,7 +73,7 @@ Se emiten **desde el detalle de la factura** (`/comprobantes/[id]`, `Comprobante
 | Contenido | Productos y cantidades de la factura, con sus precios y descuento; no se puede acreditar más de lo facturado | Concepto e importe libre con IVA incluido; alícuota 21 / 10,5 / 27 (la C no discrimina) |
 | Dinero | Devolución (resta a la caja o a la cuenta corriente) | Cobro por cuenta corriente, efectivo o transferencia |
 | Stock | Vuelve al stock (si las facturas descuentan stock) | No mueve stock |
-| Caja | Necesita la caja abierta del usuario | Necesita la caja abierta del usuario |
+| Caja | Necesita la caja abierta del usuario en la sucursal | Necesita la caja abierta del usuario en la sucursal |
 | API | `POST /api/comprobantes/nota-credito` | `POST /api/comprobantes/nota-debito` |
 | Lógica | `src/lib/comprobantes/notaCredito.ts` | en la ruta |
 

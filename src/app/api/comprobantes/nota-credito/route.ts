@@ -11,6 +11,7 @@ import {
 } from "@/lib/constants/comprobantes";
 import { ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
 import { createNotaCredito } from "@/lib/services/comprobantes";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import {
   autorizarComprobante,
@@ -113,10 +114,7 @@ export async function POST(req: NextRequest) {
     }
 
     const [caja, configuracion] = await Promise.all([
-      prisma.caja.findFirst({
-        where: { UsuarioAperturaId: usuario.Id, UsuarioCierreId: null, EstaEliminado: false },
-        select: { Id: true },
-      }),
+      buscarCajaAbierta({ tenantId, usuarioId: usuario.Id, sucursalId }),
       prisma.configuracion.findFirst({
         where: { TenantId: tenantId, EstaEliminado: false },
         select: { FacturaDescuentaStock: true },

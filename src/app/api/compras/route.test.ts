@@ -377,12 +377,14 @@ describe("POST /api/compras — rechazos (no se abre la transacción)", () => {
     const res = await POST(pedido(bodyOk()));
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "No tienes una caja abierta" });
-    expect(prisma.caja.findFirst).toHaveBeenCalledWith({
-      where: {
-        UsuarioAperturaId: USUARIO_ID,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-      },
+    // La busca el helper de la caja (D8): primero en la sucursal, después en otra
+    expect(vi.mocked(prisma.caja.findFirst).mock.calls[0][0]!.where).toEqual({
+      TenantId: TENANT_ID,
+      UsuarioAperturaId: USUARIO_ID,
+      FechaCierre: null,
+      UsuarioCierreId: null,
+      EstaEliminado: false,
+      SucursalId: SUCURSAL_ID,
     });
     expect(prisma.articulo.findMany).not.toHaveBeenCalled();
     expectSinTransaccion();
@@ -1306,5 +1308,55 @@ describe("POST /api/compras — sucursal del header (SPEC-VENT-001, tarea 5)", (
     });
     expect(prisma.usuario.findFirst).not.toHaveBeenCalled();
     expectSinTransaccion();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tarea 6: caja abierta en otra sucursal (SPEC-VENT-001, D8, R10, CAJA-3)
+// ---------------------------------------------------------------------------
+
+describe("POST /api/compras — caja abierta en otra sucursal (SPEC-VENT-001, tarea 6)", () => {
+  it("sin caja en la sucursal pero con una abierta en Norte: 400 con el mensaje exacto y no abre la transacción", async () => {
+    prepararCaminoFeliz();
+    vi.mocked(prisma.caja.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ Id: 21n, Sucursal: { Nombre: "Norte" } } as any);
+
+    const res = await POST(pedido(bodyOk()));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "Tu caja está abierta en Norte: cambiá a esa sucursal",
+    });
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(2);
+    expect(prisma.articulo.findMany).not.toHaveBeenCalled();
+    expectSinTransaccion();
+  });
+
+  it("la segunda búsqueda mira las otras sucursales del mismo comercio y usuario", async () => {
+    prepararCaminoFeliz();
+    vi.mocked(prisma.caja.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ Id: 21n, Sucursal: { Nombre: "Norte" } } as any);
+
+    await POST(pedido(bodyOk()));
+
+    expect(vi.mocked(prisma.caja.findFirst).mock.calls[1][0]!.where).toEqual({
+      TenantId: TENANT_ID,
+      UsuarioAperturaId: USUARIO_ID,
+      FechaCierre: null,
+      UsuarioCierreId: null,
+      EstaEliminado: false,
+      SucursalId: { not: SUCURSAL_ID },
+    });
+  });
+
+  it("con la caja abierta en la sucursal no hace la segunda búsqueda y registra la compra", async () => {
+    prepararCaminoFeliz();
+
+    const res = await POST(pedido(bodyOk()));
+
+    expect(res.status).toBe(201);
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
   });
 });

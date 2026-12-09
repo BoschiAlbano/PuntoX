@@ -181,6 +181,8 @@ export const updateProductoSchemaBase = z.object({
   VencimientoDias: z.number().int().min(0).optional(),
 
   Stock: z.number().optional(),
+  // Stock con el que el navegador abrió el formulario: el servidor aplica solo la diferencia
+  StockAnterior: z.number().optional(),
 
   // Estado
   EstaEliminado: z.boolean().optional(),
@@ -237,6 +239,8 @@ export interface Producto {
   VencimientoDias: number;
   TipoVenta: TiposVenta;
   Stock: number;
+  /** Solo al editar: stock con el que se abrió el formulario (el servidor aplica la diferencia) */
+  StockAnterior?: number;
   EstaEliminado: boolean;
   SucursalNombre?: string | null; // Nombre de la sucursal del stock mostrado
   FechaActualizacion?: string; // ISO string para cache-busting de foto

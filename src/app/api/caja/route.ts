@@ -9,6 +9,8 @@ import {
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
 import { verifyUserBranchAccess } from "@/lib/sucursal/verifyUserBranch";
+import { bloquearClave } from "@/lib/db/lock";
+import { createError } from "@/lib/errors/types";
 import {
   GET_PERMISSIONS,
   SET_PERMISSIONS,
@@ -731,31 +733,112 @@ export async function POST(req: NextRequest) {
         user.id,
         sucursalIdParam,
       );
-      if (access) {
-        sucursalId = access.sucursal.Id;
+      // Sin acceso a la sucursal pedida no se abre caja (ni "sin sucursal")
+      if (!access) {
+        return NextResponse.json(
+          { error: "No tienes acceso a la sucursal solicitada" },
+          { status: 403 },
+        );
       }
+      sucursalId = access.sucursal.Id;
     }
 
-    // Verificar si hay alguna caja abierta en esta sucursal (cualquier usuario)
-    const cajaAbierta = await prisma.caja.findFirst({
-      where: {
-        TenantId: BigInt(tenantId),
-        SucursalId: sucursalId,
-        EstaEliminado: false,
-        FechaCierre: null,
-      },
-      include: {
-        Usuario_Caja_UsuarioAperturaIdToUsuario: {
-          select: {
-            Id: true,
-            Nombre: true,
-            Persona_Empleado: {
-              select: { Persona: { select: { Nombre: true, Apellido: true } } },
+    // Buscar caja abierta (cualquier usuario) y crear la nueva en una sola
+    // transacción con lock por tenant+sucursal: evita dos cajas abiertas a la vez.
+    const resultado = await prisma.$transaction(async (tx) => {
+      await bloquearClave(tx, `caja:${tenantId}:${sucursalId ?? 0}`);
+
+      const cajaAbierta = await tx.caja.findFirst({
+        where: {
+          TenantId: BigInt(tenantId),
+          SucursalId: sucursalId,
+          EstaEliminado: false,
+          FechaCierre: null,
+        },
+        include: {
+          Usuario_Caja_UsuarioAperturaIdToUsuario: {
+            select: {
+              Id: true,
+              Nombre: true,
+              Persona_Empleado: {
+                select: {
+                  Persona: { select: { Nombre: true, Apellido: true } },
+                },
+              },
             },
           },
         },
-      },
+      });
+
+      if (cajaAbierta) return { cajaAbierta, nuevaCaja: null };
+
+      // Una sola caja abierta por usuario en todo el comercio (D8): el lock por
+      // usuario evita que dos aperturas simultáneas en sucursales distintas se crucen.
+      await bloquearClave(tx, `caja-usuario:${tenantId}:${usuario.Id}`);
+
+      const cajaPropiaAbierta = await tx.caja.findFirst({
+        where: {
+          TenantId: BigInt(tenantId),
+          UsuarioAperturaId: usuario.Id,
+          FechaCierre: null,
+          UsuarioCierreId: null,
+          EstaEliminado: false,
+        },
+        include: { Sucursal: { select: { Nombre: true } } },
+      });
+
+      if (cajaPropiaAbierta) {
+        const nombre = cajaPropiaAbierta.Sucursal?.Nombre ?? "otra sucursal";
+        throw createError.validation(`Ya tenés una caja abierta en ${nombre}`);
+      }
+
+      const body = await req.json();
+      const data = abrirCajaSchema.parse(body);
+
+      const nuevaCaja = await tx.caja.create({
+        data: {
+          TenantId: BigInt(tenantId),
+          SucursalId: sucursalId,
+          UsuarioAperturaId: usuario.Id,
+          MontoInicial: data.montoInicial,
+          FechaApertura: new Date(),
+          TotalEntradaEfectivo: 0,
+          TotalSalidaEfectivo: 0,
+          TotalEntradaTarjeta: 0,
+          TotalSalidaTarjeta: 0,
+          TotalEntradaCheque: 0,
+          TotalSalidaCheque: 0,
+          TotalEntradaCtaCte: 0,
+          TotalSalidaCtaCte: 0,
+          TotalEntradaTransf: 0,
+          TotalSalidaTransf: 0,
+          EstaEliminado: false,
+          Ganancia: 0,
+        },
+        include: {
+          Usuario_Caja_UsuarioAperturaIdToUsuario: {
+            select: {
+              Id: true,
+              Nombre: true,
+              Persona_Empleado: {
+                select: {
+                  Persona: {
+                    select: {
+                      Nombre: true,
+                      Apellido: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      return { cajaAbierta: null, nuevaCaja };
     });
+
+    const { cajaAbierta, nuevaCaja } = resultado;
 
     if (cajaAbierta) {
       // Formatear nombre del usuario que dejó la caja abierta
@@ -803,49 +886,6 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-
-    const body = await req.json();
-    const data = abrirCajaSchema.parse(body);
-
-    const nuevaCaja = await prisma.caja.create({
-      data: {
-        TenantId: BigInt(tenantId),
-        SucursalId: sucursalId,
-        UsuarioAperturaId: usuario.Id,
-        MontoInicial: data.montoInicial,
-        FechaApertura: new Date(),
-        TotalEntradaEfectivo: 0,
-        TotalSalidaEfectivo: 0,
-        TotalEntradaTarjeta: 0,
-        TotalSalidaTarjeta: 0,
-        TotalEntradaCheque: 0,
-        TotalSalidaCheque: 0,
-        TotalEntradaCtaCte: 0,
-        TotalSalidaCtaCte: 0,
-        TotalEntradaTransf: 0,
-        TotalSalidaTransf: 0,
-        EstaEliminado: false,
-        Ganancia: 0,
-      },
-      include: {
-        Usuario_Caja_UsuarioAperturaIdToUsuario: {
-          select: {
-            Id: true,
-            Nombre: true,
-            Persona_Empleado: {
-              select: {
-                Persona: {
-                  select: {
-                    Nombre: true,
-                    Apellido: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
 
     return NextResponse.json({
       caja: {
@@ -953,31 +993,39 @@ export async function PATCH(req: NextRequest) {
       const body = await req.json();
       const data = cerrarCajaSchema.parse(body);
 
-      const cajaCerrada = await prisma.caja.update({
-        where: { Id: cajaAbierta.Id },
-        data: {
-          UsuarioCierreId: usuario.Id,
-          FechaCierre: new Date(),
-          MontoCierre: data.montoCierre,
-        },
-        include: {
-          Usuario_Caja_UsuarioCierreIdToUsuario: {
-            select: {
-              Id: true,
-              Nombre: true,
-              Persona_Empleado: {
-                select: {
-                  Persona: {
-                    select: {
-                      Nombre: true,
-                      Apellido: true,
+      // Cierre condicional: si otro request ya cerró la caja, no se pisa (409)
+      const cajaCerrada = await prisma.$transaction(async (tx) => {
+        const r = await tx.caja.updateMany({
+          where: { Id: cajaAbierta.Id, FechaCierre: null },
+          data: {
+            UsuarioCierreId: usuario.Id,
+            FechaCierre: new Date(),
+            MontoCierre: data.montoCierre,
+          },
+        });
+        if (r.count === 0) throw createError.conflict("La caja ya fue cerrada");
+
+        return tx.caja.findUniqueOrThrow({
+          where: { Id: cajaAbierta.Id },
+          include: {
+            Usuario_Caja_UsuarioCierreIdToUsuario: {
+              select: {
+                Id: true,
+                Nombre: true,
+                Persona_Empleado: {
+                  select: {
+                    Persona: {
+                      select: {
+                        Nombre: true,
+                        Apellido: true,
+                      },
                     },
                   },
                 },
               },
             },
           },
-        },
+        });
       });
 
       // Al cerrar la caja, marcar como leídas las notificaciones de advertencia asociadas

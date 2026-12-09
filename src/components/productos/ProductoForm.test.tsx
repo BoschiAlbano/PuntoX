@@ -3,7 +3,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ProductoForm from "./ProductoForm";
 
@@ -85,5 +85,84 @@ describe("ProductoForm", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  // A22: al editar se manda StockAnterior (el stock con el que se abrió el formulario)
+  describe("StockAnterior al enviar (A22)", () => {
+    const productoExistente = {
+      Id: 9,
+      Codigo: 100,
+      CodigoBarra: "111",
+      Descripcion: "Yerba",
+      MarcaId: 1,
+      RubroId: 1,
+      UnidadMedidaId: 1,
+      IvaId: 1,
+      Stock: 10,
+      StockMinimo: 0,
+      PreciosLista: [],
+      EstaEliminado: false,
+    } as any;
+
+    function stubFetch(detalle: unknown) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string) =>
+          Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve(url === "/api/productos/9" ? detalle : { data: [] }),
+          }),
+        ),
+      );
+    }
+
+    it("al editar, el submit incluye StockAnterior con el stock abierto", async () => {
+      stubFetch(productoExistente);
+      const onSubmit = vi.fn();
+      renderWithProviders(
+        <ProductoForm
+          initialData={productoExistente}
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+          isSaving={false}
+        />,
+      );
+
+      const boton = await screen.findByRole("button", { name: "Actualizar" });
+      await waitFor(() => expect(boton).not.toBeDisabled());
+      fireEvent.click(boton);
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      const enviado = onSubmit.mock.calls[0][0];
+      expect(enviado.StockAnterior).toBe(10);
+      expect(enviado.Stock).toBe(10);
+    });
+
+    it("StockAnterior es el stock del detalle recién leído, el mismo que muestra el form", async () => {
+      // La lista decía 10 pero el detalle (más fresco) trae 8: se manda 8 como StockAnterior
+      stubFetch({ ...productoExistente, Stock: 8 });
+      const onSubmit = vi.fn();
+      renderWithProviders(
+        <ProductoForm
+          initialData={productoExistente}
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+          isSaving={false}
+        />,
+      );
+
+      // espera a que el detalle se lea y pise los datos de la lista
+      await waitFor(() =>
+        expect(vi.mocked(fetch)).toHaveBeenCalledWith("/api/productos/9"),
+      );
+      await new Promise((r) => setTimeout(r, 100));
+      fireEvent.click(await screen.findByRole("button", { name: "Actualizar" }));
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      const enviado = onSubmit.mock.calls[0][0];
+      expect(enviado.Stock).toBe(8);
+      expect(enviado.StockAnterior).toBe(8);
+    });
   });
 });

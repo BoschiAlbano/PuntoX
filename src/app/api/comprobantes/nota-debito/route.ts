@@ -11,6 +11,7 @@ import {
 } from "@/lib/constants/comprobantes";
 import { ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
 import { createNotaDebito } from "@/lib/services/comprobantes";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import {
   autorizarComprobante,
@@ -103,10 +104,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const caja = await prisma.caja.findFirst({
-      where: { UsuarioAperturaId: usuario.Id, UsuarioCierreId: null, EstaEliminado: false },
-      select: { Id: true },
-    });
+    const caja = await buscarCajaAbierta({ tenantId, usuarioId: usuario.Id, sucursalId });
     if (!caja) throw createError.validation("No tenés una caja abierta");
 
     // La C no discrimina IVA

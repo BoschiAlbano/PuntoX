@@ -364,24 +364,39 @@ export async function autorizarComprobante(
       // AFIP procesó algún comprobante posterior al que intentamos, o el mismo.
       // Importamos getVoucherInfo dinámicamente si no está (aunque lo agregamos en arca.service)
       const { getVoucherInfo } = await import("./arca.service");
-      const voucherInfo = await getVoucherInfo(
-        arcaConfig,
-        puntoVenta,
-        cbteTipoAfip,
-        facturaElectronica.CbteNumero,
-      );
+      let voucherInfo;
+      try {
+        voucherInfo = await getVoucherInfo(
+          arcaConfig,
+          puntoVenta,
+          cbteTipoAfip,
+          facturaElectronica.CbteNumero,
+        );
+      } catch {
+        // No sabemos si el comprobante es nuestro: la FE queda PENDIENTE (no
+        // se borra ni se reemite) hasta poder verificarlo (FIS-01b)
+        return {
+          success: false,
+          errores:
+            "No se pudo verificar en ARCA si el comprobante ya fue autorizado. Reintentá en unos minutos.",
+          facturaElectronicaId: facturaElectronica.Id,
+        };
+      }
 
-      // AFIP retorna el comprobante. Verificamos si el ImpTotal coincide (es decir, es nuestro)
-      // La propiedad suele venir como ImpTotal en la respuesta.
-      const impTotalAfip = voucherInfo?.ResultGet?.ImpTotal;
-      const codAutorizacion = voucherInfo?.ResultGet?.CodAutorizacion;
-      const fchVto = voucherInfo?.ResultGet?.FchVto;
-
-      if (
-        impTotalAfip &&
+      // Es nuestro si coinciden ImpTotal, DocTipo y DocNro con la FE guardada
+      const resultGet = voucherInfo?.ResultGet;
+      const impTotalAfip = resultGet?.ImpTotal;
+      const codAutorizacion = resultGet?.CodAutorizacion;
+      const fchVto = resultGet?.FchVto;
+      const esNuestro =
+        impTotalAfip != null &&
         Number(impTotalAfip) === Number(comprobante.Total) &&
-        codAutorizacion
-      ) {
+        resultGet?.DocTipo != null &&
+        Number(resultGet.DocTipo) === Number(facturaElectronica.DocTipo) &&
+        resultGet?.DocNro != null &&
+        Number(resultGet.DocNro) === Number(facturaElectronica.DocNro);
+
+      if (esNuestro && codAutorizacion) {
         // ¡Era nuestro! Recuperamos el CAE.
         facturaElectronica = await prisma.facturaElectronica.update({
           where: { Id: facturaElectronica.Id },
@@ -534,9 +549,16 @@ export async function autorizarComprobante(
   try {
     resultado = await autorizarVoucher(arcaConfig, voucherData);
   } catch (error: any) {
+    // Resultado incierto: la FE sigue PENDIENTE y el error queda en Observaciones
+    // para que el reintento consulte a ARCA antes de emitir otro número (FIS-01)
+    const mensaje = interpretarErrorArca(error.message);
+    await prisma.facturaElectronica.update({
+      where: { Id: facturaElectronica.Id },
+      data: { Observaciones: mensaje },
+    });
     return {
       success: false,
-      errores: `Error de conexión con ARCA/AFIP: ${interpretarErrorArca(error.message)}. El comprobante quedó PENDIENTE.`,
+      errores: `Error de conexión con ARCA/AFIP: ${mensaje}. El comprobante quedó PENDIENTE de verificación en ARCA.`,
       facturaElectronicaId: facturaElectronica.Id,
     };
   }

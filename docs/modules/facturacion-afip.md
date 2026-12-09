@@ -17,6 +17,8 @@ Un comprobante va a ARCA si se cumplen **todas** estas condiciones (`isFacturaci
 
 Si ARCA rechaza o no responde, el comprobante **igual queda guardado** y se puede reprocesar.
 
+**Resultado incierto** ([SPEC-COR-001](../../Specs/correcciones-auditoria/spec.md)): un error de red o timeout al pedir el CAE deja la factura **PENDIENTE** (el error queda en `Observaciones`), nunca RECHAZADA. Al reprocesar, si ARCA ya tiene ese número, se consulta el comprobante: si coinciden importe, tipo y número de documento se recupera el CAE; si es otro, se emite con número nuevo; si la consulta falla, la factura sigue PENDIENTE y no se reemite. Los reprocesos usan la sucursal del comprobante (o la del header en los viejos sin sucursal), y el lote no cambia fecha ni tipo de una factura PENDIENTE ni borra facturas de otros comprobantes.
+
 ## 2. Flujo
 
 ```mermaid

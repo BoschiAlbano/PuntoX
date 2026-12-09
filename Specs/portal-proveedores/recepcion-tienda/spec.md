@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-009` |
-| **Versión** | `1.3.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.4.1` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026 y los cambios de la 1.4.0 el 09/12/2026. El plan y las tareas se escriben al empezar a implementarla |
+| **Fecha de actualización** | 2026-12-09 |
 | **Módulos relacionados** | Marketplace (tienda), Compras, Proveedores y su cuenta corriente, Artículos y precios, Stock por sucursal, Caja, Notificaciones, Pedidos B2B (proveedor) |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 12, etapa 2 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `TIENDA-2` a `TIENDA-7` (la 3, con la spec 11; la 5, con la 13; la 6, con la 8) y, con las specs 6 y 8, de `VINC-3`; usa `CAJA-3` |
@@ -16,12 +16,14 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.3.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D14 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D14 confirmadas y Q1 a Q6 resueltas con la propuesta (confirmar desde el reparto; costo con IVA; Nota de Crédito de proveedor; recordatorio a las 48 h una vez; artículo nuevo con los datos de la factura; caja abierta obligatoria). |
 | 1.2.0 | 2026-12-04 | Cambio aprobado con la [SPEC-PROV-010](../devoluciones-cambios/spec.md) (su D12): la NC de proveedor suma `MueveStock` (en la recepción, `false`; en una devolución, `true`) y `SolicitudDevolucionId`. |
 | 1.3.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. **Contar y confirmar** (`TIENDA-2`, nueva D15): el repositor cuenta y guarda sin caja; confirma quien puede usar la caja de la sucursal de entrega (cambia la Q6). **Lo que confirma la tienda le llega al proveedor** y una diferencia se informa solo por lo que no cubre una NC o devolución (`TIENDA-3`, `TIENDA-4`, D10). **"Registrar pago"** cuando el proveedor registra un cobro después de la recepción, y "Registrar nota de crédito" para cualquier NC o devolución (`TIENDA-5`, nueva D16). **Saldo según el proveedor** (`TIENDA-6`). **Presupuestos y remitos** se reciben sin datos de factura fiscal (`TIENDA-7`, D7, D9). **Vínculo** bloqueado o cancelado: lo facturado se recibe igual (`VINC-3`, D1). La NC del proveedor al aceptar una diferencia sigue las reglas de la spec 11 (D11). La spec 5 pasa a opcional (`FISC-3`). Escenarios y tests nuevos. |
+| 1.3.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
+| 1.4.0 | 2026-12-09 | Propuesta desde las [propuestas de evolución v0.4](../../../docs/Propuestas-Bugs/PROPUESTAS-EVOLUCION-PORTAL-PROVEEDORES-v0.4.md) (FUN-11); falta que el usuario apruebe el texto. **Avisos de costo en la recepción** (nueva D17, R12): antes de confirmar, la tienda ve qué artículos suben o bajan más del 10 % contra su costo actual y qué renglones se facturaron a otro precio que el del pedido. Solo informa, no bloquea. Preguntas Q7 y Q8. |
+| 1.4.1 | 2026-12-09 | **Aprobada por el usuario** (09/12/2026): aprobó el texto completo y las preguntas tal como se propusieron. Sin cambios de contenido. |
 
 ---
 
@@ -111,6 +113,7 @@ Relevado el 04/12/2026:
 | D14 | Permisos y avisos | Confirmar pide `marketplace:set` y `compras:set`; las asociaciones, `marketplace:get` / `marketplace:set`. El proveedor ve "Recepción confirmada el 05/12 por la tienda" y las diferencias en el pedido. Avisos: al proveedor, la recepción con diferencias; a la tienda, la resolución y el recordatorio. | ✅ Confirmada (04/12/2026) |
 | D15 | Contar y confirmar (1.3.0, `TIENDA-2`) | La recepción tiene **dos pasos**. **Contar:** cualquier usuario con `marketplace:set` y `compras:set`, sin caja, carga lo recibido, los motivos y las asociaciones y toca **"Guardar conteo"**: se guardan en el pedido (`RecepcionContada`, fecha y usuario) y en `AsociacionArticuloProveedor`; no cambia stock, compra ni caja (R1). **Confirmar:** quien puede usar la caja abierta de la sucursal de entrega (`CAJA-3`) abre el conteo guardado, revisa el pago y toca **"Confirmar recepción"** (D7 a D10). Se puede contar y confirmar de una vez si quien cuenta tiene la caja. El conteo se puede corregir hasta que se confirma. Reemplaza la Q6 ("Abrí la caja para confirmar" antes de empezar). | ✅ Aprobada (06/12/2026) |
 | D16 | "Registrar pago" y "Registrar nota de crédito" (1.3.0, `TIENDA-5`) | Después de confirmar, en el detalle del pedido la tienda ve lo que el proveedor registró sobre esa factura y ella todavía no: **"Registrar pago"** (cobros del proveedor aplicados a la factura, con su medio) y **"Registrar nota de crédito"** (cualquier NC o devolución del proveedor de ese pedido: parcial, diferencia aceptada, anulación o devolución de la spec 13). Se calcula al abrir el pedido, leyendo por `recepcion.ts` lo cobrado y acreditado en el proveedor contra lo que la tienda ya registró para esa compra (el pago y la NC de proveedor guardan `PedidoB2BId`); el núcleo del proveedor no le avisa nada a la tienda (`SIS-4`). La tarea diaria de D12 avisa "Tenés 1 pago de Distribuidora Norte por registrar" una vez por movimiento. "Registrar pago" crea el pago al proveedor (tipo 9) con el monto y el medio sugeridos, de la caja de quien lo registra (`CAJA-3`); se puede corregir. Así la cuenta corriente con el proveedor de la tienda coincide con la del proveedor (`TIENDA-6`). | ✅ Aprobada (06/12/2026) |
+| D17 | Avisos de costo (1.4.0, FUN-11) | En la pantalla de recepción (D2), antes de confirmar, cada renglón compara:<br>• el **costo nuevo** por unidad de la tienda (D5) con su `PrecioCosto` actual: si sube o baja **más del 10 %** (Q7), la marca "Sube 18 %" (naranja) o "Baja 12 %";<br>• el **precio facturado** por caja con el **precio del pedido** (la foto del renglón, D11 de la spec 8): si no coinciden, "Pediste a $10.000, se facturó a $10.800".<br>Arriba, un resumen: "3 artículos suben más del 10 %", con un filtro para verlos. Los avisos **no bloquean** la confirmación ni cambian nada: la tienda decide con lo que ya tiene (cambiar el porcentaje de ganancia, D6, o informar la diferencia al proveedor por los canales de siempre). Un artículo sin costo anterior (nuevo o con costo 0) no tiene aviso de costo. | ✅ Aprobada (09/12/2026) |
 
 ---
 
@@ -224,6 +227,7 @@ La tienda lee los datos del proveedor (factura, NC, percepciones, estado de pago
 9. **R9 — Recordatorio una vez:** `RecordatorioEnviado` hace la tarea idempotente.
 10. **R10 — Contar no toca nada (1.3.0, `TIENDA-2`):** guardar el conteo no cambia stock, compra, caja ni cuenta corriente; solo confirmar, con la caja de la sucursal de entrega.
 11. **R11 — Sin doble registro (1.3.0, `TIENDA-5`):** cada cobro o NC del proveedor se registra en la tienda una sola vez; lo ya registrado no vuelve a aparecer como pendiente.
+12. **R12 — Los avisos de costo solo informan (1.4.0, D17):** se calculan con los mismos números que la confirmación (D5) y no cambian stock, costos ni precios; el umbral es el mismo para todas las tiendas (Q7).
 
 ### 5.4 Interfaz
 
@@ -233,6 +237,7 @@ La tienda lee los datos del proveedor (factura, NC, percepciones, estado de pago
   - arriba, la factura, las NC y el pago;
   - la tabla de renglones, con "Sin asociar" en naranja, el buscador de artículo y "Crear artículo";
   - el factor editable y las unidades que entran;
+  - los avisos de costo por renglón y el resumen arriba (1.4.0, D17);
   - abajo, el pago sugerido, **"Guardar conteo"** y **"Confirmar recepción"** (este último, solo con la caja de la sucursal de entrega; si no, "Lo confirma quien tenga la caja abierta en Casa Central").
 - Después de confirmar: "Recibido el 05/12" con link a la compra y, si hubo diferencias, su estado ("Informada", "Aceptada con NC 0003-00000890", "Rechazada: …"). Desde 1.3.0, los botones **"Registrar pago"** y **"Registrar nota de crédito"** cuando el proveedor registró algo que la tienda todavía no (D16), y el saldo "Según Distribuidora Norte" (`TIENDA-6`).
 - **Compras** (`/compras`): la marca "Marketplace" con link al pedido; la NC de proveedor como un comprobante más.
@@ -357,6 +362,14 @@ Feature: Recepción en la tienda
     And al registrarlo sale de su caja y su deuda con el proveedor baja $100.000
     And el pago no vuelve a aparecer como pendiente
 
+  Scenario: Aviso de costo (1.4.0, D17)
+    Given "Kiosco Central" tiene "Coca-Cola 500 ml" con costo $1.000 la unidad
+    And pidió 3 cajas x 12 a $12.000 y se le facturaron a $14.160 la caja
+    When abre "Confirmar recepción"
+    Then el renglón muestra "Sube 18 %" y "Pediste a $12.000, se facturó a $14.160"
+    And arriba ve "1 artículo sube más del 10 %"
+    And puede confirmar igual, y el costo pasa a $1.180
+
   Scenario: Pedido facturado con presupuesto
     Given el proveedor facturó el pedido con presupuesto
     When la tienda confirma la recepción
@@ -437,3 +450,12 @@ El usuario aprobó las seis propuestas.
 | Q4 | ¿El recordatorio a las **48 h**, una sola vez? | **Sí**, una vez por pedido. Además, "Mis pedidos" muestra siempre cuántos hay sin confirmar. |
 | Q5 | Al **crear un artículo** desde la recepción, ¿qué se completa solo? | Descripción, código de barras (si no es autogenerado), alícuota de IVA y costo, tomados de la factura. La tienda elige el **rubro** y revisa los precios, que salen del margen de cada lista. El código interno es el siguiente de la tienda. |
 | Q6 | La recepción **necesita la caja abierta** (lo decidimos en la spec 1 para cualquier compra, aunque sea a cuenta corriente). ¿Lo mantenemos también acá, aunque reciba un repositor? | **Sí**, para no tener dos reglas. Si no hay caja abierta, la pantalla avisa "Abrí la caja para confirmar" antes de empezar. **Cambiada en 1.3.0 (D15):** la caja se pide solo para confirmar; el repositor puede contar y guardar sin caja. |
+
+### 12.1 Preguntas de la 1.4.0 (09/12/2026)
+
+El usuario las **aprobó el 09/12/2026** tal como se propusieron.
+
+| # | Pregunta | Propuesta |
+|---|---|---|
+| Q7 | ¿Desde qué variación se avisa? | **10 %, fijo para todas las tiendas** en esta versión. Hacerlo configurable por tienda se suma si alguien lo pide. |
+| Q8 | ¿La tienda puede rechazar la recepción por el precio? | **No**: lo recibido es lo que llegó y el precio es el de la factura. Una diferencia con lo pactado se habla con el proveedor, que la corrige con una NC (spec 13). |

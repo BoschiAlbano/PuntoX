@@ -6,8 +6,8 @@ import { handleError } from "@/lib/errors/handler";
 import {
   actualizarPreciosMasivoSchema,
   type TipoAjustePrecio,
-  type TipoRedondeo,
 } from "@/lib/validations/actualizar-precios.schema";
+import { aplicarRedondeo } from "@/lib/precios/redondeo";
 
 // ─── Helpers de cálculo ────────────────────────────────────────────────────
 
@@ -43,35 +43,6 @@ function calcularNuevoPrecio(
   return nuevo;
 }
 
-/**
- * Aplica el redondeo configurado al precio calculado.
- */
-function aplicarRedondeo(precio: number, tipo: TipoRedondeo): number {
-  switch (tipo) {
-    case "ceil":
-      // Entero superior: $1234.50 → $1235
-      return Math.ceil(precio);
-
-    case "ceil_99": {
-      // Al 99 más cercano superior: $1234.50 → $1299, $1299 → $1299, $1300 → $1399
-      const base = Math.floor(precio / 100);
-      const resto = precio % 100;
-      return resto <= 99 && precio === base * 100 + 99
-        ? precio // ya es _99, no tocar
-        : (base + 1) * 100 - 1; // siguiente _99
-    }
-
-    case "floor":
-      // Entero inferior: $1234.50 → $1234
-      return Math.floor(precio);
-
-    case "none":
-    default:
-      // Redondeo monetario estándar a 2 decimales
-      return Math.round(precio * 100) / 100;
-  }
-}
-
 // ─── Handler principal ─────────────────────────────────────────────────────
 
 /**
@@ -79,6 +50,8 @@ function aplicarRedondeo(precio: number, tipo: TipoRedondeo): number {
  *
  * Aplica una regla de actualización de precios a N artículos,
  * sobre TODAS las listas de precio que cada artículo ya tenga registradas.
+ * Sobre listas, el ajuste se aplica al % de ganancia (no al precio final) y
+ * el precio final se recalcula desde el costo; sin costo el artículo se omite.
  *
  * Regla de negocio clave:
  *   - Solo actualiza registros PrecioLista EXISTENTES (UPDATE).
@@ -202,6 +175,15 @@ export async function PATCH(req: NextRequest) {
       }
 
       // ── Objetivo LISTAS (todas o específica, el filtro ya fue aplicado en la query)
+      // Sin costo no se puede recalcular el precio desde el % de ganancia:
+      // se omite el artículo entero (sus precios no cambian) y se informa.
+      if (!(precioCosto > 0)) {
+        errores.push(
+          `Artículo Id=${articulo.Id}: sin precio de costo, no se puede recalcular el precio desde el % de ganancia`,
+        );
+        continue;
+      }
+
       for (const precioLista of articulo.Precios) {
         const porcentajeActual = Number(precioLista.PorcentajeGanancia);
 

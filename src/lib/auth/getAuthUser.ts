@@ -374,6 +374,8 @@ async function getCachedBranchAccess(
       UsuarioId: BigInt(usuarioId),
       SucursalId: BigInt(sucursalId),
       TenantId: BigInt(tenantId),
+      // La sucursal debe ser del comercio y no estar dada de baja
+      Sucursal: { TenantId: BigInt(tenantId), EstaEliminado: false },
     },
   });
 

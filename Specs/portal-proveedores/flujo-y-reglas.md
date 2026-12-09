@@ -2,22 +2,24 @@
 
 | Metadato | Detalle |
 |---|---|
-| **Versión** | `1.3.1` |
-| **Estado** | ✅ **APROBADO** por el usuario el 06/12/2026: las decisiones de negocio del 05/12 y del 06/12/2026 y el texto completo |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.4.1` |
+| **Estado** | ✅ **APROBADO** por el usuario: las decisiones y el texto completo (06/12/2026) y los cambios de la 1.4.0 (09/12/2026) |
+| **Fecha de actualización** | 2026-12-09 |
 | **Mapa** | [Portal de Proveedores](README.md) |
 | **Ejemplos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso con nombres y montos |
 
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.3.1 | 2026-12-06 | **Aprobado por el usuario** (06/12/2026), junto con todas las specs del portal. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-05 | Propuesta, después de revisar el flujo completo contra las 22 specs y el código. Decisiones del usuario (05/12/2026): **carga del preventista** (lo que lleva sale del disponible y se concilia a la vuelta); **todo lo que se cobra en la calle es un cobro a rendir**; **en un pedido, factura, presupuesto o remito descuentan stock**, con una **devolución no fiscal** nueva en el núcleo (spec 25); **el contra entrega vence el día de la entrega**. Las specs que cambian están en §8. Las demás reglas son **propuestas de la revisión** para cerrar los problemas que encontró, sin decisión del usuario todavía; entre ellas: la caja de la sucursal de cada operación (`CAJA-3`); los pendientes para la caja de quien no la tiene (`CAJA-6`); `registrarBaja()` en el núcleo, porque hoy no hay código que registre bajas (`STOCK-6`); la recepción de la tienda en dos pasos (`TIENDA-2`); el remito de entrega como tipo propio, porque el Remito cuenta como venta (`COMP-4`); deshacer una entrega en el momento y que la administración registre la salida y la vuelta de la carga (spec 19); cada medio confirmado en la rendición y anular un cobro a rendir (`CALLE-6`, spec 20); y no cerrar sesión con cobros o entregas sin enviar (`CALLE-7`). Falta que el usuario apruebe el texto. |
 | 1.1.0 | 2026-12-06 | Propuesta a pedido del usuario, después de revisar el día completo de un proveedor con local (mostrador, Marketplace, preventistas y repartidores en la misma sucursal). Suma la **caja compartida** (spec 26, nueva; `CAJA-8`) y el **retiro en el local** (specs 8, 10 y 11); casos nuevos en §6.3 y §6.8. Falta que el usuario apruebe el texto. |
 | 1.1.1 | 2026-12-06 | **Decisiones del usuario (06/12/2026):** aprobó las preguntas abiertas de las specs 8 (Q7–Q9), 10 (Q6–Q7), 11 (Q7–Q9), 19 (Q11–Q14), 20 (Q8–Q11), 21 (Q7), 24 (Q8–Q10), 25 (Q1–Q3) y 26 (Q1–Q4), y las reglas propuestas sin pregunta propia: `CAJA-3`, `CAJA-6`, `STOCK-6` (`registrarBaja()` en el núcleo) y `TIENDA-2`. **Por ahora no se usan percepciones** (`FISC-3`): las specs 4 y 5 quedan para más adelante. Falta que apruebe el texto completo de las specs en revisión. |
 | 1.2.0 | 2026-12-06 | **Decisiones del usuario (06/12/2026):** la **rendición se hace siempre al cajero de turno**, quien abrió la caja, también con la caja compartida; **sin caja abierta no se rinde**, y los pedidos siguen entrando por todos los canales (`CAJA-1`, `CAJA-7`, §6.8). **Vuelve la autoventa** (spec 22, reescrita): factura la caja, se vende a clientes del comercio y a altas rápidas, y con deuda vencida o sin crédito solo al contado (`CALLE-1`, `CALLE-4`, nueva `CALLE-9`, §6.9). Falta que el usuario apruebe el texto. |
 | 1.3.0 | 2026-12-06 | **Decisiones del usuario (06/12/2026):** aprobó las preguntas Q1 a Q5 de la spec 22; **una tabla única de estados del pedido** (§4.1, T1 a T18) con su **historial** (`PedidoB2BEvento`) y la regla nueva `SIS-5`, que es de la spec 8; el **aviso de facturado dice siempre el día de entrega** (specs 9, 10 y 11). Falta que el usuario apruebe el texto. |
+| 1.3.1 | 2026-12-06 | **Aprobado por el usuario** (06/12/2026), junto con todas las specs del portal. Sin cambios de contenido. |
+| 1.4.0 | 2026-12-09 | Propuesta desde las [propuestas de evolución v0.4](../../docs/Propuestas-Bugs/PROPUESTAS-EVOLUCION-PORTAL-PROVEEDORES-v0.4.md) (DIS-01); falta que el usuario apruebe el texto. **Entrega sin señal de un pedido facturado:** la spec 24 (D18) lo pasa a `ENTREGADO`, pero la tabla no tenía esa transición (T16 pide `entregas:set` y es en el local). Se suma **T19** (`ENTREGAR_SIN_SENAL`). **T5:** aceptar un pedido en revisión que ya está entregado en la calle no vuelve a reservar. |
+| 1.4.1 | 2026-12-09 | **Aprobada por el usuario** (09/12/2026): aprobó el texto completo y las preguntas tal como se propusieron. Sin cambios de contenido. |
 
 ---
 
@@ -110,7 +112,7 @@ Nada de esto se hace sin una spec nueva aprobada:
 | T2 | — | `ENVIAR` · `CREAR_INTERNO` | `PENDIENTE` | Tienda, preventista o administración | Sin motivo de revisión; el interno avisa antes de guardar. | 8, 19 |
 | T3 | — | `AUTOVENTA` | `PENDIENTE`, entregado en la calle | Vendedor de la calle | Cumple `CALLE-9`; nunca en revisión. | 22 |
 | T4 | — | `ENVIAR_A_ENTREGAS` | `FACTURADO` | Caja | Una factura del POS que sale en el reparto (spec 11, D13). | 11 |
-| T5 | `EN_REVISION` | `ACEPTAR` | `PENDIENTE` | Proveedor | Reserva lo disponible. | 8 |
+| T5 | `EN_REVISION` | `ACEPTAR` | `PENDIENTE` | Proveedor | Reserva lo disponible. Si está **entregado en la calle** (spec 24, D18), no reserva: la mercadería ya salió de la carga; queda `PENDIENTE`, entregado en la calle, y sigue por T9 (1.4.0). | 8, 24 |
 | T6 | `EN_REVISION` · `PENDIENTE` | `RECHAZAR` | `RECHAZADO` | Proveedor | Con motivo; no si está entregado en la calle. | 8 |
 | T7 | `EN_REVISION` · `PENDIENTE` | `CANCELAR` | `CANCELADO` | Tienda | No si está entregado en la calle. | 8 |
 | T8 | `PENDIENTE` | `FACTURAR` | `FACTURADO` | Caja | Sin entrega en la calle. | 9 |
@@ -124,6 +126,7 @@ Nada de esto se hace sin una spec nueva aprobada:
 | T16 | `FACTURADO` · `NO_ENTREGADO` | `ENTREGAR_EN_LOCAL` | `ENTREGADO` · `ENTREGADO_PARCIAL` | Con `entregas:set` | Fuera de una carga (spec 11, D18). | 11 |
 | T17 | `FACTURADO` · `NO_ENTREGADO` | `ANULAR` | `ANULADO` | Caja | NC o devolución por el total. | 11 |
 | T18 | `ENTREGADO` · `ENTREGADO_PARCIAL` · `RECHAZADO` · `CANCELADO` · `ANULADO` | — | — | — | **Estados finales.** Después de entregado, lo que se corrige va por NC o devolución (spec 13) y no cambia el estado. | — |
+| T19 | `FACTURADO` | `ENTREGAR_SIN_SENAL` | `ENTREGADO` · `ENTREGADO_PARCIAL` | Preventista o vendedor de la calle, al sincronizar | **1.4.0.** Entrega sin señal de un pedido facturado que no salió en una carga (spec 24, D18): sale de su carga, fija el vencimiento del contra entrega (`CTA-4`) y el cobro se aplica a la factura. El stock no se toca: bajó al facturar. Con menos de lo facturado, parcial con NC por emitir, como T14 (spec 24, Q11). | 24 |
 
 **Hechos sin cambio de estado** (`registrarEventoPedido()`, spec 8, D19): entregado en la calle, agregar renglones, cambiar la forma de entrega, fecha de entrega calculada o cambiada, reserva vencida, volver a reservar, aviso de la factura, cobro registrado, NC por emitir y emitida, papeles entregados y recepción confirmada por la tienda. Cada uno queda en el historial.
 
@@ -429,19 +432,19 @@ Cada spec de la lista subió de versión con el cambio en su historial. El usuar
 | 4 · [percepciones-venta](percepciones-venta/spec.md) | 1.2.1 | `FISC-1` y `FISC-3`; la calle usa el cálculo (`CALLE-3`). |
 | 6 · [vinculos-comerciales](vinculos-comerciales/spec.md) | 1.2.0 | `VINC-3`. |
 | 7 · [publicaciones-proveedor](publicaciones-proveedor/spec.md) | 1.2.0 | `STOCK-11`. |
-| 8 · [pedidos-b2b-reserva](pedidos-b2b-reserva/spec.md) | 1.3.0 a 1.6.0 | `STOCK-1` (con lo en calle), `STOCK-10`, `STOCK-11` y `STOCK-12` (`depositoEnUso()`); `CTA-8`; `VINC-3`; notas de las specs 19 y 20 en cancelar y rechazar. 1.4.0 (1.1.0 del mapa): forma de entrega, reparto o retiro en el local. 1.5.0: origen `AUTOVENTA` (spec 22). 1.6.0: tabla única de estados, historial y `SIS-5`. |
+| 8 · [pedidos-b2b-reserva](pedidos-b2b-reserva/spec.md) | 1.3.0 a 1.6.0 · 1.7.0 (repetir pedido, T19) | `STOCK-1` (con lo en calle), `STOCK-10`, `STOCK-11` y `STOCK-12` (`depositoEnUso()`); `CTA-8`; `VINC-3`; notas de las specs 19 y 20 en cancelar y rechazar. 1.4.0 (1.1.0 del mapa): forma de entrega, reparto o retiro en el local. 1.5.0: origen `AUTOVENTA` (spec 22). 1.6.0: tabla única de estados, historial y `SIS-5`. |
 | 9 · [pedidos-b2b-venta](pedidos-b2b-venta/spec.md) | 1.4.0 y 1.5.0 | `STOCK-3`, `STOCK-7`, `CTA-4`, `CTA-5` y `COMP-3`; el pedido entregado en la calle se factura con sus recibos; dependencias. 1.5.0: el aviso de facturado dice el día de entrega; facturar con `transicionarPedido()`. |
 | 10 · [fecha-entrega-zonas](fecha-entrega-zonas/spec.md) | 1.2.0 y 1.3.0 | 1.1.0 del mapa: la fecha para retirar en el local (D11). 1.3.0: la fecha va siempre en el aviso y cambia con la carga. |
 | 11 · [entregas-hoja-carga](entregas-hoja-carga/spec.md) | 1.3.0 a 1.5.0 | `CAJA-6`, `STOCK-4`, `STOCK-6`, `CTA-4`, `CTA-7`, `CTA-9`, `CALLE-5`, `COMP-3` y `TIENDA-3`: pendientes para la caja (`PendienteCaja`), `registrarBaja()` del núcleo, anular con NC o devolución y la recepción confirmada en la parada; referencias. 1.4.0 (1.1.0 del mapa): entregar en el local. 1.5.0: transiciones de la tabla única y aviso de la fecha de la carga. |
-| 12 · [recepcion-tienda](recepcion-tienda/spec.md) | 1.3.0 | `TIENDA-2` a `TIENDA-7`: contar y confirmar, "Registrar pago" y "Registrar nota de crédito", y la compra sin factura fiscal de un presupuesto o remito; dependencias. |
+| 12 · [recepcion-tienda](recepcion-tienda/spec.md) | 1.3.0 · 1.4.0 (avisos de costo) | `TIENDA-2` a `TIENDA-7`: contar y confirmar, "Registrar pago" y "Registrar nota de crédito", y la compra sin factura fiscal de un presupuesto o remito; dependencias. |
 | 13 · [devoluciones-cambios](devoluciones-cambios/spec.md) | 1.3.0 | `COMP-2`, `CTA-9` y la asignación del comprobante de origen (también presupuesto o remito, por renglón); la NC o la devolución en el depósito, con `crearNotaCredito()` o `crearDevolucion()`. |
 | 15 · [seguir-comunicados](seguir-comunicados/spec.md) | 1.2.0 | `VINC-2`. |
 | 16 · [promociones-proveedor](promociones-proveedor/spec.md) | 1.1.1 | Referencias. |
 | 18 · [preventa-cartera](preventa-cartera/spec.md) | 1.2.0 | `CALLE-8`; panel con cargas y faltantes de mercadería; referencias. |
 | 19 · [calle-preventista](calle-preventista/spec.md) | 1.5.0 y 1.6.0 | `STOCK-8`, `STOCK-9`, `CALLE-2`, `CALLE-3`, `CALLE-4`, `CTA-7` y `COMP-4`: carga del preventista (salida y vuelta), cobro a rendir al entregar, remito de entrega con tipo propio (el Remito cuenta como venta), deshacer la entrega e implementación en dos partes (la entrega en el momento, después de la spec 20). 1.6.0: la carga también para la autoventa. |
-| 20 · [calle-reparto-caja](calle-reparto-caja/spec.md) | 1.4.0 y 1.5.0 | `CALLE-2`, `CALLE-5` y `CALLE-6`: cobros que esperan la factura del pedido, cada medio en la rendición, anular un cobro a rendir, clave por envío y la NC por emitir con el `PendienteCaja` de la spec 11. 1.5.0: la rendición solo al cajero de turno; sin caja abierta no se rinde (`CAJA-7`). |
+| 20 · [calle-reparto-caja](calle-reparto-caja/spec.md) | 1.4.0 y 1.5.0 · 1.6.0 (permiso de autoventa) | `CALLE-2`, `CALLE-5` y `CALLE-6`: cobros que esperan la factura del pedido, cada medio en la rendición, anular un cobro a rendir, clave por envío y la NC por emitir con el `PendienteCaja` de la spec 11. 1.5.0: la rendición solo al cajero de turno; sin caja abierta no se rinde (`CAJA-7`). |
 | 21 · [transferencias-stock](transferencias-stock/spec.md) | 1.2.0 | `STOCK-13`: no se envía lo que está en la calle, con la fórmula de `disponible.ts`. |
 | 22 · [autoventa](autoventa/spec.md) | 1.0.0 (reescrita) | 1.2.0 del mapa: `CALLE-9`; pedido `AUTOVENTA` desde la carga, alta rápida, solo contado con deuda; factura la caja. |
-| 24 · [calle-sin-conexion](calle-sin-conexion/spec.md) | 1.2.0 | `STOCK-9` y `CALLE-7`: la carga sin señal (en revisión, ya facturado, carga cerrada), no cerrar sesión con plata o mercadería sin enviar y la clave de la spec 20. |
+| 24 · [calle-sin-conexion](calle-sin-conexion/spec.md) | 1.2.0 · 1.3.0 (autoventa sin señal) | `STOCK-9` y `CALLE-7`: la carga sin señal (en revisión, ya facturado, carga cerrada), no cerrar sesión con plata o mercadería sin enviar y la clave de la spec 20. |
 | 25 · [devolucion-no-fiscal](devolucion-no-fiscal/spec.md) | 1.0.0 (nueva) | `COMP-2` y `STOCK-5`. |
 | 26 · [caja-compartida](caja-compartida/spec.md) | 1.1.0 | 1.1.0 del mapa: `CAJA-3` y `CAJA-8`; con la opción prendida, la caja abierta de la sucursal la usan todos los que tienen `caja:set`. 1.1.0: la rendición la recibe solo el cajero de turno. |

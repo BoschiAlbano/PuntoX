@@ -222,6 +222,9 @@ export async function getUltimoComprobanteAutorizado(
 
 /**
  * Obtiene la información de un comprobante específico desde ARCA.
+ * Devuelve `null` solo si el SDK dice que el comprobante no existe. Si la
+ * consulta falla (red, timeout, auth) relanza el error: "no se pudo consultar"
+ * no es lo mismo que "no existe" (FIS-01b).
  */
 export async function getVoucherInfo(
   arcaConfig: ArcaConfig,
@@ -250,12 +253,15 @@ export async function getVoucherInfo(
       "[ARCA] Error al consultar información de comprobante:",
       error.message,
     );
-    return null;
+    throw new Error(interpretarErrorArca(error.message));
   }
 }
 
 /**
  * Autoriza un comprobante contra ARCA (solicita CAE).
+ * Las respuestas de ARCA sin CAE devuelven `Resultado: "R"`. Si el SDK lanza
+ * una excepción (timeout, red) el resultado es incierto: se relanza para que
+ * quien llama deje la factura PENDIENTE de verificación (FIS-01).
  */
 export async function autorizarVoucher(
   arcaConfig: ArcaConfig,
@@ -327,14 +333,8 @@ export async function autorizarVoucher(
         "Error desconocido al autorizar en ARCA",
     );
 
-    return {
-      CAE: "",
-      CAEFchVto: "",
-      CbteDesde: voucherData.CbteDesde,
-      CbteHasta: voucherData.CbteHasta,
-      Resultado: RESULTADO_AFIP.RECHAZADO,
-      Errores: errorDetail,
-    };
+    // No devolver "R": no sabemos si ARCA llegó a autorizar el comprobante
+    throw new Error(errorDetail);
   }
 }
 

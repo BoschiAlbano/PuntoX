@@ -1,6 +1,7 @@
 import prisma from "@/DB/prisma";
 import type { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import {
   TIPO_COMPROBANTE_COMPRA,
   TIPO_MOVIMIENTO,
@@ -65,12 +66,10 @@ export async function crearCompra({
   void configuracion;
 
   // Verificar caja abierta
-  const caja = await prisma.caja.findFirst({
-    where: {
-      UsuarioAperturaId: usuarioId,
-      UsuarioCierreId: null,
-      EstaEliminado: false,
-    },
+  const caja = await buscarCajaAbierta({
+    tenantId: tenantIdBigInt,
+    usuarioId,
+    sucursalId,
   });
   if (!caja) throw createError.validation("No tienes una caja abierta");
 

@@ -8,7 +8,7 @@ import {
   TIPO_PAGO,
   TIPO_MOVIMIENTO,
 } from "@/lib/constants/comprobantes";
-import { getSupabaseServerClient } from "@/lib/supabase/serverClient";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { z } from "zod";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { formaPagoSchema } from "@/lib/services/comprobantes";
@@ -141,21 +141,18 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const {
+      tenantId,
+      usuarioId: ctxUsuarioId,
+      sucursalId: ctxSucursalId,
+    } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.PROVEEDORES,
     });
     const tenantIdBigInt = BigInt(tenantId);
 
-    const supabase = await getSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-
     const usuario = await prisma.usuario.findFirst({
-      where: { AuthUserId: user.id, EstaEliminado: false },
+      where: { Id: BigInt(ctxUsuarioId), TenantId: tenantIdBigInt, EstaEliminado: false },
       select: {
         Id: true,
         EmpleadoId: true,
@@ -174,17 +171,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const sucursalId = usuario.Sucursales[0]?.SucursalId;
+    // La sucursal activa viene del header (ya validada); sin header, la por defecto
+    const sucursalId = ctxSucursalId
+      ? BigInt(ctxSucursalId)
+      : usuario.Sucursales[0]?.SucursalId;
     if (!sucursalId) {
       return NextResponse.json({ error: "Sucursal no encontrada" }, { status: 400 });
     }
 
-    const caja = await prisma.caja.findFirst({
-      where: {
-        UsuarioAperturaId: usuario.Id,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-      },
+    // Caja abierta del usuario en la sucursal (400 si la tiene en otra)
+    const caja = await buscarCajaAbierta({
+      tenantId: tenantIdBigInt,
+      usuarioId: usuario.Id,
+      sucursalId,
     });
 
     if (!caja) return NextResponse.json({ error: "Caja cerrada" }, { status: 400 });
@@ -202,9 +201,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Los pagos no cuadran" }, { status: 400 });
     }
 
+    // El proveedor tiene que ser del comercio (puede estar dado de baja: se le puede pagar deuda igual).
+    const proveedor = await prisma.proveedor.findFirst({
+      where: { Id: BigInt(proveedorId), TenantId: tenantIdBigInt },
+      select: { Id: true },
+    });
+    if (!proveedor) {
+      return NextResponse.json({ error: "Proveedor no encontrado" }, { status: 404 });
+    }
+
     const resultado = await prisma.$transaction(async (tx) => {
       const fecha = new Date();
-      
+
       const numero = await getNextNumeroComprobante(
         tenantIdBigInt,
         TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,

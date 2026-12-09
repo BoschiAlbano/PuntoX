@@ -107,7 +107,7 @@ export async function GET(req: NextRequest) {
         descuento: Number(c.Descuento),
         total: Number(c.Total),
         estado: factura?.Estado ?? null,
-        clienteId: factura ? Number(factura.Id) : null,
+        clienteId: factura ? Number(factura.ClienteId) : null,
         cliente: persona
           ? {
               id: Number(persona.Id),

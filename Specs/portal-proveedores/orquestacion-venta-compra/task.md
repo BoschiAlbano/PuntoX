@@ -80,7 +80,7 @@ Cada test cambiado se nombra en el informe y el líder lo revisa.
 
 ## Paso 4: la caja de la sucursal
 
-- [ ] **Tarea 6: `buscarCajaAbierta()` en el núcleo, en ventas y compras (D8, R10, `CAJA-3`)**
+- [x] **Tarea 6: `buscarCajaAbierta()` en el núcleo, en ventas y compras (D8, R10, `CAJA-3`)** — ✅ validada (09/12/2026): helper en `src/lib/caja/buscarCajaAbierta.ts` (acepta un `tx` opcional); `crearVenta()` y `crearCompra()` lo usan. 31 tests nuevos (helper 14, rutas 8, núcleo 9); 3 tests de caracterización cambiados por la excepción prevista (el `where` de la caja). Para el ROADMAP: abrir caja sin `?sucursalId=` todavía crea una caja sin sucursal, que el helper no encuentra (hoy no pasa: el front siempre la manda y la base no tiene ninguna)
   - **Verificado por el líder (07/12/2026):** el único código que cierra una caja (`caja/route.ts:956-961`) graba `UsuarioCierreId` y `FechaCierre` juntos, y ningún otro los escribe. El helper usa las dos condiciones (`FechaCierre: null` y `UsuarioCierreId: null`): es la misma caja que encuentran hoy las dos variantes.
   - Aceptación:
     - `src/lib/caja/buscarCajaAbierta.ts` exporta `buscarCajaAbierta({ tenantId, usuarioId, sucursalId })`. Busca la caja abierta del usuario en esa sucursal, filtrando por `TenantId`.
@@ -92,7 +92,7 @@ Cada test cambiado se nombra en el informe y el líder lo revisa.
   - Verificación: `npx vitest run src/lib/caja src/lib/ventas src/lib/compras src/app/api/comprobantes src/app/api/compras`, `pnpm test`, `tsc` y ESLint.
   - Archivos: `buscarCajaAbierta.ts` (nuevo) y su test, `crearVenta.ts`, `crearCompra.ts`, y los tests de las rutas.
 
-- [ ] **Tarea 7: Abrir caja, cobro de cuenta corriente y pago a proveedores (D8, R9, R10, `CAJA-4`, `CAJA-5`)**
+- [x] **Tarea 7: Abrir caja, cobro de cuenta corriente y pago a proveedores (D8, R9, R10, `CAJA-4`, `CAJA-5`)** — ✅ validada (09/12/2026): abrir caja, dentro de la transacción y con un lock por usuario (`caja-usuario:{tenant}:{usuario}`), rechaza con 400 "Ya tenés una caja abierta en {sucursal}"; cobro de CC y pago a proveedores con la sucursal del header (o `EsDefault`) y la caja del helper; el pago a proveedores dejó de leer Supabase. 28 tests nuevos (caja, CtaCteCliente y proveedores 85/85); 2 conteos de lock ajustados y el 401 de Supabase reemplazado por el 400 de usuario inexistente. Para el ROADMAP: el número del pago a proveedores se sigue pidiendo con sucursal `null` y `CtaCteCliente` todavía lee Supabase
   - Aceptación:
     - **`POST /api/caja` (abrir):** después del control por sucursal de hoy, si el usuario ya tiene una caja abierta en cualquier sucursal, responde 400 con "Ya tenés una caja abierta en {sucursal}" y no abre nada.
     - **`POST /api/CtaCteCliente`:** la sucursal sale de `getAuthContext` (o `EsDefault`) y la caja, del helper. Mantiene sus mensajes de hoy.
@@ -101,7 +101,7 @@ Cada test cambiado se nombra en el informe y el líder lo revisa.
   - Verificación: `npx vitest run src/app/api/caja src/app/api/CtaCteCliente src/app/api/proveedores`, `pnpm test`, `tsc` y ESLint.
   - Archivos: `caja/route.ts`, `CtaCteCliente/route.ts`, `proveedores/cta-cte/route.ts` y sus tests.
 
-- [ ] **Tarea 8: NC, ND, gastos y cobro de ventas diferidas con el helper (D8, R10)**
+- [x] **Tarea 8: NC, ND, gastos y cobro de ventas diferidas con el helper (D8, R10)** — ✅ validada (09/12/2026): las cuatro rutas usan `buscarCajaAbierta()` con su sucursal (NC, ND y cobros: header o `EsDefault`; gastos: `?sucursalId=` validado, sin él no llama al helper). Control con `grep`: ninguna ruta busca la caja abierta del usuario para operar sin sucursal. 23 tests nuevos (107/107); en gastos, los POST de los tests existentes pasan a `?sucursalId=1`, y en cobros el test "sin sucursal activa busca solo por usuario" pasa a usar la `EsDefault` (P5). Cambio menor: un cobro sin sucursal activa ni predeterminada responde 400 "No tenés una sucursal asignada", como NC y ND
   - Aceptación:
     - Las cuatro rutas buscan la caja solo con `buscarCajaAbierta()`, cada una con su sucursal de hoy: NC y ND, header o `EsDefault`; gastos, el query `?sucursalId=`; cobros, header o `EsDefault` (P5).
     - Gastos sin `?sucursalId=` responde su mensaje de hoy sin llamar al helper.
@@ -113,7 +113,7 @@ Cada test cambiado se nombra en el informe y el líder lo revisa.
 
 ## Paso 5: cierre
 
-- [ ] **Tarea 9: Cierre (E2E y documentación)**
+- [x] **Tarea 9: Cierre (E2E y documentación)** — ✅ validada (09/12/2026): `pnpm test` 2552/2552, `tsc` y ESLint sin errores; suite E2E completa con un worker (servidor levantado antes) 168 pasan, 0 fallan. Documentación: CHANGELOG, API, ARCHITECTURE, ROADMAP (2b: E9 y restos de caja) y módulos de ventas, compras y caja
   - Aceptación:
     - `pnpm test`, `npx tsc --noEmit` y `npx eslint src --quiet` sin errores.
     - E2E: primero las fases 7, 8 y 9; después la suite completa (14 fases, un worker). Mientras corren, no se edita código.

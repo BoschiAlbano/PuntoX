@@ -284,6 +284,7 @@ export default function ComboCRUD() {
     await addStockMutation.mutateAsync({
       productoId: productToAddStock.Id,
       cantidad: qty + (productToAddStock.Stock || 0),
+      stockAnterior: productToAddStock.Stock || 0,
     });
 
     const newStock = (productToAddStock.Stock || 0) + qty;

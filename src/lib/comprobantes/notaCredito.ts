@@ -43,7 +43,8 @@ const redondear = (valor: number, decimales = 2) => {
 
 /**
  * Cuánto queda por acreditar de cada renglón. Lo ya acreditado se descuenta
- * por artículo, repartido entre sus renglones en orden.
+ * por artículo, repartido entre sus renglones empezando por el de mayor precio
+ * unitario (a igual precio, se respeta el orden de la factura).
  */
 export function disponiblesPorLinea(
   lineas: LineaFactura[],
@@ -54,7 +55,9 @@ export function disponiblesPorLinea(
     pendiente.set(a.articuloId, (pendiente.get(a.articuloId) ?? 0) + a.cantidad);
   }
   const disponibles = new Map<number, number>();
-  for (const linea of lineas) {
+  // Mayor precio primero; el sort de JS es estable, así que el empate conserva el orden
+  const ordenadas = [...lineas].sort((a, b) => b.precio - a.precio);
+  for (const linea of ordenadas) {
     const yaAcreditado = pendiente.get(linea.articuloId) ?? 0;
     const usado = Math.min(yaAcreditado, linea.cantidad);
     pendiente.set(linea.articuloId, yaAcreditado - usado);

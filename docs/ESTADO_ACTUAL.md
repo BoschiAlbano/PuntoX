@@ -54,7 +54,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Panel del superadmin | 🟢 | Comercios, planes, renovación, reset de tienda, transferir propiedad, cache de imágenes | [modules/saas.md](modules/saas.md) |
 | PWA instalable | 🟢 | Manifest con `id` y `start_url: /dashboard`; cartel para instalar en el login y el dashboard (Chrome, Edge y Safari de iPhone) que recuerda la respuesta en el navegador. Sin service worker (confirmado en Android y en la computadora) ni modo sin conexión. Falta probar en iPhone | [modules/autenticacion.md](modules/autenticacion.md) |
 | Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos, JSON-LD sin calificaciones inventadas. **Falta** verificar el dominio en Search Console | [guias/seo.md](guias/seo.md) |
-| Portal de Proveedores / Marketplace B2B | ⚪ | 22 specs SDD aprobadas (la 22 y la 23 se descartaron), sin código | [Specs/portal-proveedores/](../Specs/portal-proveedores/README.md) |
+| Portal de Proveedores / Marketplace B2B | 🔵 | 26 specs SDD aprobadas (la 23 descartada); implementada la spec 1, `SPEC-VENT-001` (núcleo de ventas y compras, caja de la sucursal), el 09/12/2026 | [Specs/portal-proveedores/](../Specs/portal-proveedores/README.md) |
 
 **Descartado:** Factura E / Factura M (30/11/2026), desbloqueo automático por intentos (27/11/2026), cambio de email del usuario, envío de comprobantes y estados de cuenta por email (por ahora).
 

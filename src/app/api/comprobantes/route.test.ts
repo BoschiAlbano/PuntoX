@@ -1170,10 +1170,14 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
 
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({ error: "No tienes una caja abierta" });
+      // La busca el helper de la caja (D8): primero en la sucursal, después en otra
       expect(vi.mocked(prisma.caja.findFirst).mock.calls[0][0]!.where).toEqual({
+        TenantId: BigInt(TENANT),
         UsuarioAperturaId: USUARIO_ID,
+        FechaCierre: null,
         UsuarioCierreId: null,
         EstaEliminado: false,
+        SucursalId: SUCURSAL_ID,
       });
       nadaGuardado();
     });
@@ -2066,6 +2070,78 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(prisma.usuario.findFirst).not.toHaveBeenCalled();
       expect(prisma.articulo.findMany).not.toHaveBeenCalled();
       nadaGuardado();
+    });
+  });
+
+  /* ------------- Caja abierta en otra sucursal (tarea 6: D8, R10) ------------- */
+
+  describe("caja abierta en otra sucursal (SPEC-VENT-001, tarea 6)", () => {
+    const MSG_NORTE = "Tu caja está abierta en Norte: cambiá a esa sucursal";
+
+    const cajaEnNorte = () =>
+      vi
+        .mocked(prisma.caja.findFirst)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ Id: BigInt(21), Sucursal: { Nombre: "Norte" } } as any);
+
+    it("sin caja en la sucursal pero con una abierta en Norte: 400 con el mensaje exacto y no guarda nada", async () => {
+      cajaEnNorte();
+
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: MSG_NORTE });
+      expect(prisma.caja.findFirst).toHaveBeenCalledTimes(2);
+      nadaGuardado();
+    });
+
+    it("la segunda búsqueda mira las otras sucursales del mismo comercio y usuario", async () => {
+      cajaEnNorte();
+
+      await POST(pedido());
+
+      expect(vi.mocked(prisma.caja.findFirst).mock.calls[1][0]!.where).toEqual({
+        TenantId: BigInt(TENANT),
+        UsuarioAperturaId: USUARIO_ID,
+        FechaCierre: null,
+        UsuarioCierreId: null,
+        EstaEliminado: false,
+        SucursalId: { not: SUCURSAL_ID },
+      });
+    });
+
+    it("también rechaza un Presupuesto y una cuenta corriente de cliente", async () => {
+      cajaEnNorte();
+      const presupuesto = await POST(pedido({ tipoComprobante: 4 }));
+      cajaEnNorte();
+      const ctaCte = await POST(pedido({ tipoComprobante: 7, clienteId: 5 }));
+
+      expect(presupuesto.status).toBe(400);
+      expect((await presupuesto.json()).error).toBe(MSG_NORTE);
+      expect(ctaCte.status).toBe(400);
+      expect((await ctaCte.json()).error).toBe(MSG_NORTE);
+      nadaGuardado();
+    });
+
+    it("con la caja abierta en la sucursal no hace la segunda búsqueda", async () => {
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(201);
+      expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it("en modo diferido (factura con PuestoCajaSeparado) no busca la caja, ni siquiera la de otra sucursal", async () => {
+      vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+        ...configBase,
+        PuestoCajaSeparado: true,
+      } as any);
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      cajaEnNorte();
+
+      const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5 }));
+
+      expect(res.status).toBe(201);
+      expect(prisma.caja.findFirst).not.toHaveBeenCalled();
     });
   });
 });

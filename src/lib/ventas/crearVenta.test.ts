@@ -1096,3 +1096,71 @@ describe("crearVenta — multi-tenant (R4)", () => {
     expect(args(createFacturaB)[2]).toBe(1n);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Caja de la sucursal de la venta (D8, R10, CAJA-3)
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — caja abierta en otra sucursal (D8)", () => {
+  const MSG_NORTE = "Tu caja está abierta en Norte: cambiá a esa sucursal";
+
+  function cajaEnNorte() {
+    vi.mocked(prisma.caja.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ Id: 21n, Sucursal: { Nombre: "Norte" } } as never);
+  }
+
+  it("sin caja en la sucursal pero con una abierta en otra: AppErrorClass 400 con el nombre de esa sucursal", async () => {
+    cajaEnNorte();
+    const alConfirmar = vi.fn(async () => {});
+
+    const e = await rechazo(parametros({ alConfirmar }));
+
+    expectErrorDeNegocio(e, MSG_NORTE, 400, ErrorCode.VALIDATION_ERROR);
+    expectSinEfectos(alConfirmar);
+    expect(log).toEqual([]);
+  });
+
+  it("la caja se busca en la sucursal recibida y después en las demás", async () => {
+    stock.set(NORTE, 10); // por defecto Norte no tiene stock y la venta se rechazaría antes
+    cajaEnNorte();
+
+    await rechazo(parametros({ sucursalId: NORTE }));
+
+    const llamadas = vi.mocked(prisma.caja.findFirst).mock.calls;
+    expect(llamadas).toHaveLength(2);
+    expect(llamadas[0][0]!.where).toMatchObject({ SucursalId: NORTE });
+    expect(llamadas[1][0]!.where).toMatchObject({ SucursalId: { not: NORTE } });
+  });
+
+  it("una cuenta corriente de cliente con la caja en otra sucursal también se rechaza con ese mensaje", async () => {
+    cajaEnNorte();
+
+    const e = await rechazo(
+      parametros({
+        datos: datosOk({ tipoComprobante: T.CUENTA_CORRIENTE_CLIENTE, clienteId: CLIENTE_ID }),
+      }),
+    );
+
+    expectErrorDeNegocio(e, MSG_NORTE, 400, ErrorCode.VALIDATION_ERROR);
+    expectSinEfectos();
+  });
+
+  it("la venta usa la caja de la sucursal y no hace la segunda búsqueda", async () => {
+    await crearVenta(parametros());
+
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    expect(args(createFacturaB)[11]).toBe(CAJA_ID);
+  });
+
+  it("en modo diferido no busca la caja, ni la de la sucursal ni la de otra", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
+      configuracion({ PuestoCajaSeparado: true }) as never,
+    );
+    cajaEnNorte();
+
+    await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+  });
+});

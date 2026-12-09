@@ -1,6 +1,6 @@
 import { modalMotionProps } from "@/lib/motionConfig";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Modal,
   ModalContent,
@@ -179,6 +179,7 @@ export default function ComboForm({
   onCancel,
 }: ProductoFormProps) {
   const [formData, setFormData] = useState<Partial<Producto>>(defaultProducto);
+  const stockAlAbrirRef = useRef<number | undefined>(undefined);
   const [activeSection, setActiveSection] = useState<SectionKey>("general");
 
   const queryClient = useQueryClient();
@@ -340,6 +341,8 @@ export default function ComboForm({
   const { setOverride } = useBreadcrumbStore();
 
   useEffect(() => {
+    // Stock con el que se abrió el formulario: se manda como StockAnterior al editar
+    stockAlAbrirRef.current = (fullProduct ?? initialData)?.Stock;
     if (fullProduct) {
       setFormData(fullProduct);
       if (pathname) {
@@ -362,6 +365,9 @@ export default function ComboForm({
 
   const handleSubmit = () => {
     const dataToSubmit = { ...formData, EsCombo: true };
+    if (initialData && stockAlAbrirRef.current !== undefined) {
+      dataToSubmit.StockAnterior = stockAlAbrirRef.current;
+    }
     if (fotoPreview) dataToSubmit.Foto = fotoPreview;
     onSubmit(dataToSubmit);
   };

@@ -1,7 +1,9 @@
 "use server";
 
 import prisma from "@/DB/prisma";
-import { getAuthUser } from "@/lib/auth/getAuthUser";
+import { getAuthUser, getAuthContext } from "@/lib/auth/getAuthUser";
+import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import { AppErrorClass } from "@/lib/errors/types";
 
 
 export type PreferenciasVentaDTO = {
@@ -71,12 +73,18 @@ export async function getPreferenciasVenta(): Promise<PreferenciasVentaDTO> {
 export async function savePreferenciasVenta(
   data: PreferenciasVentaDTO
 ): Promise<{ success: boolean; error?: string }> {
-  const { tenantId, error } = await getAuthUser();
-
-  if (error || !tenantId) {
+  // Escribir preferencias exige el permiso de configuración (admin y superadmin pasan)
+  let tenantId: number;
+  try {
+    ({ tenantId } = await getAuthContext({
+      permission: SET_PERMISSIONS.CONFIGURACION,
+    }));
+  } catch (authError: unknown) {
+    const noAutenticado =
+      authError instanceof AppErrorClass && authError.statusCode === 401;
     return {
       success: false,
-      error: "No autenticado",
+      error: noAutenticado ? "No autenticado" : "Permiso denegado",
     };
   }
 

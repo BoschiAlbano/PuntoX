@@ -27,22 +27,41 @@ export function ConfirmarModal({
   count,
   isApplying,
 }: Props) {
+  const esCosto = regla.objetivo === "costo";
+
+  // Sobre listas el ajuste va al % de ganancia: el % es "sobre la ganancia
+  // actual" y el monto fijo son "puntos de ganancia".
   const getTipoLabel = () => {
     switch (regla.tipo) {
       case "incremento_porcentaje":
-        return "incremento en porcentaje";
+        return esCosto
+          ? "incremento en porcentaje"
+          : "incremento en % sobre la ganancia actual";
       case "decremento_porcentaje":
-        return "descuento en porcentaje";
+        return esCosto
+          ? "descuento en porcentaje"
+          : "descuento en % sobre la ganancia actual";
       case "incremento_fijo":
-        return "incremento fijo";
+        return esCosto ? "incremento fijo" : "suma de puntos de ganancia";
       case "decremento_fijo":
-        return "descuento fijo";
+        return esCosto ? "descuento fijo" : "resta de puntos de ganancia";
       default:
         return "";
     }
   };
 
   const isPorcentaje = regla.tipo.includes("porcentaje");
+  const valorLabel = isPorcentaje
+    ? `${regla.valor}%`
+    : esCosto
+      ? `$${regla.valor}`
+      : `${regla.valor} pts`;
+
+  const destinoLabel = esCosto
+    ? "el precio de costo (y se recalculan sus listas de precio activas con su markup)"
+    : regla.objetivo === "lista_especifica"
+      ? "el % de ganancia de la lista elegida (el precio final se recalcula desde el costo)"
+      : "el % de ganancia de todas sus listas de precio activas (el precio final se recalcula desde el costo)";
 
   return (
     <Modal
@@ -76,9 +95,11 @@ export function ConfirmarModal({
         <ModalBody className="py-6">
           <div className="flex flex-col gap-4">
             <p className="text-[#475569] text-sm" style={{ fontFamily: "Inter, sans-serif" }}>
-              Estás por actualizar los precios de{" "}
-              <strong className="text-[#0F2233] font-semibold">{count} artículos</strong> en
-              todas sus listas de precio activas.
+              Estás por actualizar{" "}
+              <strong className="text-[#0F2233] font-semibold">{count} artículos</strong>:
+              se modifica {destinoLabel}.
+              {!esCosto &&
+                " Los artículos sin precio de costo se omiten."}
             </p>
 
             <div
@@ -106,7 +127,7 @@ export function ConfirmarModal({
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {isPorcentaje ? `${regla.valor}%` : `$${regla.valor}`}
+                  {valorLabel}
                 </strong>
               </div>
               {regla.redondear && (

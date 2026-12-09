@@ -11,6 +11,8 @@ import {
   registrarPagoCuentaCorriente,
   formaPagoSchema,
 } from "@/lib/services/comprobantes";
+import { getNextNumeroComprobante } from "@/lib/services/contadores";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { getSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { z } from "zod";
 
@@ -208,7 +210,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const { tenantId, sucursalId: ctxSucursalId } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CLIENTES,
     });
@@ -249,7 +251,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const sucursalId = usuario.Sucursales[0]?.SucursalId;
+    // La sucursal activa viene del header (ya validada); sin header, la por defecto
+    const sucursalId = ctxSucursalId
+      ? BigInt(ctxSucursalId)
+      : usuario.Sucursales[0]?.SucursalId;
     if (!sucursalId) {
       return NextResponse.json(
         { error: "El usuario no tiene una sucursal por defecto asignada" },
@@ -267,13 +272,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Find Open Caja
-    const caja = await prisma.caja.findFirst({
-      where: {
-        UsuarioAperturaId: usuario.Id,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-      },
+    // Caja abierta del usuario en la sucursal (400 si la tiene en otra)
+    const caja = await buscarCajaAbierta({
+      tenantId: tenantIdBigInt,
+      usuarioId: usuario.Id,
+      sucursalId,
     });
 
     if (!caja) {
@@ -308,59 +311,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Get Next Number for Receipt (Type 7)
-    // We can fetch via API or DB directly. Using fetch ensures logic consistency if API does locking, but DB is safer here inside transaction?
-    // The other route uses fetch. I should try to replicate that or do it manually.
-    // However, calling own API in Next.js might be tricky if not absolute URL.
-    // And I don't want to make an HTTP call inside this function if I can avoid it.
-    // The other route does: `fetch(`${req.nextUrl.origin}/api/contadores?tipoComprobante=${data.tipoComprobante}`...`
-    // I entered `req.headers.get("cookie")`...
-    // I can do the same.
+    // El cliente tiene que ser del comercio (la relación Persona lleva el TenantId).
+    const cliente = await prisma.persona_Cliente.findFirst({
+      where: { Id: BigInt(clienteId), Persona: { TenantId: tenantIdBigInt } },
+      select: { Id: true },
+    });
+    if (!cliente) {
+      return NextResponse.json({ error: "Cliente no encontrado" }, { status: 404 });
+    }
 
+    // Recibo de cuenta corriente del cliente
     const tipoComprobante = TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE;
 
-    // Check contador manually or use the API logic?
-    // Let's use the DB logic directly to avoid self-request overhead/issues.
-
-    // We need to lock the counter row or update it atomically.
-    // DB: model Contador { ... unique([TenantId, SucursalId, TipoComprobante]) }
-
     const resultado = await prisma.$transaction(async (tx) => {
-      // Increment Counter
-      // Note: This simple update might have race conditions if not isolated, but Prisma `update` is atomic for the row.
-      // We first try to find it.
-      const contador = await tx.contador.findUnique({
-        where: {
-          TenantId_SucursalId_TipoComprobante: {
-            TenantId: tenantIdBigInt,
-            SucursalId: sucursalId,
-            TipoComprobante: tipoComprobante,
-          },
-        },
-      });
+      // Número del recibo: el servicio toma el lock del contador dentro de esta transacción.
+      const numero = await getNextNumeroComprobante(
+        tenantIdBigInt,
+        tipoComprobante,
+        sucursalId,
+        tx,
+      );
 
-      let numero = 1;
-
-      if (contador) {
-        const updated = await tx.contador.update({
-          where: { Id: contador.Id },
-          data: { Valor: { increment: 1 } },
-        });
-        numero = updated.Valor;
-      } else {
-        // Create if not exists
-        await tx.contador.create({
-          data: {
-            TenantId: tenantIdBigInt,
-            SucursalId: sucursalId,
-            TipoComprobante: tipoComprobante,
-            Valor: numero,
-            EstaEliminado: false,
-          },
-        });
-      }
-
-      // Call Service
+      // Registrar el pago
       return registrarPagoCuentaCorriente(
         tx,
         tenantIdBigInt,

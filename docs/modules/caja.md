@@ -9,13 +9,15 @@ El turno de caja de cada sucursal: apertura con fondo inicial, todo el dinero qu
 ## 1. Reglas de negocio
 
 1. **Una caja abierta por sucursal.** Si ya hay una abierta (de cualquier usuario), no se puede abrir otra: la API responde con quién la dejó abierta y crea la notificación "Caja abierta sin cerrar" (una sola mientras no se lea).
-2. **Para vender, gastar, comprar o cobrar hay que tener la caja abierta**: ventas, gastos, compras y cobros buscan la caja abierta **por el propio usuario** (gastos y cobros, además, en la sucursal activa); sin ella responden "No tienes una caja abierta".
+2. **Para vender, gastar, comprar o cobrar hay que tener la caja abierta en la sucursal de la operación** ([SPEC-VENT-001](../../Specs/portal-proveedores/orquestacion-venta-compra/spec.md), D8): ventas, compras, NC, ND, cobros diferidos, gastos, cobros de cuenta corriente y pagos a proveedores la buscan con `buscarCajaAbierta()` (`src/lib/caja/buscarCajaAbierta.ts`), por comercio, usuario y sucursal. La sucursal es la del selector (header `x-sucursal-id`) o la predeterminada del usuario; en gastos, `?sucursalId=`. Sin caja, cada ruta responde su mensaje de siempre; con la caja abierta en otra sucursal, 400 "Tu caja está abierta en {sucursal}: cambiá a esa sucursal". Cuando llegue la caja compartida (SPEC-CAJA-001), solo cambia ese helper.
+2b. **Una caja abierta por usuario:** abrir caja con otra abierta en cualquier sucursal responde 400 "Ya tenés una caja abierta en {sucursal}" (con un lock por usuario, dentro de la misma transacción).
 3. **Puesto de caja separado** (`Configuracion.PuestoCajaSeparado`, en Configuración › Ventas › Caja y pagos): las facturas A/B/C se emiten en el mostrador sin cobrar y quedan **pendientes**; el cajero las cobra en **Caja › Cobros**, de la más vieja a la más nueva. La lista muestra solo las de la sucursal activa y cada factura se cobra en la caja de la sucursal donde se emitió. **Al cobrarlas se autorizan en ARCA** (si el comercio la tiene habilitada), con el punto de venta de la sucursal donde se emitieron; si ARCA falla, el cobro queda hecho y se reintenta desde Caja.
 4. **Cierre con monto obligatorio**: hay que escribir el efectivo contado (0 si no quedó). El arqueo compara el efectivo esperado con el contado.
 5. **Aviso de efectivo insuficiente**: si un gasto o una compra en efectivo supera el efectivo de la caja, avisa y deja confirmar.
 6. **Montos máximos** de apertura, cierre y gastos: 999.999.999.999 (`MONTO_CAJA_MAX`).
 7. **Conceptos de gasto sin repetir** (sin distinguir mayúsculas, acentos ni espacios).
-8. **Email al cerrar** (si el comercio activó `NotificacionesCierreCaja`): arqueo, ventas por medio de pago, salidas y ganancia, a los administradores, enviado en segundo plano (`src/lib/caja/emailCierre.ts`).
+8. **Sin carreras** ([SPEC-COR-001](../../Specs/correcciones-auditoria/spec.md)): abrir caja toma un lock de Postgres por comercio y sucursal (`src/lib/db/lock.ts`); cerrar, confirmar un cobro y editar o borrar un gasto reclaman el registro con una escritura condicional y responden 409 si otro pedido llegó antes. Los gastos mueven también `DetalleCaja`. Abrir con un `?sucursalId=` sin acceso responde 403.
+9. **Email al cerrar** (si el comercio activó `NotificacionesCierreCaja`): arqueo, ventas por medio de pago, salidas y ganancia, a los administradores, enviado en segundo plano (`src/lib/caja/emailCierre.ts`).
 
 ### Ganancia
 - `Caja.Ganancia` se guarda al cerrar.

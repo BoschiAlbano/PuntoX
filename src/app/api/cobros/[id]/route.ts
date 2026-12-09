@@ -3,6 +3,7 @@ import { z } from "zod";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
 import {
   ESTADO_FACTURA,
   TIPO_COMPROBANTE_VENTA,
@@ -10,6 +11,7 @@ import {
   TIPO_MOVIMIENTO,
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import {
@@ -58,18 +60,25 @@ export async function POST(
     const body = await req.json();
     const { formasPago, clienteId: nuevoClienteId, tipoComprobante: nuevoTipo } = cobrarSchema.parse(body);
 
-    // Caja: la abierta por este usuario en la sucursal activa (la misma regla
-    // que ventas, gastos y compras). Antes se tomaba cualquier caja abierta del
-    // comercio y, con varias sucursales, el cobro podía entrar en la caja de
-    // otra sucursal.
-    const caja = await prisma.caja.findFirst({
-      where: {
-        TenantId: BigInt(tenantId),
-        UsuarioAperturaId: BigInt(usuarioId),
-        EstaEliminado: false,
-        FechaCierre: null,
-        ...(sucursalId ? { SucursalId: BigInt(sucursalId) } : {}),
-      },
+    // Sucursal: la del header o, si no viene, la predeterminada del usuario (P5)
+    let sucursalCobro = sucursalId ? BigInt(sucursalId) : null;
+    if (!sucursalCobro) {
+      const usuario = await prisma.usuario.findFirst({
+        where: { Id: BigInt(usuarioId), TenantId: BigInt(tenantId), EstaEliminado: false },
+        select: {
+          Sucursales: { where: { EsDefault: true }, select: { SucursalId: true }, take: 1 },
+        },
+      });
+      sucursalCobro = usuario?.Sucursales[0]?.SucursalId ?? null;
+    }
+    if (!sucursalCobro) throw createError.validation("No tenés una sucursal asignada");
+
+    // Caja: la abierta por este usuario en esa sucursal (D8). Si la tiene en
+    // otra, el helper lanza el 400 que lo avisa.
+    const caja = await buscarCajaAbierta({
+      tenantId: BigInt(tenantId),
+      usuarioId: BigInt(usuarioId),
+      sucursalId: sucursalCobro,
     });
     if (!caja) {
       return NextResponse.json(
@@ -207,6 +216,17 @@ export async function POST(
 
     // Ejecutar en transacción
     const result = await prisma.$transaction(async (tx) => {
+      // Reclamo del cobro: primera escritura de la transacción. Si dos pedidos
+      // llegan a la vez, solo uno pasa la factura de PENDIENTE a CONFIRMADO; el
+      // otro no encuentra filas y se corta antes de crear pagos o movimientos.
+      const reclamo = await tx.comprobante_Factura.updateMany({
+        where: { Id: comprobanteId, Estado: ESTADO_FACTURA.PENDIENTE },
+        data: { Estado: ESTADO_FACTURA.CONFIRMADO },
+      });
+      if (reclamo.count === 0) {
+        throw createError.conflict("Este comprobante ya fue cobrado");
+      }
+
       // Cambiar cliente si corresponde (solo desde Consumidor Final)
       if (nuevoClienteId) {
         const personaActual = factura.Persona_Cliente?.Persona;
@@ -322,12 +342,6 @@ export async function POST(
           });
         }
       }
-
-      // Confirmar comprobante
-      await tx.comprobante_Factura.update({
-        where: { Id: comprobanteId },
-        data: { Estado: ESTADO_FACTURA.CONFIRMADO },
-      });
 
       // Preparar datos del ticket
       const detalles = comprobante.DetalleComprobante;
