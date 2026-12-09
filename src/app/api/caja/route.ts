@@ -772,6 +772,26 @@ export async function POST(req: NextRequest) {
 
       if (cajaAbierta) return { cajaAbierta, nuevaCaja: null };
 
+      // Una sola caja abierta por usuario en todo el comercio (D8): el lock por
+      // usuario evita que dos aperturas simultáneas en sucursales distintas se crucen.
+      await bloquearClave(tx, `caja-usuario:${tenantId}:${usuario.Id}`);
+
+      const cajaPropiaAbierta = await tx.caja.findFirst({
+        where: {
+          TenantId: BigInt(tenantId),
+          UsuarioAperturaId: usuario.Id,
+          FechaCierre: null,
+          UsuarioCierreId: null,
+          EstaEliminado: false,
+        },
+        include: { Sucursal: { select: { Nombre: true } } },
+      });
+
+      if (cajaPropiaAbierta) {
+        const nombre = cajaPropiaAbierta.Sucursal?.Nombre ?? "otra sucursal";
+        throw createError.validation(`Ya tenés una caja abierta en ${nombre}`);
+      }
+
       const body = await req.json();
       const data = abrirCajaSchema.parse(body);
 

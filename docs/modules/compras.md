@@ -33,7 +33,7 @@ sequenceDiagram
 
 ## 2. Reglas de negocio
 
-1. **Caja abierta**: sin caja abierta por el usuario, responde "No tienes una caja abierta".
+1. **Caja abierta en la sucursal**: sin caja abierta por el usuario, responde "No tienes una caja abierta"; con la caja en otra sucursal, 400 "Tu caja está abierta en {sucursal}: cambiá a esa sucursal". La lógica vive en `crearCompra()` (`src/lib/compras/crearCompra.ts`, [SPEC-VENT-001](../../Specs/portal-proveedores/orquestacion-venta-compra/spec.md)); la ruta solo resuelve sesión y sucursal (header o predeterminada).
 2. **Stock por sucursal**: lo comprado se suma en `ArticuloStock` de la sucursal activa (upsert si el artículo no tenía registro ahí).
 3. **Costo**: `Articulo.PrecioCosto` se actualiza siempre con el costo de la compra.
 4. **Precios de venta**: si la pantalla manda `preciosListaActualizados`, se guardan esos precios y porcentajes; si no, se recalculan con el porcentaje de ganancia que ya tenía cada lista (`costo × (1 + % / 100)`).

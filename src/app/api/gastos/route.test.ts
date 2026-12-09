@@ -55,6 +55,9 @@ describe("POST /api/gastos", () => {
     vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
     vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 1 } as any);
     vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaAbierta as any);
+    vi.mocked(verifyUserBranchAccess).mockResolvedValue({
+      sucursal: { Id: BigInt(1) },
+    } as any);
     vi.mocked(prisma.conceptoGastos.findFirst).mockResolvedValue(
       conceptoValido as any,
     );
@@ -133,7 +136,7 @@ describe("POST /api/gastos", () => {
 
   it("retorna 404 cuando el concepto no existe", async () => {
     vi.mocked(prisma.conceptoGastos.findFirst).mockResolvedValue(null);
-    const req = new NextRequest("http://localhost:3000/api/gastos", {
+    const req = new NextRequest("http://localhost:3000/api/gastos?sucursalId=1", {
       method: "POST",
       body: JSON.stringify({
         conceptoGastoId: 999,
@@ -148,7 +151,7 @@ describe("POST /api/gastos", () => {
   });
 
   it("retorna 200/201 con gasto creado cuando todo es válido", async () => {
-    const req = new NextRequest("http://localhost:3000/api/gastos", {
+    const req = new NextRequest("http://localhost:3000/api/gastos?sucursalId=1", {
       method: "POST",
       body: JSON.stringify({
         conceptoGastoId: 1,
@@ -326,7 +329,7 @@ const urlGastos = "http://localhost:3000/api/gastos";
 const bodyGasto = (pagos: { tipoPago: number; monto: number }[]) =>
   JSON.stringify({ conceptoGastoId: 1, descripcion: "Gasto válido", pagos });
 const reqPost = (pagos: { tipoPago: number; monto: number }[]) =>
-  new NextRequest(urlGastos, { method: "POST", body: bodyGasto(pagos) });
+  new NextRequest(`${urlGastos}?sucursalId=1`, { method: "POST", body: bodyGasto(pagos) });
 const reqPut = (pagos: { tipoPago: number; monto: number }[]) =>
   new NextRequest(`${urlGastos}?id=1`, { method: "PUT", body: bodyGasto(pagos) });
 const reqDelete = () => new NextRequest(`${urlGastos}?id=1`, { method: "DELETE" });
@@ -338,6 +341,9 @@ function prepararBase() {
   vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
   vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 1 } as any);
   vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaAbierta as any);
+  vi.mocked(verifyUserBranchAccess).mockResolvedValue({
+    sucursal: { Id: BigInt(1) },
+  } as any);
   vi.mocked(prisma.conceptoGastos.findFirst).mockResolvedValue(conceptoValido as any);
   vi.mocked(prisma.gasto.findFirst).mockResolvedValue({
     Id: BigInt(1),
@@ -886,5 +892,120 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
     );
     expect(sinId.status).toBe(400);
     expect((await sinId.json()).error).toContain("ID");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-VENT-001 Tarea 8 (D8, R10): la caja del gasto se busca con
+// buscarCajaAbierta en la sucursal de ?sucursalId= (validada); sin ella no hay
+// caja que buscar.
+// ---------------------------------------------------------------------------
+describe("POST /api/gastos: caja por sucursal (D8, R10)", () => {
+  const MENSAJE_OTRA = "Tu caja está abierta en Sucursal Norte: cambiá a esa sucursal";
+  const MENSAJE_SIN_CAJA = "No tienes una caja abierta en esta sucursal";
+  const pagos = [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }];
+
+  /** `caja.findFirst` según la consulta: en la sucursal (`SucursalId` = valor) o en otra (`{ not }`). */
+  function cajas(opciones: { enSucursal?: unknown; enOtra?: unknown }) {
+    vi.mocked(prisma.caja.findFirst).mockImplementation((async (args: any) =>
+      args.where.SucursalId?.not !== undefined
+        ? (opciones.enOtra ?? null)
+        : (opciones.enSucursal ?? null)) as any);
+  }
+
+  const conSucursal = () =>
+    new NextRequest(`${urlGastos}?sucursalId=5`, { method: "POST", body: bodyGasto(pagos) });
+  const sinSucursal = () =>
+    new NextRequest(urlGastos, { method: "POST", body: bodyGasto(pagos) });
+
+  beforeEach(() => {
+    prepararBase();
+    // Id como bigint, igual que Prisma (prepararBase lo deja como número)
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: BigInt(1) } as any);
+    vi.mocked(verifyUserBranchAccess).mockResolvedValue({
+      sucursal: { Id: BigInt(5) },
+    } as any);
+  });
+
+  it("caja abierta en otra sucursal: 400 con el mensaje del helper, sin transacción ni escrituras", async () => {
+    cajas({ enOtra: { Id: BigInt(20), SucursalId: BigInt(8), Sucursal: { Nombre: "Sucursal Norte" } } });
+    const tx = crearTx();
+    usarTx(tx);
+
+    const res = await POST(conSucursal());
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe(MENSAJE_OTRA);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.gasto.create).not.toHaveBeenCalled();
+    expect(tx.caja.update).not.toHaveBeenCalled();
+    expect(tx.formaPago.createMany).not.toHaveBeenCalled();
+    expect(tx.detalleCaja.create).not.toHaveBeenCalled();
+  });
+
+  it("caja en la sucursal: la busca con la sucursal validada, el usuario y el comercio, y el gasto la usa", async () => {
+    cajas({ enSucursal: { ...cajaAbierta, Id: BigInt(30), SucursalId: BigInt(5) } });
+    const tx = crearTx();
+    usarTx(tx);
+
+    const res = await POST(conSucursal());
+
+    expect(res.status).toBe(200);
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    const where = vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where;
+    expect(where).toMatchObject({
+      TenantId: BigInt(1),
+      UsuarioAperturaId: BigInt(1),
+      SucursalId: BigInt(5),
+      FechaCierre: null,
+    });
+    expect(tx.gasto.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ SucursalId: BigInt(5), CajaId: BigInt(30) }),
+    });
+    expect(tx.caja.update).toHaveBeenCalledWith({
+      where: { Id: BigInt(30) },
+      data: { TotalSalidaEfectivo: { increment: 100 } },
+    });
+  });
+
+  it("sin ninguna caja abierta: su mensaje de siempre, sin transacción", async () => {
+    cajas({});
+    usarTx(crearTx());
+
+    const res = await POST(conSucursal());
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error).toBe(MENSAJE_SIN_CAJA);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin ?sucursalId=: responde el mensaje de siempre y no busca ninguna caja", async () => {
+    cajas({ enSucursal: { ...cajaAbierta }, enOtra: { Sucursal: { Nombre: "Sucursal Norte" } } });
+    usarTx(crearTx());
+
+    const res = await POST(sinSucursal());
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error).toBe(MENSAJE_SIN_CAJA);
+    expect(verifyUserBranchAccess).not.toHaveBeenCalled();
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("?sucursalId= sin acceso del usuario: mismo mensaje y no busca ninguna caja", async () => {
+    vi.mocked(verifyUserBranchAccess).mockResolvedValue(null as any);
+    cajas({ enSucursal: { ...cajaAbierta } });
+    usarTx(crearTx());
+
+    const res = await POST(conSucursal());
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error).toBe(MENSAJE_SIN_CAJA);
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

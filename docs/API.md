@@ -36,8 +36,8 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 |---|---|---|---|
 | `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Listar y emitir comprobantes; PATCH corrige fecha o tipo de uno rechazado por ARCA. El POST y el detalle (`GET ?id=`) devuelven `datosImpresion`: la foto de lo que se imprime (comercio, cliente, leyenda fiscal y pie), con `origen` `EMISION` (foto guardada) o `ACTUAL` (comprobantes anteriores, armada con los datos de hoy) |
 | `/api/comprobantes/enlace` | GET · POST · DELETE | `ventas:get` / `ventas:set` | Link público para compartir un comprobante (`?comprobanteId=`). GET devuelve el link vigente (`token`, `ruta`, accesos) o `null`; POST lo crea o devuelve el que ya existe (201 / 200); una factura o nota que pasó por ARCA solo se comparte con CAE (400 si no); DELETE lo anula. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
-| `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito desde una factura (productos y cantidades a devolver) |
-| `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito sobre una factura (concepto e importe libre) |
+| `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito desde una factura (productos y cantidades a devolver); caja de la sucursal activa |
+| `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito sobre una factura (concepto e importe libre); caja de la sucursal activa |
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda de productos del punto de venta (código exacto o texto) |
 | `/api/ventas/clientes` | GET | `clientes:get` | Búsqueda de clientes del punto de venta (máx. 50) |
 | `/api/contadores` | GET | Según el tipo de comprobante | Próximo número de comprobante |
@@ -47,9 +47,11 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 ## Caja, gastos y cobros
 
+**Caja de la sucursal** ([SPEC-VENT-001](../Specs/portal-proveedores/orquestacion-venta-compra/spec.md), D8): toda ruta que mueve plata (ventas, compras, NC, ND, cobros, gastos, pagos de cuenta corriente de clientes y proveedores) usa la caja abierta del usuario en la sucursal de la operación. Si la tiene abierta en otra sucursal, responde 400 "Tu caja está abierta en {sucursal}: cambiá a esa sucursal".
+
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/caja` | GET · POST · PATCH | `caja:get` / `caja:set` | Caja actual; POST abre (403 si `?sucursalId=` no es accesible); PATCH cierra (409 si ya estaba cerrada) o agrega un gasto |
+| `/api/caja` | GET · POST · PATCH | `caja:get` / `caja:set` | Caja actual; POST abre (403 si `?sucursalId=` no es accesible; 400 "Ya tenés una caja abierta en …" si el usuario tiene otra abierta en cualquier sucursal); PATCH cierra (409 si ya estaba cerrada) o agrega un gasto |
 | `/api/cajas` | GET | `caja:get` | Historial de cajas |
 | `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja; PUT y DELETE responden 409 si el gasto ya fue modificado o eliminado |
 | `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto (sin nombres repetidos) |
@@ -61,15 +63,15 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
 | `/api/clientes` | GET · POST · PATCH · DELETE | `clientes:get` / `clientes:set` | CRUD de clientes (`?Id=` trae uno) |
-| `/api/CtaCteCliente` | GET · POST | `clientes:get` / `clientes:set` | Cuenta corriente: movimientos y pagos (404 si el cliente no es del comercio) |
+| `/api/CtaCteCliente` | GET · POST | `clientes:get` / `clientes:set` | Cuenta corriente: movimientos y pagos (404 si el cliente no es del comercio); el pago usa la sucursal del header (o la predeterminada) y su caja |
 
 ## Proveedores y compras
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
 | `/api/proveedores` | GET · POST · PATCH · DELETE | `proveedores:get` / `proveedores:set` | CRUD de proveedores (`?Id=` trae uno) |
-| `/api/proveedores/cta-cte` | GET · POST | `proveedores:get` / `proveedores:set` | Cuenta corriente del proveedor y pagos (404 si el proveedor no es del comercio) |
-| `/api/compras` | POST | `compras:set` | Registrar una compra (stock, costos, pagos) |
+| `/api/proveedores/cta-cte` | GET · POST | `proveedores:get` / `proveedores:set` | Cuenta corriente del proveedor y pagos (404 si el proveedor no es del comercio); el pago usa la sucursal del header (o la predeterminada) y su caja |
+| `/api/compras` | POST | `compras:set` | Registrar una compra (stock, costos, pagos) en la sucursal del header (o la predeterminada) |
 | `/api/compras/productos` | GET | `compras:get` | Búsqueda de productos con precio de costo |
 
 ## Productos y catálogos

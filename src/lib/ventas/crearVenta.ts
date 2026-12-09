@@ -1,6 +1,7 @@
 import prisma from "@/DB/prisma";
 import type { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import {
   createFacturaA,
@@ -275,12 +276,10 @@ export async function crearVenta({
   let cajaId: bigint | undefined;
 
   if (!esDiferido) {
-    const caja = await prisma.caja.findFirst({
-      where: {
-        UsuarioAperturaId: usuarioId,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-      },
+    const caja = await buscarCajaAbierta({
+      tenantId: tenantIdBigInt,
+      usuarioId,
+      sucursalId,
     });
 
     if (!caja) {

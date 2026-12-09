@@ -409,7 +409,8 @@ describe("POST /api/caja - lock y unicidad de caja abierta (A16, D5, R4)", () =>
     await POST(reqAbrir("?sucursalId=5"));
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(bloquearClave).toHaveBeenCalledTimes(1);
+    // Lock por sucursal y, después, lock por usuario (una sola caja abierta por usuario)
+    expect(bloquearClave).toHaveBeenCalledTimes(2);
     // El mock de $transaction pasa el propio prisma como tx
     expect(bloquearClave).toHaveBeenCalledWith(prisma, "caja:1:5");
   });
@@ -542,7 +543,8 @@ describe("POST /api/caja - lock y unicidad de caja abierta (A16, D5, R4)", () =>
 
     expect([r1.status, r2.status].sort()).toEqual([200, 400]);
     expect(prisma.caja.create).toHaveBeenCalledTimes(1);
-    expect(bloquearClave).toHaveBeenCalledTimes(2);
+    // La que abre toma el lock por sucursal y por usuario; la otra corta tras el de sucursal
+    expect(bloquearClave).toHaveBeenCalledTimes(3);
   });
 
   it("body inválido con caja libre sigue dando 400 y no crea", async () => {
@@ -660,5 +662,171 @@ describe("PATCH /api/caja?accion=cerrar - cierre condicional (A17, D9)", () => {
     expect([r1.status, r2.status].sort()).toEqual([200, 409]);
     expect(after).toHaveBeenCalledTimes(1);
     expect(prisma.notificacion.updateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-VENT-001, Tarea 7: D8 (una sola caja abierta por usuario en todo el
+// comercio). Después del control por sucursal, abrir con otra caja propia
+// abierta en cualquier sucursal da 400 y no crea nada.
+// ---------------------------------------------------------------------------
+
+describe("POST /api/caja - una caja abierta por usuario (D8)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.caja.findFirst).mockReset();
+    vi.mocked(prisma.caja.create).mockReset();
+    vi.mocked(verifyUserBranchAccess).mockReset();
+    vi.mocked(prisma.notificacion.findFirst).mockReset();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 3n } as any);
+    vi.mocked(verifyUserBranchAccess).mockResolvedValue({
+      sucursal: { Id: 5n, Nombre: "Suc5" },
+    } as any);
+  });
+
+  /** 1ra búsqueda (control por sucursal): libre. 2da (caja propia): la que se pasa. */
+  function cajaPropia(valor: unknown) {
+    vi.mocked(prisma.caja.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(valor as any);
+  }
+
+  it("con una caja propia abierta en otra sucursal responde 400 con el nombre de esa sucursal", async () => {
+    cajaPropia({ Id: 9n, Sucursal: { Nombre: "Sucursal Norte" } });
+
+    const res = await POST(reqAbrir("?sucursalId=5"));
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe("Ya tenés una caja abierta en Sucursal Norte");
+  });
+
+  it("no crea la caja ni notifica cuando ya tiene una abierta en otra sucursal", async () => {
+    cajaPropia({ Id: 9n, Sucursal: { Nombre: "Sucursal Norte" } });
+
+    await POST(reqAbrir("?sucursalId=5"));
+
+    expect(prisma.caja.create).not.toHaveBeenCalled();
+    expect(prisma.notificacion.create).not.toHaveBeenCalled();
+  });
+
+  it("si la caja propia no tiene sucursal (SucursalId null) el mensaje dice 'otra sucursal'", async () => {
+    cajaPropia({ Id: 9n, Sucursal: null });
+
+    const res = await POST(reqAbrir("?sucursalId=5"));
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe("Ya tenés una caja abierta en otra sucursal");
+    expect(prisma.caja.create).not.toHaveBeenCalled();
+  });
+
+  it("busca la caja propia por comercio y usuario, sin cerrar ni eliminada", async () => {
+    cajaPropia(null);
+    vi.mocked(prisma.caja.create).mockResolvedValue({
+      Id: 10n,
+      TenantId: 1n,
+      UsuarioAperturaId: 3n,
+    } as any);
+
+    await POST(reqAbrir("?sucursalId=5"));
+
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(2);
+    const where = (vi.mocked(prisma.caja.findFirst).mock.calls[1][0] as any).where;
+    expect(where).toMatchObject({
+      TenantId: 1n,
+      UsuarioAperturaId: 3n,
+      FechaCierre: null,
+      UsuarioCierreId: null,
+      EstaEliminado: false,
+    });
+    // Sin filtro de sucursal: vale cualquiera
+    expect(where).not.toHaveProperty("SucursalId");
+  });
+
+  it("toma el lock por usuario caja-usuario:{tenant}:{usuario} con el mismo tx", async () => {
+    cajaPropia({ Id: 9n, Sucursal: { Nombre: "Sucursal Norte" } });
+
+    await POST(reqAbrir("?sucursalId=5"));
+
+    expect(bloquearClave).toHaveBeenCalledWith(prisma, "caja:1:5");
+    expect(bloquearClave).toHaveBeenCalledWith(prisma, "caja-usuario:1:3");
+  });
+
+  it("el lock por usuario va después del de la sucursal y antes de buscar la caja propia y de crear", async () => {
+    cajaPropia(null);
+    vi.mocked(prisma.caja.create).mockResolvedValue({
+      Id: 10n,
+      TenantId: 1n,
+      UsuarioAperturaId: 3n,
+    } as any);
+
+    await POST(reqAbrir("?sucursalId=5"));
+
+    const lockSucursal = vi
+      .mocked(bloquearClave)
+      .mock.calls.findIndex((c) => c[1] === "caja:1:5");
+    const lockUsuario = vi
+      .mocked(bloquearClave)
+      .mock.calls.findIndex((c) => c[1] === "caja-usuario:1:3");
+    expect(lockSucursal).toBeGreaterThanOrEqual(0);
+    expect(lockUsuario).toBeGreaterThan(lockSucursal);
+
+    const ordenLockUsuario = vi.mocked(bloquearClave).mock.invocationCallOrder[lockUsuario];
+    const ordenBuscarPropia = vi.mocked(prisma.caja.findFirst).mock.invocationCallOrder[1];
+    const ordenCrear = vi.mocked(prisma.caja.create).mock.invocationCallOrder[0];
+    expect(ordenLockUsuario).toBeLessThan(ordenBuscarPropia);
+    expect(ordenBuscarPropia).toBeLessThan(ordenCrear);
+  });
+
+  it("sin caja propia abierta abre normalmente (200) en la sucursal pedida", async () => {
+    cajaPropia(null);
+    vi.mocked(prisma.caja.create).mockResolvedValue({
+      Id: 10n,
+      TenantId: 1n,
+      UsuarioAperturaId: 3n,
+    } as any);
+
+    const res = await POST(reqAbrir("?sucursalId=5"));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.caja.Id).toBe(10);
+    expect(prisma.caja.create).toHaveBeenCalledTimes(1);
+    expect((vi.mocked(prisma.caja.create).mock.calls[0][0] as any).data.SucursalId).toBe(5n);
+  });
+
+  it("la caja abierta de la sucursal (de otro usuario) se controla primero: responde su 400 de hoy y no toma el lock por usuario", async () => {
+    vi.mocked(prisma.caja.findFirst).mockResolvedValueOnce({
+      Id: 7n,
+      FechaApertura: new Date("2026-12-09T12:00:00Z"),
+      Usuario_Caja_UsuarioAperturaIdToUsuario: { Id: 2n, Nombre: "maria" },
+    } as any);
+    vi.mocked(prisma.notificacion.findFirst).mockResolvedValue(null);
+
+    const res = await POST(reqAbrir("?sucursalId=5"));
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error).toBe(
+      "Hay una caja abierta por maria. Cerrá el turno anterior antes de abrir una nueva caja.",
+    );
+    expect(bloquearClave).not.toHaveBeenCalledWith(prisma, "caja-usuario:1:3");
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.caja.create).not.toHaveBeenCalled();
+  });
+
+  it("sin ?sucursalId= (sucursal null) también controla la caja propia en otra sucursal", async () => {
+    cajaPropia({ Id: 9n, Sucursal: { Nombre: "Sucursal Norte" } });
+
+    const res = await POST(reqAbrir());
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe("Ya tenés una caja abierta en Sucursal Norte");
+    expect(bloquearClave).toHaveBeenCalledWith(prisma, "caja:1:0");
+    expect(bloquearClave).toHaveBeenCalledWith(prisma, "caja-usuario:1:3");
+    expect(prisma.caja.create).not.toHaveBeenCalled();
   });
 });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { verifyUserBranchAccess } from "@/lib/sucursal/verifyUserBranch";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { PERMISSIONS, SET_PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
@@ -224,17 +225,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Verificar si hay una caja abierta para este usuario/sucursal/tenant
-    // Nota: Un gasto generalmente se asocia a una caja.
-    const cajaAbierta = await prisma.caja.findFirst({
-      where: {
-        TenantId: BigInt(tenantId),
-        SucursalId: sucursalId,
-        UsuarioAperturaId: usuario.Id,
-        EstaEliminado: false,
-        FechaCierre: null,
-      },
-    });
+    // Caja abierta del usuario en la sucursal del gasto (D8). Sin sucursal no
+    // hay caja que buscar: responde el mismo mensaje de siempre.
+    const cajaAbierta = sucursalId
+      ? await buscarCajaAbierta({
+          tenantId: BigInt(tenantId),
+          usuarioId: usuario.Id,
+          sucursalId,
+        })
+      : null;
 
     if (!cajaAbierta) {
       return NextResponse.json(

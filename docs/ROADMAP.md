@@ -37,7 +37,9 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 - [ ] **Revocación de permisos y sesión (SEC-06/07/08):** un permiso quitado sigue valiendo hasta que se renueva el JWT; `checkActiveSession` no lo usa ninguna ruta (el cierre de sesión forzado no corta la API); las caches de auth son por instancia. Decisión de producto.
 - [ ] **Dashboard sin permiso específico (SEC-16):** decidir qué roles ven datos financieros.
 - [ ] **Serialización de emisiones fiscales:** dos autorizaciones simultáneas del mismo comprobante. Necesita base aislada y ARCA simulado.
-- [ ] **Caja (CAJ-04/05, SEC-15 en el cierre):** los pendientes que bloquean el cierre no filtran por sucursal (SPEC-CAJA-001 D6); ventas, compras y pagos buscan la caja solo por usuario, y el cierre con `?sucursalId=` sin acceso cae a sucursal nula (SPEC-VENT-001 tareas 6–8).
+- [ ] **Caja (CAJ-04, SEC-15 en el cierre):** los pendientes que bloquean el cierre no filtran por sucursal (SPEC-CAJA-001 D6), y el cierre con `?sucursalId=` sin acceso cae a sucursal nula. (CAJ-05, la caja de cada operación, quedó resuelta con SPEC-VENT-001.)
+- [ ] **Restos de SPEC-VENT-001:** abrir caja sin `?sucursalId=` todavía crea una caja sin sucursal, que `buscarCajaAbierta()` no encuentra (el front siempre la manda); el número del pago a proveedores se pide con sucursal `null`; `POST /api/CtaCteCliente` todavía lee la sesión de Supabase.
+- [ ] **Rarezas de E9 (SPEC-VENT-001):** el cliente inexistente en `crearVenta()` se lanza como `Error` común (responde 500); `crearCompra()` lee la `Configuracion` y no la usa (`ActualizaCostoDesdeCompra`, `ModificaPrecioVentaDesdeCompra`; COM-01); el control "No tienes una caja abierta para realizar cobros en cuenta corriente" de la venta es inalcanzable.
 - [ ] **FE sintética del reproceso masivo:** la FE RECHAZADA que se crea al final del lote usa el punto de venta legacy de `Configuracion`.
 - [ ] **Sin verificar:** importes calculados en el navegador (DEC-02), alícuotas de IVA distintas de 21 y 10,5 (NC-03), flags de compra (COM-01), reversión de compras manuales (COM-02), borrado de comercio (ADM-01).
 

@@ -168,12 +168,16 @@ describe("POST /api/cobros/[id]", () => {
           UsuarioAperturaId: BigInt(1),
           EstaEliminado: false,
           FechaCierre: null,
+          UsuarioCierreId: null,
           SucursalId: SUCURSAL,
         },
       });
     });
 
-    it("sin sucursal activa busca solo por usuario", async () => {
+    it("sin sucursal activa usa la predeterminada del usuario (P5)", async () => {
+      vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+        Sucursales: [{ SucursalId: SUCURSAL }],
+      } as any);
       vi.mocked(getAuthContext).mockResolvedValue({
         tenantId: 1,
         usuarioId: 1,
@@ -186,8 +190,10 @@ describe("POST /api/cobros/[id]", () => {
 
       await cobrar();
       const where = vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where;
-      expect(where).not.toHaveProperty("SucursalId");
-      expect(where).toMatchObject({ UsuarioAperturaId: BigInt(1) });
+      expect(where).toMatchObject({
+        UsuarioAperturaId: BigInt(1),
+        SucursalId: SUCURSAL,
+      });
     });
 
     it("retorna 400 si el usuario no tiene una caja abierta en la sucursal", async () => {
@@ -625,5 +631,147 @@ describe("POST /api/cobros/[id]", () => {
       expect(tx2.formaPago.create).not.toHaveBeenCalled();
       expect(tx2.movimiento.create).not.toHaveBeenCalled();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-VENT-001 Tarea 8 (D8, R10): el cobro busca la caja con buscarCajaAbierta
+// en la sucursal del header o, si no viene, la EsDefault del usuario.
+// ---------------------------------------------------------------------------
+describe("POST /api/cobros/[id]: caja por sucursal (D8, R10)", () => {
+  const MENSAJE_OTRA = "Tu caja está abierta en Sucursal Norte: cambiá a esa sucursal";
+  const DEFAULT = BigInt(8);
+
+  /** `caja.findFirst` según la consulta: en la sucursal (`SucursalId` = valor) o en otra (`{ not }`). */
+  function cajas(opciones: { enSucursal?: unknown; enOtra?: unknown }) {
+    vi.mocked(prisma.caja.findFirst).mockImplementation((async (args: any) =>
+      args.where.SucursalId?.not !== undefined
+        ? (opciones.enOtra ?? null)
+        : (opciones.enSucursal ?? null)) as any);
+  }
+
+  const sinHeader = () =>
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 1,
+      user: { id: "auth-1" } as any,
+      sucursalId: undefined,
+      isSuperAdmin: false,
+      permissions: ["caja:set"],
+    } as any);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 1,
+      user: { id: "auth-1" } as any,
+      sucursalId: 3,
+      isSuperAdmin: false,
+      permissions: ["caja:set"],
+    } as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+      Sucursales: [{ SucursalId: DEFAULT }],
+    } as any);
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(facturaPendiente() as any);
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(datosImpresionFalsos);
+  });
+
+  it("caja abierta en otra sucursal: 400 con el mensaje del helper, sin transacción ni escrituras", async () => {
+    cajas({ enOtra: { Id: BigInt(20), SucursalId: OTRA_SUCURSAL, Sucursal: { Nombre: "Sucursal Norte" } } });
+
+    const res = await cobrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe(MENSAJE_OTRA);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.comprobante.findFirst).not.toHaveBeenCalled();
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+  });
+
+  it("caja en la sucursal del header: la busca con esa sucursal, una sola consulta, sin leer la sucursal del usuario", async () => {
+    cajas({ enSucursal: { Id: BigInt(10), SucursalId: SUCURSAL } });
+
+    const res = await cobrar();
+
+    expect(res.status).toBe(200);
+    expect(prisma.usuario.findFirst).not.toHaveBeenCalled();
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    const where = vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where;
+    expect(where).toMatchObject({
+      TenantId: BigInt(1),
+      UsuarioAperturaId: BigInt(1),
+      SucursalId: SUCURSAL,
+    });
+  });
+
+  it("sin ninguna caja abierta: su mensaje de siempre, sin transacción", async () => {
+    cajas({});
+
+    const res = await cobrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error).toBe(
+      "No tenés una caja abierta en esta sucursal. Abrí la caja antes de cobrar.",
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin header usa la sucursal EsDefault del usuario y cobra en su caja", async () => {
+    sinHeader();
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      facturaPendiente({ SucursalId: DEFAULT }) as any,
+    );
+    cajas({ enSucursal: { Id: BigInt(11), SucursalId: DEFAULT } });
+
+    const res = await cobrar();
+
+    expect(res.status).toBe(200);
+    const where = vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where;
+    expect(where).toMatchObject({ UsuarioAperturaId: BigInt(1), SucursalId: DEFAULT });
+  });
+
+  it("sin header y con la caja en otra sucursal que la EsDefault: 400 con el aviso del helper", async () => {
+    sinHeader();
+    cajas({ enOtra: { Id: BigInt(20), SucursalId: OTRA_SUCURSAL, Sucursal: { Nombre: "Sucursal Norte" } } });
+
+    const res = await cobrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe(MENSAJE_OTRA);
+    expect(vi.mocked(prisma.caja.findFirst).mock.calls[0][0]?.where).toMatchObject({
+      SucursalId: DEFAULT,
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin header y sin sucursal EsDefault: 400 'No tenés una sucursal asignada' y no busca caja", async () => {
+    sinHeader();
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Sucursales: [] } as any);
+    cajas({ enSucursal: { Id: BigInt(10), SucursalId: SUCURSAL } });
+
+    const res = await cobrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe("No tenés una sucursal asignada");
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin header y usuario no encontrado: también 400 'No tenés una sucursal asignada'", async () => {
+    sinHeader();
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(null);
+
+    const res = await cobrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe("No tenés una sucursal asignada");
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
   });
 });

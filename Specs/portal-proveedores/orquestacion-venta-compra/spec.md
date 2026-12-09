@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-VENT-001` |
-| **Versión** | `1.3.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-07 |
+| **Versión** | `1.3.1` |
+| **Estado** | 🟢 **IMPLEMENTADA** (09/12/2026). Texto aprobado por el usuario el 06/12/2026; [plan](plan.md) y [tareas](task.md) |
+| **Fecha de actualización** | 2026-12-09 |
 | **Módulos relacionados** | Ventas, Compras, Caja, Cuenta corriente, Gastos, Facturación Electrónica (ARCA), Stock |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 1, etapa 0 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `CAJA-2` a `CAJA-5` y da la opción `descuentaStock` que usa `STOCK-3` |
@@ -23,6 +23,7 @@
 | 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones: la autoventa (spec 22) y el ticket por Bluetooth (spec 23) se descartaron, la calle no factura (spec 19, 1.3.0) y la "caja de calle" pasó a ser cobros a rendir (spec 20). |
 | 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. **Caja de la sucursal** (`CAJA-3` a `CAJA-5`): el relevamiento encontró que cada ruta busca la caja a su manera y que la mayoría no mira la sucursal (E11), así que una venta de una sucursal puede entrar en la caja abierta en otra. Pasa a estar **dentro** del alcance (antes decía que no): un helper del núcleo busca la caja abierta del usuario **en la sucursal de la operación** y lo usan todas las rutas que mueven plata; un usuario no puede tener dos cajas abiertas; el cobro de cuenta corriente y el pago a proveedores toman la sucursal del header (nueva D8, R8, nueva R10, escenarios y tests). Es un paso aparte, después del de la sucursal. **Opción `descuentaStock`** en `crearVenta()` (D3): la decisión del usuario del 05/12/2026 de que un pedido descuente stock con cualquier comprobante, sin mirar la configuración (`STOCK-3`), necesita que quien llama pueda pedirlo. |
 | 1.3.0 | 2026-12-07 | Decisiones del usuario durante la implementación, a partir de los tests de caracterización (tareas 1 y 2). **E12:** la ruta de ventas llama a `createCuentaCorrienteCliente` con la sucursal y la caja invertidas (`comprobantes/route.ts:478-488` contra `services/comprobantes.ts:781`). Hoy ninguna pantalla usa ese camino. **Se corrige en `crearVenta()`** (tarea 4) para que el núcleo no herede el error. **E13:** sin sucursal `EsDefault`, la venta falla con un 500 genérico (`TypeError`) y el 401 "Error, Sucursal no encontrada" nunca sale. **Desde la sucursal del header** (tarea 5), sin ninguna sucursal responde ese 401. Los dos son cambios visibles a propósito, sumados a R1. |
+| 1.3.1 | 2026-12-09 | **Implementada.** Las 9 tareas validadas: `pnpm test` 2552/2552, `tsc` y ESLint sin errores, suite E2E completa (un worker) 168 pasan. Lo que quedó afuera está en el [ROADMAP](../../../docs/ROADMAP.md) (2b): las rarezas de E9 y los restos de la caja (abrir sin sucursal, número del pago a proveedores, Supabase en el cobro de cuenta corriente). Sin cambio de decisiones. |
 
 ---
 

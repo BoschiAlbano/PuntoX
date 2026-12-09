@@ -511,9 +511,12 @@ describe("crearCompra — caja abierta obligatoria (R8)", () => {
     await crearCompra(parametros());
     expect(prisma.caja.findFirst).toHaveBeenCalledWith({
       where: {
+        TenantId: TENANT_ID,
         UsuarioAperturaId: USUARIO_ID,
+        FechaCierre: null,
         UsuarioCierreId: null,
         EstaEliminado: false,
+        SucursalId: SUCURSAL_ID,
       },
     });
   });
@@ -667,5 +670,69 @@ describe("crearCompra — multi-tenant (R4)", () => {
       { data: Record<string, unknown> },
     ];
     expect(cab[0].data.TenantId).toBe(5n);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Caja de la sucursal de la compra (D8, R10, CAJA-3)
+// ---------------------------------------------------------------------------
+
+describe("crearCompra — caja abierta en otra sucursal (D8)", () => {
+  const MSG_NORTE = "Tu caja está abierta en Norte: cambiá a esa sucursal";
+
+  function cajaEnNorte() {
+    vi.mocked(prisma.caja.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ Id: 21n, Sucursal: { Nombre: "Norte" } } as never);
+  }
+
+  it("sin caja en la sucursal pero con una abierta en otra: AppErrorClass 400 con el nombre de esa sucursal", async () => {
+    cajaEnNorte();
+    const alConfirmar = vi.fn();
+
+    const e = await rechazo(parametros({ alConfirmar }));
+
+    expect(e).toBeInstanceOf(AppErrorClass);
+    expect(e).toMatchObject({
+      message: MSG_NORTE,
+      statusCode: 400,
+      code: ErrorCode.VALIDATION_ERROR,
+    });
+    expect(alConfirmar).not.toHaveBeenCalled();
+    expect(prisma.articulo.findMany).not.toHaveBeenCalled();
+    expectSinTransaccion();
+  });
+
+  it("la caja se busca en la sucursal recibida y después en las demás", async () => {
+    cajaEnNorte();
+
+    await rechazo(parametros());
+
+    const llamadas = vi.mocked(prisma.caja.findFirst).mock.calls;
+    expect(llamadas).toHaveLength(2);
+    expect(llamadas[0][0]!.where).toMatchObject({ SucursalId: SUCURSAL_ID });
+    expect(llamadas[1][0]!.where).toMatchObject({ SucursalId: { not: SUCURSAL_ID } });
+  });
+
+  it("con todo pagado en cuenta corriente también se rechaza si la caja está en otra sucursal (R8)", async () => {
+    cajaEnNorte();
+    const datos = datosOk({
+      formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 1000 }],
+    });
+
+    const e = await rechazo(parametros({ datos }));
+
+    expect((e as AppErrorClass).message).toBe(MSG_NORTE);
+    expectSinTransaccion();
+  });
+
+  it("con la caja en la sucursal no hace la segunda búsqueda y la compra usa esa caja", async () => {
+    await crearCompra(parametros());
+
+    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    expect(tx.caja.update).toHaveBeenCalledWith({
+      where: { Id: CAJA_ID },
+      data: { TotalSalidaEfectivo: { increment: 1000 } },
+    });
   });
 });

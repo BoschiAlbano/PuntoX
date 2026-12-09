@@ -6,14 +6,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
-import { getSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
+import { getSupabaseServerClient } from "@/lib/supabase/serverClient";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
-vi.mock("@/lib/supabase/serverClient", () => ({ getSupabaseServerClient: vi.fn() }));
 vi.mock("@/lib/services/contadores", () => ({ getNextNumeroComprobante: vi.fn() }));
+// El pago a proveedores ya no lee la sesión de Supabase (SPEC-VENT-001, Tarea 7)
+vi.mock("@/lib/supabase/serverClient", () => ({ getSupabaseServerClient: vi.fn() }));
 vi.mock("@/lib/services/comprobantes", async () => {
   const { z } = await import("zod");
   return {
@@ -73,9 +74,6 @@ describe("POST /api/proveedores/cta-cte", () => {
       tenantId: TENANT_ID,
       usuarioId: 1,
       sucursalId: 3,
-    } as any);
-    vi.mocked(getSupabaseServerClient).mockResolvedValue({
-      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "auth-1" } } }) },
     } as any);
     vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
       Id: 1n,
@@ -197,13 +195,208 @@ describe("POST /api/proveedores/cta-cte", () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it("401 si no hay usuario autenticado", async () => {
-      vi.mocked(getSupabaseServerClient).mockResolvedValue({
-        auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) },
-      } as any);
+    it("400 si el usuario de la sesión no se encuentra (ya no se lee la sesión de Supabase)", async () => {
+      vi.mocked(prisma.usuario.findFirst).mockResolvedValue(null);
       const res = await pagar(bodyValido);
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(400);
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-VENT-001, Tarea 7: D8 / R9 / R10. Usuario y sucursal salen de getAuthContext
+// (header) o de la EsDefault; la caja la busca buscarCajaAbierta con esa sucursal.
+// El pago ya no lee la sesión de Supabase.
+// ---------------------------------------------------------------------------
+describe("POST /api/proveedores/cta-cte - sucursal y caja (D8, R9, R10)", () => {
+  const SUCURSAL_DEFAULT = 8n;
+
+  function authConSucursal(sucursalId: number | null | undefined) {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: TENANT_ID,
+      usuarioId: 1,
+      sucursalId,
+    } as any);
+  }
+
+  function cajas(opts: { enSucursal?: bigint; enOtra?: { Nombre: string } | null }) {
+    vi.mocked(prisma.caja.findFirst).mockImplementation((async ({ where }: any) => {
+      if (typeof where.SucursalId === "bigint") {
+        return opts.enSucursal ? { Id: opts.enSucursal } : null;
+      }
+      if (where.SucursalId?.not !== undefined && opts.enOtra !== undefined) {
+        return { Id: 50n, Sucursal: opts.enOtra };
+      }
+      return null;
+    }) as any);
+  }
+
+  function exito() {
+    vi.mocked(prisma.proveedor.findFirst).mockResolvedValue({ Id: 55n } as any);
+    const tx = crearTx();
+    vi.mocked(prisma.$transaction).mockImplementation((async (cb: any) => cb(tx)) as any);
+    return tx;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.caja.findFirst).mockReset();
+    vi.mocked(prisma.$transaction).mockReset();
+    vi.mocked(getNextNumeroComprobante).mockResolvedValue(12 as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+      Id: 1n,
+      EmpleadoId: 9n,
+      Sucursales: [{ SucursalId: SUCURSAL_DEFAULT }],
+    } as any);
+  });
+
+  it("no lee la sesión de Supabase: toma el usuario de getAuthContext", async () => {
+    authConSucursal(5);
+    cajas({ enSucursal: 40n });
+    exito();
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(201);
+    expect(getSupabaseServerClient).not.toHaveBeenCalled();
+    const where = (vi.mocked(prisma.usuario.findFirst).mock.calls[0][0] as any).where;
+    expect(where).toMatchObject({
+      Id: 1n,
+      TenantId: BigInt(TENANT_ID),
+      EstaEliminado: false,
+    });
+    expect(where).not.toHaveProperty("AuthUserId");
+  });
+
+  it("con header usa esa sucursal: busca la caja con ese SucursalId", async () => {
+    authConSucursal(5);
+    cajas({ enSucursal: 40n });
+    exito();
+
+    await pagar(bodyValido);
+
+    const where = (vi.mocked(prisma.caja.findFirst).mock.calls[0][0] as any).where;
+    expect(where.SucursalId).toBe(5n);
+    expect(where.UsuarioAperturaId).toBe(1n);
+    expect(where.TenantId).toBe(BigInt(TENANT_ID));
+    expect(where.FechaCierre).toBeNull();
+    expect(where.EstaEliminado).toBe(false);
+  });
+
+  it("con header, el comprobante queda en esa sucursal y el movimiento y la caja son los de esa sucursal", async () => {
+    authConSucursal(5);
+    cajas({ enSucursal: 41n });
+    const tx = exito();
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(201);
+    expect((tx.comprobante.create.mock.calls[0][0] as any).data.SucursalId).toBe(5n);
+    expect((tx.movimiento.create.mock.calls[0][0] as any).data.CajaId).toBe(41n);
+    expect(tx.caja.update).toHaveBeenCalledWith({
+      where: { Id: 41n },
+      data: { TotalSalidaEfectivo: { increment: 1000 } },
+    });
+  });
+
+  it("sin header usa la sucursal EsDefault del usuario", async () => {
+    authConSucursal(undefined);
+    cajas({ enSucursal: 42n });
+    const tx = exito();
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(201);
+    const where = (vi.mocked(prisma.caja.findFirst).mock.calls[0][0] as any).where;
+    expect(where.SucursalId).toBe(SUCURSAL_DEFAULT);
+    expect((tx.comprobante.create.mock.calls[0][0] as any).data.SucursalId).toBe(
+      SUCURSAL_DEFAULT,
+    );
+    expect((tx.movimiento.create.mock.calls[0][0] as any).data.CajaId).toBe(42n);
+  });
+
+  it("el header gana sobre la EsDefault (no se consulta la caja de la default)", async () => {
+    authConSucursal(5);
+    cajas({ enSucursal: 40n });
+    exito();
+
+    await pagar(bodyValido);
+
+    for (const call of vi.mocked(prisma.caja.findFirst).mock.calls) {
+      expect((call[0] as any).where.SucursalId).not.toBe(SUCURSAL_DEFAULT);
+    }
+  });
+
+  it("caja abierta en otra sucursal: 400 con el mensaje y sin guardar nada", async () => {
+    authConSucursal(5);
+    cajas({ enOtra: { Nombre: "Sucursal Norte" } });
+    exito();
+
+    const res = await pagar(bodyValido);
+    const data = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(data.error.message).toBe(
+      "Tu caja está abierta en Sucursal Norte: cambiá a esa sucursal",
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+    expect(prisma.proveedor.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("caja en otra sucursal sin nombre: el mensaje dice 'otra sucursal'", async () => {
+    authConSucursal(5);
+    cajas({ enOtra: null });
+    exito();
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe(
+      "Tu caja está abierta en otra sucursal: cambiá a esa sucursal",
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin caja en ninguna sucursal: 'Caja cerrada' sin transacción", async () => {
+    authConSucursal(5);
+    cajas({});
+    exito();
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Caja cerrada");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin header y sin sucursal por defecto: 'Sucursal no encontrada' y no busca caja", async () => {
+    authConSucursal(null);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+      Id: 1n,
+      EmpleadoId: 9n,
+      Sucursales: [],
+    } as any);
+    cajas({ enSucursal: 40n });
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Sucursal no encontrada");
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("caja en la sucursal: responde 201 como hoy", async () => {
+    authConSucursal(5);
+    cajas({ enSucursal: 40n });
+    exito();
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ success: true, comprobanteId: 100, numero: 12 });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 });

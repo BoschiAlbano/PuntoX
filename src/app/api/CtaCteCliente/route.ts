@@ -12,6 +12,7 @@ import {
   formaPagoSchema,
 } from "@/lib/services/comprobantes";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { getSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { z } from "zod";
 
@@ -209,7 +210,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const { tenantId, sucursalId: ctxSucursalId } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CLIENTES,
     });
@@ -250,7 +251,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const sucursalId = usuario.Sucursales[0]?.SucursalId;
+    // La sucursal activa viene del header (ya validada); sin header, la por defecto
+    const sucursalId = ctxSucursalId
+      ? BigInt(ctxSucursalId)
+      : usuario.Sucursales[0]?.SucursalId;
     if (!sucursalId) {
       return NextResponse.json(
         { error: "El usuario no tiene una sucursal por defecto asignada" },
@@ -268,13 +272,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Find Open Caja
-    const caja = await prisma.caja.findFirst({
-      where: {
-        UsuarioAperturaId: usuario.Id,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-      },
+    // Caja abierta del usuario en la sucursal (400 si la tiene en otra)
+    const caja = await buscarCajaAbierta({
+      tenantId: tenantIdBigInt,
+      usuarioId: usuario.Id,
+      sucursalId,
     });
 
     if (!caja) {

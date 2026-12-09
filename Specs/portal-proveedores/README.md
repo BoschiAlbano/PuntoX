@@ -29,7 +29,7 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 | # | Spec | ID | Contenido | Depende de | Estado |
 |---|---|---|---|---|---|
 | **Etapa 0 — Preparación** | | | *Nada visible: el núcleo queda listo para el proveedor.* | | |
-| 1 | [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `SPEC-VENT-001` *(núcleo)* | `crearVenta()` y `crearCompra()` fuera de las rutas, con sucursal explícita y gancho `alConfirmar`. Sin cambios visibles, salvo la sucursal del header `x-sucursal-id`. Desde 1.2.0, la caja de la sucursal de la operación (`CAJA-3`) y `descuentaStock`. | — | ✅ |
+| 1 | [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `SPEC-VENT-001` *(núcleo)* | `crearVenta()` y `crearCompra()` fuera de las rutas, con sucursal explícita y gancho `alConfirmar`. Sin cambios visibles, salvo la sucursal del header `x-sucursal-id`. Desde 1.2.0, la caja de la sucursal de la operación (`CAJA-3`) y `descuentaStock`. | — | 🟢 |
 | 26 | [caja-compartida](caja-compartida/spec.md) | `SPEC-CAJA-001` *(núcleo)* | **Caja compartida**: con la opción prendida, todos los usuarios de la sucursal con `caja:set` usan la caja abierta (el mostrador, la facturación de pedidos, los pendientes y las rendiciones), cada movimiento con su usuario y un solo arqueo; apagada, todo como hoy. Arregla además el control de pendientes del cierre, que hoy mira todas las sucursales. Nueva (06/12/2026): va antes de la 9. | 1 | ✅ |
 | 2 | [tenant-proveedor](tenant-proveedor/spec.md) | `SPEC-PROV-002` | `Tenant.Tipo`, alta y superadmin, Plan Proveedor, módulos por tipo de comercio (menú, pantallas, API, roles y onboarding) y `PerfilProveedor` básico. | — | ✅ |
 | **Etapa 1 — La distribuidora con sus clientes** | | | *El proveedor invita a sus clientes, publica para ellos, recibe pedidos que reservan stock y los factura en un clic, con plazo de pago (las percepciones, pospuestas).* | | |
@@ -74,7 +74,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | Paso | Spec | Qué deja listo | Espera a | Plan y tareas |
 |---|---|---|---|---|
 | **Etapa 0 — Preparación** | | | | |
-| 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, `buscarCajaAbierta()` y la caja de la sucursal (`CAJA-3`). Sin cambios visibles. | — | 🔵 [plan](orquestacion-venta-compra/plan.md) y [tareas](orquestacion-venta-compra/task.md) |
+| 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, `buscarCajaAbierta()` y la caja de la sucursal (`CAJA-3`). Sin cambios visibles. | — | 🟢 [plan](orquestacion-venta-compra/plan.md) y [tareas](orquestacion-venta-compra/task.md) (09/12/2026) |
 | 2 | 26 · [caja-compartida](caja-compartida/spec.md) | La opción "Caja compartida" y el arreglo del control de pendientes del cierre. | Paso 1 | ⚪ |
 | 3 | 2 · [tenant-proveedor](tenant-proveedor/spec.md) | El comercio proveedor: tipo, Plan Proveedor, módulos y `PerfilProveedor`. | — | ⚪ |
 | **Etapa 1 — La distribuidora con sus clientes** | | | | |

@@ -11,6 +11,7 @@ import {
   TIPO_MOVIMIENTO,
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
+import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import {
@@ -59,18 +60,25 @@ export async function POST(
     const body = await req.json();
     const { formasPago, clienteId: nuevoClienteId, tipoComprobante: nuevoTipo } = cobrarSchema.parse(body);
 
-    // Caja: la abierta por este usuario en la sucursal activa (la misma regla
-    // que ventas, gastos y compras). Antes se tomaba cualquier caja abierta del
-    // comercio y, con varias sucursales, el cobro podía entrar en la caja de
-    // otra sucursal.
-    const caja = await prisma.caja.findFirst({
-      where: {
-        TenantId: BigInt(tenantId),
-        UsuarioAperturaId: BigInt(usuarioId),
-        EstaEliminado: false,
-        FechaCierre: null,
-        ...(sucursalId ? { SucursalId: BigInt(sucursalId) } : {}),
-      },
+    // Sucursal: la del header o, si no viene, la predeterminada del usuario (P5)
+    let sucursalCobro = sucursalId ? BigInt(sucursalId) : null;
+    if (!sucursalCobro) {
+      const usuario = await prisma.usuario.findFirst({
+        where: { Id: BigInt(usuarioId), TenantId: BigInt(tenantId), EstaEliminado: false },
+        select: {
+          Sucursales: { where: { EsDefault: true }, select: { SucursalId: true }, take: 1 },
+        },
+      });
+      sucursalCobro = usuario?.Sucursales[0]?.SucursalId ?? null;
+    }
+    if (!sucursalCobro) throw createError.validation("No tenés una sucursal asignada");
+
+    // Caja: la abierta por este usuario en esa sucursal (D8). Si la tiene en
+    // otra, el helper lanza el 400 que lo avisa.
+    const caja = await buscarCajaAbierta({
+      tenantId: BigInt(tenantId),
+      usuarioId: BigInt(usuarioId),
+      sucursalId: sucursalCobro,
     });
     if (!caja) {
       return NextResponse.json(

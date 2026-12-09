@@ -133,9 +133,10 @@ Detalle en [modules/permisos.md](modules/permisos.md).
 | `auth/` | `getAuthContext`, intentos fallidos, sesión actual, permisos del usuario |
 | `constants/` | Permisos, tipos de comprobante y de pago, códigos de ARCA |
 | `services/` | `facturacion.service` y `arca.service` (ARCA), contadores, comprobantes, cifrado de certificados (AES-256-GCM), cache de imágenes |
+| `ventas/`, `compras/` | **Núcleo** de ventas y compras: `crearVenta()` y `crearCompra()` (SPEC-VENT-001), con sucursal explícita y el gancho `alConfirmar(tx, comprobante)`; las rutas son capas finas |
 | `comprobantes/` | Cálculo de la Nota de Crédito a partir de la factura |
 | `analiticas/` | Definición única de **ventas netas** (`ventas.ts`) y filtro por sucursal |
-| `caja/` | Ganancia de la caja y email de cierre |
+| `caja/` | `buscarCajaAbierta()` (la caja de la sucursal de cada operación), ganancia de la caja y email de cierre |
 | `planes/` | Límites del plan (`assertDentroDeLimite`) y avisos al alcanzarlos |
 | `suscripcion/` | Reglas de vencimiento, gracia, bloqueo y avisos |
 | `notificaciones/` | Notificaciones in-app (incluidas las de seguridad) |

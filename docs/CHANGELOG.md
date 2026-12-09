@@ -8,6 +8,14 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Ventas y compras en el núcleo, con la caja de la sucursal (09/12/2026)
+Spec [SPEC-VENT-001](../Specs/portal-proveedores/orquestacion-venta-compra/spec.md), la primera del Portal de Proveedores.
+- **Núcleo:** `crearVenta()` (`src/lib/ventas/`) y `crearCompra()` (`src/lib/compras/`) concentran las reglas que estaban en las rutas, con sucursal explícita y el gancho `alConfirmar(tx, comprobante)` para que el portal sume efectos en la misma transacción. Las rutas de ventas y compras quedaron como capas finas, cubiertas antes por tests de caracterización.
+- **Sucursal del selector:** ventas, compras, cobros de cuenta corriente, pagos a proveedores, NC, ND y cobros diferidos usan la sucursal del header `x-sucursal-id` (o la predeterminada del usuario). El pago a proveedores dejó de leer la sesión de Supabase.
+- **Caja de la sucursal:** `buscarCajaAbierta()` (`src/lib/caja/`) da la caja de cada operación. Con la caja abierta en otra sucursal, la operación se rechaza diciendo en cuál; antes podía entrar en la caja de otra sucursal. Abrir caja con otra abierta en cualquier sucursal responde 400 "Ya tenés una caja abierta en …".
+- Correcciones de paso: el cobro en cuenta corriente desde la venta recibía caja y sucursal invertidas; una venta sin sucursal respondía 500.
+- Tests: unos 600 nuevos entre caracterización, núcleo, helper y rutas.
+
 ### Correcciones de la auditoría correctiva (09/12/2026)
 Spec [SPEC-COR-001](../Specs/correcciones-auditoria/spec.md), a partir de la [auditoría correctiva](Propuestas-Bugs/AUDITORIA-CORRECTIVA-PUNTOX.md) verificada contra el código.
 - **ARCA (FIS-01/02/03):** un error de red o timeout al pedir el CAE deja la factura **PENDIENTE** (antes, RECHAZADA, y el reintento emitía otro número). La recuperación del CAE compara importe, tipo y número de documento, y si la consulta a ARCA falla no reemite. El reproceso masivo ya no borra la factura antes de autorizar ni borra facturas de otros comprobantes ante un conflicto de número; no cambia fecha ni tipo de una factura PENDIENTE. Los dos reprocesos usan la sucursal del comprobante (antes, la del primer usuario del comercio).
