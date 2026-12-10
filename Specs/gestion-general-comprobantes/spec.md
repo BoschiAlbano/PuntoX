@@ -3,8 +3,8 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-FISC-004` *(núcleo)* |
-| **Versión** | `1.2.0` |
-| **Estado** | 🟡 **CONSOLIDADA PARA APROBACIÓN HUMANA** — sin `plan.md` ni `task.md`; no implementada |
+| **Versión** | `1.2.1` |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026; sin `plan.md` ni `task.md`; no implementada |
 | **Fecha de actualización** | 2026-12-10 |
 | **Clasificación** | Núcleo transversal de PuntoX; disponible para todo tenant sin depender de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Módulos relacionados** | Comprobantes, Ventas/POS, Facturación Electrónica (ARCA), Caja, Dashboard, Notas de Crédito y Débito, Enlaces públicos, PDF/Impresión |
@@ -19,6 +19,7 @@
 | 1.0.0 | 2026-12-10 | Borrador inicial (`FISC-DESIGN-01`): `/comprobantes`, independencia comercial/financiera/fiscal, acciones masivas y rotulado no-CAE. |
 | 1.1.0 | 2026-12-10 | Consolidación (`FISC-CIERRE-01` + complemento): unifica los **8 estados visibles** de la columna **Autorizada** (`Sí`, `No`, `Pendiente`, `Procesando`, `Rechazada`, `Por verificar`, `Inconsistente`, `No aplica`) con diseño neutral y no intrusivo; elimina `"Autorizado recuperado"` de la verificación de solo lectura; agrega vistas **Comprobantes** + **Actividad fiscal**, sección **Historial fiscal / Intentos de autorización** en el detalle y seguimiento conceptual de **Lotes**; conserva acciones contextuales en `CajaActual` (`FIS-D11`); distingue históricos y documentos sin CAE (`FIS-D12`); alinea permisos comunes (`FIS-D09`). |
 | 1.2.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: fija requisitos mínimos para el plan de ejecución durable de lotes: trigger fiable, trabajo acotado, reclamo idempotente, coordinación por serie, reclaim tras interrupción, progreso persistente, cancelación sólo de ítems aún no enviados y resultados mixtos; exige evaluar Cron existente y su frecuencia antes de proponer infraestructura. |
+| 1.2.1 | 2026-12-10 | **Aprobada por Albano** (10/12/2026). Sin cambios de contenido. |
 
 ---
 

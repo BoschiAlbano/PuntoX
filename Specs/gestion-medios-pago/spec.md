@@ -3,8 +3,8 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PAGO-001` *(núcleo transversal)* |
-| **Versión** | `0.3.0` |
-| **Estado** | 🟡 **CONSOLIDADA PARA APROBACIÓN HUMANA** — PAGO-D01…D09 y PAGO-P01…P07 aprobadas; CONSOLIDACION-FINAL-01 integrada; sin plan técnico ni task.md; no implementada |
+| **Versión** | `0.4.0` |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (0.4.0); sin plan técnico ni `task.md`; no implementada |
 | **Fecha** | 2026-12-10 |
 | **Clasificación** | Núcleo general de PuntoX; disponible sin dependencia de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Ubicación** | `Specs/gestion-medios-pago/`; carpeta independiente del núcleo, conforme al nombre kebab-case del repositorio |
@@ -18,6 +18,7 @@
 | 0.1.0 | 2026-12-10 | Primer borrador integral. Parte de PAGO-DESIGN-01, incorpora la simplificación y reutilización incremental de su aclaración, y contrasta únicamente los contratos de código pertinentes. No implementa ni registra cambios en otras specs o índices. |
 | 0.2.0 | 2026-12-10 | Consolidación funcional (`PAGO-CIERRE-01`): aprueba y aplica PAGO-P01…P07, amplía la matriz de evolución y retiro, precisa indicadores y coordinación CAJA/FISC, asigna la corrección preventiva de datos sensibles, incorpora trazabilidad de hallazgos y criterios de aceptación ampliados. Lista para revisión cruzada; no implementada y sin plan/task. |
 | 0.3.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: formaliza subtipo crédito/débito obligatorio por cada nuevo pago con Tarjeta, `TarjetaId` opcional y pago funcional sin catálogo; asigna SEC-TARJETA-01 como P0 al backlog de Seguridad; especifica ownership concreto CTA/Analytics de hallazgos; alinea defaults y riesgos legacy con CAJA T05/T05C. Conserva PAGO-D01…D09 y PAGO-P01…P07. |
+| 0.4.0 | 2026-12-10 | **Decisión de Albano:** `SUPERADMIN` tiene el mismo acceso que `ADMINISTRADOR`, igual que en caja (SPEC-CAJA-001 2.2.0). |
 
 ## 1. Resumen ejecutivo
 
@@ -302,7 +303,7 @@ Esta reconciliación se coordina con SPEC-CAJA-001 T05/T05C; el plan de Caja con
 - Reutilizar el catálogo modular actual. Propuesta: permisos existentes de configuración para disponibilidad/catálogos; permisos del flujo (`ventas`, `compras`, `cobros`, `gastos`, `caja`) para registrar y leer las operaciones que ya habilitan. Acordar permisos concretos con las specs dueñas; no añadir permisos nuevos sin necesidad funcional confirmada.
 - Las consultas de detalle y reportes requieren los permisos actuales de comprobantes/caja y alcance de sucursal correspondiente. Administrar plataforma no da permiso para registrar pagos, ni viceversa.
 - El tenant proviene de la sesión. Toda referencia `Tarjeta`, plataforma, cheque, cuenta, cliente o proveedor se valida contra su tenant antes de persistir; una pertenencia cruzada se rechaza sin escritura parcial.
-- `SUPERADMIN` no recibe acceso financiero implícito. No inferir privilegios del `Tenant.Tipo` ni del Portal.
+- `SUPERADMIN` tiene el mismo acceso que `ADMINISTRADOR` (decisión de Albano, 10/12/2026). No inferir privilegios del `Tenant.Tipo` ni del Portal.
 - No registrar secretos o credenciales externas en plataforma, referencia, ticket, email o snapshot.
 - Mantener autorización fiscal separada de permiso de pago; una selección de medio/plataforma no altera la política ni el estado ARCA.
 

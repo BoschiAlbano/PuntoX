@@ -2,7 +2,7 @@
 
 | Metadato | Detalle |
 |---|---|
-| **Versión** | `1.5.2` |
+| **Versión** | `1.6.0` |
 | **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026); el resto conserva la aprobación del usuario de la 1.4.1 (06/12/2026 y 09/12/2026) |
 | **Fecha de actualización** | 2026-12-09 |
 | **Mapa** | [Portal de Proveedores](README.md) |
@@ -25,6 +25,7 @@ Las descripciones de aprobación o revisión de las versiones anteriores refleja
 | 1.5.0 | 2026-12-09 | Adenda transversal de caja para SPEC-CAJA-001 v2 y SPEC-CAJA-002: actualiza CAJA-1/3/4, modalidades por etapa, cierre responsable/supervisado, arqueo y controles financieros. Pendiente de aprobación conjunta; no se atribuye aprobación de Albano. |
 | 1.5.1 | 2026-12-09 | Aprobación conjunta confirmada por el usuario con autorización de Albano para las reglas de caja transversales y ambas specs. No autoriza por sí sola la implementación; siguen aplicando aprobación de plan/tareas y restricciones de entorno. |
 | 1.5.2 | 2026-12-09 | Alineación editorial de la terminología de modalidades y de los ejemplos con reglas vigentes; se aclara que §8 es historial y se actualiza la aprobación técnica PLAN-01/tareas. Sin cambio funcional. |
+| 1.6.0 | 2026-12-10 | **Decisión de Albano:** `CAJA-4` pasa de "una caja abierta por usuario en todo el tenant" a "una caja abierta por usuario en cada sucursal": un usuario puede tener cajas abiertas en distintas sucursales a la vez. |
 
 ---
 
@@ -196,7 +197,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 | `CAJA-1` | En etapas `TURNO_UNICO`/`COMPARTIDA`, una caja abierta por sucursal; en `POR_USUARIO` (spec 27), una caja propia abierta por usuario y puede haber varias por sucursal. La rendición de calle conserva su cajero de turno (`CAJA-7`); la calle cobra a rendir. | 20, 26, 27 |
 | `CAJA-2` | Toda operación que mueve plata, también a cuenta corriente, necesita una caja abierta (R8 de la spec 1). | 1 |
 | `CAJA-3` | La caja de una operación es la caja autorizada de la sucursal de operación: responsable en `TURNO_UNICO`, compartida autorizada en `COMPARTIDA`, propia del usuario actuante en `POR_USUARIO`. Nunca usar una caja de otra sucursal; si ya tiene caja propia abierta allí, informar dónde está. | 1, 26, 27 |
-| `CAJA-4` | Un usuario no puede tener más de una caja propia abierta simultáneamente en todo el tenant, independientemente de la sucursal. La regla de apertura se serializa. No limita a otros usuarios a abrir su propia caja en esa misma sucursal. | 1, 27 |
+| `CAJA-4` | Un usuario puede tener como máximo **una caja propia abierta por sucursal**; puede tener cajas abiertas en distintas sucursales a la vez (decisión de Albano, 10/12/2026). La regla de apertura se serializa. No limita a otros usuarios a abrir su propia caja en esa misma sucursal. | 1, 27 |
 | `CAJA-5` | La sucursal de una operación es la del encabezado `x-sucursal-id`, o la por defecto del usuario si no viene, en ventas, compras, cobros de cuenta corriente, pagos a proveedores, gastos, NC, ND y devoluciones. | 1 (D8), 25 |
 | `CAJA-6` | Quien no puede usar una caja abierta en esa sucursal **no carga datos falsos**: lo que necesita caja queda **pendiente para la caja** en Caja › Cobros ("NC por emitir", "Cobro por registrar"), y lo confirma quien tiene la caja. | 11 (la usa la 20) |
 | `CAJA-7` | La plata de la calle entra en la caja del local una sola vez, al **recibir la rendición**, con el usuario de la calle en cada movimiento. La rendición la recibe solo el **cajero de turno**, quien abrió la caja de la sucursal, también con la caja compartida. **Sin caja abierta no se rinde**: la plata sigue a rendir y la calle sigue tomando pedidos, entregando y cobrando (decisión del usuario, 06/12/2026). | 20 |
@@ -321,7 +322,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 | Anticipado | Se cobra al facturar, en la caja. | 9 |
 | Con presupuesto o remito | Descuenta stock igual que la factura (`STOCK-3`), sin percepciones; se corrige con devolución no fiscal. | 9, 25 |
 | "La factura descuenta stock" apagado en la configuración | No afecta a los pedidos (`STOCK-3`). | 9 |
-| El usuario tiene la caja abierta en otra sucursal | No deja facturar: "Tu caja está abierta en Casa Central: cambiá a esa sucursal" (`CAJA-3`). | 1, 9 |
+| El usuario tiene la caja abierta en otra sucursal | No usa esa caja (`CAJA-3`): en esta sucursal no tiene caja abierta, así que puede abrir una acá (`CAJA-4` por sucursal, 1.6.0) o cambiar a la otra sucursal. | 1, 9 |
 | La sucursal activa no es el depósito | El POS no deja seguir (D1 de la spec 9). | 9 |
 | ARCA rechaza la factura | El pedido queda `FACTURADO` y la factura se corrige como hoy; no admite NC hasta que se autorice, y la tienda recibe el aviso cuando está autorizada (`COMP-3`). | 9, 11 |
 | Hay que anular la factura de un pedido | No se anula: se acredita entera con NC o devolución, el pedido pasa a `ANULADO` y la mercadería vuelve al depósito. | 11, 25 |

@@ -3,8 +3,8 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-FISC-003` *(núcleo)* |
-| **Versión** | `1.2.0` |
-| **Estado** | 🟡 **CONSOLIDADA PARA APROBACIÓN HUMANA** — versión documental 1.2.0; sin `plan.md` ni `task.md`; no implementada |
+| **Versión** | `1.3.0` |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (1.3.0); sin `plan.md` ni `task.md`; no implementada |
 | **Fecha de actualización** | 2026-12-10 |
 | **Clasificación** | Núcleo fiscal transversal de PuntoX; aplicable a todo tenant (comercios, proveedores y futuros módulos) sin depender de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Módulos relacionados** | Facturación Electrónica (ARCA WSFEv1), Ventas/POS, Cobros diferidos, Notas de Crédito y Débito, Comprobantes, Caja, Configuración fiscal, Roles y permisos |
@@ -19,6 +19,7 @@
 | 1.0.0 | 2026-12-10 | Borrador inicial (`FISC-DESIGN-01`): coordinador por serie, separación de estados, recuperación y gate productivo para multicaja. |
 | 1.1.0 | 2026-12-10 | Consolidación (`FISC-CIERRE-01` + complemento): incorpora `FIS-D08..D13`; serie fiscal única real sin `TenantId` aun en homologación (`FIS-D08`); token de *fencing*, reservas duraderas y protección ante procesos reanudados/respuestas tardías; eliminación de liberación automática basada solo en `FECompConsultar` inexistente + `ultimo < CbteNumero`; separación entre error transitorio e `INCONSISTENTE`; snapshot de payload fiscal normalizado; prohibiciones en resolución supervisada (`FIS-D10`); tratamiento estricto de rechazos sintéticos e históricos (`FIS-D12`); catálogo común de permisos (`FIS-D09`); mapeo técnico a 8 estados visibles (`Sí`, `No`, `Pendiente`, `Procesando`, `Rechazada`, `Por verificar`, `Inconsistente`, `No aplica`); política de reintentos y modelos conceptuales `IntentoFacturaElectronica` y `LoteAutorizacionFiscal`; 10 escenarios adicionales de prueba. |
 | 1.2.0 | 2026-12-10 | CONSOLIDACION-FINAL-01 / REV-CRUZADA-01B: corrige contrato de matching WSFEv1 con el manual ARCA v4.8 (rango `CbteDesde/Hasta`, campos comparables/ausentes y normalización); explicita incertidumbre tras reserva durable antes de SOAP; evidencia tardía append-only; cobertura y gate de retiro de FE sintética `DocTipo 99` en reproceso masivo; agrega escenario de proceso suspendido y aclara ownership futuro de consumidores. |
+| 1.3.0 | 2026-12-10 | **Decisión de Albano:** `ADMINISTRADOR` y `SUPERADMIN` tienen todas las capacidades fiscales de §7 sin asignación de rol, igual que en caja (SPEC-CAJA-001 2.2.0); se elimina la exclusión de `SUPERADMIN`. |
 
 ---
 
@@ -129,7 +130,7 @@ Alineada con el estándar de 3 niveles de `AGENTS.md` (`modulo:page`, `modulo:ge
 | **9. Ejecutar operaciones masivas** | `comprobantes:get` (verificación masiva) / `comprobantes:set` (autorización o reproceso masivo) | Exige sucursal autorizada para cada comprobante del lote; excluye explícitamente históricos sin evidencia e inciertos no verificados. |
 | **10. Resolver inconsistencias fiscales y derivar a soporte** | `facturacion_supervision:get/set` (o rol `ADMINISTRADOR` del tenant) | `get`: auditar series bloqueadas e inconsistencias; `set`: única acción supervisada con motivo obligatorio y restricciones estrictas `FIS-D10`. No se asigna automáticamente a operadores ni a `facturacion:set`. |
 | **11. Configurar políticas y parámetros fiscales** | `configuracion:get/set` | Administra política predeterminada/sucursal y preferencia inicial (`SPEC-FISC-005`), CUIT, certificados y puntos de venta por sucursal. |
-| **Exclusión `SUPERADMIN`** | — | **SUPERADMIN de plataforma NO adquiere acceso fiscal operativo, verificación, recuperación ni supervisión sobre comercios cliente.** |
+| **`ADMINISTRADOR` y `SUPERADMIN`** | — | **Tienen todas las capacidades de esta matriz (incluida `facturacion_supervision`) sin asignación de rol**, igual que en caja (decisión de Albano, 10/12/2026). |
 | **Migración de roles existentes** | — | Empleados actuales **no reciben automáticamente** `comprobantes:set`, `facturacion:set` ni `facturacion_supervision:set`. Conservan sus permisos de venta/caja vigentes (`FIS-D09`). |
 
 ---

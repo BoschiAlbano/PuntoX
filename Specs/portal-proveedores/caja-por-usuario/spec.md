@@ -4,12 +4,12 @@
 |---|---|
 | **Identificador** | `SPEC-CAJA-002` *(núcleo — Etapa 2)* |
 | **Número de seguimiento** | `27` (en mapa de dependencias; funcionalidad transversal, no exclusiva del Portal de Proveedores) |
-| **Versión** | `1.3.0` |
-| **Estado** | 🟡 **CONSOLIDADA PARA APROBACIÓN HUMANA** — alcance aprobado; texto técnico-funcional consolidado por CONSOLIDACION-FINAL-01, sin `plan.md` ni `task.md` definitivos; implementación no iniciada |
+| **Versión** | `1.4.0` |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (1.4.0); sin `plan.md` ni `task.md` (se planifica después de implementar SPEC-CAJA-001); implementación no iniciada |
 | **Fecha de actualización** | 2026-12-10 |
 | **Clasificación** | Núcleo transversal de PuntoX; disponible para comercios generales y proveedores sin depender de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Módulos relacionados** | Caja, Supervisión de Caja, Ventas/POS, Cobros diferidos, Cuenta Corriente, Compras, Pagos a Proveedores, Gastos, NC/ND/Devoluciones, Configuración, Sucursales, Roles y Reportes |
-| **Depende de** | [SPEC-CAJA-001 v2.1.3](../caja-compartida/spec.md) ([plan.md](../caja-compartida/plan.md), [task.md](../caja-compartida/task.md)), [SPEC-VENT-001](../orquestacion-venta-compra/spec.md), [SPEC-COR-001](../../correcciones-auditoria/spec.md), [SPEC-CTA-001](../plazo-pago-deuda-vencida/spec.md) |
+| **Depende de** | [SPEC-CAJA-001 v2.2.0](../caja-compartida/spec.md) ([plan.md](../caja-compartida/plan.md), [task.md](../caja-compartida/task.md)), [SPEC-VENT-001](../orquestacion-venta-compra/spec.md), [SPEC-COR-001](../../correcciones-auditoria/spec.md), [SPEC-CTA-001](../plazo-pago-deuda-vencida/spec.md) |
 | **Gate productivo** | **No habilitar `POR_USUARIO` en producción** sin: (1) `SPEC-CAJA-001` implementada y validada, (2) requisitos de `SPEC-CAJA-002` implementados y validados, (3) gate obligatorio de [SPEC-FISC-003 v1.2.0](../../integridad-concurrencia-fiscal/spec.md) aprobado en PostgreSQL real, (4) pruebas reales de concurrencia/revocación y gate financiero/fiscal completo |
 | **Integración relacionada** | [SPEC-FISC-004 v1.2.0](../../gestion-general-comprobantes/spec.md), [SPEC-FISC-005](../../politicas-autorizacion-fiscal/spec.md), [SPEC-PAGO-001 v0.3.0](../../gestion-medios-pago/spec.md), [flujo-y-reglas.md](../flujo-y-reglas.md) |
 
@@ -21,6 +21,7 @@
 | 1.1.0 | 2026-12-09 | Aprobación funcional conjunta (09/12/2026) ratificando carácter transversal y dependencia de `SPEC-CAJA-001 v2`. |
 | 1.2.0 | 2026-12-10 | Consolidación (`CAJA-002-CIERRE-01`): amplía el núcleo de `SPEC-CAJA-001 v2.1.2` sin duplicar servicios; formaliza matriz de reutilización sobre `SPEC-CAJA-001`, contratos de `buscarCajaAbierta()` y consumidores verificados en código, flujos completos (ventas, diferidos, CtaCte, compras, gastos, NC/ND, devoluciones, B2B y rendiciones), revocación de permisos, concurrencia en cierre de últimas cajas, monitor de múltiples cajas, consolidación financiera por sucursal/tenant de solo lectura, compatibilidad con `PAGO-D01..D09` y `SPEC-FISC-003..005 v1.1.0`, **Matriz de evolución y retirada de código obsoleto**, wireframes breves y 42 criterios de aceptación verificables. |
 | 1.3.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: agrega dos criterios PostgreSQL para ordenar revocación del responsable frente al último cierre operativo, con revocación siempre no bloqueante por motivos comerciales; precisa que la estrategia de unicidad sigue en decisión conjunta antes de CAJA-001 T03. No cambia modalidad, reglas financieras ni alcance de consolidación. |
+| 1.4.0 | 2026-12-10 | **Decisiones de Albano al revisar:** (1) `CAJA-4` pasa a ser por sucursal: un usuario puede tener una caja abierta en cada sucursal a la vez. (2) `ADMINISTRADOR` y `SUPERADMIN` tienen todas las capacidades de `caja_supervision` (monitor, consolidados y cierre excepcional) sin asignación de rol; `SUPERADMIN` deja de estar excluido. El resto de la spec se aprueba como está. |
 
 ---
 
@@ -29,7 +30,7 @@
 [SPEC-CAJA-001](../caja-compartida/spec.md) evoluciona el núcleo de caja de PuntoX para soportar `TURNO_UNICO` y `COMPARTIDA` (una sesión abierta por sucursal). Sin embargo, supermercados, mayoristas, distribuidoras y comercios con múltiples puestos necesitan que cada cajero autorizado opere simultáneamente **su propia caja individual dentro de la misma sucursal**, con arqueo y responsabilidad independiente y visibilidad consolidada para supervisión.
 
 `SPEC-CAJA-002` extiende **el mismo núcleo financiero y de sesión** de `SPEC-CAJA-001` para habilitar la modalidad **`POR_USUARIO`** (`CAJA-1`, `CAJA-3`, `CAJA-4`, `CAJA-8`):
-1. Múltiples usuarios autorizados pueden mantener abierta y operar simultáneamente **su propia caja** en la misma sucursal, conservando la restricción global de **máximo una caja propia abierta por usuario en todo el tenant** (`CAJA-4`).
+1. Múltiples usuarios autorizados pueden mantener abierta y operar simultáneamente **su propia caja** en la misma sucursal, conservando **máximo una caja propia abierta por usuario en cada sucursal** (`CAJA-4`); un usuario puede tener cajas abiertas en distintas sucursales a la vez.
 2. Reutiliza íntegramente `ModalidadCaja`, locks transaccionales, autoría, clasificador por `FormaPago.Id`, `ResumenFinancieroCierre v1`, arqueo individual, cierre ordinario/excepcional y `caja_supervision`. **No** crea un servicio paralelo (`CajaUsuarioService` / `CajaCompartidaService`) ni una segunda entidad de sesión.
 3. Añade **Monitor de múltiples cajas** y **Consolidados de solo lectura por sucursal y por tenant** (limitados a sucursales autorizadas), separando estrictamente efectivo esperado abierto, flujos del período y arqueos históricos cerrados, sin permitir gastos/transferencias desde consolidados ni diseñar Tesorería.
 4. Sustituye y unifica mecanismos heredados del código actual (`soloAbierta` por `findFirst` sin titular, `resumenDia=true` con hora UTC y acumuladores) para impedir código muerto y duplicación contable.
@@ -51,7 +52,7 @@ Es obligatorio distinguir tres planos reales (relevados sobre rama `Varela-featu
 ## 3. Objetivos
 
 1. Habilitar **`POR_USUARIO`** como tercera modalidad del núcleo común de cajas (`Configuracion` + herencia/override en `Sucursal`), disponible para cualquier comercio o proveedor (`Tenant.Tipo` agnóstico).
-2. Permitir que múltiples usuarios operen simultáneamente cajas independientes en una misma sucursal, manteniendo **`CAJA-4`** (máximo una caja propia abierta por usuario en todo el tenant).
+2. Permitir que múltiples usuarios operen simultáneamente cajas independientes en una misma sucursal, manteniendo **`CAJA-4`** (máximo una caja propia abierta por usuario en cada sucursal).
 3. Extender el resolver común (`buscarCajaAbierta()` + autorización en transacción) sin duplicar lógica por modalidad, rechazando cualquier `CajaId` ajeno o `findFirst` ambiguo.
 4. Proveer **Monitor multicaja** y **Consolidación financiera de solo lectura** por sucursal y por tenant autorizado usando el mismo agregador canónico (`FormaPago.Id` + snapshots).
 5. Definir la **Matriz de evolución y retirada de código** para eliminar implementaciones paralelas y código muerto al implementar Etapa 1 y Etapa 2.
@@ -86,14 +87,14 @@ Es obligatorio distinguir tres planos reales (relevados sobre rama `Varela-featu
 |---|---|
 | **`CAJA2-D01`** | **Tres modalidades sobre un solo núcleo:** `TURNO_UNICO` (default), `COMPARTIDA` y `POR_USUARIO`. No existe `CajaCompartida` booleano ni servicios paralelos por modalidad. |
 | **`CAJA2-D02`** | **Configuración tenant/sucursal:** predeterminado del tenant + `Sucursal.ModalidadCaja` propia o heredada (`null`). Congelada en `Caja.ModalidadCaja` al abrir. Cambios bloqueados con `409` si hay cajas abiertas afectadas. |
-| **`CAJA2-D03`** | **`CAJA-4` global por tenant:** un usuario jamás puede tener más de una caja propia abierta simultáneamente en todo el tenant, sin importar cuántas sucursales administre o si la sucursal opera en `POR_USUARIO`. |
+| **`CAJA2-D03`** | **`CAJA-4` por sucursal:** un usuario no puede tener más de una caja propia abierta en la misma sucursal; sí puede tener cajas abiertas en distintas sucursales a la vez (decisión de Albano, 10/12/2026). |
 | **`CAJA2-D04`** | **Resolución estricta sin ambigüedad:** en `POR_USUARIO`, cada operador usa únicamente su caja propia abierta en la sucursal de la operación. Nunca operar la caja de otro usuario como si fuera `COMPARTIDA`. |
 | **`CAJA2-D05`** | **Autoría separada:** `UsuarioAperturaId` (responsable/titular), `Movimiento.UsuarioId` / `Gasto.UsuarioId` (actor efectivo), `UsuarioCierreId` (quien cierra) y cierre excepcional auditado con `TipoCierre = EXCEPCIONAL` y motivo obligatorio. |
 | **`CAJA2-D06`** | **Cierre individual e inmutable:** solo el responsable (con permisos y acceso vigentes) cierra ordinariamente su caja; supervisión (`caja_supervision:set`) puede realizar cierre excepcional con motivo y arqueo. Diferencia != 0 exige motivo. Cero reaperturas ni escrituras post-cierre. |
 | **`CAJA2-D07`** | **Pendientes de sucursal:** cerrar una caja individual mientras queda al menos otra caja **operativa** habilitada abierta en la sucursal se permite e informa pendientes; cerrar la **última** caja operativa con ventas diferidas pendientes bloquea cierre ordinario y habilita solo excepción supervisada sin tocar estados de pendientes. |
 | **`CAJA2-D08`** | **Monitor y consolidados de solo lectura:** supervisión ve cajas abiertas de sus sucursales autorizadas; consolidados de Sucursal y Tenant nunca escriben ni duplican flujos, separan efectivo abierto / flujos del período / arqueos cerrados y nunca cuentan fondo inicial como ingreso. |
 | **`CAJA2-D09`** | **Revocación granular:** perder autorización del titular en `POR_USUARIO` suspende escrituras/cierre ordinario solo de su caja, sin afectar cajas válidas de otros cajeros; en `COMPARTIDA` suspende toda la sesión compartida. |
-| **`CAJA2-D10`** | **`ADMINISTRADOR` y `SUPERADMIN`:** `ADMINISTRADOR` supervisa/consolida todas las sucursales de su tenant; `SUPERADMIN` no tiene acceso financiero ni operativo automático sobre comercios. Empleados actuales no reciben supervisión automáticamente. |
+| **`CAJA2-D10`** | **`ADMINISTRADOR` y `SUPERADMIN`:** `ADMINISTRADOR` y `SUPERADMIN` supervisan/consolidan todas las sucursales del comercio, con todas las capacidades de `caja_supervision`, sin asignación de rol (10/12/2026). Empleados actuales no reciben supervisión automáticamente. |
 | **`CAJA2-D11`** | **Independencia de `Tenant.Tipo` y Portal:** las operaciones B2B/pendientes autorizadas consumen el mismo contrato común del núcleo sin acoplar reglas comerciales al ledger de caja. Rendiciones de calle conservan `CAJA-7`. |
 | **`CAJA2-D12`** | **Gate fiscal y compatibilidad de pagos:** `POR_USUARIO` exige superar `SPEC-FISC-003` con PostgreSQL real (PV fiscal compartido por sucursal, sin locks durante ARCA) y preserva `FormaPago` y `PAGO-D01..D09`. |
 
@@ -102,7 +103,7 @@ Es obligatorio distinguir tres planos reales (relevados sobre rama `Varela-featu
 | Dimensión | `TURNO_UNICO` (Etapa 1) | `COMPARTIDA` (Etapa 1) | `POR_USUARIO` (Etapa 2 — esta spec) |
 |---|---|---|---|
 | **Cajas abiertas simultáneas / sucursal** | Máximo 1 | Máximo 1 | **Múltiples (hasta 1 por usuario autorizado)** |
-| **Regla global por usuario (`CAJA-4`)** | Máx. 1 caja propia en todo el tenant | Máx. 1 caja propia en todo el tenant | Máx. 1 caja propia en todo el tenant |
+| **Regla por usuario (`CAJA-4`)** | Máx. 1 caja propia por sucursal | Máx. 1 caja propia por sucursal | Máx. 1 caja propia por sucursal |
 | **Quién opera la sesión** | Solo responsable de apertura | Responsable + operadores autorizados de la sucursal | **Solo titular de cada caja** (nunca terceros) |
 | **Cierre ordinario** | Solo responsable vigente | Solo responsable vigente | **Solo titular vigente** de esa caja |
 | **Cierre excepcional** | Supervisor (`caja_supervision:set`) + motivo + arqueo | Supervisor (`caja_supervision:set`) + motivo + arqueo | Supervisor (`caja_supervision:set`) + motivo + arqueo |
@@ -143,14 +144,14 @@ Toda lectura operativa y toda transacción financiera (que **siempre** revalida 
    - **`POR_USUARIO`**: busca **exclusivamente** la caja abierta de `(tenantId, sucursalId, UsuarioAperturaId: usuarioId, FechaCierre: null)`.
      - **Prohibido** usar `findFirst` sin `UsuarioAperturaId` en una sucursal donde puedan convivir varias cajas.
      - Si el frontend envía un `cajaId` (por ej. en consulta supervisada o cierre excepcional), el backend **siempre** verifica: pertenencia al `tenantId`, sucursal autorizada, estado (`FechaCierre === null` para operaciones/cierres), coincidencia de titularidad/capacidad (`ordinario` requiere `UsuarioAperturaId === usuarioId`; `excepcional` requiere `caja_supervision:set`). **Nunca** acepta un `cajaId` ajeno para operar.
-4. Si en esa sucursal no encuentra caja aplicable al usuario, verifica `CAJA-4` (`UsuarioAperturaId === usuarioId` abierta en **otra** sucursal del tenant): si existe, lanza error explícito informando esa sucursal.
+4. Si en esa sucursal no encuentra caja aplicable al usuario, responde que no tiene caja abierta en esta sucursal. Tener una caja abierta en otra sucursal no impide abrir ni operar en esta (`CAJA-4` por sucursal).
 
 ### 7.2 Catálogo unificado de errores explícitos
 
 | Situación | Código HTTP | Mensaje / Contrato de error |
 |---|---|---|
 | **Usuario sin caja propia** en `POR_USUARIO` (o sin caja disponible) | `400` *(o `409` en cierre)* | `"No tenés una caja abierta en esta sucursal. Abrí tu caja para operar."` |
-| **Caja propia abierta en otra sucursal (`CAJA-4`)** | `400` / `409` | `"Tu caja está abierta en {NombreSucursal}: cambiá a esa sucursal o cerrala antes de abrir otra."` |
+| **Segunda caja propia en la misma sucursal (`CAJA-4`)** | `409` | `"Ya tenés una caja abierta en esta sucursal."` |
 | **Intento sobre `cajaId` de otro usuario** (operar o cierre ordinario) | `403` | `"No podés operar ni cerrar ordinariamente la caja de otro usuario."` |
 | **Caja cerrada** (carrera o reintento sobre sesión cerrada) | `409` | `"La caja ya se encuentra cerrada y no admite modificaciones."` |
 | **Usuario sin permisos** (`caja:set`, `caja_supervision`, o funcional) | `403` | `"Permiso insuficiente para ejecutar esta acción."` |
@@ -163,7 +164,7 @@ Toda lectura operativa y toda transacción financiera (que **siempre** revalida 
 ## 8. Reglas de negocio (`CAJA2-RN-*`)
 
 - **`CAJA2-RN-01`**: En `POR_USUARIO`, cada usuario con `caja:set` y acceso vigente a la sucursal puede abrir su propia caja aunque otros usuarios ya tengan cajas abiertas en esa misma sucursal.
-- **`CAJA2-RN-02` (`CAJA-4`)**: Ningún usuario puede tener más de una caja propia abierta simultáneamente en todo el tenant, en ninguna combinación de sucursales ni modalidades.
+- **`CAJA2-RN-02` (`CAJA-4`)**: Ningún usuario puede tener más de una caja propia abierta en la misma sucursal; puede tener cajas abiertas en distintas sucursales a la vez.
 - **`CAJA2-RN-03`**: En `POR_USUARIO`, toda operación financiera de un usuario se imputa exclusivamente a **su** caja propia abierta; nunca toma ni escribe en la caja de otro cajero.
 - **`CAJA2-RN-04`**: La supervisión (`caja_supervision`) no habilita operar ventas, compras, gastos, cobros ni pagos sobre cajas propias o ajenas.
 - **`CAJA2-RN-05`**: Una caja cerrada jamás se reabre ni recibe escrituras; un cierre ordinario es facultad exclusiva del titular con autorización vigente.
@@ -171,7 +172,7 @@ Toda lectura operativa y toda transacción financiera (que **siempre** revalida 
 - **`CAJA2-RN-07`**: En `POR_USUARIO`, la existencia de ventas diferidas pendientes en la sucursal permite el cierre ordinario de una caja individual siempre que reste **al menos otra caja operativa habilitada abierta** en esa sucursal (las sesiones suspendidas no cuentan como operativas). Al intentar cerrar la **última** caja operativa con pendientes financieros de sucursal, se bloquea el cierre ordinario (permitiéndose solo cierre excepcional supervisado con motivo).
 - **`CAJA2-RN-08`**: Los consolidados de Sucursal y Tenant son **consultas de solo lectura**: no poseen fondo inicial, apertura, cierre, arqueo ni movimientos propios, y no habilitan gastos, retiros ni transferencias.
 - **`CAJA2-RN-09`**: Los consolidados separan obligatoriamente: (a) **Efectivo esperado de cajas abiertas**, (b) **Flujos financieros del período** (`FormaPago` deduplicados por ID), y (c) **Arqueos históricos de sesiones cerradas** (el fondo inicial nunca cuenta como ingreso comercial).
-- **`CAJA2-RN-10`**: Los consolidados de Tenant agregan únicamente sucursales a las que el consultante tenga acceso autorizado (o todas en su tenant si es `ADMINISTRADOR`); `SUPERADMIN` nunca accede a información financiera comercial.
+- **`CAJA2-RN-10`**: Los consolidados de Tenant agregan únicamente sucursales a las que el consultante tenga acceso autorizado (o todas en su tenant si es `ADMINISTRADOR`); `SUPERADMIN` tiene el mismo alcance que `ADMINISTRADOR`.
 - **`CAJA2-RN-11`**: Toda autorización fiscal ([SPEC-FISC-003](../../integridad-concurrencia-fiscal/spec.md)) corre fuera de transacciones y locks de Caja; el punto de venta fiscal pertenece a la sucursal (`FIS-D01`), nunca se crea un PV por caja o usuario.
 
 ---
@@ -234,7 +235,7 @@ Reutiliza 100% los módulos de `SPEC-CAJA-001` sin crear permisos redundantes:
 | **Supervisar múltiples cajas abiertas e historial ajeno** | `caja_supervision:page + caja_supervision:get` | Limitado a sucursales autorizadas al supervisor (`ADMINISTRADOR` ve todo su tenant). No habilita operar ventas/pagos/gastos. |
 | **Consultar consolidados (Sucursal y Tenant)** | `caja_supervision:page + caja_supervision:get` | Solo lectura; el consolidado Tenant agrega **únicamente** las sucursales autorizadas del consultante. |
 | **Cierre excepcional supervisado** | `caja_supervision:page + get + set` | Exige motivo obligatorio, arqueo y auditoría. `set` por sí solo no concede operación financiera. |
-| `SUPERADMIN` | — | **Sin acceso financiero, operativo, monitor ni consolidado automático sobre tenants.** |
+| `ADMINISTRADOR` y `SUPERADMIN` | — | **Todas las capacidades de `caja_supervision` (monitor, consolidados y cierre excepcional) sin asignación de rol.** |
 
 ---
 
@@ -243,12 +244,11 @@ Reutiliza 100% los módulos de `SPEC-CAJA-001` sin crear permisos redundantes:
 - Se reutiliza el orden único de adquisición `bloquearClave()` de [SPEC-CAJA-001/plan.md](../caja-compartida/plan.md):
   `(1) caja-config:{tenantId}` → `(2) auth-usuario:{tenantId}:{usuarioId}` → `(3) auth-rol:{tenantId}:{rolId}` → `(4) caja:{tenantId}:{sucursalId}` → `(5) contador:{tenantId}:{tipo}` → `(6) filas Caja / Comprobante / Movimiento / Gasto / FormaPago` (en orden ascendente de IDs cuando intervengan múltiples registros o sucursales).
 - Todas las escrituras financieras y cierres incluyen además reclamo condicional `WHERE Id = :cajaId AND FechaCierre IS NULL` (retornando `409 Conflict` con rollback limpio ante `0` filas afectadas, `lock_timeout` `55P03`, deadlock `40P01` o `P2034`).
-  - **Pendiente técnico preservado — estrategia de unicidad vs `SPEC-COR-001 D5`:** Albano y Líder SDD deciden conjuntamente, antes de CAJA-001 T03, entre (A) advisory locks con cobertura de todo writer/revocador demostrada, (B) índices parciales con persistencia protegida frente a `migrate diff`, o (C) restricciones únicas estándar con columnas auxiliares sólo si ningún writer puede omitirlas/inconsistirlas. Verificar versiones instaladas (manifest `^6.14.0`, lockfile `6.19.3`), SQL de migraciones existentes y soporte real; no asumir que drift/versiones resuelven el conflicto. **T03 está NO-GO hasta la decisión.**
-  - **`SPEC-CAJA-002` no resuelve unilateralmente la estrategia ni introduce migración física ahora**, pero fija las **invariantes obligatorias que la solución elegida deberá hacer cumplir**:
-    1. `(TenantId, UsuarioAperturaId)` con `FechaCierre IS NULL` y `EstaEliminado = false`: máximo **1** sesión abierta en todo el tenant (`CAJA-4`).
+  - **Unicidad decidida (Albano, 10/12/2026): locks de Postgres**, igual que `SPEC-COR-001 D5`; sin índices únicos parciales. Los locks deben hacer cumplir estas **invariantes obligatorias**:
+    1. `(TenantId, SucursalId, UsuarioAperturaId)` con `FechaCierre IS NULL` y `EstaEliminado = false`: máximo **1** sesión abierta por usuario en cada sucursal (`CAJA-4`).
     2. `(TenantId, SucursalId)` con `FechaCierre IS NULL` y `ModalidadCaja IN ('TURNO_UNICO', 'COMPARTIDA')`: máximo **1** sesión abierta por sucursal.
     3. En `ModalidadCaja = POR_USUARIO`: se permiten **N** sesiones abiertas simultáneas en una misma sucursal siempre que correspondan a `UsuarioAperturaId` distintos.
-    4. Toda carrera de apertura simultánea para el mismo usuario (misma u otra sucursal), escritura vs cierre o doble cierre de la misma caja debe resolverse atómicamente con un único ganador y `409` para el perdedor.
+    4. Toda carrera de apertura simultánea para el mismo usuario en la misma sucursal, escritura vs cierre o doble cierre de la misma caja debe resolverse atómicamente con un único ganador y `409` para el perdedor.
 
 ---
 
@@ -278,7 +278,7 @@ Sucursal Central (modalidad `POR_USUARIO`, 3 cajas actualmente abiertas):
 Se preserva la navegación y componentes actuales (`Sidebar`, `CajaActual`, `Cajas`, `CajaHistorialDetalleScreen`, `GenericTable`, HeroUI/Tailwind Kinetic Retail Ops). No se crea un shell nuevo.
 
 ### 14.1 Usuario operativo (`/caja` — `CajaActual`)
-En `POR_USUARIO`, consulta únicamente su sesión propia; si no tiene una abierta, muestra `ModalAbrirCaja`; si tiene abierta en otra sucursal, informa en cuál y guía a cambiar de sucursal; nunca obliga a navegar por cajas de terceros.
+En `POR_USUARIO`, consulta únicamente su sesión propia; si no tiene una abierta, muestra `ModalAbrirCaja`; si tiene otra caja abierta en otra sucursal, igual puede abrir la de esta (`CAJA-4` por sucursal); nunca obliga a navegar por cajas de terceros.
 
 ```text
 +-------------------------------------------------------------------------+
@@ -345,7 +345,7 @@ Inventario verificado sobre el código actual (`Varela-features-v1`, `9e47fe6`) 
 | `src/lib/caja/buscarCajaAbierta.ts` + consumidores (`crearVenta.ts`, `crearCompra.ts`, `cobros/[id]/route.ts`, `CtaCteCliente/route.ts`, `proveedores/cta-cte/route.ts`, `nota-credito/route.ts`, `nota-debito/route.ts`, `gastos/route.ts`) | Implementado (`UsuarioAperturaId`) | **C. AMPLIAR / E. UNIFICAR** *(sobre extensión `SPEC-CAJA-001`)* | Un solo helper central resuelve las 3 modalidades. Prohibido crear `CajaUsuarioService` o dejar consultas directas en rutas. |
 | `src/app/api/caja/route.ts` — consulta `?soloAbierta=true` (`L259-348`) | Implementado con `findFirst` por sucursal sin titular + notificación cruzada | **F. SUSTITUIR / G. RETIRAR notificación cruzada inapropiada** | Sustituir `findFirst` ciego por resolución según modalidad + capacidad. Retirar creación automática de notificación "caja abierta por otro" en `POR_USUARIO` (en `POR_USUARIO` es normal que otros tengan caja abierta). |
 | `src/app/api/caja/route.ts` — consulta `?resumenDia=true` (`L458-560`) + `fetchResumenDia` en `useCaja.ts` | Implementado con UTC `setHours(0,0,0,0)`, acumuladores y sin filtro sucursal | **F. SUSTITUIR → G. RETIRAR** *(tras migrar consumidores)* | Queda obsoleto frente a los Consolidados canónicos basados en `resumenFinanciero.ts` + hora Argentina + alcance por sucursales. Verificar antes de retirar si algún widget del dashboard aún llama `useResumenDiaQuery`. |
-| `src/app/api/caja/route.ts` — `POST` apertura (`L748-888`) | Implementado con bloqueo único por sucursal (`caja:{tenant}:{sucursal}`) + `CAJA-4` | **C. AMPLIAR** *(sobre `SPEC-CAJA-001`)* | En `POR_USUARIO`, permite múltiples cajas de usuarios distintos en la sucursal manteniendo `CAJA-4` (`caja-usuario`) y orden global de locks. |
+| `src/app/api/caja/route.ts` — `POST` apertura (`L748-888`) | Implementado con bloqueo único por sucursal (`caja:{tenant}:{sucursal}`) + `CAJA-4` | **C. AMPLIAR** *(sobre `SPEC-CAJA-001`)* | En `POR_USUARIO`, permite múltiples cajas de usuarios distintos en la sucursal manteniendo `CAJA-4` por sucursal y orden global de locks. |
 | `src/app/api/caja/route.ts` — `PATCH ?accion=cerrar` (`L947-1076`) | Implementado (`findFirst` por sucursal, pendientes globales sin sucursal) | **B. CORREGIR / C. AMPLIAR** | Validar `cajaId` o caja propia exacta + `otrasCajasOperativasAbiertas` bajo lock de sucursal + cierre excepcional vía `caja_supervision:set`. |
 | `src/app/api/cajas/route.ts` + `src/hooks/useCajasQuery.ts` | Implementado (sin filtro `UsuarioSucursal` cuando falta `sucursalId`, N+1 en `GananciaVentas`) | **B. CORREGIR / C. AMPLIAR** | Exigir filtro estricto de sucursales autorizadas; añadir filtros de responsable, modalidad, tipo cierre y cerrador; evitar N+1. |
 | `src/lib/caja/resumenFinanciero.ts`, `pendientesCaja.ts`, `calcularArqueo.ts`, `autorizacionCaja.ts`, `configuracionModalidad.ts` (`SPEC-CAJA-001`) | Especificados en `SPEC-CAJA-001` *(aún no creados)* | **A. REUTILIZAR / C. AMPLIAR** | Reutilizados íntegramente; `resumenFinanciero.ts` provee agregación multi-caja de lectura para Monitor y Consolidados; `pendientesCaja.ts` suma chequeo de otras cajas operativas. |
@@ -393,10 +393,11 @@ Feature: Modalidad POR_USUARIO, concurrencia, supervisión y consolidación (SPE
     When intenta abrir otra caja en Casa Central
     Then el backend rechaza la segunda apertura manteniendo CAJA-4
 
-  Scenario: 05. Rechazo de segunda caja del mismo usuario en otra sucursal
+  Scenario: 05. Caja del mismo usuario en otra sucursal
     Given Laura tiene una caja propia abierta en Casa Central
-    When cambia a Sucursal Norte e intenta abrir su caja allí
-    Then se rechaza la apertura informando explícitamente que su caja está abierta en Casa Central
+    When cambia a Sucursal Norte y abre su caja allí
+    Then la apertura se permite y Laura queda con una caja abierta en cada sucursal
+    And cada operación usa la caja de la sucursal en la que se hace
 
   Scenario: 06. Aperturas concurrentes del mismo usuario
     Given Laura no tiene caja abierta y dispara dos POST /api/caja concurrentes en la misma o distinta sucursal
@@ -505,7 +506,7 @@ Feature: Modalidad POR_USUARIO, concurrencia, supervisión y consolidación (SPE
 
   Scenario: 28. Consolidado por tenant autorizado
     Given un supervisor autorizado solo en Sucursales A y B (y no C) consulta el consolidado general del tenant
-    Then el agregado incluye únicamente cajas de A y B y excluye completamente C; ADMINISTRADOR ve todas las sucursales de su tenant y SUPERADMIN no accede
+    Then el agregado incluye únicamente cajas de A y B y excluye completamente C; ADMINISTRADOR y SUPERADMIN ven todas las sucursales del comercio
 
   Scenario: 29. Consolidado sin duplicar movimientos ni importes
     Given existen pagos mixtos, múltiples líneas del mismo medio, gastos y cierres con snapshot v1 dentro del período
@@ -596,8 +597,8 @@ Feature: Modalidad POR_USUARIO, concurrencia, supervisión y consolidación (SPE
 
 Reutiliza y extiende la pirámide de `SPEC-CAJA-001` sin duplicar suites completas:
 - **Unitarias y de servicio (`vitest`)**: extender `src/lib/caja/buscarCajaAbierta.test.ts` (resolución en las 3 modalidades, `CAJA-4`, rechazo de `CajaId` ajeno), `pendientesCaja.test.ts` (`otrasCajasOperativasAbiertas`, exclusión de sesiones suspendidas) y `resumenFinanciero.test.ts` (agregado multi-caja por sucursal y tenant, múltiples líneas por medio, separación abiertos/período/arqueos).
-- **API y seguridad (`vitest`)**: `src/app/api/caja/route.test.ts`, `/api/cajas/route.test.ts`, consolidado, aislamiento tenant/sucursal (`UsuarioSucursal`), exclusión `SUPERADMIN`, cierre ordinario/excepcional y consumidores financieros (`crearVenta`, `crearCompra`, `cobros/[id]`, `CtaCteCliente`, `gastos`, `nota-credito`, `nota-debito`).
-- **Concurrencia con PostgreSQL real (`caja.concurrent.test.ts`, obligatoria — no bastan mocks)**: aperturas simultáneas de usuarios distintos en misma sucursal, carrera `CAJA-4` de mismo usuario en dos sucursales, cierre simultáneo de las dos últimas cajas con pendientes, escritura vs cierre y ambos órdenes de serialización de revocación del responsable contra el cierre final operativo (escenarios 43–44). Revocación no puede ser bloqueada por conveniencia comercial.
+- **API y seguridad (`vitest`)**: `src/app/api/caja/route.test.ts`, `/api/cajas/route.test.ts`, consolidado, aislamiento tenant/sucursal (`UsuarioSucursal`), acceso de `ADMINISTRADOR`/`SUPERADMIN`, cierre ordinario/excepcional y consumidores financieros (`crearVenta`, `crearCompra`, `cobros/[id]`, `CtaCteCliente`, `gastos`, `nota-credito`, `nota-debito`).
+- **Concurrencia con PostgreSQL real (`caja.concurrent.test.ts`, obligatoria — no bastan mocks)**: aperturas simultáneas de usuarios distintos en misma sucursal, carrera `CAJA-4` del mismo usuario en la misma sucursal, aperturas válidas del mismo usuario en dos sucursales, cierre simultáneo de las dos últimas cajas con pendientes, escritura vs cierre y ambos órdenes de serialización de revocación del responsable contra el cierre final operativo (escenarios 43–44). Revocación no puede ser bloqueada por conveniencia comercial.
 - **Componentes (`vitest`/RTL)**: `CajaActual` (`POR_USUARIO` propia + modo solo lectura supervisor), vista Monitor y Consolidados, filtros extendidos en `Cajas.tsx`, selectores habilitados en `ConfiguracionCaja` y `SucursalForm`, responsive y accesibilidad.
 - **E2E (`e2e/journey/06-caja.spec.ts` y suite completa)**: ampliar fase 7 con dos cajeros operando simultáneamente sus cajas propias, cierre individual, monitor, consolidado y verificación post-gate.
 
@@ -617,6 +618,6 @@ Reutiliza y extiende la pirámide de `SPEC-CAJA-001` sin duplicar suites complet
 3. Gate productivo completo de [SPEC-FISC-003](../../integridad-concurrencia-fiscal/spec.md) aprobado con pruebas reales de concurrencia (mocks fiscales insuficientes).
 
 ### Decisiones / pendientes realmente necesarios (ninguna pregunta abierta funcional)
-1. **Resolución de unicidad antes de CAJA-001 T03:** Albano/Líder SDD decidirán conjuntamente entre advisory locks con cobertura demostrada, índices parciales con protección contra drift, o restricciones estándar con auxiliares robustas, reconciliadas con SPEC-COR-001 D5; T03 permanece NO-GO. Rige también múltiples sesiones `POR_USUARIO`.
+1. **Unicidad: resuelta** (10/12/2026) con locks de Postgres, igual que SPEC-COR-001 D5; rige también para múltiples sesiones `POR_USUARIO`.
 2. **Compatibilidad con SPEC-PAGO-001 v0.3.0:** un desglose informativo futuro por plataforma/canal sólo podrá agregarse en `VersionResumenCierre >= 2`, sin modificar v1, signos ni importes; la aprobación funcional de Pago no implementa cambios aquí.
 3. **Retirada de `resumenDia=true`:** CAJA-001 T02/T16 identifica consumidores reales y documenta reemplazo/compatibilidad o retiro seguro antes de habilitar consolidación multi-caja.
