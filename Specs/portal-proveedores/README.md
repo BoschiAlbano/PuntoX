@@ -1,12 +1,42 @@
 # 🏢 Portal de Proveedores — mapa de specs
 
+## Núcleo transversal de Caja, Pagos y Fiscalidad (CONSOLIDACION-FINAL-01)
+
+Las specs 26 ([SPEC-CAJA-001 v2](caja-compartida/spec.md)) y 27 ([SPEC-CAJA-002](caja-por-usuario/spec.md)) son **núcleo transversal de PuntoX**, sin dependencia del Portal de Proveedores ni de `Tenant.Tipo`. Se mantienen aquí por su origen y porque este mapa ordena dependencias del roadmap; la ubicación no expresa propiedad funcional. La decisión actual es no moverlas: el índice de portal, reglas transversales y referencias existentes usan estas rutas. Se enlazan también desde el índice maestro de Specs. Un movimiento futuro requiere cambio coordinado de enlaces e historial, no es necesario para formalizar esta versión.
+
+La ubicación de Caja se conserva por trazabilidad del roadmap: mover ahora rompería referencias existentes sin aportar al diseño transversal. Las rutas actuales se mantienen. Caja 26/27, Pago y Fiscalidad se diseñan e implementan en el núcleo común, independientes de `Tenant.Tipo` y Portal.
+
+El alcance funcional de CAJA-001/002 fue aprobado el 09/12/2026. El paquete documental se consolidó para aprobación humana el 10/12/2026; no hay implementación ni migraciones. CAJA-001 precede a CAJA-002; `POR_USUARIO` depende de CAJA-001 y no se habilita en producción sin el gate FISC-003, PostgreSQL/concurrencia y cierre íntegro. T03 de CAJA-001 queda NO-GO hasta decisión conjunta sobre unicidad. PAGO-001, FISC-003/004/005 se registran como funcionalidad de núcleo consolidada, no como funciones del Portal. FISC-004/005 no son bloqueantes de Caja; FISC-003 sí es gate productivo para COMPARTIDA y POR_USUARIO.
+
+### Matriz de dependencias y clasificación
+
+| Clase | Specs / capacidad | Dependencias y relación |
+|---|---|---|
+| **Núcleo transversal** | 26 `SPEC-CAJA-001`: `TURNO_UNICO`, `COMPARTIDA`, configuración, supervisión, arqueo y cierre. 27 `SPEC-CAJA-002`: `POR_USUARIO`, monitor multicaja y consolidados de sucursal/tenant. `SPEC-PAGO-001`: medios, plataformas manuales y pagos. `SPEC-FISC-003/004/005`: integridad fiscal, comprobantes y políticas. | Disponibles a todo tenant y comercio. 26 reutiliza el contrato de caja/sucursal de SPEC-VENT-001; 27 depende de 26. Pago y fiscalidad comparten contratos financieros/fiscales. No dependen de `Tenant.Tipo` ni de módulos comerciales. |
+| **Funcionalidad comercial general** | Ventas/POS, compras, cuenta corriente, cobros, gastos, comprobantes y sucursales. | Consumidores del núcleo por permisos y contratos comunes. Mantienen reglas comerciales propias; las operaciones financieras usan caja del núcleo cuando corresponde. |
+| **Específica del Portal de Proveedores** | Pedidos B2B, Marketplace y módulos de calle (preventa, reparto, autoventa). | Son consumidores opcionales; cuando necesitan caja, pasan por la misma sesión/API/servicio común. Su ausencia no reduce modalidades disponibles. Rendiciones y demás particularidades siguen en specs especializadas. |
+| **Integraciones entre módulos** | Facturar pedidos B2B, resolver pendientes de entrega y recibir rendiciones. | La integración invoca caja común con usuario, sucursal y permiso funcional correspondientes. No crea subsistemas, cajas ni movimientos paralelos y no mueve reglas propias del módulo especializado al núcleo. |
+
+### Specs transversales integradas y dependencias
+
+Estas specs pertenecen al núcleo general de PuntoX y se enlazan aquí sólo para mantener el mapa de dependencias del roadmap. Los números 26/27 siguen reservados exclusivamente a Caja; no se reasignan otros identificadores.
+
+| Spec núcleo | Estado documental | Dependencias / gate |
+|---|---|---|
+| [SPEC-CAJA-001 v2.1.3](caja-compartida/spec.md) · n.º 26 | Funcional aprobada; paquete consolidado pendiente de aprobación humana; plan/task preparados; implementación no iniciada; T03 NO-GO por unicidad pendiente | Depende del contrato de operación de SPEC-VENT-001; precede a CAJA-002; FISC-003 gate productivo para COMPARTIDA |
+| [SPEC-CAJA-002 v1.3.0](caja-por-usuario/spec.md) · n.º 27 | Funcional aprobada; consolidada para aprobación humana; sin plan/task ni implementación | Depende de CAJA-001; gate FISC-003 para POR_USUARIO en producción |
+| [SPEC-PAGO-001 v0.3.0](../gestion-medios-pago/spec.md) | Decisiones funcionales D01–D09/P01–P07 aprobadas; consolidada para aprobación humana; sin plan/task ni implementación | Integración con Caja, Venta/Compra, CTA, Fiscalidad y Analytics; SEC-TARJETA-01 es backlog de Seguridad independiente |
+| [SPEC-FISC-003 v1.2.0](../integridad-concurrencia-fiscal/spec.md) | Consolidada para aprobación humana; sin plan/task ni implementación | Depende de COR/VENT/COMP; es gate fiscal productivo para COMPARTIDA/POR_USUARIO |
+| [SPEC-FISC-004 v1.2.0](../gestion-general-comprobantes/spec.md) | Consolidada para aprobación humana; sin plan/task ni implementación | Depende de FISC-003; no bloquea Caja |
+| [SPEC-FISC-005 v1.2.0](../politicas-autorizacion-fiscal/spec.md) | Consolidada para aprobación humana; `V1..V4` pendientes de validación contable; sin plan/task ni implementación | Depende de FISC-003/004 y VENT; no bloquea Caja |
+
 Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. Cada spec tiene su carpeta con `spec.md`; el `plan.md` y el `task.md` se escriben al empezar a implementarla.
 
 | Metadato | Detalle |
 |---|---|
 | **Borrador de origen** (archivado el 05/12/2026) | [docs/archivo/portal-proveedores-marketplace.md](../../docs/archivo/portal-proveedores-marketplace.md) (`SPEC-PROV-001`, v2.6.0) e [investigación del rubro](../../docs/negocio/portal-proveedores-investigacion.md) |
 | **Ejemplos prácticos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso de punta a punta que recorre todas las specs |
-| **Flujo y reglas** | [flujo-y-reglas.md](flujo-y-reglas.md): cómo trabaja el portal de punta a punta y las reglas transversales (caja, stock, cuenta corriente, comprobantes, tienda y calle), cada una con su spec dueña. ✅ Aprobado el 06/12/2026 (1.4.1, con T19 y T5, el 09/12/2026) |
+| **Flujo y reglas** | [flujo-y-reglas.md](flujo-y-reglas.md): cómo trabaja el portal de punta a punta y las reglas transversales (caja, stock, cuenta corriente, comprobantes, tienda y calle), cada una con su spec dueña. 🟢 Reglas transversales de caja ratificadas el 09/12/2026 (1.5.2); resto conserva la aprobación de la 1.4.1 (06/12/2026, con T19 y T5 el 09/12/2026) |
 | **Fecha de la división** | 2026-12-03 |
 | **Convenciones** | [Specs/README.md](../README.md) (fases, equipo de agentes, E2E) |
 
@@ -30,7 +60,8 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 |---|---|---|---|---|---|
 | **Etapa 0 — Preparación** | | | *Nada visible: el núcleo queda listo para el proveedor.* | | |
 | 1 | [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `SPEC-VENT-001` *(núcleo)* | `crearVenta()` y `crearCompra()` fuera de las rutas, con sucursal explícita y gancho `alConfirmar`. Sin cambios visibles, salvo la sucursal del header `x-sucursal-id`. Desde 1.2.0, la caja de la sucursal de la operación (`CAJA-3`) y `descuentaStock`. | — | 🟢 |
-| 26 | [caja-compartida](caja-compartida/spec.md) | `SPEC-CAJA-001` *(núcleo)* | **Caja compartida**: con la opción prendida, todos los usuarios de la sucursal con `caja:set` usan la caja abierta (el mostrador, la facturación de pedidos, los pendientes y las rendiciones), cada movimiento con su usuario y un solo arqueo; apagada, todo como hoy. Arregla además el control de pendientes del cierre, que hoy mira todas las sucursales. Nueva (06/12/2026): va antes de la 9. | 1 | ✅ |
+| 26 | [caja-compartida](caja-compartida/spec.md) | `SPEC-CAJA-001` *(núcleo)* | **Núcleo de caja, `TURNO_UNICO` y `COMPARTIDA`**: modalidad tenant/sucursal; permisos, supervisión, resumen y cierre íntegro. | 1 | 🟡 Aprobada funcionalmente; paquete consolidado pendiente de aprobación humana; no implementada; T03 NO-GO por decisión de unicidad pendiente |
+| 27 | [caja-por-usuario](caja-por-usuario/spec.md) | `SPEC-CAJA-002` *(núcleo)* | `POR_USUARIO`, CAJA-4 (máximo una caja propia por usuario en todo el tenant), monitor y consolidados de sucursal y tenant de sólo lectura. Depende de SPEC-CAJA-001 v2. | 26 | 🟡 Aprobada funcionalmente; consolidada pendiente de aprobación humana; sin plan/task ni implementación; gate FISC-003 en producción |
 | 2 | [tenant-proveedor](tenant-proveedor/spec.md) | `SPEC-PROV-002` | `Tenant.Tipo`, alta y superadmin, Plan Proveedor, módulos por tipo de comercio (menú, pantallas, API, roles y onboarding) y `PerfilProveedor` básico. | — | ✅ |
 | **Etapa 1 — La distribuidora con sus clientes** | | | *El proveedor invita a sus clientes, publica para ellos, recibe pedidos que reservan stock y los factura en un clic, con plazo de pago (las percepciones, pospuestas).* | | |
 | 3 | [plazo-pago-deuda-vencida](plazo-pago-deuda-vencida/spec.md) | `SPEC-CTA-001` *(núcleo)* | Plazo de pago por cliente, vencimiento en el comprobante, saldo único de la cuenta corriente y deuda vencida en cuentas corrientes, listado de clientes, POS y resumen diario; desde 1.2.0, cobro aplicado a una factura y estado de pago. Desde 1.3.0, imputación al comprobante de origen, vencimiento elegido por quien llama y cobros que esperan su factura. | 1 | ✅ |
@@ -75,7 +106,8 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 |---|---|---|---|---|
 | **Etapa 0 — Preparación** | | | | |
 | 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, `buscarCajaAbierta()` y la caja de la sucursal (`CAJA-3`). Sin cambios visibles. | — | 🟢 [plan](orquestacion-venta-compra/plan.md) y [tareas](orquestacion-venta-compra/task.md) (09/12/2026) |
-| 2 | 26 · [caja-compartida](caja-compartida/spec.md) | La opción "Caja compartida" y el arreglo del control de pendientes del cierre. | Paso 1 | ⚪ |
+| 2 | 26 · [caja-compartida](caja-compartida/spec.md) | Modalidad tenant/sucursal, `TURNO_UNICO`/`COMPARTIDA`, supervisión y garantías de cierre. | Paso 1 | 🟡 |
+| 2a | 27 · [caja-por-usuario](caja-por-usuario/spec.md) | `POR_USUARIO`, monitor multicaja y consolidados de sucursal y tenant. No habilitar hasta cerrar y validar el paso 2. | Paso 2 | 🟡 |
 | 3 | 2 · [tenant-proveedor](tenant-proveedor/spec.md) | El comercio proveedor: tipo, Plan Proveedor, módulos y `PerfilProveedor`. | — | ⚪ |
 | **Etapa 1 — La distribuidora con sus clientes** | | | | |
 | 4 | 3 · [plazo-pago-deuda-vencida](plazo-pago-deuda-vencida/spec.md) | Plazo de pago, saldo único, deuda vencida y cobros aplicados a una factura o que esperan su factura. | Paso 1 | ⚪ |

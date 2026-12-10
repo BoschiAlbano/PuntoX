@@ -1,0 +1,7 @@
+# La sesión principal de Codex actúa como líder SDD en este proyecto.
+model_reasoning_effort = "high"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 3
+default_subagent_reasoning_effort = "medium"

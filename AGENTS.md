@@ -122,7 +122,10 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 ## 📐 Desarrollo guiado por specs (SDD)
 
 - Toda funcionalidad nueva arranca con una spec aprobada en `Specs/<nombre>/` (`spec.md` → `plan.md` → `task.md`), antes de escribir código. Ver [Specs/README.md](Specs/README.md).
-- Equipo: la sesión principal (Opus) dirige y **valida** contra la spec; `sdd-implementador` (Sonnet) escribe el código de una tarea; `sdd-tests` (Sonnet) escribe los tests desde la aceptación; `sdd-documentacion` (Haiku) releva documentación y código. Definiciones en `.claude/agents/`.
+- Hay un único proceso SDD y dos equipos equivalentes. Claude conserva sus definiciones en `.claude/agents/`; Codex usa la sesión principal como líder (razonamiento High) y los perfiles `sdd-implementador` (Medium), `sdd-tests` (Medium) y `sdd-documentacion` (Low) de `.codex/agents/`. El líder puede elevar el razonamiento de una tarea técnica, fiscal, financiera o de seguridad cuando el entorno lo permita.
+- En ambos equipos, el líder planifica y valida; el implementador desarrolla una sola tarea; tests valida desde la aceptación sin tocar producción; y documentación es solo lectura. El ciclo, los límites de una spec y los puntos de aprobación son comunes.
+- Codex puede encadenar pruebas de una tarea terminada mientras implementa otra tarea independiente, si el líder revisó el alcance y asignó archivos sin solapamientos. No iniciar tareas dependientes antes de validar sus contratos. La concurrencia y el presupuesto se ajustan a las políticas Codex de [Specs/README.md](Specs/README.md); estos límites no se imponen a Claude.
+- Antigravity es una auditoría independiente opcional en los puntos de control y el cierre de una spec. No es invocado directamente por Codex ni Claude: el usuario coordina el intercambio de hallazgos entre herramientas.
 - Si una decisión cambia durante la implementación, se actualiza primero la spec (con su historial) y después el código.
 
 ---
