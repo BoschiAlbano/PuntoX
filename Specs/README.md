@@ -39,12 +39,14 @@ La spec es un documento vivo: si una decisión cambia, primero se actualiza la s
 
 ## Equipo de agentes
 
-| Rol | Modelo | Definición | Hace |
+| Rol | Claude | Codex | Hace |
 |---|---|---|---|
-| **Líder** | Opus 5.5 | (la sesión principal) | Escribe spec, plan y tareas con el usuario; reparte el trabajo; **valida** cada resultado contra la spec; aplica las migraciones; marca las tareas; hace commits solo si el usuario lo pide. |
-| **Implementador** | Sonnet 5.5 | [.claude/agents/sdd-implementador.md](../.claude/agents/sdd-implementador.md) | Escribe el código de producción de **una** tarea. |
-| **Tests** | Sonnet 5.5 | [.claude/agents/sdd-tests.md](../.claude/agents/sdd-tests.md) | Escribe los tests de la tarea a partir de los criterios de aceptación y corre la suite. |
-| **Documentación** | Haiku 5.5 | [.claude/agents/sdd-documentacion.md](../.claude/agents/sdd-documentacion.md) | Lee documentación y código (y fuentes externas) y responde con referencias. Solo lectura. |
+| **Líder** | Opus 5.5 (sesión principal) | Sesión principal (razonamiento High) | Escribe spec, plan y tareas con el usuario; reparte el trabajo; **valida** cada resultado contra la spec; aplica migraciones solo en DEV autorizado; marca las tareas; hace commits solo si el usuario lo pide. |
+| **Implementador** | Sonnet 5.5, [.claude/agents/sdd-implementador.md](../.claude/agents/sdd-implementador.md) | Razonamiento Medium, [.codex/agents/sdd-implementador.toml](../.codex/agents/sdd-implementador.toml) | Escribe el código de producción de **una** tarea. |
+| **Tests** | Sonnet 5.5, [.claude/agents/sdd-tests.md](../.claude/agents/sdd-tests.md) | Razonamiento Medium, [.codex/agents/sdd-tests.toml](../.codex/agents/sdd-tests.toml) | Escribe los tests de la tarea a partir de los criterios de aceptación y corre la suite. No modifica producción ni debilita pruebas. |
+| **Documentación** | Haiku 5.5, [.claude/agents/sdd-documentacion.md](../.claude/agents/sdd-documentacion.md) | Razonamiento Low, [.codex/agents/sdd-documentacion.toml](../.codex/agents/sdd-documentacion.toml) | Lee documentación y código (y fuentes externas) y responde con referencias. Solo lectura. |
+
+En Codex no se fija un nombre de modelo en los perfiles: heredan un modelo disponible de la sesión principal y solo establecen el razonamiento del rol. Para una tarea técnica, fiscal, financiera o de seguridad, el líder puede solicitar una ejecución con mayor razonamiento si el modelo y el cliente instalados lo admiten.
 
 ### Ciclo de cada tarea
 
@@ -63,6 +65,24 @@ flowchart LR
 4. El líder revisa el diff y los resultados contra la spec: aceptación, reglas, límites, multi-tenant y convenciones de `AGENTS.md`. Si no cumple, vuelve al implementador con lo que falta.
 5. Con la tarea validada, el líder la marca en `task.md` y avisa al usuario.
 6. **Cierre de agentes:** con la tarea validada, el líder cierra los agentes que trabajaron en ella. Un agente atiende **una sola tarea**: se le pueden pedir correcciones de esa tarea, pero la tarea siguiente la toma un agente nuevo, que arranca con el contexto limpio.
+
+### Paralelización en Codex
+
+La configuración de proyecto limita Codex a tres subagentes simultáneos; Claude conserva su propia política. Para cada spec, Codex usa una de estas modalidades de coordinación:
+
+| Modalidad | Límite operativo | Cuándo usarla |
+|---|---:|---|
+| **Económica** | 1 subagente | Tarea pequeña, corrección simple o cuota limitada. |
+| **Equilibrada (predeterminada)** | 2 subagentes | Implementación y pruebas encadenadas; hasta dos implementaciones solo si son independientes. |
+| **Rápida** | 3 subagentes | Hay tres trabajos realmente independientes y archivos/recursos separados. |
+
+Son límites de coordinación que indica el líder en cada delegación, no perfiles nativos distintos. El líder asigna por agente los archivos, criterios, dependencias, restricciones y verificaciones; revisa conflictos antes de iniciar. Tras recibir la entrega de una tarea, inicia sus pruebas focalizadas y puede iniciar otra tarea independiente en paralelo. Mantiene la validación y aprobación de la primera tarea, y no habilita trabajo dependiente hasta validar los contratos necesarios. Nunca dos agentes editan los mismos archivos ni se ejecutan suites de integración/E2E contra un entorno compartido durante cambios incompatibles.
+
+Codex debe preferir contexto acotado, búsquedas dirigidas e informes concisos. No solicita historial completo si no hace falta, evita releer material ya establecido y no delega a otros subagentes desde un subagente salvo instrucción explícita del líder. Puede reutilizar el agente de una tarea para corregir esa misma tarea; para otra tarea usa contexto nuevo. Ejecuta pruebas focalizadas por tarea y reserva las suites generales para los puntos de control del proyecto, sin omitir verificaciones obligatorias. Al cierre de la spec, informa tareas completadas, agentes y pico de concurrencia, tiempo y pruebas observados, correcciones requeridas y tokens/cuota solo si el cliente entrega una medida fiable.
+
+### Auditoría independiente opcional
+
+En un punto de control del plan, una decisión crítica o el cierre de la spec, el usuario puede pedir una auditoría independiente con Antigravity. Sus hallazgos se devuelven al usuario, quien decide si los comparte con el líder de Claude o Codex; ningún equipo asume que puede invocar Antigravity directamente. La auditoría no crea un ciclo paralelo ni reemplaza la validación del líder.
 
 ### Agentes en curso
 
