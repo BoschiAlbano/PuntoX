@@ -4,7 +4,7 @@
 |---|---|
 | **Identificador** | `SPEC-CAJA-001` *(núcleo)* |
 | **Versión** | `2.2.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (2.2.0). Unicidad de caja abierta con locks de Postgres (como SPEC-COR-001 D5). Plan y tareas pendientes de aprobación; implementación no iniciada; gate productivo FISC-003 |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (2.2.0). Unicidad de caja abierta con locks de Postgres (como SPEC-COR-001 D5). Plan y tareas aprobados el 10/12/2026 (T05C pasó a SPEC-PAGO-001); implementación habilitada en DEV, todavía sin empezar; gate productivo FISC-003 |
 | **Fecha de actualización** | 2026-12-10 |
 | **Clasificación** | Núcleo transversal del producto; disponible para todo tenant, sin condición por tipo de comercio ni habilitación del Portal de Proveedores |
 | **Módulos relacionados** | Caja, configuración general del comercio y sucursal, Ventas/POS, cobros, cuenta corriente, pagos, gastos, compras, comprobantes, roles, permisos, notificaciones y reportes. Portal B2B y calle sólo consumen interfaces comunes donde corresponda |

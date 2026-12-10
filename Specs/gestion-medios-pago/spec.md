@@ -4,7 +4,7 @@
 |---|---|
 | **Identificador** | `SPEC-PAGO-001` *(núcleo transversal)* |
 | **Versión** | `0.4.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (0.4.0); sin plan técnico ni `task.md`; no implementada |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (0.4.1); sin plan técnico ni `task.md`; no implementada |
 | **Fecha** | 2026-12-10 |
 | **Clasificación** | Núcleo general de PuntoX; disponible sin dependencia de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Ubicación** | `Specs/gestion-medios-pago/`; carpeta independiente del núcleo, conforme al nombre kebab-case del repositorio |
@@ -19,6 +19,7 @@
 | 0.2.0 | 2026-12-10 | Consolidación funcional (`PAGO-CIERRE-01`): aprueba y aplica PAGO-P01…P07, amplía la matriz de evolución y retiro, precisa indicadores y coordinación CAJA/FISC, asigna la corrección preventiva de datos sensibles, incorpora trazabilidad de hallazgos y criterios de aceptación ampliados. Lista para revisión cruzada; no implementada y sin plan/task. |
 | 0.3.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: formaliza subtipo crédito/débito obligatorio por cada nuevo pago con Tarjeta, `TarjetaId` opcional y pago funcional sin catálogo; asigna SEC-TARJETA-01 como P0 al backlog de Seguridad; especifica ownership concreto CTA/Analytics de hallazgos; alinea defaults y riesgos legacy con CAJA T05/T05C. Conserva PAGO-D01…D09 y PAGO-P01…P07. |
 | 0.4.0 | 2026-12-10 | **Decisión de Albano:** `SUPERADMIN` tiene el mismo acceso que `ADMINISTRADOR`, igual que en caja (SPEC-CAJA-001 2.2.0). |
+| 0.4.1 | 2026-12-10 | **Decisión de Albano al aprobar el plan de caja:** la normalización de preferencias de medio de pago (ex SPEC-CAJA-001 T05C) pasa a esta spec; su plan la incluye como tarea propia. Sin cambio de reglas. |
 
 ## 1. Resumen ejecutivo
 
@@ -44,7 +45,7 @@ La verificación de este borrador fue acotada a código y documentación relacio
 | `ConfiguracionCaja.tsx` muestra preferencias de medios predeterminados de venta y compra, pero no una lista de medios habilitados. | Ampliar la configuración general existente para una disponibilidad única por tenant; no crear una sección administrativa paralela. |
 | `VentaFooter`, `CompraFooter`, `CobrarModal` y `GastosView` son consumidores conectados. Sus selectores/filtros rechazan repetir un `tipoPago`. Los servicios crean un `FormaPago` por elemento recibido. | Aceptar líneas repetidas en la experiencia y validar cada línea sin colapsarlas en el cliente. |
 | `PaymentModal.tsx` y su test existen, pero no se encontró un consumidor de producción. | Tratarlo como candidato a retiro; evaluar la extracción de su patrón visual sin reutilizar su lógica defectuosa como flujo activo. |
-| `ConfiguracionCaja.tsx` y los footers usan Efectivo=1 como fallback operativo. `/api/configuracion` expone 0 como legado para preferencias, mientras `/api/admin/configuracion/preferencias-venta` documenta otra codificación (0=efectivo, 1=débito, 2=crédito, 3=QR). El alta de perfil crea defaults 0. | No interpretar ni migrar defaults hasta reconciliar contratos. Esta especificación no cambia la tarea de compatibilidad ya asignada a SPEC-CAJA-001 T05/T05C. |
+| `ConfiguracionCaja.tsx` y los footers usan Efectivo=1 como fallback operativo. `/api/configuracion` expone 0 como legado para preferencias, mientras `/api/admin/configuracion/preferencias-venta` documenta otra codificación (0=efectivo, 1=débito, 2=crédito, 3=QR). El alta de perfil crea defaults 0. | No interpretar ni migrar defaults hasta reconciliar contratos. La reconciliación es de esta spec desde 0.4.1 (ex SPEC-CAJA-001 T05C); CAJA-001 T05 sólo conserva el fallback vigente. |
 | `calcularGananciaVentasCaja()` calcula ingreso comercial menos costos de documentos asociados a movimientos, incluyendo NC/ND conforme a su semántica. `GraficaPagos` está conectado a Analíticas. | Mantener margen/rentabilidad fuera de flujo de fondos y coordinar cambios de indicadores con Analíticas. |
 
 ## 3. Objetivos
@@ -296,7 +297,7 @@ No se actualizan valores existentes a partir de su número sin conocer el contra
 3. `TipoFormaPagoPorDefectoVenta/Compra` y el alta de perfil que crea 0.
 4. Quién puede leer/modificar preferencias desde flujos generales y si la ruta SuperAdmin queda sólo como compatibilidad administrativa.
 
-Esta reconciliación se coordina con SPEC-CAJA-001 T05/T05C; el plan de Caja contempla normalizar el fallback de `0`/`null` a efectivo canónico, pero la codificación distinta del endpoint SuperAdmin debe revisarse antes de aplicarlo a cada origen. El contrato canónico futuro debe usar exclusivamente los IDs 1–5 de TIPO_PAGO; cada consumidor (ConfiguracionCaja, /api/configuracion, ruta admin, alta de perfil y fallbacks de venta/compra) debe declarar su fuente, mapear el valor en frontera una sola vez y migrar a ese contrato. La compatibilidad temporal sólo se mantiene por adaptadores acotados y verificables; no se diseña un segundo mecanismo permanente. Se retira cada contrato legacy cuando todos sus escritores/lectores hayan migrado, la configuración histórica se haya reconciliado por origen, no queden consumidores, y pruebas de regresión/migración acrediten lectura/escritura canónica. Los valores ambiguos requieren resolución con evidencia del origen, nunca conversión por número. Ninguna ruta/dato de Caja se modifica aquí ni se autoriza backfill en esta tarea.
+Esta reconciliación es de esta spec desde 0.4.1 (ex SPEC-CAJA-001 T05C, cuya descripción en el `task.md` de Caja sirve de insumo para el plan); CAJA-001 T05 sólo conserva el fallback vigente de `0`/`null` a efectivo, pero la codificación distinta del endpoint SuperAdmin debe revisarse antes de aplicarlo a cada origen. El contrato canónico futuro debe usar exclusivamente los IDs 1–5 de TIPO_PAGO; cada consumidor (ConfiguracionCaja, /api/configuracion, ruta admin, alta de perfil y fallbacks de venta/compra) debe declarar su fuente, mapear el valor en frontera una sola vez y migrar a ese contrato. La compatibilidad temporal sólo se mantiene por adaptadores acotados y verificables; no se diseña un segundo mecanismo permanente. Se retira cada contrato legacy cuando todos sus escritores/lectores hayan migrado, la configuración histórica se haya reconciliado por origen, no queden consumidores, y pruebas de regresión/migración acrediten lectura/escritura canónica. Los valores ambiguos requieren resolución con evidencia del origen, nunca conversión por número. Ninguna ruta/dato de Caja se modifica aquí ni se autoriza backfill en esta tarea.
 
 ## 16. Permisos, aislamiento y privacidad
 
@@ -339,7 +340,7 @@ La revisión inicial AUD-PAGO-01 tuvo un alcance acotado al código y no incluy�
 | Hallazgo | Evidencia / prioridad | Responsable | Acción / estado para PAGO-001 | Dependencia |
 |---|---|---|---|---|
 | Aislamiento tenant/sucursal | `FormaPago` tiene TenantId y operaciones se vinculan a caja/comprobante/gasto; no se verificó integralmente cada ruta en esta tarea. Riesgo alto. | Caja para autorización/caja; owner de cada writer para pertenencia; PAGO fija rechazo de referencias ajenas. | Pendiente revisión API y escenarios de pertenencia; no marcar resuelto técnicamente. | CAJA-001, CAJA-002, CTA-001, VENT-001. |
-| Validación de medios y códigos por defecto | Tipos canónicos 1–5; preferencias y ruta administrativa usan codificaciones divergentes. Defecto/ambigüedad observados. | CAJA-001 T05/T05C y Configuración coordinan reconciliación; PAGO define límites funcionales aprobados. | Pendiente mapear writer/lector y resolver ambiguos con evidencia; no convertir automáticamente. | SPEC-CAJA-001 T05/T05C. |
+| Validación de medios y códigos por defecto | Tipos canónicos 1–5; preferencias y ruta administrativa usan codificaciones divergentes. Defecto/ambigüedad observados. | SPEC-PAGO-001 (ex CAJA-001 T05C) reconcilia; CAJA-001 T05 conserva el fallback. | Pendiente mapear writer/lector y resolver ambiguos con evidencia; no convertir automáticamente. | SPEC-PAGO-001 (ex CAJA-001 T05C). |
 | Líneas repetidas y doble conteo | Writers crean por forma; selectores revisados impiden repetir el mismo medio. La matriz CAJA define deduplicación por identidad. | PAGO corrige UX/contrato; Caja mantiene clasificador `(TenantId, FormaPago.Id)`. | Pendiente implementar y validar writers/reportes; no confundir duplicación de join con dos líneas iguales legítimas. | CAJA-001, VENT-001. |
 | Datos sensibles de tarjeta / SEC-TARJETA-01 | Servicio acepta `numeroTarjeta` opcional y persiste la cadena; Prisma declara el campo requerido. No se consultaron datos reales. | P0; owner responsable SDD Seguridad, backlog `docs/ROADMAP.md` §2. | Pendiente de implementar: revisar entradas, validadores, writers, respuestas, logs, PDF/email/reportes; establecer allowlist y evidencia de cierre. Sin afirmar presencia de PAN; no inspeccionar ni borrar histórico sin autorización separada. | Seguridad, independiente de PAGO. |
 | Pérdida o variación de metadatos por flujo | Hay varios writers y los detalles soportados varían; no se auditó aquí el payload completo de cada operación. | Owner de cada flujo documenta campos admitidos; PAGO prohíbe descartar silenciosamente datos aceptados por ese contrato. | Matriz por writer/API (ventas inmediata/diferida, cobros, compra, CTA, proveedor, gasto, NC/ND, devoluciones y B2B) pendiente; rechazar campos no soportados. | Plan futuro + owners de flujo. |
@@ -375,7 +376,7 @@ Las siguientes siete decisiones están aprobadas por PAGO-CIERRE-01. Se conserva
 
 ### Reconciliaciones entre especificaciones
 
-CAJA-001 T05/T05C es owner de mapear origen/writer/lector y adaptar preferencias al contrato canónico `TIPO_PAGO` 1–5; PAGO requiere no coerción ambigua y no backfill sin evidencia. No normalizar `null`/`0` por defecto salvo que el origen demuestre efectivo. Coordinar defaults históricos antes de migrar. CAJA-001/002 conservan clasificador, tres modalidades, efectivo esperado, arqueo y snapshot v1. CTA conserva deuda/imputación. Analytics conserva definiciones de vista y recibe backlog ANL-PAY-01. FISC-003/004/005 preservan independencia fiscal-financiera. Las reconciliaciones no editan unilateralmente contratos de otros owners.
+SPEC-PAGO-001 (desde 0.4.1, ex CAJA-001 T05C) es owner de mapear origen/writer/lector y adaptar preferencias al contrato canónico `TIPO_PAGO` 1–5; PAGO requiere no coerción ambigua y no backfill sin evidencia. No normalizar `null`/`0` por defecto salvo que el origen demuestre efectivo. Coordinar defaults históricos antes de migrar. CAJA-001/002 conservan clasificador, tres modalidades, efectivo esperado, arqueo y snapshot v1. CTA conserva deuda/imputación. Analytics conserva definiciones de vista y recibe backlog ANL-PAY-01. FISC-003/004/005 preservan independencia fiscal-financiera. Las reconciliaciones no editan unilateralmente contratos de otros owners.
 
 ### Seguridad y evolución futura
 
@@ -683,7 +684,7 @@ La spec exige que el plan proponga pruebas, pero no ejecuta tests ahora. Incluir
 
 ### Orden funcional (no es plan ni task.md)
 
-1. Resolver en el plan los contratos históricos de configuración y migración con CAJA-001 T05/T05C; las decisiones funcionales P01/P02/P06 están aprobadas.
+1. Resolver en el plan los contratos históricos de configuración y migración (tarea propia, ex CAJA-001 T05C); las decisiones funcionales P01/P02/P06 están aprobadas.
 2. Definir diseño físico compatible para disponibilidad, plataforma, historial de nombre y subtipo de tarjeta, incluyendo migración y transición de todos los writers/lectores.
 3. Resolver SEC-TARJETA-01 P0 como hardening de Seguridad, independiente de implementar PAGO, y completar inventario por flujo de metadatos y consumidores.
 4. Implementar de forma coordinada líneas repetidas y clasificador con los owners de Caja/ventas/CTA; preservar transacciones, snapshots y las tres modalidades.
