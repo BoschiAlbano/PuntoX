@@ -113,6 +113,7 @@ La suite completa (14 fases, un worker) tarda unos 30 minutos, así que no se co
 
 | Fase | Archivo | Cubre |
 |---|---|---|
+| 0 | `global-setup.ts` | Setup SuperAdmin |
 | 1 | `e2e/auth/login-completo.spec.ts` | Autenticación |
 | 2 | `01-onboarding.spec.ts` | Configuración de la tienda |
 | 3 | `02-maestros.spec.ts` | Datos maestros |
