@@ -3,10 +3,11 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import Cajas from "./Cajas";
+import { useCajasQuery } from "@/hooks/useCajasQuery";
 
 vi.mock("@heroui/react", async () => {
   const actual = await vi.importActual("@heroui/react");
@@ -15,7 +16,7 @@ vi.mock("@heroui/react", async () => {
 
 vi.mock("@/hooks/useCajasQuery", () => ({
   useCajasQuery: vi.fn(() => ({
-    data: { data: [], meta: { total: 0, page: 1, limit: 10, totalPages: 0 } },
+    data: { data: [], pagination: { total: 0, page: 1, limit: 10, totalPages: 0 } },
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -34,6 +35,18 @@ vi.mock("@/components/shared/GenericTable", () => ({
       <p>{props.emptyText}</p>
       {/* Los filtros de Cajas se inyectan en la barra de la tabla */}
       {props.extraRightContent}
+      <output data-testid="pagination-meta">{JSON.stringify(props.paginationMeta)}</output>
+      <button onClick={() => props.onPageChange(2)}>ir-a-pagina-2</button>
+      {/* Una fila por caja, con cada celda renderizada por el componente */}
+      {(props.data ?? []).map((item: any) => (
+        <div key={item.Id} data-testid={`fila-${item.Id}`}>
+          {props.columns.map((c: any) => (
+            <div key={c.uid} data-testid={`celda-${item.Id}-${c.uid}`}>
+              {props.renderCell(item, c.uid)}
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   ),
   Column: {},
@@ -53,7 +66,17 @@ function renderWithProviders(ui: React.ReactElement) {
 }
 
 describe("Cajas", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Los tests que cambian la respuesta no pisan a los demás
+    vi.mocked(useCajasQuery).mockReturnValue({
+      data: { data: [], pagination: { total: 0, page: 1, limit: 10, totalPages: 0 } },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+      isFetching: false,
+    } as any);
+  });
 
   it("renderiza la tabla con búsqueda por usuario y texto vacío propio", () => {
     renderWithProviders(<Cajas />);
@@ -70,5 +93,138 @@ describe("Cajas", () => {
     expect(screen.getByLabelText("Hasta")).toBeInTheDocument();
     // "Limpiar fechas" solo aparece con alguna fecha cargada
     expect(screen.queryByLabelText("Limpiar fechas")).toBeNull();
+  });
+
+  describe("paginación estándar (`pagination`)", () => {
+    it("pasa a la tabla la `pagination` de la API tal cual", () => {
+      const pagination = { total: 42, page: 2, limit: 10, totalPages: 5 };
+      vi.mocked(useCajasQuery).mockReturnValue({
+        data: { data: [], pagination },
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+        isFetching: false,
+      } as any);
+      renderWithProviders(<Cajas />);
+      expect(JSON.parse(screen.getByTestId("pagination-meta").textContent!)).toEqual(pagination);
+    });
+
+    it("mientras no hay datos usa una paginación vacía válida", () => {
+      vi.mocked(useCajasQuery).mockReturnValue({
+        data: undefined,
+        isLoading: true,
+        isError: false,
+        refetch: vi.fn(),
+        isFetching: true,
+      } as any);
+      renderWithProviders(<Cajas />);
+      expect(JSON.parse(screen.getByTestId("pagination-meta").textContent!)).toEqual({
+        total: 0,
+        page: 1,
+        limit: 10,
+        totalPages: 0,
+      });
+    });
+
+    it("al cambiar de página vuelve a consultar con esa página", () => {
+      vi.mocked(useCajasQuery).mockReturnValue({
+        data: { data: [], pagination: { total: 30, page: 1, limit: 10, totalPages: 3 } },
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+        isFetching: false,
+      } as any);
+      renderWithProviders(<Cajas />);
+      fireEvent.click(screen.getByText("ir-a-pagina-2"));
+      expect(useCajasQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, limit: 10, estado: "todas" }),
+      );
+    });
+  });
+
+  describe("columna Arqueo", () => {
+    const base = {
+      UsuarioApertura: { Id: 1, Nombre: "juan", NombreCompleto: "Juan Pérez" },
+      UsuarioCierre: { Id: 2, Nombre: "ana", NombreCompleto: "Ana López" },
+      FechaApertura: "2026-12-10T11:00:00.000Z",
+      MontoInicial: 1000,
+      MontoCierre: 5890,
+    };
+    const cerrada = (extra: Record<string, unknown>) => ({
+      ...base,
+      FechaCierre: "2026-12-10T23:30:00.000Z",
+      ...extra,
+    });
+
+    function mostrar(cajas: Record<string, unknown>[]) {
+      vi.mocked(useCajasQuery).mockReturnValue({
+        data: {
+          data: cajas,
+          pagination: { total: cajas.length, page: 1, limit: 10, totalPages: 1 },
+        },
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+        isFetching: false,
+      } as any);
+      renderWithProviders(<Cajas />);
+    }
+    const celda = (id: number, uid: string) => screen.getByTestId(`celda-${id}-${uid}`);
+
+    it("tiene la columna Arqueo entre Monto Cierre y Ganancia", () => {
+      mostrar([cerrada({ Id: 1, EfectivoEsperadoCierre: "5990.00", DiferenciaCierre: "-100.00" })]);
+      const uids = Array.from(
+        screen.getByTestId("fila-1").querySelectorAll("[data-testid^='celda-1-']"),
+      ).map((e) => e.getAttribute("data-testid"));
+      expect(uids.indexOf("celda-1-arqueo")).toBe(uids.indexOf("celda-1-montoCierre") + 1);
+      expect(uids.indexOf("celda-1-ganancia")).toBe(uids.indexOf("celda-1-arqueo") + 1);
+    });
+
+    it("caja cerrada con arqueo guardado: muestra la diferencia", () => {
+      mostrar([
+        cerrada({ Id: 1, EfectivoEsperadoCierre: "5990.00", DiferenciaCierre: "-100.00" }),
+        cerrada({ Id: 2, EfectivoEsperadoCierre: "5990.00", DiferenciaCierre: "25.50" }),
+        cerrada({ Id: 3, EfectivoEsperadoCierre: "5890.00", DiferenciaCierre: "0.00" }),
+      ]);
+      expect(celda(1, "arqueo")).toHaveTextContent("Faltan $100,00");
+      expect(celda(2, "arqueo")).toHaveTextContent("Sobran $25,50");
+      expect(celda(3, "arqueo")).toHaveTextContent("Sin diferencia");
+    });
+
+    it("legacy (cerrada sin arqueo guardado): 'Sin arqueo (anterior)', sin inventar diferencia", () => {
+      mostrar([
+        cerrada({ Id: 1, EfectivoEsperadoCierre: null, DiferenciaCierre: null }),
+        // Sin los campos (cajas anteriores a la migración)
+        cerrada({ Id: 2 }),
+        // Esperado sin diferencia guardada: tampoco se reconstruye
+        cerrada({ Id: 3, EfectivoEsperadoCierre: "5990.00", DiferenciaCierre: null }),
+      ]);
+      for (const id of [1, 2, 3]) {
+        expect(celda(id, "arqueo")).toHaveTextContent("Sin arqueo (anterior)");
+        expect(celda(id, "arqueo")).not.toHaveTextContent(/Sobran|Faltan|Sin diferencia/);
+      }
+    });
+
+    it("caja abierta: todavía no hay arqueo, solo un guión", () => {
+      mostrar([{ ...base, Id: 1, FechaCierre: null, MontoCierre: null }]);
+      expect(celda(1, "arqueo").textContent).toBe("-");
+      expect(celda(1, "arqueo")).not.toHaveTextContent("Sin arqueo (anterior)");
+    });
+
+    it("el cierre excepcional se rotula en la columna Cierre", () => {
+      mostrar([
+        cerrada({ Id: 1, TipoCierre: "EXCEPCIONAL", EfectivoEsperadoCierre: "5990.00", DiferenciaCierre: "0.00" }),
+        cerrada({ Id: 2, TipoCierre: "ORDINARIO", EfectivoEsperadoCierre: "5990.00", DiferenciaCierre: "0.00" }),
+      ]);
+      expect(celda(1, "cierre")).toHaveTextContent("cierre excepcional");
+      expect(celda(2, "cierre")).not.toHaveTextContent("cierre excepcional");
+    });
+
+    it("no hay botón de reabrir: la única acción es ver el detalle", () => {
+      mostrar([cerrada({ Id: 1, EfectivoEsperadoCierre: "5990.00", DiferenciaCierre: "0.00" })]);
+      const acciones = within(celda(1, "acciones"));
+      expect(acciones.getAllByRole("button")).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: /reabrir/i })).toBeNull();
+    });
   });
 });

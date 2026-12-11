@@ -56,7 +56,10 @@ const gastosColumns: Column[] = [
 const GASTO_LIMIT = 10;
 
 function formatMoney(val: number) {
-  return Number(val).toLocaleString("es-AR", { style: "currency", currency: "ARS" });
+  return Number(val).toLocaleString("es-AR", {
+    style: "currency",
+    currency: "ARS",
+  });
 }
 
 function formatDate(date: string) {
@@ -179,7 +182,9 @@ export default function GastosView() {
       addToast({
         title: "Error",
         description:
-          error instanceof Error ? error.message : "No se pudo crear el concepto",
+          error instanceof Error
+            ? error.message
+            : "No se pudo crear el concepto",
         color: "danger",
       });
     }
@@ -513,8 +518,13 @@ export default function GastosView() {
                           setNuevoGasto({ ...nuevoGasto, pagos: newPagos });
                         }}
                       >
-                        {Object.entries(TIPO_PAGO_LABELS).map(
-                          ([key, label]) => {
+                        {Object.entries(TIPO_PAGO_LABELS)
+                          // Un gasto se paga con dinero: sin cuenta corriente (CAJA-PAY-01).
+                          .filter(
+                            ([key]) =>
+                              Number(key) !== TIPO_PAGO.CUENTA_CORRIENTE,
+                          )
+                          .map(([key, label]) => {
                             const value = Number(key);
                             const isSelected = nuevoGasto.pagos.some(
                               (p) => p.tipoPago === value,
@@ -528,8 +538,7 @@ export default function GastosView() {
                                 {label}
                               </SelectItem>
                             );
-                          },
-                        )}
+                          })}
                       </Select>
                       <Input
                         label="Monto"

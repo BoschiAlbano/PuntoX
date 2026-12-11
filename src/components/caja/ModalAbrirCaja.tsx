@@ -95,7 +95,10 @@ export function ModalAbrirCaja({ open, onClose }: ModalAbrirCajaProps) {
     } catch (error) {
       addToast({
         title: "Error",
-        description: "Error al abrir caja",
+        description:
+          error instanceof Error && error.message
+            ? error.message
+            : "Error al abrir caja",
         color: "danger",
       });
     } finally {

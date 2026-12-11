@@ -9,6 +9,7 @@ import { GET, POST, PATCH } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
+import { createError } from "@/lib/errors/types";
 import {
   autorizarComprobante,
   isFacturacionElectronicaHabilitada,
@@ -29,6 +30,8 @@ import {
 } from "@/lib/services/comprobantes";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
+import { exigirCajaParaEscritura, resolverSesionCaja } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
@@ -50,6 +53,16 @@ vi.mock("@/DB/prisma", () => ({
     facturaElectronica: { findUnique: vi.fn(), update: vi.fn() },
     $transaction: vi.fn(),
   },
+}));
+// CAJA-001 T07: la sesión de caja se resuelve dentro de la tx del writer; acá se
+// mockea el resolver (su lógica se prueba en sesionCaja.test.ts) y el timeout de locks.
+vi.mock("@/lib/caja/sesionCaja", () => ({
+  exigirCajaParaEscritura: vi.fn(),
+  resolverSesionCaja: vi.fn(),
+}));
+vi.mock("@/lib/db/lock", () => ({
+  bloquearClave: vi.fn(),
+  configurarTimeoutLocks: vi.fn(),
 }));
 vi.mock("@/lib/services/facturacion.service", () => ({
   isFacturacionElectronicaHabilitada: vi.fn(),
@@ -400,14 +413,18 @@ describe("POST /api/comprobantes — reglas antes de guardar", () => {
       RemitoDescuentaStock: true,
       PuestoCajaSeparado: false,
     } as any);
-    vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+    // CAJA-001 T07: la caja se resuelve en la tx; sin caja abierta, 409
+    vi.mocked(prisma.$transaction).mockImplementationOnce((async (cb: any) => cb({})) as any);
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValueOnce(
+      createError.conflict("No hay una caja abierta en esta sucursal"),
+    );
 
     const res = await POST(venta(2, null));
     const data = await res.json();
 
     // Pasa el control de stock y llega al de la caja
-    expect(res.status).toBe(400);
-    expect(data.error).toBe("No tienes una caja abierta");
+    expect(res.status).toBe(409);
+    expect(data.error).toBe("No hay una caja abierta en esta sucursal");
   });
 
   it("si descuenta stock y no alcanza, la rechaza", async () => {
@@ -785,6 +802,20 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
     expect(autorizarComprobante).not.toHaveBeenCalled();
   };
 
+  /** Igual que `nadaGuardado`, pero la tx sí se abre (la caja se resuelve adentro): no se crea ni numera nada. */
+  const nadaGuardadoEnTx = () => {
+    for (const creador of creadores) expect(creador).not.toHaveBeenCalled();
+    expect(ensureConsumerFinal).not.toHaveBeenCalled();
+    expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+    expect(triggerStockBajoNotifications).not.toHaveBeenCalled();
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+  };
+
+  const sinCajaAbierta = () =>
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+      createError.conflict("No hay una caja abierta en esta sucursal"),
+    );
+
   const argsDe = (creador: unknown) =>
     (creador as ReturnType<typeof vi.fn>).mock.calls[0] as unknown[];
 
@@ -795,7 +826,9 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       prisma.usuario.findFirst,
       prisma.articulo.findMany,
       prisma.configuracion.findFirst,
-      prisma.caja.findFirst,
+      exigirCajaParaEscritura,
+      resolverSesionCaja,
+      configurarTimeoutLocks,
       prisma.persona.findFirst,
       prisma.$transaction,
       tx.persona.findFirst,
@@ -814,7 +847,18 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
     vi.mocked(prisma.usuario.findFirst).mockResolvedValue(usuarioCaract as any);
     vi.mocked(prisma.articulo.findMany).mockResolvedValue([articuloDb()] as any);
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(configBase as any);
-    vi.mocked(prisma.caja.findFirst).mockResolvedValue({ Id: CAJA_ID } as any);
+    vi.mocked(exigirCajaParaEscritura).mockResolvedValue({ caja: { Id: CAJA_ID } } as any);
+    vi.mocked(resolverSesionCaja).mockResolvedValue({
+      caja: null,
+      autorizacion: {
+        usuarioActivo: true,
+        accesoSucursal: true,
+        sucursalActiva: true,
+        esSuperAdmin: false,
+        esAdministrador: false,
+        permisos: ["ventas:set"],
+      },
+    } as any);
     vi.mocked(prisma.persona.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.$transaction).mockImplementation((async (cb: any) => cb(tx)) as any);
     tx.persona.findFirst.mockResolvedValue({ Id: BigInt(5) });
@@ -1154,42 +1198,76 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
     });
 
     it("formas de pago se controlan antes que la caja", async () => {
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+      sinCajaAbierta();
 
       const res = await POST(pedido({ formasPago: [{ tipoPago: 1, monto: 1 }] }));
 
       expect(res.status).toBe(400);
       expect((await res.json()).error).toContain("El total de formas de pago");
-      expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+      expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
     });
 
-    it("sin caja abierta: 400 'No tienes una caja abierta', buscando la del usuario sin cierre", async () => {
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+    it("sin caja abierta: 409 del resolver de la tx (antes 400), con el actor, la sucursal y ventas:set", async () => {
+      sinCajaAbierta();
 
       const res = await POST(pedido());
 
-      expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: "No tienes una caja abierta" });
-      // La busca el helper de la caja (D8): primero en la sucursal, después en otra
-      expect(vi.mocked(prisma.caja.findFirst).mock.calls[0][0]!.where).toEqual({
-        TenantId: BigInt(TENANT),
-        UsuarioAperturaId: USUARIO_ID,
-        FechaCierre: null,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-        SucursalId: SUCURSAL_ID,
-      });
-      nadaGuardado();
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "No hay una caja abierta en esta sucursal" });
+      expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0].slice(1)).toEqual([
+        { tenantId: BigInt(TENANT), usuarioId: USUARIO_ID, sucursalId: SUCURSAL_ID },
+        { permisoDominio: SET_PERMISSIONS.VENTAS },
+      ]);
+      nadaGuardadoEnTx();
     });
 
-    it("cobro en cuenta corriente sin caja: lo ataja el control general de caja (el mensaje específico de cuenta corriente es inalcanzable)", async () => {
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+    it("sin caja:set o sin ventas:set (releídos en la tx): 403 y no guarda nada", async () => {
+      vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+        createError.forbidden("No tenés permiso para operar la caja de esta sucursal"),
+      );
+
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        error: "No tenés permiso para operar la caja de esta sucursal",
+      });
+      nadaGuardadoEnTx();
+    });
+
+    it("caja de otro responsable en TURNO_UNICO: 403 con el responsable en el mensaje", async () => {
+      vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+        createError.forbidden("La caja está a cargo de Laura: solo el responsable puede operarla"),
+      );
+
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toContain("La caja está a cargo de Laura");
+      nadaGuardadoEnTx();
+    });
+
+    it("timeout de lock o conflicto (409): no guarda nada ni llama a ARCA", async () => {
+      vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+        createError.conflict("La caja está ocupada: reintentá"),
+      );
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(409);
+      expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+      nadaGuardadoEnTx();
+    });
+
+    it("cobro en cuenta corriente sin caja: 409 del resolver", async () => {
+      sinCajaAbierta();
 
       const res = await POST(pedido({ tipoComprobante: 7, clienteId: 5 }));
 
-      expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: "No tienes una caja abierta" });
-      nadaGuardado();
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "No hay una caja abierta en esta sucursal" });
+      nadaGuardadoEnTx();
     });
 
     it("presupuesto con PuestoCajaSeparado y sin caja: igual exige la caja (el modo diferido es solo de las facturas)", async () => {
@@ -1197,13 +1275,13 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
         ...configBase,
         PuestoCajaSeparado: true,
       } as any);
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+      sinCajaAbierta();
 
       const res = await POST(pedido({ tipoComprobante: 4 }));
 
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe("No tienes una caja abierta");
-      nadaGuardado();
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("No hay una caja abierta en esta sucursal");
+      nadaGuardadoEnTx();
     });
   });
 
@@ -1610,27 +1688,29 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
     });
 
     it("Factura B: no busca la caja, pasa cajaId sin definir y esDiferido true", async () => {
-      const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5 }));
+      const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5, formasPago: [] }));
 
       expect(res.status).toBe(201);
-      expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+      expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
+      expect(resolverSesionCaja).toHaveBeenCalledTimes(1);
       const args = argsDe(createFacturaB);
       expect(args).toHaveLength(13);
       expect(args[11]).toBeUndefined();
       expect(args[12]).toBe(true);
     });
 
-    it("no controla las formas de pago: sin formas o con un total distinto, no rechaza", async () => {
+    it("sin formas de pago se acepta; con formas (cualquier total) se rechaza con 400 antes de escribir", async () => {
       const sinFormas = await POST(pedido({ formasPago: [] }));
       const distinto = await POST(pedido({ formasPago: [{ tipoPago: 1, monto: 1 }] }));
 
       expect(sinFormas.status).toBe(201);
-      expect(distinto.status).toBe(201);
-      expect(createFacturaB).toHaveBeenCalledTimes(2);
+      expect(distinto.status).toBe(400);
+      expect(createFacturaB).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     });
 
     it("la respuesta trae esDiferido true y arcaStatus null, y no llama a ARCA", async () => {
-      const res = await POST(pedido());
+      const res = await POST(pedido({ formasPago: [] }));
       const data = await res.json();
 
       expect(res.status).toBe(201);
@@ -1646,7 +1726,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       const res = await POST(pedido({ tipoComprobante: 1, clienteId: 5, formasPago: [] }));
 
       expect(res.status).toBe(201);
-      expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+      expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
       const args = argsDe(createFacturaA);
       expect(args[11]).toBeUndefined();
       expect(args[12]).toBe(true);
@@ -1656,7 +1736,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       const res = await POST(pedido({ tipoComprobante: 3, clienteId: 5, formasPago: [] }));
 
       expect(res.status).toBe(201);
-      expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+      expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
       const args = argsDe(createFacturaC);
       expect(args[9]).toBeUndefined();
       expect(args[10]).toBe(true);
@@ -1670,19 +1750,19 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(presupuesto.status).toBe(201);
       expect(remito.status).toBe(201);
       expect(sinSumar.status).toBe(400);
-      // La del tercero se rechaza por las formas de pago antes de buscar la caja
-      expect(prisma.caja.findFirst).toHaveBeenCalledTimes(2);
+      // La del tercero se rechaza por las formas de pago antes de abrir la tx
+      expect(exigirCajaParaEscritura).toHaveBeenCalledTimes(2);
       expect(argsDe(createPresupuesto)[9]).toBe(CAJA_ID);
       expect(argsDe(createRemito)[9]).toBe(CAJA_ID);
     });
 
     it("Cuenta corriente de cliente: no es diferida, exige caja", async () => {
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+      sinCajaAbierta();
 
       const res = await POST(pedido({ tipoComprobante: 7, clienteId: 5 }));
 
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe("No tienes una caja abierta");
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("No hay una caja abierta en esta sucursal");
     });
 
     it("sin PuestoCajaSeparado la factura no es diferida", async () => {
@@ -1947,7 +2027,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
     });
 
     it("en un rechazo (sin caja) no avisa", async () => {
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+      sinCajaAbierta();
 
       await POST(pedido());
 
@@ -2073,75 +2153,377 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
     });
   });
 
-  /* ------------- Caja abierta en otra sucursal (tarea 6: D8, R10) ------------- */
+  /* ------------- Caracterización CAJA-001 T02: diferido, crédito y estado ------------- */
 
-  describe("caja abierta en otra sucursal (SPEC-VENT-001, tarea 6)", () => {
-    const MSG_NORTE = "Tu caja está abierta en Norte: cambiá a esa sucursal";
+  describe("diferido vs cuenta corriente vs estado fiscal (SPEC-CAJA-001 T02, caracterización)", () => {
+    const conPuestoSeparado = () =>
+      vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+        ...configBase,
+        PuestoCajaSeparado: true,
+      } as any);
 
-    const cajaEnNorte = () =>
-      vi
-        .mocked(prisma.caja.findFirst)
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ Id: BigInt(21), Sucursal: { Nombre: "Norte" } } as any);
+    it("diferido con formas de pago en el payload: 400 antes de escribir (no quedan FormaPago huérfanas)", async () => {
+      conPuestoSeparado();
 
-    it("sin caja en la sucursal pero con una abierta en Norte: 400 con el mensaje exacto y no guarda nada", async () => {
-      cajaEnNorte();
-
-      const res = await POST(pedido());
+      const res = await POST(
+        pedido({ tipoComprobante: 2, clienteId: 5, formasPago: [{ tipoPago: 1, monto: 500 }] }),
+      );
 
       expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: MSG_NORTE });
-      expect(prisma.caja.findFirst).toHaveBeenCalledTimes(2);
+      expect((await res.json()).error).toContain("venta diferida no lleva formas de pago");
+      nadaGuardado();
+      expect(resolverSesionCaja).not.toHaveBeenCalled();
+    });
+
+    it("diferido con una forma CUENTA_CORRIENTE: también se rechaza (el diferido no lleva formas)", async () => {
+      conPuestoSeparado();
+
+      const res = await POST(
+        pedido({ tipoComprobante: 2, clienteId: 5, formasPago: [{ tipoPago: 4, monto: 500 }] }),
+      );
+
+      expect(res.status).toBe(400);
       nadaGuardado();
     });
 
-    it("la segunda búsqueda mira las otras sucursales del mismo comercio y usuario", async () => {
-      cajaEnNorte();
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("venta común a cuenta corriente: se acepta sin validar ActivarCtaCte ni el límite del cliente y el creador recibe la forma", async () => {
+      const res = await POST(
+        pedido({ tipoComprobante: 2, clienteId: 5, formasPago: [{ tipoPago: 4, monto: 500 }] }),
+      );
 
-      await POST(pedido());
+      expect(res.status).toBe(201);
+      const args = argsDe(createFacturaB);
+      expect((args[1] as any).formasPago).toEqual([{ tipoPago: 4, monto: 500 }]);
+      expect(args[11]).toBe(CAJA_ID);
+      expect(args[12]).toBe(false);
+    });
 
-      expect(vi.mocked(prisma.caja.findFirst).mock.calls[1][0]!.where).toEqual({
-        TenantId: BigInt(TENANT),
-        UsuarioAperturaId: USUARIO_ID,
-        FechaCierre: null,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-        SucursalId: { not: SUCURSAL_ID },
-      });
+    it("la caja se resuelve DENTRO de la transacción, después del timeout de locks y antes del número", async () => {
+      const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5 }));
+
+      expect(res.status).toBe(201);
+      const orden = (m: unknown) =>
+        (m as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder[0];
+      expect(orden(prisma.$transaction)).toBeLessThan(orden(configurarTimeoutLocks));
+      expect(orden(configurarTimeoutLocks)).toBeLessThan(orden(exigirCajaParaEscritura));
+      expect(orden(exigirCajaParaEscritura)).toBeLessThan(orden(getNextNumeroComprobante));
+      expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][0]).toBe(tx);
+    });
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("recibo de cuenta corriente (tipo 7) con PuestoCajaSeparado: no es diferido, recibe caja y sucursal y exige que las formas sumen", async () => {
+      conPuestoSeparado();
+
+      const ok = await POST(pedido({ tipoComprobante: 7, clienteId: 5 }));
+      const sinFormas = await POST(pedido({ tipoComprobante: 7, clienteId: 5, formasPago: [] }));
+
+      expect(ok.status).toBe(201);
+      expect((await ok.json()).comprobante.esDiferido).toBe(false);
+      const args = argsDe(createCuentaCorrienteCliente);
+      expect(args[7]).toBe(CAJA_ID);
+      expect(args[8]).toBe(SUCURSAL_ID);
+      expect(sinFormas.status).toBe(400);
+    });
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("un diferido queda fuera de ARCA y de la respuesta fiscal: arcaStatus null aunque la facturación electrónica esté habilitada", async () => {
+      conPuestoSeparado();
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+
+      const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5, formasPago: [] }));
+      const { comprobante } = await res.json();
+
+      expect(comprobante.esDiferido).toBe(true);
+      expect(comprobante.arcaStatus).toBeNull();
+      expect(comprobante.cae).toBeUndefined();
+      expect(autorizarComprobante).not.toHaveBeenCalled();
+    });
+  });
+
+  /* ------------- Caja de la sucursal de la venta (CAJA-3), resuelta en la tx (T07) ------------- */
+
+  describe("caja de la sucursal de la venta (CAJA-001 T07)", () => {
+    it("sin caja en la sucursal: 409 del resolver y no guarda nada (ya no hay aviso de 'caja abierta en otra sucursal')", async () => {
+      sinCajaAbierta();
+
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "No hay una caja abierta en esta sucursal" });
+      nadaGuardadoEnTx();
     });
 
     it("también rechaza un Presupuesto y una cuenta corriente de cliente", async () => {
-      cajaEnNorte();
+      sinCajaAbierta();
       const presupuesto = await POST(pedido({ tipoComprobante: 4 }));
-      cajaEnNorte();
       const ctaCte = await POST(pedido({ tipoComprobante: 7, clienteId: 5 }));
 
-      expect(presupuesto.status).toBe(400);
-      expect((await presupuesto.json()).error).toBe(MSG_NORTE);
-      expect(ctaCte.status).toBe(400);
-      expect((await ctaCte.json()).error).toBe(MSG_NORTE);
-      nadaGuardado();
+      expect(presupuesto.status).toBe(409);
+      expect(ctaCte.status).toBe(409);
+      nadaGuardadoEnTx();
     });
 
-    it("con la caja abierta en la sucursal no hace la segunda búsqueda", async () => {
+    it("con la caja abierta en la sucursal resuelve una sola vez y la pasa al creador", async () => {
       const res = await POST(pedido());
 
       expect(res.status).toBe(201);
-      expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+      expect(exigirCajaParaEscritura).toHaveBeenCalledTimes(1);
+      expect(argsDe(createFacturaB)[11]).toBe(CAJA_ID);
     });
 
-    it("en modo diferido (factura con PuestoCajaSeparado) no busca la caja, ni siquiera la de otra sucursal", async () => {
+    it("en modo diferido (factura con PuestoCajaSeparado) toma la autorización de la sucursal pero no exige caja", async () => {
       vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
         ...configBase,
         PuestoCajaSeparado: true,
       } as any);
       vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
-      cajaEnNorte();
+      sinCajaAbierta();
 
-      const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5 }));
+      const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5, formasPago: [] }));
 
       expect(res.status).toBe(201);
-      expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+      expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
+      expect(resolverSesionCaja).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  /* ------------- Matriz transversal de caja (CAJA-001 T07): actor, body y medios ------------- */
+
+  describe("matriz transversal de caja (CAJA-001 T07)", () => {
+    it("el tenant, el actor, el empleado, la sucursal y la caja nunca salen del body", async () => {
+      const res = await POST(
+        pedido({
+          tenantId: 999,
+          usuarioId: 999,
+          empleadoId: 999,
+          sucursalId: 999,
+          cajaId: 999,
+          responsableId: 999,
+        }),
+      );
+
+      expect(res.status).toBe(201);
+      expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][1]).toEqual({
+        tenantId: BigInt(TENANT),
+        usuarioId: USUARIO_ID,
+        sucursalId: SUCURSAL_ID,
+      });
+      const a = argsDe(createFacturaB);
+      expect(a[2]).toBe(BigInt(TENANT));
+      expect(a[3]).toBe(USUARIO_ID);
+      expect(a[4]).toBe(EMPLEADO_ID);
+      expect(a[10]).toBe(SUCURSAL_ID);
+      expect(a[11]).toBe(CAJA_ID);
+    });
+
+    it("COMPARTIDA: quien vende es el actor aunque la caja la haya abierto otro usuario", async () => {
+      vi.mocked(exigirCajaParaEscritura).mockResolvedValue({
+        caja: { Id: CAJA_ID, UsuarioAperturaId: BigInt(99) },
+        modalidad: "COMPARTIDA",
+      } as any);
+
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(201);
+      expect(argsDe(createFacturaB)[3]).toBe(USUARIO_ID);
+      expect(argsDe(createFacturaB)[11]).toBe(CAJA_ID);
+    });
+
+    it.each([0, 6, 99, -1, 2.5])(
+      "tipoPago %s en el body: 400 antes de abrir la transacción, sin lock ni creador",
+      async (tipoPago) => {
+        const res = await POST(pedido({ formasPago: [{ tipoPago, monto: 500 }] }));
+
+        expect(res.status).toBe(400);
+        nadaGuardado();
+        expect(configurarTimeoutLocks).not.toHaveBeenCalled();
+        expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
+      },
+    );
+
+    it("varias líneas del mismo medio llegan una por una al creador (no se juntan)", async () => {
+      const res = await POST(
+        pedido({
+          formasPago: [
+            { tipoPago: 1, monto: 200 },
+            { tipoPago: 1, monto: 300 },
+          ],
+        }),
+      );
+
+      expect(res.status).toBe(201);
+      expect((argsDe(createFacturaB)[1] as any).formasPago).toEqual([
+        { tipoPago: 1, monto: 200 },
+        { tipoPago: 1, monto: 300 },
+      ]);
+    });
+
+    it("la transacción de la venta lleva timeout de 30 s", async () => {
+      await POST(pedido());
+
+      expect(vi.mocked(prisma.$transaction).mock.calls[0][1]).toEqual({ timeout: 30000 });
+    });
+
+    it("403 del resolver: no se crea nada, no se numera y no se llama a ARCA", async () => {
+      vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+        createError.forbidden("No tenés permiso para operar la caja de esta sucursal"),
+      );
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+
+      const res = await POST(pedido());
+
+      expect(res.status).toBe(403);
+      nadaGuardadoEnTx();
+      expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CAJA-001 T02 (caracterización): GET y PATCH de comprobantes. El estado
+// comercial de una factura vive en Comprobante_Factura.Estado y el fiscal en
+// FacturaElectronica.Estado; el PATCH decide por el fiscal y no toca el
+// comercial. Fijan el estado ACTUAL; no son requisitos nuevos.
+// ---------------------------------------------------------------------------
+describe("GET y PATCH /api/comprobantes: caracterización CAJA-001 T02 (estado comercial vs fiscal, sucursal)", () => {
+  const patch = (body: Record<string, unknown>) =>
+    new NextRequest("http://localhost:3000/api/comprobantes", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, tenantId: 7 } as any);
+    vi.mocked(prisma.comprobante.findUnique).mockReset();
+    vi.mocked(prisma.comprobante.update).mockResolvedValue({} as any);
+    vi.mocked(prisma.facturaElectronica.update).mockResolvedValue({} as any);
+    vi.mocked(datosImpresionDeComprobanteONulo).mockResolvedValue(null as any);
+  });
+
+  describe("GET", () => {
+    const comprobanteBasico = {
+      Id: 55,
+      TenantId: 7,
+      Numero: 12,
+      TipoComprobante: 2,
+      Total: "100.00",
+      Fecha: new Date("2026-12-01T12:00:00Z"),
+      Comprobante_Factura: null,
+      Comprobante_CuentaCorriente: null,
+    };
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("pide ventas:get y filtra por Id y comercio, sin sucursal", async () => {
+      vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobanteBasico as any);
+
+      const res = await GET(new NextRequest("http://localhost:3000/api/comprobantes?id=55"));
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(getAuthContext).mock.calls[0][0]).toMatchObject({ permission: "ventas:get" });
+      const arg = vi.mocked(prisma.comprobante.findUnique).mock.calls[0][0] as any;
+      expect(arg.where).toEqual({ Id: BigInt(55), TenantId: BigInt(7) });
+      expect(arg.where).not.toHaveProperty("SucursalId");
+      // Sin detalle=true no se incluye ninguna relación (ni estado comercial ni fiscal)
+      expect(arg.include).toEqual({});
+    });
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("con detalle=true trae por separado Comprobante_Factura (estado comercial), FacturaElectronica (fiscal) y FormaPago", async () => {
+      vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobanteBasico as any);
+
+      await GET(new NextRequest("http://localhost:3000/api/comprobantes?id=55&detalle=true"));
+
+      const include = (vi.mocked(prisma.comprobante.findUnique).mock.calls[0][0] as any).include;
+      expect(include.FormaPago).toBe(true);
+      expect(include.FacturaElectronica).toBe(true);
+      expect(include.Comprobante_Factura).toBeDefined();
+      expect(include.DetalleComprobante).toBe(true);
+    });
+  });
+
+  describe("PATCH", () => {
+    const comprobante = (estadoFe: string | null) => ({
+      Id: BigInt(55),
+      TipoComprobante: 2,
+      FacturaElectronica: estadoFe ? { Id: BigInt(9), Estado: estadoFe } : null,
+    });
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("pide ventas:set (no un permiso fiscal ni de caja) y busca por Id y comercio, sin sucursal, incluyendo la FacturaElectronica", async () => {
+      vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobante("RECHAZADO") as any);
+
+      const res = await PATCH(patch({ comprobanteId: 55, fecha: "2026-12-01" }));
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(getAuthContext).mock.calls[0][0]).toMatchObject({ permission: "ventas:set" });
+      const arg = vi.mocked(prisma.comprobante.findUnique).mock.calls[0][0] as any;
+      expect(arg.where).toEqual({ Id: BigInt(55), TenantId: BigInt(7) });
+      expect(arg.include).toEqual({ FacturaElectronica: true });
+    });
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it.each(["PENDIENTE", "AUTORIZADO"])(
+      "la edición se decide por FacturaElectronica.Estado: con FE %s responde 400 y no escribe nada",
+      async (estado) => {
+        vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobante(estado) as any);
+
+        const res = await PATCH(patch({ comprobanteId: 55, fecha: "2026-12-01" }));
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: "Solo se pueden editar comprobantes con FE rechazada" });
+        expect(prisma.comprobante.update).not.toHaveBeenCalled();
+        expect(prisma.facturaElectronica.update).not.toHaveBeenCalled();
+      },
+    );
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("corregir un rechazo no toca el estado comercial: el comprobante solo cambia Fecha y la FE vuelve a PENDIENTE, en dos escrituras sin transacción", async () => {
+      vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(comprobante("RECHAZADO") as any);
+
+      const res = await PATCH(patch({ comprobanteId: 55, fecha: "2026-12-01" }));
+
+      expect(res.status).toBe(200);
+      const data = (vi.mocked(prisma.comprobante.update).mock.calls[0][0] as any).data;
+      expect(Object.keys(data)).toEqual(["Fecha"]);
+      expect(data).not.toHaveProperty("Estado");
+      expect(prisma.facturaElectronica.update).toHaveBeenCalledWith({
+        where: { Id: BigInt(9) },
+        data: { Estado: "PENDIENTE", Observaciones: null, CAE: null, CAEFchVto: null, Resultado: null },
+      });
+      expect(vi.mocked(prisma.comprobante.update).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(prisma.facturaElectronica.update).mock.invocationCallOrder[0],
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    // Caracterización CAJA-001 T02: comportamiento actual
+    it("mensajes y códigos actuales: 404, sin FE, body incompleto, tipo inválido (la nota de crédito no cambia de letra)", async () => {
+      vi.mocked(prisma.comprobante.findUnique).mockResolvedValueOnce(null);
+      const noExiste = await PATCH(patch({ comprobanteId: 55, fecha: "2026-12-01" }));
+      expect(noExiste.status).toBe(404);
+      expect(await noExiste.json()).toEqual({ error: "Comprobante no encontrado" });
+
+      vi.mocked(prisma.comprobante.findUnique).mockResolvedValueOnce(comprobante(null) as any);
+      const sinFe = await PATCH(patch({ comprobanteId: 55, fecha: "2026-12-01" }));
+      expect(sinFe.status).toBe(400);
+      expect(await sinFe.json()).toEqual({ error: "Este comprobante no tiene factura electrónica asociada" });
+
+      const incompleto = await PATCH(patch({ comprobanteId: 55 }));
+      expect(incompleto.status).toBe(400);
+      expect(await incompleto.json()).toEqual({
+        error: "comprobanteId y fecha o tipoComprobante son requeridos",
+      });
+
+      vi.mocked(prisma.comprobante.findUnique).mockResolvedValueOnce({
+        ...comprobante("RECHAZADO"),
+        TipoComprobante: 6,
+      } as any);
+      const tipoInvalido = await PATCH(patch({ comprobanteId: 55, tipoComprobante: 1 }));
+      expect(tipoInvalido.status).toBe(400);
+      expect(await tipoInvalido.json()).toEqual({ error: "Tipo de comprobante inválido" });
+      expect(prisma.comprobante.update).not.toHaveBeenCalled();
     });
   });
 });

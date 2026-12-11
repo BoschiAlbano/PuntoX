@@ -7,7 +7,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PermisoError } from "@/lib/requirePermiso";
-import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import {
+  ALL_PERMISSIONS,
+  GET_PERMISSIONS,
+  PAGE_PERMISSIONS,
+  SET_PERMISSIONS,
+} from "@/lib/constants/comprobantes";
 import * as certificados from "./configuracion/fiscal/certificados/route";
 import * as puntosVenta from "./configuracion/fiscal/puntos-venta/route";
 import * as arcaVerificar from "./configuracion/fiscal/arca/verificar/route";
@@ -17,6 +22,8 @@ import * as reprocesar from "./facturacion/electronica/[id]/reprocesar/route";
 import * as bulkReprocesar from "./facturacion/electronica/bulk-reprocesar/route";
 import * as onboarding from "./onboarding/complete/route";
 import * as tenant from "./tenant/route";
+import * as roles from "./roles/route";
+import * as empleados from "./empleados/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -45,6 +52,19 @@ const casos: [string, Handler, string, string][] = [
   ["POST reprocesar en lote", bulkReprocesar.POST, "POST", SET_PERMISSIONS.VENTAS],
   ["POST completar onboarding", onboarding.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
   ["PUT nombre del comercio", tenant.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
+  // CAJA-001 T04: el cambio de permisos y la baja de un rol toman el lock auth-rol
+  ["PATCH rol (cambio de permisos)", roles.PATCH, "PATCH", SET_PERMISSIONS.EMPLEADOS],
+  ["DELETE rol", roles.DELETE, "DELETE", SET_PERMISSIONS.EMPLEADOS],
+  // CAJA-001 T14: alta, cambio de rol/sucursales, bloqueo y baja de usuario toman auth-usuario
+  ["POST empleado (alta con rol/sucursales)", empleados.POST, "POST", SET_PERMISSIONS.EMPLEADOS],
+  ["PUT empleado (cambio de rol/sucursales)", empleados.PUT, "PUT", SET_PERMISSIONS.EMPLEADOS],
+  ["PATCH empleado (bloqueo/desbloqueo)", empleados.PATCH, "PATCH", SET_PERMISSIONS.EMPLEADOS],
+  ["DELETE empleado (baja)", empleados.DELETE, "DELETE", SET_PERMISSIONS.EMPLEADOS],
+  // CAJA-001 T14: `GET /api/caja` y `GET /api/cajas` NO están en esta tabla a propósito:
+  // llaman a `getAuthContext` sin `permission` y autorizan en la ruta con capacidades
+  // releídas de la base (`caja:get` o supervisión page+get, ADMIN/SUPERADMIN). Se
+  // prueban en `caja/route.test.ts` y `cajas/route.test.ts`. `POST /api/caja` sí
+  // exige `caja:set` en `getAuthContext` (también cubierto ahí).
 ];
 
 describe("permisos de rutas corregidas en la revisión", () => {
@@ -57,5 +77,25 @@ describe("permisos de rutas corregidas en la revisión", () => {
     const res = await handler(req(method));
     expect(res.status).toBe(403);
     expect(vi.mocked(getAuthContext).mock.calls[0][0]).toMatchObject({ permission: permiso });
+  });
+});
+
+describe("módulo caja_supervision (CAJA-001 T04)", () => {
+  it("está en el catálogo con sus tres niveles", () => {
+    expect(PAGE_PERMISSIONS.CAJA_SUPERVISION).toBe("caja_supervision:page");
+    expect(GET_PERMISSIONS.CAJA_SUPERVISION).toBe("caja_supervision:get");
+    expect(SET_PERMISSIONS.CAJA_SUPERVISION).toBe("caja_supervision:set");
+    expect(ALL_PERMISSIONS).toEqual(
+      expect.arrayContaining([
+        "caja_supervision:page",
+        "caja_supervision:get",
+        "caja_supervision:set",
+      ]),
+    );
+  });
+
+  it("es independiente de caja: no comparte claves con el módulo Caja", () => {
+    expect(GET_PERMISSIONS.CAJA_SUPERVISION).not.toBe(GET_PERMISSIONS.CAJA);
+    expect(SET_PERMISSIONS.CAJA_SUPERVISION).not.toBe(SET_PERMISSIONS.CAJA);
   });
 });

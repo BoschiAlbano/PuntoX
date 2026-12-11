@@ -1,6 +1,11 @@
 import { useCaja } from "@/hooks/useCaja";
 import { ModalAbrirCaja } from "@/components/caja/ModalAbrirCaja";
-import CajaResumenCompartido from "@/components/caja/CajaResumenCompartido";
+import { ModalCerrarCaja, type DatosCierre } from "@/components/caja/ModalCerrarCaja";
+import { EstadoSesionCaja as EstadoSesion } from "@/components/caja/EstadoSesionCaja";
+import CajaResumenCompartido, {
+  AvisoListaTruncada,
+  presentarResumenCaja,
+} from "@/components/caja/CajaResumenCompartido";
 import {
   Button,
   Card,
@@ -29,14 +34,10 @@ import {
 } from "@heroui/react";
 import {
   Eye,
-  FileText,
   Lock,
-  TrendingDown,
+  ShieldAlert,
   TrendingUp,
   Unlock,
-  DollarSign,
-  Coins,
-  CheckCircle2,
   AlertTriangle,
   Printer,
   FileCheck,
@@ -47,7 +48,6 @@ import {
 } from "lucide-react";
 import React, { useState, useCallback, useMemo, useEffect } from "react";
 import { LoadingComponent } from "../loading/loading";
-import { handleNumberInput } from "@/lib/input/number";
 import {
   TIPO_MOVIMIENTO,
   TIPO_COMPROBANTE_VENTA,
@@ -56,6 +56,7 @@ import {
 import { parseArcaObservations } from "@/lib/constants/arca-errors";
 import { ReporteCajaImprimible } from "./ReporteCajaImprimible";
 import { useReactToPrint } from "react-to-print";
+import { ETIQUETA_SIN_AUTOR_CIERRE } from "@/lib/caja/presentacionCierre";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
@@ -65,6 +66,7 @@ import { usePlanFeatures } from "@/hooks/usePlanFeatures";
 const movimientosColumns: Column[] = [
   { uid: "fecha", name: "Fecha", sortable: false },
   { uid: "descripcion", name: "Descripción", sortable: false },
+  { uid: "usuario", name: "Usuario", sortable: false },
   { uid: "facturaElectronica", name: "FE", sortable: false, align: "center" },
   { uid: "tipo", name: "Tipo", sortable: false, align: "center" },
   {
@@ -92,6 +94,9 @@ export default function CajaActual({
 }) {
   const {
     cajaActual,
+    sesion,
+    resumenFinanciero,
+    listaMovimientos,
     isLoading,
     isFetching,
     isOpening,
@@ -103,7 +108,6 @@ export default function CajaActual({
     fetchDetalleComprobante, // We need to add this to hook
   } = useCaja({
     enableCaja: true,
-    enableResumen: true,
   });
 
   const queryClient = useQueryClient();
@@ -159,7 +163,6 @@ export default function CajaActual({
     useDisclosure();
   const isCerrarOpen = propIsCerrarOpen ?? _isCerrarOpen;
   const onCerrarChange = propOnCerrarChange ?? _onCerrarChange;
-  const [montoCierre, setMontoCierre] = useState("");
 
   // Detalle Comprobante via navigation
   const router = useRouter();
@@ -257,44 +260,34 @@ export default function CajaActual({
     [filteredMovimientos.length, movPage],
   );
 
-  // Cálculos para el cierre de caja
-  const totalEntradasDia = useMemo(() => {
-    if (!cajaActual) return 0;
-    return (
-      Number(cajaActual.TotalEntradaEfectivo || 0) +
-      Number(cajaActual.TotalEntradaTarjeta || 0) +
-      Number(cajaActual.TotalEntradaTransf || 0) +
-      Number(cajaActual.TotalEntradaCheque || 0) +
-      Number(cajaActual.TotalEntradaCtaCte || 0)
-    );
-  }, [cajaActual]);
-
-  const totalSalidasDia = useMemo(() => {
-    if (!cajaActual) return 0;
-    return (
-      Number(cajaActual.TotalSalidaEfectivo || 0) +
-      Number(cajaActual.TotalSalidaTarjeta || 0) +
-      Number(cajaActual.TotalSalidaTransf || 0) +
-      Number(cajaActual.TotalSalidaCheque || 0) +
-      Number(cajaActual.TotalSalidaCtaCte || 0)
-    );
-  }, [cajaActual]);
-
-  // Ganancia neta del día = total entradas - total salidas
-  const gananciaDelDia = useMemo(
-    () => totalEntradasDia - totalSalidasDia,
-    [totalEntradasDia, totalSalidasDia],
+  // Resumen que presenta la pantalla, el modal de cierre y el reporte: sale del
+  // `resumenFinanciero` del backend (ledger completo); acá no se suma nada.
+  const cierre = useMemo(
+    () =>
+      cajaActual ? presentarResumenCaja(cajaActual, resumenFinanciero) : null,
+    [cajaActual, resumenFinanciero],
   );
 
-  // Efectivo esperado en el cajón = apertura + entradas efectivo - salidas efectivo
-  const efectivoEsperado = useMemo(() => {
-    if (!cajaActual) return 0;
-    return (
-      Number(cajaActual.MontoInicial || 0) +
-      Number(cajaActual.TotalEntradaEfectivo || 0) -
-      Number(cajaActual.TotalSalidaEfectivo || 0)
-    );
-  }, [cajaActual]);
+  // Capacidades de la sesión: las decide el backend, la UI sólo las lee.
+  const capacidades = sesion?.capacidades;
+  const puedeCerrarOrdinario = !!capacidades?.cerrarOrdinariamente;
+  const puedeCerrarExcepcional =
+    !puedeCerrarOrdinario && !!capacidades?.cerrarExcepcionalmente;
+  const modoCierre = puedeCerrarOrdinario ? "ORDINARIO" : "EXCEPCIONAL";
+  const responsableNombre =
+    sesion?.responsable?.nombre ??
+    cajaActual?.UsuarioApertura?.NombreCompleto ??
+    cajaActual?.UsuarioApertura?.Nombre ??
+    null;
+
+  // Nombres de quienes figuran en el resumen (para rotular el autor de cada gasto).
+  const autoresPorId = useMemo(() => {
+    const mapa = new Map<string, string>();
+    for (const u of cierre?.porUsuario ?? []) {
+      if (u.usuarioId) mapa.set(u.usuarioId, u.nombre);
+    }
+    return mapa;
+  }, [cierre]);
 
   const handleViewTicket = (comprobanteId: number) => {
     router.push(`/comprobantes/${comprobanteId}`);
@@ -464,6 +457,22 @@ export default function CajaActual({
               ) : null}
             </div>
           );
+        case "usuario": {
+          // Movimiento: quien lo registró. Gasto: autor si está en el resumen; los
+          // anteriores a la autoría se muestran como histórico, nunca a nombre de otro.
+          const autor = mov._esGasto
+            ? mov._gasto?.UsuarioId != null
+              ? (autoresPorId.get(String(mov._gasto.UsuarioId)) ?? "-")
+              : ETIQUETA_SIN_AUTOR_CIERRE
+            : mov.Usuario?.Nombre || "-";
+          return (
+            <span
+              className={`text-sm ${autor === ETIQUETA_SIN_AUTOR_CIERRE ? "text-slate-400 italic" : "text-slate-700"}`}
+            >
+              {autor}
+            </span>
+          );
+        }
         case "facturaElectronica":
           if (mov._esGasto) {
             return (
@@ -708,6 +717,7 @@ export default function CajaActual({
       handleReimprimirTicket,
       handleEmitirFaSingle,
       tieneAFIP,
+      autoresPorId,
     ],
   );
 
@@ -763,35 +773,40 @@ export default function CajaActual({
     );
   }
 
-  const handleCerrarCaja = async () => {
-    // El efectivo contado es obligatorio: si no quedó nada, se escribe 0.
-    // (Antes un campo vacío se tomaba como 0 y cerraba con faltante.)
-    const monto = parseFloat(montoCierre.trim().replace(",", "."));
-
-    if (isNaN(monto) || monto < 0) {
+  const handleConfirmarCierre = async (datos: DatosCierre) => {
+    // Ordinario: el servidor toma la caja de la sesión. Excepcional: se manda la
+    // caja que se cierra y el motivo (se rechaza si ya no es la abierta).
+    const respuesta = await cerrarCaja({
+      montoCierre: datos.montoCierre,
+      motivoDiferencia: datos.motivoDiferencia,
+      ...(modoCierre === "EXCEPCIONAL"
+        ? {
+            cajaId: cajaActual!.Id,
+            motivoCierreExcepcional: datos.motivoCierreExcepcional,
+          }
+        : {}),
+    });
+    onCerrarChange();
+    addToast({
+      title: "Caja cerrada",
+      description:
+        modoCierre === "EXCEPCIONAL"
+          ? "La caja se cerró exitosamente (cierre excepcional)"
+          : "La caja se cerró exitosamente",
+      color: "success",
+    });
+    if ((respuesta.pendientesExceptuados ?? 0) > 0) {
       addToast({
-        title: "Error",
-        description: "Debe ingresar un monto numérico válido mayor o igual a 0",
-        color: "danger",
+        title: "Cobros pendientes sin resolver",
+        description: `El cierre excepcional dejó ${respuesta.pendientesExceptuados} cobro(s) pendiente(s) de esta sucursal. Siguen pendientes: cobralos en la próxima caja.`,
+        color: "warning",
       });
-      return;
     }
-
-    try {
-      await cerrarCaja(monto);
-      onCerrarChange();
-      setMontoCierre("");
+    if (respuesta.pendientesNoAsignados > 0) {
       addToast({
-        title: "Caja cerrada",
-        description: "La caja se cerró exitosamente",
-        color: "success",
-      });
-    } catch (error) {
-      console.error(error);
-      addToast({
-        title: "Error",
-        description: "No se pudo cerrar la caja",
-        color: "danger",
+        title: "Cobros pendientes sin sucursal",
+        description: `Hay ${respuesta.pendientesNoAsignados} cobro(s) pendiente(s) históricos sin sucursal asignada. No bloquearon este cierre.`,
+        color: "warning",
       });
     }
   };
@@ -834,9 +849,9 @@ export default function CajaActual({
               Caja Actual
             </h1>
             <p className="text-slate-500 text-sm">
-              {cajaActual.UsuarioApertura?.NombreCompleto ||
-                cajaActual.UsuarioApertura?.Nombre ||
-                "Usuario"}
+              Abierta por {responsableNombre || "Usuario"}
+              {" · "}
+              {formatDate(cajaActual.FechaApertura)}
             </p>
           </div>
         </div>
@@ -849,17 +864,38 @@ export default function CajaActual({
           >
             Reporte
           </Button>
-          <Button
-            onPress={() => onCerrarChange()}
-            className="flex-1 sm:flex-none bg-[#0F2233] text-white font-semibold px-4 h-9 rounded-xl gap-2 hover:bg-[#0F2233]/80 transition-all shadow-sm text-sm"
-            startContent={<Lock size={14} strokeWidth={2.5} />}
-          >
-            Cerrar Caja
-          </Button>
+          {puedeCerrarOrdinario && (
+            <Button
+              onPress={() => onCerrarChange()}
+              className="flex-1 sm:flex-none bg-[#0F2233] text-white font-semibold px-4 h-9 rounded-xl gap-2 hover:bg-[#0F2233]/80 transition-all shadow-sm text-sm"
+              startContent={<Lock size={14} strokeWidth={2.5} />}
+            >
+              Cerrar Caja
+            </Button>
+          )}
+          {puedeCerrarExcepcional && (
+            <Button
+              onPress={() => onCerrarChange()}
+              className="flex-1 sm:flex-none bg-amber-600 text-white font-semibold px-4 h-9 rounded-xl gap-2 hover:bg-amber-700 transition-all shadow-sm text-sm"
+              startContent={<ShieldAlert size={14} strokeWidth={2.5} />}
+            >
+              Cierre excepcional
+            </Button>
+          )}
         </div>
       </div>
 
-      <CajaResumenCompartido cajaActual={cajaActual} isLoading={isLoading}>
+      <EstadoSesion
+        sesion={sesion}
+        caja={cajaActual}
+        puedeCerrarExcepcional={puedeCerrarExcepcional}
+      />
+
+      <CajaResumenCompartido
+        caja={cajaActual}
+        resumenFinanciero={resumenFinanciero}
+        isLoading={isLoading}
+      >
         {/* Movements Table Section */}
         <div className="flex flex-col gap-2">
           <h2 className="text-base sm:text-lg font-semibold flex items-center gap-2">
@@ -867,6 +903,7 @@ export default function CajaActual({
             Movimientos
           </h2>
         </div>
+        <AvisoListaTruncada listaMovimientos={listaMovimientos} />
         <Card className="shadow-sm border-none bg-white rounded-2xl">
           <CardBody className="p-0">
             <GenericTable
@@ -963,283 +1000,30 @@ export default function CajaActual({
         </Card>
       </CajaResumenCompartido>
 
-      <div style={{ display: "none" }}>
-        <div ref={reporteCajaRef}>
-          {cajaActual && (
-            <ReporteCajaImprimible
-              cajaActual={cajaActual as any}
-              nombreEmpresa={
-                configuracion?.nombreFantasia || configuracion?.razonSocial
-              }
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Modal Cerrar Caja */}
-      <Modal
-        isOpen={isCerrarOpen}
-        onOpenChange={onCerrarChange}
-        backdrop="opaque"
-        placement="center"
-        classNames={{
-          backdrop: "bg-slate-900/50 backdrop-blur-md z-[999]",
-          wrapper: "z-[1000]",
-          base: "font-sans bg-white rounded-[24px] shadow-2xl border border-slate-100 max-w-md",
-          header: "border-b border-slate-100 pb-4 pt-5 px-6",
-          body: "py-5 px-6",
-          footer: "border-t border-slate-100 py-4 px-6",
-          closeButton: "hover:bg-slate-100 text-slate-400 mt-2 mr-2 rounded-xl",
-        }}
-      >
-        <ModalContent>
-          {(onClose) => {
-            const montoIngresado =
-              parseFloat(montoCierre.replace(",", ".")) || 0;
-            const diferencia = montoCierre.trim()
-              ? montoIngresado - efectivoEsperado
-              : null;
-
-            return (
-              <>
-                {/* ─── Header ──────────────────────────────────────────── */}
-                <ModalHeader className="flex items-center gap-3">
-                  <div className="p-2 rounded-xl bg-[#67afc3]/10 border border-[#67afc3]/20 text-[#67afc3] shrink-0">
-                    <Lock size={18} strokeWidth={2.5} />
-                  </div>
-                  <div>
-                    <span className="text-lg font-extrabold text-slate-800 leading-none">
-                      Cierre de Caja
-                    </span>
-                    <p className="text-[11px] text-slate-400 font-medium mt-0.5 capitalize">
-                      {new Date().toLocaleDateString("es-AR", {
-                        weekday: "long",
-                        day: "2-digit",
-                        month: "long",
-                        year: "numeric",
-                      })}
-                    </p>
-                  </div>
-                </ModalHeader>
-
-                {/* ─── Body ────────────────────────────────────────────── */}
-                <ModalBody>
-                  <div className="space-y-4">
-                    {/* Resumen del día — 3 tarjetas */}
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="flex flex-col gap-1 p-3 bg-slate-50 border border-slate-200 rounded-2xl">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <Coins
-                            size={12}
-                            className="text-slate-400"
-                            strokeWidth={2}
-                          />
-                          <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
-                            Apertura
-                          </p>
-                        </div>
-                        <p className="text-sm font-extrabold text-slate-700 truncate">
-                          {formatMoney(cajaActual?.MontoInicial || 0)}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-col gap-1 p-3 bg-emerald-50 border border-emerald-100 rounded-2xl">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <TrendingUp
-                            size={12}
-                            className="text-emerald-500"
-                            strokeWidth={2}
-                          />
-                          <p className="text-[9px] font-bold text-emerald-500 uppercase tracking-widest">
-                            Entradas
-                          </p>
-                        </div>
-                        <p className="text-sm font-extrabold text-emerald-600 truncate">
-                          {formatMoney(totalEntradasDia)}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-col gap-1 p-3 bg-rose-50 border border-rose-100 rounded-2xl">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <TrendingDown
-                            size={12}
-                            className="text-rose-400"
-                            strokeWidth={2}
-                          />
-                          <p className="text-[9px] font-bold text-rose-400 uppercase tracking-widest">
-                            Salidas
-                          </p>
-                        </div>
-                        <p className="text-sm font-extrabold text-rose-500 truncate">
-                          {formatMoney(totalSalidasDia)}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Ganancia del día destacada */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-[#67afc3] to-[#4899b0] shadow-lg shadow-[#67afc3]/25">
-                        <div className="absolute top-0 right-0 w-28 h-28 bg-white/10 rounded-full -translate-y-10 translate-x-10" />
-                        <div className="absolute bottom-0 left-0 w-20 h-20 bg-white/10 rounded-full translate-y-8 -translate-x-8" />
-                        <div className="relative z-10 flex flex-col justify-between h-full">
-                          <div>
-                            <p className="text-[9px] font-bold text-white/70 uppercase tracking-widest">
-                              Balance Neto Total
-                            </p>
-                            <p
-                              className={`text-2xl font-black leading-tight mt-1 ${
-                                gananciaDelDia >= 0
-                                  ? "text-white"
-                                  : "text-rose-200"
-                              }`}
-                            >
-                              {formatMoney(gananciaDelDia)}
-                            </p>
-                          </div>
-                          <p className="text-[10px] text-white/60 mt-2">
-                            Efect. esperado:{" "}
-                            <span className="font-bold text-white/90">
-                              {formatMoney(efectivoEsperado)}
-                            </span>
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-indigo-500 to-indigo-600 shadow-lg shadow-indigo-500/25">
-                        <div className="absolute top-0 right-0 w-28 h-28 bg-white/10 rounded-full -translate-y-10 translate-x-10" />
-                        <div className="absolute bottom-0 left-0 w-20 h-20 bg-white/10 rounded-full translate-y-8 -translate-x-8" />
-                        <div className="relative z-10 flex flex-col justify-between h-full">
-                          <div>
-                            <p className="text-[9px] font-bold text-white/70 uppercase tracking-widest">
-                              Ganancia de Ventas
-                            </p>
-                            <p
-                              className={`text-2xl font-black leading-tight mt-1 ${
-                                (cajaActual?.GananciaVentas || 0) >= 0
-                                  ? "text-white"
-                                  : "text-rose-200"
-                              }`}
-                            >
-                              {formatMoney(cajaActual?.GananciaVentas || 0)}
-                            </p>
-                          </div>
-                          <p className="text-[10px] text-white/60 mt-2 leading-tight">
-                            Precio de venta deducido del costo de compra
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Input dinero físico */}
-                    <div className="space-y-2">
-                      <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                        Conteo de caja
-                      </p>
-                      <Input
-                        autoFocus
-                        aria-label="Efectivo contado en la caja"
-                        description={
-                          montoCierre.trim() === ""
-                            ? "Escribí el efectivo que contaste. Si no quedó efectivo, poné 0."
-                            : undefined
-                        }
-                        isRequired
-                        placeholder="Efectivo contado"
-                        variant="bordered"
-                        size="lg"
-                        value={montoCierre}
-                        onValueChange={(val) =>
-                          handleNumberInput(val, setMontoCierre)
-                        }
-                        classNames={{
-                          label: "text-slate-500 font-semibold text-xs",
-                          inputWrapper:
-                            "h-16 border-2 border-slate-200 bg-white hover:border-[#67afc3]/50 focus-within:!border-[#67afc3] focus-within:ring-2 focus-within:ring-[#67afc3]/15 transition-all rounded-xl",
-                          input: "text-2xl text-slate-800 font-black pl-1",
-                        }}
-                        startContent={
-                          <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#67afc3]/10 border border-[#67afc3]/20 text-[#67afc3] mr-1 shrink-0">
-                            <DollarSign size={17} strokeWidth={2.5} />
-                          </div>
-                        }
-                      />
-
-                      {/* Indicador de diferencia en tiempo real */}
-                      {diferencia !== null && (
-                        <div
-                          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                            diferencia === 0
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : diferencia > 0
-                                ? "bg-sky-50 text-sky-700 border border-sky-200"
-                                : "bg-rose-50 text-rose-700 border border-rose-200"
-                          }`}
-                        >
-                          {diferencia === 0 ? (
-                            <CheckCircle2 size={15} strokeWidth={2.5} />
-                          ) : (
-                            <AlertTriangle size={15} strokeWidth={2.5} />
-                          )}
-                          <span>
-                            Diferencia:{" "}
-                            <span className="font-black">
-                              {diferencia >= 0 ? "+" : ""}
-                              {formatMoney(diferencia)}
-                            </span>
-                            {diferencia < 0 && " — falta dinero en el cajón"}
-                            {diferencia > 0 && " — hay dinero de más"}
-                            {diferencia === 0 && " — cuadra perfecto"}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Advertencia */}
-                  </div>
-                </ModalBody>
-
-                {/* ─── Footer ──────────────────────────────────────────── */}
-                <ModalFooter className="gap-2 flex-wrap">
-                  <div className="flex w-full gap-2 mb-2">
-                    <Button
-                      onPress={() => handlePrintReporteCaja()}
-                      className="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-bold px-6 rounded-xl shadow-md transition-all"
-                      startContent={<FileText size={15} strokeWidth={2.5} />}
-                    >
-                      Imprimir Reporte
-                    </Button>
-                  </div>
-                  <Button
-                    variant="flat"
-                    className="font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                    onPress={onClose}
-                  >
-                    Cancelar
-                  </Button>
-                  <Button
-                    onPress={handleCerrarCaja}
-                    isLoading={isClosing}
-                    isDisabled={montoCierre.trim() === ""}
-                    className="modal-primary-action flex-1 font-bold px-6 rounded-xl transition-all"
-                    startContent={
-                      !isClosing && <Lock size={15} strokeWidth={2.5} />
-                    }
-                  >
-                    Confirmar Cierre
-                  </Button>
-                </ModalFooter>
-              </>
-            );
-          }}
-        </ModalContent>
-      </Modal>
+      {/* Modal de cierre: ordinario (responsable) o excepcional (supervisión) */}
+      {cierre && (
+        <ModalCerrarCaja
+          isOpen={isCerrarOpen}
+          onOpenChange={onCerrarChange}
+          modo={modoCierre}
+          cierre={cierre}
+          responsableNombre={responsableNombre}
+          gananciaVentas={cajaActual.GananciaVentas}
+          inconsistente={resumenFinanciero?.integro === false}
+          isClosing={isClosing}
+          onConfirmar={handleConfirmarCierre}
+          onImprimir={() => handlePrintReporteCaja()}
+        />
+      )}
 
       {/* Hidden Ticket Component for Printing */}
       <div style={{ display: "none" }}>
         <div ref={reporteCajaRef}>
           {cajaActual && (
             <ReporteCajaImprimible
-              cajaActual={cajaActual as any}
+              cajaActual={cajaActual}
+              resumenFinanciero={resumenFinanciero}
+              listaMovimientos={listaMovimientos}
               nombreEmpresa={
                 configuracion?.nombreFantasia || configuracion?.razonSocial
               }

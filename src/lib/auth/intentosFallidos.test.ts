@@ -9,6 +9,7 @@ vi.mock("@/DB/prisma", () => ({
   default: {
     usuario: { update: vi.fn() },
     configuracion: { findFirst: vi.fn() },
+    $transaction: vi.fn(),
   },
 }));
 vi.mock("@/lib/notificaciones/seguridad", () => ({ notificarCuentaBloqueada: vi.fn() }));
@@ -44,16 +45,53 @@ describe("registrarIntentoFallido", () => {
     expect(notificarCuentaBloqueada).not.toHaveBeenCalled();
   });
 
+  /** tx falso: registra el orden de timeout, lock y update (CAJA-001 T14). */
+  const armarTx = () => {
+    const orden: string[] = [];
+    const claves: unknown[] = [];
+    const tx = {
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...valores: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("lock_timeout")) orden.push("timeout");
+        else {
+          orden.push(sql.includes("_shared") ? "lock-compartido" : "lock-exclusivo");
+          claves.push(valores[0]);
+        }
+        return 1;
+      }),
+      usuario: {
+        update: vi.fn(async () => {
+          orden.push("usuario.update");
+          return {};
+        }),
+      },
+    };
+    vi.mocked(prisma.$transaction).mockImplementation((async (fn: any) => fn(tx)) as any);
+    return { tx, orden, claves };
+  };
+
   it("bloquea al llegar al umbral, avisa a los administradores y audita", async () => {
     umbral(3);
+    const { tx, orden, claves } = armarTx();
     const r = await registrarIntentoFallido(usuario({ IntentosFallidos: 2, FechaUltimoIntento: new Date() }), "juan");
     expect(r).toEqual({ bloqueado: true });
-    expect(prisma.usuario.update).toHaveBeenCalledWith({
+    expect(tx.usuario.update).toHaveBeenCalledWith({
       where: { Id: 7n },
       data: expect.objectContaining({ IntentosFallidos: 3, EstaBloqueado: true }),
     });
+    // El bloqueo toma auth-usuario EXCLUSIVO del comercio y usuario afectados, antes del update
+    expect(orden).toEqual(["timeout", "lock-exclusivo", "usuario.update"]);
+    expect(claves).toEqual(["auth-usuario:1:7"]);
+    expect(prisma.usuario.update).not.toHaveBeenCalled();
     expect(notificarCuentaBloqueada).toHaveBeenCalledWith({ tenantId: 1n, username: "juan", intentos: 3 });
     expect(registrarAuditoria).toHaveBeenCalledWith(expect.objectContaining({ accion: "BLOQUEO_AUTOMATICO" }));
+  });
+
+  it("sumar un intento sin llegar al umbral no toca el acceso: no abre transacción ni toma lock", async () => {
+    umbral(3);
+    await registrarIntentoFallido(usuario({ IntentosFallidos: 0 }), "juan");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.usuario.update).toHaveBeenCalledTimes(1);
   });
 
   it("reinicia el contador si pasaron más de 30 minutos", async () => {

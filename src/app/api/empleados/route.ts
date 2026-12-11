@@ -106,6 +106,8 @@ import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
 import { registrarAuditoria } from "@/lib/auditoria/registrarAuditoria";
 import { PerfilTipo } from "../../../../prisma/generated/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { bloquearClave, configurarTimeoutLocks } from "@/lib/db/lock";
+import { claveAuthUsuario } from "@/lib/caja/autorizacionCaja";
 import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/features";
 import {
   PERMISSIONS,
@@ -746,6 +748,7 @@ export async function POST(req: NextRequest) {
     // Si la base falla, se borra el usuario de Auth para no dejarlo huérfano
     // (y, en una invitación, el link enviado deja de servir).
     const created = await prisma.$transaction(async (tx) => {
+      await configurarTimeoutLocks(tx);
       const persona = await tx.persona.create({
         data: {
           TenantId: tenantIdBigInt,
@@ -778,6 +781,13 @@ export async function POST(req: NextRequest) {
           EstaEliminado: false,
         },
       });
+
+      // Rol y acceso a sucursales son autorización de caja (CAJA-001 T14): se asignan
+      // bajo el lock exclusivo del usuario, igual que cualquier otro revocador. En un
+      // alta nadie más conoce el Id todavía, así que el lock no espera a nadie.
+      if (rolIdNumber || sucursalesIdsNumbers.length > 0) {
+        await bloquearClave(tx, claveAuthUsuario(tenantIdBigInt, usuario.Id));
+      }
 
       if (rolIdNumber) {
         await tx.perfilUsuario.create({
@@ -1185,6 +1195,14 @@ export async function PUT(req: NextRequest) {
 
     // Actualizar datos
     const updated = await prisma.$transaction(async (tx) => {
+      // Cambiar el rol o el acceso a sucursales puede quitar permisos de caja: lock
+      // exclusivo del usuario ANTES de tocar nada (espera a sus escrituras en curso y
+      // frena las nuevas hasta el commit). Sin cambio de rol/acceso no se bloquea.
+      if (data.rolId !== undefined || sucursalesIdsNumbers !== undefined) {
+        await configurarTimeoutLocks(tx);
+        await bloquearClave(tx, claveAuthUsuario(tenantIdBig, usuarioActual.Id));
+      }
+
       // Actualizar Persona
       const personaUpdate: any = {};
       if (data.nombre !== undefined) personaUpdate.Nombre = data.nombre.trim();
@@ -1426,16 +1444,25 @@ export async function PATCH(req: NextRequest) {
       accion: "bloquear ni desbloquear",
     });
 
-    const updated = await prisma.usuario.update({
-      where: { Id: BigInt(usuarioIdAfectado), TenantId: BigInt(tenantId) },
-      data: {
-        EstaBloqueado: parsed.data.bloquear,
-        // Al desbloquear manualmente, resetear el contador de intentos fallidos
-        ...(!parsed.data.bloquear
-          ? { IntentosFallidos: 0, FechaUltimoIntento: null }
-          : {}),
-      },
-      select: { Id: true, EstaBloqueado: true },
+    // Bloquear o desbloquear cambia la autorización de caja del usuario: lock
+    // exclusivo antes del update, para que no se cuele una escritura ya autorizada.
+    const updated = await prisma.$transaction(async (tx) => {
+      await configurarTimeoutLocks(tx);
+      await bloquearClave(
+        tx,
+        claveAuthUsuario(BigInt(tenantId), BigInt(usuarioIdAfectado)),
+      );
+      return tx.usuario.update({
+        where: { Id: BigInt(usuarioIdAfectado), TenantId: BigInt(tenantId) },
+        data: {
+          EstaBloqueado: parsed.data.bloquear,
+          // Al desbloquear manualmente, resetear el contador de intentos fallidos
+          ...(!parsed.data.bloquear
+            ? { IntentosFallidos: 0, FechaUltimoIntento: null }
+            : {}),
+        },
+        select: { Id: true, EstaBloqueado: true },
+      });
     });
 
     // Registrar auditoría
@@ -1590,6 +1617,13 @@ export async function DELETE(req: NextRequest) {
       () =>
         prisma.$transaction(async (tx) => {
           if (usuarioIds.length) {
+            // La baja quita todo acceso: lock exclusivo de cada usuario (IDs
+            // ascendentes) antes de borrar roles y usuario.
+            await configurarTimeoutLocks(tx);
+            const ordenados = [...usuarioIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+            for (const id of ordenados) {
+              await bloquearClave(tx, claveAuthUsuario(tenantIdBig, id));
+            }
             await tx.perfilUsuario.deleteMany({
               where: { Usuario_Id: { in: usuarioIds } },
             });

@@ -163,7 +163,13 @@ function createMockTx() {
     detalleComprobante: { create: vi.fn().mockResolvedValue({}) },
     formaPago: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
     movimiento: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
-    caja: { update: vi.fn().mockResolvedValue({}) },
+    // `update` lo usa registrarPagoCuentaCorriente (T09); la venta reclama la caja
+    // con updateMany (o count si no hay importes) condicionado por FechaCierre: null.
+    caja: {
+      update: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      count: vi.fn().mockResolvedValue(1),
+    },
     detalleCaja: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({}),
@@ -224,7 +230,9 @@ describe("Movimiento de caja por tipo de comprobante", () => {
       10n, // cajaId
     );
     expect((tx as any).movimiento.create).toHaveBeenCalledTimes(1);
-    expect((tx as any).caja.update).not.toHaveBeenCalled();
+    // Sin importes no suma acumuladores: solo comprueba que la caja siga abierta
+    expect((tx as any).caja.updateMany).not.toHaveBeenCalled();
+    expect((tx as any).caja.count).toHaveBeenCalledTimes(1);
     expect((tx as any).detalleCaja.create).not.toHaveBeenCalled();
   });
 
@@ -243,7 +251,8 @@ describe("Movimiento de caja por tipo de comprobante", () => {
       10n, // cajaId
     );
     expect((tx as any).movimiento.create).toHaveBeenCalledTimes(1);
-    expect((tx as any).caja.update).not.toHaveBeenCalled();
+    expect((tx as any).caja.updateMany).not.toHaveBeenCalled();
+    expect((tx as any).caja.count).toHaveBeenCalledTimes(1);
     expect((tx as any).detalleCaja.create).not.toHaveBeenCalled();
   });
 
@@ -263,8 +272,185 @@ describe("Movimiento de caja por tipo de comprobante", () => {
       false, // esDiferido
     );
     expect((tx as any).movimiento.create).toHaveBeenCalledTimes(1);
-    expect((tx as any).caja.update).toHaveBeenCalledTimes(1);
+    expect((tx as any).caja.updateMany).toHaveBeenCalledTimes(1);
     expect((tx as any).detalleCaja.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * SPEC-CAJA-001 T07: la venta escribe en la caja resuelta dentro de la
+ * transacción, con Movimiento por sucursal y actor, y sin escribir en una caja
+ * cerrada. Pagos mixtos y varias líneas del mismo medio se guardan una por una.
+ */
+describe("Caja de la venta (CAJA-001 T07)", () => {
+  const TENANT = 1n;
+  const ACTOR = 2n;
+  const SUCURSAL = 4n;
+  const CAJA = 10n;
+
+  const dataConPagos = (
+    tipo: number,
+    formasPago: CreateComprobanteData["formasPago"],
+  ): CreateComprobanteData => ({ ...baseData(tipo), formasPago });
+
+  const facturaB = (tx: TransactionClient, formasPago: CreateComprobanteData["formasPago"]) =>
+    createFacturaB(
+      tx, dataConPagos(TIPO_COMPROBANTE_VENTA.FACTURA_B, formasPago),
+      TENANT, ACTOR, 3n, 1, 1, 0, 0, false, SUCURSAL, CAJA, false,
+    );
+
+  /** Todo lo que se escribe en el tx (create/update/updateMany/upsert). */
+  const escrituras = (tx: TransactionClient) => {
+    const llamadas: string[] = [];
+    for (const [modelo, metodos] of Object.entries(tx as unknown as Record<string, Record<string, unknown>>)) {
+      for (const [metodo, fn] of Object.entries(metodos)) {
+        if (/^(create|update|updateMany|upsert)$/.test(metodo) && vi.isMockFunction(fn) && fn.mock.calls.length > 0) {
+          llamadas.push(`${modelo}.${metodo}`);
+        }
+      }
+    }
+    return llamadas;
+  };
+
+  it("el Movimiento lleva la sucursal y el usuario que opera (el actor), con el total del comprobante", async () => {
+    const tx = createMockTx();
+    await facturaB(tx, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }]);
+    expect((tx as any).movimiento.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        CajaId: CAJA,
+        TenantId: TENANT,
+        SucursalId: SUCURSAL,
+        UsuarioId: ACTOR,
+        ComprobanteId: 1n,
+        TipoMovimiento: 1,
+      }),
+    });
+  });
+
+  it("pago mixto: una FormaPago por línea y un solo reclamo de caja con un acumulador por medio", async () => {
+    const tx = createMockTx();
+    await facturaB(tx, [
+      { tipoPago: TIPO_PAGO.EFECTIVO, monto: 60 },
+      { tipoPago: TIPO_PAGO.TARJETA, monto: 30 },
+      { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 10 },
+    ]);
+    const m = tx as any;
+    expect(m.formaPago.create).toHaveBeenCalledTimes(3);
+    expect(m.caja.updateMany).toHaveBeenCalledTimes(1);
+    expect(m.caja.updateMany).toHaveBeenCalledWith({
+      where: { Id: CAJA, TenantId: TENANT, SucursalId: SUCURSAL, FechaCierre: null },
+      data: {
+        TotalEntradaEfectivo: { increment: 60 },
+        TotalEntradaTarjeta: { increment: 30 },
+        TotalEntradaTransf: { increment: 10 },
+      },
+    });
+    expect(m.caja.update).not.toHaveBeenCalled();
+  });
+
+  it("varias líneas del mismo medio se conservan una por una: dos FormaPago y el acumulador suma las dos", async () => {
+    const tx = createMockTx();
+    // La primera línea crea el DetalleCaja del medio; la segunda lo encuentra y suma
+    (tx as any).detalleCaja.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ Id: 5n });
+    await facturaB(tx, [
+      { tipoPago: TIPO_PAGO.EFECTIVO, monto: 40 },
+      { tipoPago: TIPO_PAGO.EFECTIVO, monto: 60 },
+    ]);
+    const m = tx as any;
+    expect(m.formaPago.create).toHaveBeenCalledTimes(2);
+    expect(m.formaPago.create.mock.calls.map((c: any) => Number(c[0].data.Monto))).toEqual([40, 60]);
+    expect(m.caja.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ Id: CAJA, FechaCierre: null }),
+      data: { TotalEntradaEfectivo: { increment: 100 } },
+    });
+    // DetalleCaja es una proyección: se actualiza por línea
+    expect(m.detalleCaja.create).toHaveBeenCalledTimes(1);
+    expect(m.detalleCaja.update).toHaveBeenCalledWith({
+      where: { Id: 5n },
+      data: { Monto: { increment: 60 } },
+    });
+  });
+
+  it("la caja se reclama ANTES de crear el comprobante, las formas de pago y el movimiento", async () => {
+    const tx = createMockTx();
+    await facturaB(tx, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }]);
+    const m = tx as any;
+    const orden = (fn: any) => fn.mock.invocationCallOrder[0];
+    expect(orden(m.caja.updateMany)).toBeLessThan(orden(m.comprobante.create));
+    expect(orden(m.comprobante.create)).toBeLessThan(orden(m.formaPago.create));
+    expect(orden(m.formaPago.create)).toBeLessThan(orden(m.movimiento.create));
+  });
+
+  it("caja cerrada entre medio (updateMany sin filas): 409 y no escribe comprobante, pagos ni movimiento", async () => {
+    const tx = createMockTx();
+    (tx as any).caja.updateMany.mockResolvedValue({ count: 0 });
+    const error = await facturaB(tx, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }]).catch((e) => e);
+    expect(error).toBeInstanceOf(AppErrorClass);
+    expect(error.statusCode).toBe(409);
+    expect(handleError(error).status).toBe(409);
+    expect(escrituras(tx)).toEqual(["caja.updateMany"]);
+    expect(tomarFotoComprobante).not.toHaveBeenCalled();
+  });
+
+  it("un presupuesto en una caja cerrada (count 0) también da 409 sin escribir", async () => {
+    const tx = createMockTx();
+    (tx as any).caja.count.mockResolvedValue(0);
+    const error = await createPresupuesto(
+      tx, baseData(TIPO_COMPROBANTE_VENTA.PRESUPUESTO), TENANT, ACTOR, 3n, 1, 1, false, SUCURSAL, CAJA,
+    ).catch((e) => e);
+    expect(error.statusCode).toBe(409);
+    expect(escrituras(tx)).toEqual([]);
+  });
+
+  it("sin cajaId (venta diferida) no toca la caja ni crea Movimiento", async () => {
+    const tx = createMockTx();
+    await createFacturaB(
+      tx, dataConPagos(TIPO_COMPROBANTE_VENTA.FACTURA_B, []),
+      TENANT, ACTOR, 3n, 1, 1, 0, 0, false, SUCURSAL, CAJA, true,
+    );
+    const m = tx as any;
+    expect(m.caja.updateMany).not.toHaveBeenCalled();
+    expect(m.caja.count).not.toHaveBeenCalled();
+    expect(m.movimiento.create).not.toHaveBeenCalled();
+    expect(m.formaPago.create).not.toHaveBeenCalled();
+  });
+
+  it("una Nota de Crédito es una salida: el reclamo suma los acumuladores de salida", async () => {
+    const tx = createMockTx();
+    await createNotaCredito(
+      tx, dataConPagos(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }]),
+      TENANT, ACTOR, 3n, 1, 1, 0, 0, false, SUCURSAL, CAJA, 99n,
+    );
+    expect((tx as any).caja.updateMany).toHaveBeenCalledWith({
+      where: { Id: CAJA, TenantId: TENANT, SucursalId: SUCURSAL, FechaCierre: null },
+      data: { TotalSalidaEfectivo: { increment: 100 } },
+    });
+    expect((tx as any).movimiento.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ SucursalId: SUCURSAL, UsuarioId: ACTOR, TipoMovimiento: 2 }),
+    });
+  });
+
+  describe("TipoPago solo 1..5, sin coerción", () => {
+    it.each([0, 6, 99, -1, 1.5, Number.NaN])("tipoPago %s: 400 y no escribe nada (ni toca la caja)", async (tipoPago) => {
+      const tx = createMockTx();
+      const error = await facturaB(tx, [{ tipoPago, monto: 100 }]).catch((e) => e);
+      expect(error).toBeInstanceOf(AppErrorClass);
+      expect(error.statusCode).toBe(400);
+      expect(escrituras(tx)).toEqual([]);
+      expect((tx as any).caja.count).not.toHaveBeenCalled();
+    });
+
+    it("un medio inválido entre líneas válidas rechaza toda la venta", async () => {
+      const tx = createMockTx();
+      const error = await facturaB(tx, [
+        { tipoPago: TIPO_PAGO.EFECTIVO, monto: 50 },
+        { tipoPago: 99, monto: 50 },
+      ]).catch((e) => e);
+      expect(error.statusCode).toBe(400);
+      expect(escrituras(tx)).toEqual([]);
+    });
   });
 });
 
@@ -332,8 +518,8 @@ describe("createNotaDebito", () => {
     expect(mtx.formaPago_CtaCte.create).toHaveBeenCalledWith({
       data: { Id: 1n, ClienteId: 55n },
     });
-    expect(mtx.caja.update).toHaveBeenCalledWith({
-      where: { Id: 10n },
+    expect(mtx.caja.updateMany).toHaveBeenCalledWith({
+      where: { Id: 10n, TenantId: 1n, SucursalId: 4n, FechaCierre: null },
       data: { TotalEntradaCtaCte: { increment: 1210 } },
     });
   });
@@ -347,8 +533,8 @@ describe("createNotaDebito", () => {
       data: { Iva21: 0, Iva105: 0 },
     });
     expect(mtx.formaPago_CtaCte.create).not.toHaveBeenCalled();
-    expect(mtx.caja.update).toHaveBeenCalledWith({
-      where: { Id: 10n },
+    expect(mtx.caja.updateMany).toHaveBeenCalledWith({
+      where: { Id: 10n, TenantId: 1n, SucursalId: 4n, FechaCierre: null },
       data: { TotalEntradaEfectivo: { increment: 1210 } },
     });
   });
@@ -1230,6 +1416,290 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       const m = mk(tx);
       expect(m.articuloStock.updateMany).toHaveBeenCalledTimes(1);
       expect(m.articuloStock.upsert).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+/**
+ * SPEC-CAJA-001 T07/T10: matriz transversal. Lo que `createBaseComprobante` garantiza
+ * para CADA creador que lo usa (facturas, presupuesto, remito, cobro de cuenta corriente,
+ * NC y ND), no solo para la Factura B: reclamo condicional de la caja antes de escribir,
+ * 409 sin escrituras si no hay filas, Movimiento con sucursal y actor, tenant en todas las
+ * filas y una FormaPago por línea.
+ */
+describe("matriz transversal de caja por creador (CAJA-001 T07/T10)", () => {
+  const TENANT = 1n;
+  const ACTOR = 2n;
+  const EMPLEADO = 3n;
+  const SUCURSAL = 4n;
+  const CAJA = 10n;
+  const CLIENTE = 55;
+  const DONDE_CAJA = { Id: CAJA, TenantId: TENANT, SucursalId: SUCURSAL, FechaCierre: null };
+
+  type Pagos = CreateComprobanteData["formasPago"];
+  type Llamada = (tx: TransactionClient, formasPago: Pagos) => Promise<unknown>;
+
+  const datos = (tipo: number, formasPago: Pagos): CreateComprobanteData => ({
+    ...baseData(tipo),
+    formasPago,
+  });
+
+  // [nombre, llamada, ¿es salida?, ¿mueve plata?, ¿acepta varias líneas?]
+  const CREADORES: [string, Llamada, boolean, boolean, boolean][] = [
+    [
+      "Factura A",
+      (tx, fp) =>
+        createFacturaA(tx, datos(TIPO_COMPROBANTE_VENTA.FACTURA_A, fp), TENANT, ACTOR, EMPLEADO, 1, CLIENTE, 0, 0, false, SUCURSAL, CAJA, false),
+      false, true, true,
+    ],
+    [
+      "Factura B",
+      (tx, fp) =>
+        createFacturaB(tx, datos(TIPO_COMPROBANTE_VENTA.FACTURA_B, fp), TENANT, ACTOR, EMPLEADO, 1, CLIENTE, 0, 0, false, SUCURSAL, CAJA, false),
+      false, true, true,
+    ],
+    [
+      "Factura C",
+      (tx, fp) =>
+        createFacturaC(tx, datos(TIPO_COMPROBANTE_VENTA.FACTURA_C, fp), TENANT, ACTOR, EMPLEADO, 1, CLIENTE, false, SUCURSAL, CAJA, false),
+      false, true, true,
+    ],
+    [
+      "Presupuesto",
+      (tx, fp) =>
+        createPresupuesto(tx, datos(TIPO_COMPROBANTE_VENTA.PRESUPUESTO, fp), TENANT, ACTOR, EMPLEADO, 1, CLIENTE, false, SUCURSAL, CAJA),
+      false, false, true,
+    ],
+    [
+      "Remito",
+      (tx, fp) =>
+        createRemito(tx, datos(TIPO_COMPROBANTE_VENTA.REMITO, fp), TENANT, ACTOR, EMPLEADO, 1, CLIENTE, false, SUCURSAL, CAJA),
+      false, false, true,
+    ],
+    [
+      "Cobro de cuenta corriente (tipo 7)",
+      (tx, fp) =>
+        createCuentaCorrienteCliente(tx, datos(TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE, fp), TENANT, ACTOR, EMPLEADO, 1, CLIENTE, CAJA, SUCURSAL),
+      false, true, true,
+    ],
+    [
+      "Nota de Crédito",
+      (tx, fp) =>
+        createNotaCredito(tx, datos(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO, fp), TENANT, ACTOR, EMPLEADO, 1, CLIENTE, 0, 0, false, SUCURSAL, CAJA, 99n),
+      true, true, true,
+    ],
+    [
+      "Nota de Débito",
+      (tx, fp) =>
+        createNotaDebito(tx, {
+          tenantId: TENANT, usuarioId: ACTOR, empleadoId: EMPLEADO, sucursalId: SUCURSAL, cajaId: CAJA,
+          numero: 1, clienteId: CLIENTE, facturaAsociadaId: 99n, concepto: "Intereses", importe: fp[0]?.monto ?? 0,
+          alicuotaIva: 21, tipoPago: fp[0]?.tipoPago ?? TIPO_PAGO.EFECTIVO,
+        }),
+      false, true, false,
+    ],
+  ];
+
+  const efectivo100: Pagos = [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }];
+
+  /** Todo lo que se escribe en el tx. */
+  const escrituras = (tx: TransactionClient) => {
+    const llamadas: string[] = [];
+    for (const [modelo, metodos] of Object.entries(tx as unknown as Record<string, Record<string, unknown>>)) {
+      for (const [metodo, fn] of Object.entries(metodos)) {
+        if (/^(create|update|updateMany|upsert)$/.test(metodo) && vi.isMockFunction(fn) && fn.mock.calls.length > 0) {
+          llamadas.push(`${modelo}.${metodo}`);
+        }
+      }
+    }
+    return llamadas;
+  };
+
+  it.each(CREADORES)(
+    "%s: reclama la caja del tenant y la sucursal, condicionada a FechaCierre null, ANTES de crear el comprobante",
+    async (_n, llamar, _salida, muevePlata) => {
+      const tx = createMockTx() as any;
+      await llamar(tx, efectivo100);
+
+      const reclamo = muevePlata ? tx.caja.updateMany : tx.caja.count;
+      expect(reclamo).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(reclamo).mock.calls[0][0].where).toEqual(DONDE_CAJA);
+      expect(reclamo.mock.invocationCallOrder[0]).toBeLessThan(tx.comprobante.create.mock.invocationCallOrder[0]);
+    },
+  );
+
+  it.each(CREADORES)(
+    "%s: el Movimiento lleva la caja, la sucursal, el tenant y el usuario que opera (el actor, no el responsable)",
+    async (_n, llamar, esSalida) => {
+      const tx = createMockTx() as any;
+      await llamar(tx, efectivo100);
+
+      expect(tx.movimiento.create).toHaveBeenCalledTimes(1);
+      expect(tx.movimiento.create.mock.calls[0][0].data).toMatchObject({
+        CajaId: CAJA,
+        TenantId: TENANT,
+        SucursalId: SUCURSAL,
+        UsuarioId: ACTOR,
+        TipoMovimiento: esSalida ? 2 : 1,
+      });
+      expect(tx.comprobante.create.mock.calls[0][0].data).toMatchObject({
+        TenantId: TENANT,
+        UsuarioId: ACTOR,
+        EmpleadoId: EMPLEADO,
+        SucursalId: SUCURSAL,
+      });
+    },
+  );
+
+  it.each(CREADORES)(
+    "%s: caja cerrada entre medio (sin filas en el reclamo): 409 y no escribe nada más",
+    async (_n, llamar, _salida, muevePlata) => {
+      const tx = createMockTx() as any;
+      tx.caja.updateMany.mockResolvedValue({ count: 0 });
+      tx.caja.count.mockResolvedValue(0);
+
+      const error = await llamar(tx, efectivo100).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(AppErrorClass);
+      expect((error as AppErrorClass).statusCode).toBe(409);
+      expect(handleError(error).status).toBe(409);
+      expect(escrituras(tx)).toEqual(muevePlata ? ["caja.updateMany"] : []);
+      expect(tomarFotoComprobante).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(CREADORES)(
+    "%s: todo lo que escribe lleva el TenantId del contexto",
+    async (_n, llamar) => {
+      const tx = createMockTx() as any;
+      await llamar(tx, efectivo100);
+
+      for (const [modelo, metodo] of [
+        ["comprobante", "create"],
+        ["detalleComprobante", "create"],
+        ["formaPago", "create"],
+        ["movimiento", "create"],
+        ["detalleCaja", "create"],
+      ] as const) {
+        for (const [llamada] of tx[modelo][metodo].mock.calls) {
+          expect(llamada.data.TenantId, `${modelo}.${metodo}`).toBe(TENANT);
+        }
+      }
+    },
+  );
+
+  it.each(CREADORES.filter(([, , , , variasLineas]) => variasLineas))(
+    "%s: dos líneas del mismo medio son dos FormaPago y el acumulador sube una vez con la suma",
+    async (_n, llamar, esSalida, muevePlata) => {
+      const tx = createMockTx() as any;
+      tx.detalleCaja.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ Id: 5n });
+
+      await llamar(tx, [
+        { tipoPago: TIPO_PAGO.EFECTIVO, monto: 40 },
+        { tipoPago: TIPO_PAGO.EFECTIVO, monto: 60 },
+      ]);
+
+      expect(tx.formaPago.create).toHaveBeenCalledTimes(2);
+      expect(tx.formaPago.create.mock.calls.map((c: any) => Number(c[0].data.Monto))).toEqual([40, 60]);
+      if (muevePlata) {
+        expect(tx.caja.updateMany).toHaveBeenCalledTimes(1);
+        expect(tx.caja.updateMany.mock.calls[0][0].data).toEqual({
+          [esSalida ? "TotalSalidaEfectivo" : "TotalEntradaEfectivo"]: { increment: 100 },
+        });
+      } else {
+        // Presupuesto y remito no son plata: las FormaPago quedan, pero la caja no suma
+        expect(tx.caja.updateMany).not.toHaveBeenCalled();
+        expect(tx.detalleCaja.create).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(CREADORES)(
+    "%s: un medio fuera de 1..5 es 400 sin escrituras ni consulta a la caja",
+    async (_n, llamar) => {
+      for (const tipoPago of [0, 6, 99, -1, 2.5]) {
+        const tx = createMockTx() as any;
+        const error = await llamar(tx, [{ tipoPago, monto: 100 }]).catch((e: unknown) => e);
+
+        expect((error as AppErrorClass).statusCode, String(tipoPago)).toBe(400);
+        expect(escrituras(tx), String(tipoPago)).toEqual([]);
+        expect(tx.caja.count).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  describe("cuenta corriente dentro de un pago mixto de una factura (legacy documentado)", () => {
+    it("la línea a crédito no suma a efectivo, tarjeta, cheque ni transferencia: solo a la proyección TotalEntradaCtaCte, con su FormaPago_CtaCte", async () => {
+      const tx = createMockTx() as any;
+
+      await createFacturaB(
+        tx,
+        datos(TIPO_COMPROBANTE_VENTA.FACTURA_B, [
+          { tipoPago: TIPO_PAGO.EFECTIVO, monto: 60 },
+          { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 40, clienteId: CLIENTE },
+        ]),
+        TENANT, ACTOR, EMPLEADO, 1, CLIENTE, 0, 0, false, SUCURSAL, CAJA, false,
+      );
+
+      expect(tx.caja.updateMany.mock.calls[0][0].data).toEqual({
+        TotalEntradaEfectivo: { increment: 60 },
+        TotalEntradaCtaCte: { increment: 40 },
+      });
+      expect(tx.formaPago.create).toHaveBeenCalledTimes(2);
+      expect(tx.formaPago_CtaCte.create).toHaveBeenCalledWith({ data: { Id: 1n, ClienteId: BigInt(CLIENTE) } });
+      // Ningún acumulador de dinero recibe el importe a crédito
+      const campos = Object.keys(tx.caja.updateMany.mock.calls[0][0].data);
+      expect(campos.filter((c) => /Tarjeta|Cheque|Transf/.test(c))).toEqual([]);
+    });
+
+    it("la deuda va siempre a la proyección CtaCte: una venta 100% a crédito no suma ningún acumulador de dinero", async () => {
+      const tx = createMockTx() as any;
+
+      await createFacturaB(
+        tx,
+        datos(TIPO_COMPROBANTE_VENTA.FACTURA_B, [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 }]),
+        TENANT, ACTOR, EMPLEADO, 1, CLIENTE, 0, 0, false, SUCURSAL, CAJA, false,
+      );
+
+      expect(Object.keys(tx.caja.updateMany.mock.calls[0][0].data)).toEqual(["TotalEntradaCtaCte"]);
+    });
+  });
+
+  describe("registrarPagoCuentaCorriente", () => {
+    const pagar = (tx: any, formasPago: Pagos) =>
+      registrarPagoCuentaCorriente(tx, TENANT, ACTOR, EMPLEADO, SUCURSAL, CAJA, CLIENTE, 100, formasPago, 7);
+
+    it("el Movimiento y el comprobante llevan tenant, sucursal, actor y caja del contexto; el reclamo es condicional", async () => {
+      const tx = createMockTx() as any;
+      await pagar(tx, efectivo100);
+
+      expect(tx.caja.updateMany.mock.calls[0][0].where).toEqual(DONDE_CAJA);
+      expect(tx.movimiento.create.mock.calls[0][0].data).toMatchObject({
+        CajaId: CAJA, TenantId: TENANT, SucursalId: SUCURSAL, UsuarioId: ACTOR, TipoMovimiento: 1,
+      });
+      expect(tx.comprobante.create.mock.calls[0][0].data).toMatchObject({
+        TenantId: TENANT, UsuarioId: ACTOR, SucursalId: SUCURSAL,
+      });
+    });
+
+    it("el medio 4 y los medios fuera de 1..5 se rechazan con 400 sin escrituras ni consulta a la caja", async () => {
+      for (const tipoPago of [TIPO_PAGO.CUENTA_CORRIENTE, 0, 6, 99]) {
+        const tx = createMockTx() as any;
+        const error = await pagar(tx, [{ tipoPago, monto: 100 }]).catch((e: unknown) => e);
+
+        expect((error as AppErrorClass).statusCode, String(tipoPago)).toBe(400);
+        expect(escrituras(tx), String(tipoPago)).toEqual([]);
+      }
+    });
+
+    it("caja cerrada (0 filas): 409 y solo queda el intento de reclamo", async () => {
+      const tx = createMockTx() as any;
+      tx.caja.updateMany.mockResolvedValue({ count: 0 });
+
+      const error = await pagar(tx, efectivo100).catch((e: unknown) => e);
+
+      expect((error as AppErrorClass).statusCode).toBe(409);
+      expect(escrituras(tx)).toEqual(["caja.updateMany"]);
     });
   });
 });

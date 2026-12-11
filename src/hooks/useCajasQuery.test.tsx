@@ -50,7 +50,7 @@ describe("useCajasQuery", () => {
 
     const mockCajas = {
       data: [{ Id: 1, FechaApertura: "2025-01-01", MontoInicial: 1000 }],
-      meta: { total: 1, page: 1, limit: 10, totalPages: 1 },
+      pagination: { total: 1, page: 1, limit: 10, totalPages: 1 },
     };
 
     vi.stubGlobal(
@@ -71,6 +71,28 @@ describe("useCajasQuery", () => {
     expect(result.current.data).toBeDefined();
     expect(result.current.data?.data).toBeDefined();
     expect(Array.isArray(result.current.data?.data)).toBe(true);
-    expect(result.current.data?.meta).toBeDefined();
+    expect(result.current.data?.pagination).toBeDefined();
+  });
+  it("expone la paginación estándar de la API (`pagination`) sin perder el total", async () => {
+    const useUserStore = await importUserStore();
+    vi.mocked(useUserStore).mockReturnValue({ currentBranch: { Id: 1 } } as any);
+    const pagination = { total: 42, page: 2, limit: 10, totalPages: 5, hasNextPage: true, hasPreviousPage: true };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ data: [], pagination }),
+      }),
+    );
+
+    const { result } = renderHook(() => useCajasQuery({ page: 2, limit: 10 }), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.data?.pagination).toEqual(pagination);
+    // El alias `meta` ya no existe: la paginación es sólo `pagination`.
+    expect(result.current.data).not.toHaveProperty("meta");
   });
 });

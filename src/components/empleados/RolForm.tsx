@@ -27,6 +27,16 @@ const WRITABLE_MODULE_SET = new Set<PermissionModule>(
   WRITABLE_MODULES as PermissionModule[],
 );
 
+/** Nombre de cada nivel, para los botones de la matriz (lector de pantalla). */
+const NIVEL_LABEL = { page: "Página", get: "Leer", set: "Escribir" } as const;
+
+/** Ayuda corta por módulo: qué da cada nivel cuando no es obvio. */
+const AYUDA_MODULO: Partial<Record<PermissionModule, string>> = {
+  caja: "Escribir: operar la caja. Ver y cerrar cajas de otras personas es el módulo Supervisión de caja.",
+  caja_supervision:
+    "Página: ver la sección · Leer: consultar las cajas de otras personas · Escribir: cierre excepcional de una caja ajena. No permite operar la caja.",
+};
+
 // ─── Tabla de permisos ─────────────────────────────────────────────────────────
 function PermisosTable({
   permisos,
@@ -60,10 +70,16 @@ function PermisosTable({
 
   const CellBtn = ({ clave, color }: { clave: string; color: string }) => {
     const active = permisos.includes(clave);
+    const [modulo, nivel] = clave.split(":");
+    const etiqueta = `${PERMISSION_MODULE_LABELS[modulo as PermissionModule] ?? modulo}: ${
+      NIVEL_LABEL[nivel as keyof typeof NIVEL_LABEL] ?? nivel
+    }`;
     return (
       <button
         type="button"
         disabled={readOnly}
+        aria-label={etiqueta}
+        aria-pressed={active}
         onClick={() => toggle(clave)}
         className={`w-full h-8 rounded-md text-[11px] font-bold transition-all border ${
           active ? color : "bg-white text-slate-400 border-slate-200"
@@ -126,6 +142,11 @@ function PermisosTable({
                       {PERMISSION_MODULE_LABELS[mod]}
                     </span>
                   </label>
+                  {AYUDA_MODULO[mod] && (
+                    <p className="mt-1 ml-7 max-w-md text-[11px] leading-snug text-slate-500">
+                      {AYUDA_MODULO[mod]}
+                    </p>
+                  )}
                 </td>
                 <td className="py-2 px-2">
                   <CellBtn

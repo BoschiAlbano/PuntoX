@@ -8,7 +8,9 @@ import {
   TIPO_PAGO,
   TIPO_MOVIMIENTO,
 } from "@/lib/constants/comprobantes";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
+import { createError } from "@/lib/errors/types";
 import { z } from "zod";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { formaPagoSchema } from "@/lib/services/comprobantes";
@@ -21,6 +23,14 @@ export const pagoCtaCteProveedorSchema = z.object({
     .max(999_999_999_999, "El monto no puede exceder el límite permitido"),
   formasPago: z.array(formaPagoSchema).min(1),
 });
+
+/** Acumulador de salidas de la caja por medio (la cuenta corriente no es plata). */
+const CAMPO_SALIDA_POR_MEDIO: Record<number, string> = {
+  [TIPO_PAGO.EFECTIVO]: "TotalSalidaEfectivo",
+  [TIPO_PAGO.TARJETA]: "TotalSalidaTarjeta",
+  [TIPO_PAGO.CHEQUE]: "TotalSalidaCheque",
+  [TIPO_PAGO.TRANSFERENCIA]: "TotalSalidaTransf",
+};
 
 export async function GET(req: NextRequest) {
   try {
@@ -179,15 +189,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Sucursal no encontrada" }, { status: 400 });
     }
 
-    // Caja abierta del usuario en la sucursal (400 si la tiene en otra)
-    const caja = await buscarCajaAbierta({
-      tenantId: tenantIdBigInt,
-      usuarioId: usuario.Id,
-      sucursalId,
-    });
-
-    if (!caja) return NextResponse.json({ error: "Caja cerrada" }, { status: 400 });
-
     const body = await req.json();
     const parsed = pagoCtaCteProveedorSchema.safeParse(body);
     if (!parsed.success) {
@@ -199,6 +200,14 @@ export async function POST(req: NextRequest) {
 
     if (Math.abs(totalPago - monto) > 0.01) {
       return NextResponse.json({ error: "Los pagos no cuadran" }, { status: 400 });
+    }
+
+    // La cuenta corriente es deuda, no plata: una deuda no se paga con otra deuda
+    if (formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)) {
+      return NextResponse.json(
+        { error: "No se puede pagar una deuda con cuenta corriente" },
+        { status: 400 },
+      );
     }
 
     // El proveedor tiene que ser del comercio (puede estar dado de baja: se le puede pagar deuda igual).
@@ -213,9 +222,20 @@ export async function POST(req: NextRequest) {
     const resultado = await prisma.$transaction(async (tx) => {
       const fecha = new Date();
 
+      // Timeout de locks, autorización y lock de la caja de la sucursal (403/409).
+      // Va antes que el contador: el orden de locks es único.
+      await configurarTimeoutLocks(tx);
+      const { caja } = await exigirCajaParaEscritura(
+        tx,
+        { tenantId: tenantIdBigInt, usuarioId: usuario.Id, sucursalId },
+        { permisoDominio: SET_PERMISSIONS.PROVEEDORES },
+      );
+
       const numero = await getNextNumeroComprobante(
         tenantIdBigInt,
         TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,
+        // Numeración por comercio (sin sucursal), igual que ventas y compras: pasarle la
+        // sucursal reiniciaría la serie histórica de pagos a proveedor.
         null,
         tx,
       );
@@ -261,24 +281,14 @@ export async function POST(req: NextRequest) {
           },
         });
 
-        // Actualizar salidas en caja
-        let fieldToUpdate: string | undefined;
-        switch (fp.tipoPago) {
-          case TIPO_PAGO.EFECTIVO: fieldToUpdate = "TotalSalidaEfectivo"; break;
-          case TIPO_PAGO.TARJETA: fieldToUpdate = "TotalSalidaTarjeta"; break;
-          case TIPO_PAGO.CHEQUE: fieldToUpdate = "TotalSalidaCheque"; break;
-          case TIPO_PAGO.TRANSFERENCIA: fieldToUpdate = "TotalSalidaTransf"; break;
-          // No deberíamos pagar con Cta Cte una deuda de Cta Cte, pero por las dudas
-          case TIPO_PAGO.CUENTA_CORRIENTE: fieldToUpdate = "TotalSalidaCtaCte"; break;
-        }
-
-        if (fieldToUpdate) {
-          await tx.caja.update({
-            where: { Id: caja.Id },
-            data: {
-              [fieldToUpdate]: { increment: fp.monto },
-            },
-          });
+        // Acumulador de salida: solo si la caja sigue abierta (0 filas = 409)
+        const campo = CAMPO_SALIDA_POR_MEDIO[fp.tipoPago];
+        const actualizada = await tx.caja.updateMany({
+          where: { Id: caja.Id, TenantId: tenantIdBigInt, FechaCierre: null },
+          data: { [campo]: { increment: fp.monto } },
+        });
+        if (actualizada.count === 0) {
+          throw createError.conflict("La caja ya fue cerrada: no se puede registrar el pago");
         }
 
         // 4. Detalle de Caja (Registro negativo por ser Salida)
@@ -314,6 +324,7 @@ export async function POST(req: NextRequest) {
           CajaId: caja.Id,
           TenantId: tenantIdBigInt,
           UsuarioId: usuario.Id,
+          SucursalId: sucursalId,
           ComprobanteId: comprobante.Id,
           Monto: monto,
           Fecha: fecha,
@@ -332,7 +343,7 @@ export async function POST(req: NextRequest) {
       });
 
       return comprobante;
-    });
+    }, { timeout: 30000 });
 
     return NextResponse.json(
       {

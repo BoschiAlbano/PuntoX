@@ -7,6 +7,7 @@ import { Caja } from "@/hooks/useCaja";
 import { Chip, Select, SelectItem, Input, Button, Tooltip } from "@heroui/react";
 import { CalendarDays, X, Eye } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { textoDiferenciaCierre } from "@/lib/caja/presentacionCierre";
 
 const columns: Column[] = [
   { uid: "status", name: "Estado", sortable: false, align: "center" },
@@ -14,6 +15,7 @@ const columns: Column[] = [
   { uid: "cierre", name: "Cierre", sortable: false },
   { uid: "montoInicial", name: "Monto Inicial", sortable: false, align: "end" },
   { uid: "montoCierre", name: "Monto Cierre", sortable: false, align: "end" },
+  { uid: "arqueo", name: "Arqueo", sortable: false },
   { uid: "ganancia", name: "Ganancia", sortable: false, align: "end" },
   { uid: "acciones", name: "Acciones", sortable: false, align: "center" },
 ];
@@ -104,9 +106,32 @@ export default function Cajas() {
               {item.UsuarioCierre?.NombreCompleto ||
                 item.UsuarioCierre?.Nombre ||
                 "-"}
+              {item.TipoCierre === "EXCEPCIONAL" ? " · cierre excepcional" : ""}
             </span>
           </div>
         );
+      case "arqueo": {
+        // Abierta: todavía no hay arqueo. Cerrada sin arqueo guardado: es una caja
+        // anterior al resumen versionado (legacy); no se reconstruye la diferencia.
+        if (!item.FechaCierre) return "-";
+        if (item.EfectivoEsperadoCierre == null || item.DiferenciaCierre == null) {
+          return (
+            <Chip size="sm" variant="flat" color="default">
+              Sin arqueo (anterior)
+            </Chip>
+          );
+        }
+        const diferencia = Number(item.DiferenciaCierre);
+        return (
+          <Chip
+            size="sm"
+            variant="flat"
+            color={diferencia === 0 ? "success" : "warning"}
+          >
+            {textoDiferenciaCierre(item.DiferenciaCierre)}
+          </Chip>
+        );
+      }
       case "montoInicial":
         return formatMoney(item.MontoInicial);
       case "montoCierre":
@@ -227,7 +252,7 @@ export default function Cajas() {
         page={filters.page || 1}
         onPageChange={handlePageChange}
         paginationMeta={
-          data?.meta || { total: 0, page: 1, limit: 10, totalPages: 0 }
+          data?.pagination || { total: 0, page: 1, limit: 10, totalPages: 0 }
         }
         isRefreshing={isFetching}
         onRefresh={refetch}

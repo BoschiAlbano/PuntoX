@@ -3,15 +3,15 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-CAJA-001` *(núcleo)* |
-| **Versión** | `2.2.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (2.2.0). Unicidad de caja abierta con locks de Postgres (como SPEC-COR-001 D5). Plan y tareas aprobados el 10/12/2026 (T05C pasó a SPEC-PAGO-001); implementación habilitada en DEV, todavía sin empezar; gate productivo FISC-003 |
-| **Fecha de actualización** | 2026-12-10 |
+| **Versión** | `2.2.1` |
+| **Estado** | 🟢 **IMPLEMENTADA en DEV** (10–11/12/2026), con la migración aplicada en la base de prueba y la E2E completa en verde. Aprobada por Albano el 10/12/2026 (2.2.0); unicidad de caja abierta con locks de Postgres (como SPEC-COR-001 D5). **`COMPARTIDA` (y `POR_USUARIO`, de SPEC-CAJA-002) siguen bloqueadas en producción hasta el gate fiscal SPEC-FISC-003**; T05C pasó a SPEC-PAGO-001 |
+| **Fecha de actualización** | 2026-12-11 |
 | **Clasificación** | Núcleo transversal del producto; disponible para todo tenant, sin condición por tipo de comercio ni habilitación del Portal de Proveedores |
 | **Módulos relacionados** | Caja, configuración general del comercio y sucursal, Ventas/POS, cobros, cuenta corriente, pagos, gastos, compras, comprobantes, roles, permisos, notificaciones y reportes. Portal B2B y calle sólo consumen interfaces comunes donde corresponda |
 | **Mapa** | Núcleo general de PuntoX. Se mantiene el enlace histórico en [Portal de Proveedores](../README.md), número 26, porque allí se originó y el índice del roadmap sigue las dependencias; eso no hace al Portal propietario ni requisito |
 | **Reglas** | Es la dueña de `CAJA-8` y, con la spec 1, de `CAJA-3` |
 | **Plan técnico** | [plan.md](plan.md) vigente · [plan-v1-obsoleto.md](plan-v1-obsoleto.md) antecedente histórico |
-| **Tareas** | [task.md](task.md) — pendientes de aprobación; unicidad de caja abierta con locks de Postgres (10/12/2026) |
+| **Tareas** | [task.md](task.md) — aprobadas el 10/12/2026 y ejecutadas (T01–T21); unicidad de caja abierta con locks de Postgres · [caracterizacion.md](caracterizacion.md) |
 | **Depende de** | Contrato común de caja por sucursal y `buscarCajaAbierta()` de [SPEC-VENT-001](../orquestacion-venta-compra/spec.md), sin dependencia de `Tenant.Tipo`, B2B o módulos de proveedores |
 | **Habilita** | Modalidades generales `TURNO_UNICO` y `COMPARTIDA`, supervisión y reportes para todo comercio PuntoX. Los módulos comerciales, incluido Portal B2B y calle, consumen la misma caja mediante interfaces comunes; sus reglas particulares siguen en sus specs |
 
@@ -30,6 +30,8 @@
 | 2.1.2 | 2026-12-10 | Aclara que, si se revoca el permiso, se deshabilita o pierde acceso a sucursal la persona responsable de una caja COMPARTIDA, se suspende toda escritura ordinaria de la sesión para todos los operadores; el cierre excepcional supervisado se mantiene. Refleja GO arquitectónico y revisión final pendiente; no cambia las decisiones aprobadas. |
 | 2.1.3 | 2026-12-10 | CONSOLIDACION-FINAL-01: consolida reconciliación de preferencias legacy por fuente (T05/T05C), aislamiento/fecha/paginación/resumen diario y criterios de impresión/email, sin modificar reglas funcionales aprobadas. Se explicita decisión de unicidad pendiente conjunta como bloqueo de T03 y conexión con backlog CTA/Analytics/SEC-TARJETA-01. No implementada. |
 | 2.2.0 | 2026-12-10 | **Decisiones de Albano al revisar:** (1) `CAJA-4` cambia: un usuario puede tener **una caja abierta en cada sucursal** a la vez (antes, una en todo el tenant). (2) `ADMINISTRADOR` y `SUPERADMIN` ven las cajas abiertas y tienen todas las capacidades de `caja_supervision` (consulta y cierre excepcional) sin asignación de rol; `SUPERADMIN` ya no queda excluido. (3) Se confirman `TURNO_UNICO` (predeterminada), `COMPARTIDA` y, en SPEC-CAJA-002, `POR_USUARIO`, y el resto de la spec tal como está. (4) Unicidad de caja abierta con locks de Postgres, como SPEC-COR-001 D5 (destraba T03). **Spec aprobada.** |
+| 2.2.1 | 2026-12-10 | **Decisiones de Albano durante la implementación:** (1) los gastos y los pagos a proveedor con medio cuenta corriente se rechazan (un gasto no tiene acreedor; pagar deuda con deuda no es dinero). (2) La venta del puesto separado (venta diferida) exige `ventas:set` y acceso a la sucursal, no `caja:set`: quien vende no cobra. |
+| 2.2.1 (implementada) | 2026-12-11 | **Implementación en DEV (10–11/12/2026), sin cambios de reglas.** T01–T21 hechas: modelo y migración `20261210120000_caja_nucleo_transversal` (aplicada en la base de prueba el 11/12/2026, con autorización de Albano), `caja_supervision`, modalidad por comercio y sucursal, resolver de sesión con locks de Postgres, writers financieros, clasificador y snapshot v1, cierre atómico con arqueo, UI e informes. Concurrencia real en PostgreSQL (`caja.concurrent.test.ts`, 32/32) y E2E completa (login + fases 1–13: 153 pasaron, 1 salteado). Decisión de Albano del 11/12/2026: en el contado del cierre el punto es separador de miles y la coma, decimal. **No levanta el gate productivo:** `COMPARTIDA` y `POR_USUARIO` siguen bloqueadas en producción hasta completar SPEC-FISC-003. Detalle por tarea en [task.md](task.md). |
 
 ---
 

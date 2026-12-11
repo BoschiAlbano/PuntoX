@@ -2,9 +2,9 @@
 
 | Metadato | Detalle |
 |---|---|
-| **Versión** | `1.6.0` |
-| **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026); el resto conserva la aprobación del usuario de la 1.4.1 (06/12/2026 y 09/12/2026) |
-| **Fecha de actualización** | 2026-12-09 |
+| **Versión** | `1.6.1` |
+| **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026) y `CAJA-4` por sucursal aprobada por Albano (10/12/2026); SPEC-CAJA-001 (núcleo de caja, spec 26) implementada en DEV el 10–11/12/2026, con `COMPARTIDA` y `POR_USUARIO` bloqueadas en producción hasta el gate FISC-003. El resto conserva la aprobación del usuario de la 1.4.1 (06/12/2026 y 09/12/2026) |
+| **Fecha de actualización** | 2026-12-11 |
 | **Mapa** | [Portal de Proveedores](README.md) |
 | **Ejemplos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso con nombres y montos |
 
@@ -26,6 +26,7 @@ Las descripciones de aprobación o revisión de las versiones anteriores refleja
 | 1.5.1 | 2026-12-09 | Aprobación conjunta confirmada por el usuario con autorización de Albano para las reglas de caja transversales y ambas specs. No autoriza por sí sola la implementación; siguen aplicando aprobación de plan/tareas y restricciones de entorno. |
 | 1.5.2 | 2026-12-09 | Alineación editorial de la terminología de modalidades y de los ejemplos con reglas vigentes; se aclara que §8 es historial y se actualiza la aprobación técnica PLAN-01/tareas. Sin cambio funcional. |
 | 1.6.0 | 2026-12-10 | **Decisión de Albano:** `CAJA-4` pasa de "una caja abierta por usuario en todo el tenant" a "una caja abierta por usuario en cada sucursal": un usuario puede tener cajas abiertas en distintas sucursales a la vez. |
+| 1.6.1 | 2026-12-11 | Actualización editorial por la implementación de SPEC-CAJA-001 (v2.2.1): se corrigen las referencias de versión y de estado. Sin cambio de reglas. Con `CAJA-4` por sucursal, la venta ya no avisa "tu caja está abierta en otra sucursal": responde que no hay caja abierta en esta sucursal. |
 
 ---
 
@@ -430,7 +431,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 
 ## 8. Cambios que genera esta revisión
 
-**Registro histórico de cambios:** las filas de esta sección describen versiones pasadas y no son instrucciones vigentes. La modalidad actual se expresa como `TURNO_UNICO`/`COMPARTIDA`/`POR_USUARIO`; el interruptor y la redacción “con la opción prendida” pertenecen a la propuesta histórica. Las reglas vigentes están en §5.1 y en [SPEC-CAJA-001 v2.1.3](caja-compartida/spec.md).
+**Registro histórico de cambios:** las filas de esta sección describen versiones pasadas y no son instrucciones vigentes. La modalidad actual se expresa como `TURNO_UNICO`/`COMPARTIDA`/`POR_USUARIO`; el interruptor y la redacción “con la opción prendida” pertenecen a la propuesta histórica. Las reglas vigentes están en §5.1 y en [SPEC-CAJA-001 v2.2.1](caja-compartida/spec.md).
 
 Cada spec de la lista subió de versión con el cambio en su historial. El usuario aprobó todas el 06/12/2026.
 
@@ -457,4 +458,4 @@ Cada spec de la lista subió de versión con el cambio en su historial. El usuar
 | 22 · [autoventa](autoventa/spec.md) | 1.0.0 (reescrita) | 1.2.0 del mapa: `CALLE-9`; pedido `AUTOVENTA` desde la carga, alta rápida, solo contado con deuda; factura la caja. |
 | 24 · [calle-sin-conexion](calle-sin-conexion/spec.md) | 1.2.0 · 1.3.0 (autoventa sin señal) | `STOCK-9` y `CALLE-7`: la carga sin señal (en revisión, ya facturado, carga cerrada), no cerrar sesión con plata o mercadería sin enviar y la clave de la spec 20. |
 | 25 · [devolucion-no-fiscal](devolucion-no-fiscal/spec.md) | 1.0.0 (nueva) | `COMP-2` y `STOCK-5`. |
-| 26 · [caja-compartida](caja-compartida/spec.md) | 1.1.0 (histórico); vigente 2.1.3 | Antecedente de `CAJA-3`/`CAJA-8`; el interruptor descrito allí fue sustituido por modalidad efectiva tenant/sucursal. Reglas actuales y cierre se describen en SPEC-CAJA-001 v2.1.3. |
+| 26 · [caja-compartida](caja-compartida/spec.md) | 1.1.0 (histórico); vigente 2.2.1 | Antecedente de `CAJA-3`/`CAJA-8`; el interruptor descrito allí fue sustituido por modalidad efectiva tenant/sucursal. Reglas actuales y cierre se describen en SPEC-CAJA-001 v2.2.1. |

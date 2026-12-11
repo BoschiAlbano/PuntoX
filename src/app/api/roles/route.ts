@@ -5,6 +5,8 @@ import { PermisoError } from "@/lib/requirePermiso";
 import { registrarAuditoria } from "@/lib/auditoria/registrarAuditoria";
 import { handleError } from "@/lib/errors/handler";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { bloquearClave } from "@/lib/db/lock";
+import { claveAuthRol } from "@/lib/caja/autorizacionCaja";
 import {
   ALL_PERMISSIONS,
   GET_PERMISSIONS,
@@ -412,6 +414,10 @@ export async function PATCH(req: NextRequest) {
     );
 
     const updated = await prisma.$transaction(async (tx) => {
+      // Lock exclusivo de autorización del rol: espera a las escrituras de caja en
+      // curso (que lo toman compartido) y frena a las nuevas hasta el commit.
+      await bloquearClave(tx, claveAuthRol(tenantIdBigInt, rolIdBigInt));
+
       // Actualizar rol (solo si no es del sistema o si es del sistema pero solo cambian permisos)
       if (!esRolSistema) {
         await tx.perfiles.update({
@@ -590,9 +596,6 @@ export async function DELETE(req: NextRequest) {
       select: {
         Id: true,
         Descripcion: true,
-        PerfilUsuario: {
-          select: { Usuario_Id: true },
-        },
       },
     });
 
@@ -600,16 +603,6 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json(
         { error: "Rol no encontrado o no pertenece a este tenant" },
         { status: 404 },
-      );
-    }
-
-    // Bloquear eliminación si tiene usuarios asignados
-    if (rol.PerfilUsuario.length > 0) {
-      return NextResponse.json(
-        {
-          error: `No se puede eliminar el rol porque tiene ${rol.PerfilUsuario.length} usuario(s) asignado(s). Asigna los usuarios a otro rol primero.`,
-        },
-        { status: 400 },
       );
     }
 
@@ -627,21 +620,18 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Registrar auditoría antes de eliminar
-    await registrarAuditoria({
-      tenantId: tenantIdBigInt,
-      usuarioId,
-      accion: "ELIMINAR_ROL",
-      detalle: `Rol eliminado: ${rol.Descripcion}`,
-      valorAnterior: {
-        nombre: rol.Descripcion,
-        usuariosAsignados: rol.PerfilUsuario.length,
-      },
-      req,
-    });
-
     // Hard delete: eliminar relaciones primero, luego el rol
-    await prisma.$transaction(async (tx) => {
+    const asignados = await prisma.$transaction(async (tx) => {
+      // Lock exclusivo de autorización del rol: espera a las escrituras de caja en
+      // curso (que lo toman compartido) y frena a las nuevas hasta el commit.
+      await bloquearClave(tx, claveAuthRol(tenantIdBigInt, rolIdBigInt));
+
+      // Usuarios asignados, contados ya con el lock tomado (no antes).
+      const usuariosAsignados = await tx.perfilUsuario.count({
+        where: { Perfil_Id: rolIdBigInt, TenantId: tenantIdBigInt },
+      });
+      if (usuariosAsignados > 0) return usuariosAsignados;
+
       // Eliminar permisos del rol
       await tx.perfilPermiso.deleteMany({
         where: {
@@ -656,6 +646,30 @@ export async function DELETE(req: NextRequest) {
           Id: rolIdBigInt,
         },
       });
+      return 0;
+    });
+
+    // Bloquear eliminación si tiene usuarios asignados
+    if (asignados > 0) {
+      return NextResponse.json(
+        {
+          error: `No se puede eliminar el rol porque tiene ${asignados} usuario(s) asignado(s). Asigna los usuarios a otro rol primero.`,
+        },
+        { status: 400 },
+      );
+    }
+
+    // Registrar auditoría de la baja ya confirmada
+    await registrarAuditoria({
+      tenantId: tenantIdBigInt,
+      usuarioId,
+      accion: "ELIMINAR_ROL",
+      detalle: `Rol eliminado: ${rol.Descripcion}`,
+      valorAnterior: {
+        nombre: rol.Descripcion,
+        usuariosAsignados: 0,
+      },
+      req,
     });
 
     return NextResponse.json(

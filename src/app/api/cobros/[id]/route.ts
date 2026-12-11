@@ -11,7 +11,8 @@ import {
   TIPO_MOVIMIENTO,
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import {
@@ -43,8 +44,29 @@ const cobrarSchema = z.object({
     .optional(),
 });
 
+/**
+ * Campo acumulador de entrada de `Caja` según el medio. La cuenta corriente no
+ * tiene: es crédito otorgado, no dinero recibido (SPEC-CAJA-001 plan, "Ledger y reportes").
+ */
+function campoEntradaCaja(tipoPago: number): string | undefined {
+  switch (tipoPago) {
+    case TIPO_PAGO.EFECTIVO:
+      return "TotalEntradaEfectivo";
+    case TIPO_PAGO.TARJETA:
+      return "TotalEntradaTarjeta";
+    case TIPO_PAGO.CHEQUE:
+      return "TotalEntradaCheque";
+    case TIPO_PAGO.TRANSFERENCIA:
+      return "TotalEntradaTransf";
+    default:
+      return undefined;
+  }
+}
+
 // POST /api/cobros/[id]
-// Completa el cobro de un comprobante pendiente
+// Completa el cobro de un comprobante pendiente. Orden dentro de la transacción:
+// timeout de locks -> autorización + lock de sucursal + caja abierta -> reclamo
+// condicional de la factura -> escrituras. ARCA se llama después del commit.
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -72,23 +94,6 @@ export async function POST(
       sucursalCobro = usuario?.Sucursales[0]?.SucursalId ?? null;
     }
     if (!sucursalCobro) throw createError.validation("No tenés una sucursal asignada");
-
-    // Caja: la abierta por este usuario en esa sucursal (D8). Si la tiene en
-    // otra, el helper lanza el 400 que lo avisa.
-    const caja = await buscarCajaAbierta({
-      tenantId: BigInt(tenantId),
-      usuarioId: BigInt(usuarioId),
-      sucursalId: sucursalCobro,
-    });
-    if (!caja) {
-      return NextResponse.json(
-        {
-          error:
-            "No tenés una caja abierta en esta sucursal. Abrí la caja antes de cobrar.",
-        },
-        { status: 400 },
-      );
-    }
 
     // Obtener el comprobante con su factura
     const comprobante = await prisma.comprobante.findFirst({
@@ -137,19 +142,11 @@ export async function POST(
       );
     }
 
-    // Una factura se cobra en la caja de la sucursal donde se emitió (las
-    // viejas sin sucursal se aceptan en cualquiera).
-    if (
-      comprobante.SucursalId !== null &&
-      caja.SucursalId !== null &&
-      comprobante.SucursalId !== caja.SucursalId
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Esta factura es de otra sucursal: se cobra en la caja de la sucursal donde se emitió.",
-        },
-        { status: 400 },
+    // Una factura se cobra en la sucursal donde se emitió. Las históricas sin
+    // sucursal se cobran en la del contexto (no se atribuyen a otra).
+    if (comprobante.SucursalId !== null && comprobante.SucursalId !== sucursalCobro) {
+      throw createError.conflict(
+        "Esta factura es de otra sucursal: se cobra en la sucursal donde se emitió.",
       );
     }
 
@@ -165,17 +162,40 @@ export async function POST(
       );
     }
 
-    // Verificar límite de cuenta corriente si aplica
-    // Si se cambia de cliente, validar contra el nuevo cliente
+    // Cliente del cobro. El cliente solo se cambia desde Consumidor Final; en
+    // cualquier otro caso queda el de la factura. Así el crédito en cuenta
+    // corriente (medio 4) y la factura siempre son del MISMO cliente: si piden
+    // cambiar el cliente de una factura que no es de Consumidor Final y hay
+    // crédito, se rechaza (hallazgo 12).
     const clienteActual = factura.Persona_Cliente;
+    const personaActual = clienteActual?.Persona;
+    const esConsumidorFinal =
+      personaActual?.Nombre === "Consumidor" && personaActual?.Apellido === "Final";
+    const hayCredito = formasPago.some(
+      (fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
+    );
+    const pideOtroCliente =
+      nuevoClienteId !== undefined && BigInt(nuevoClienteId) !== factura.ClienteId;
 
+    if (pideOtroCliente && !esConsumidorFinal && hayCredito) {
+      return NextResponse.json(
+        {
+          error:
+            "Solo se puede cambiar el cliente de una factura de Consumidor Final: el crédito en cuenta corriente tiene que ser del cliente de la factura",
+        },
+        { status: 400 },
+      );
+    }
+
+    // Si se cambia de cliente, validar contra el nuevo cliente
+    const cambiaCliente = pideOtroCliente && esConsumidorFinal;
     let clienteParaValidar = clienteActual;
-    if (nuevoClienteId) {
+    if (cambiaCliente) {
       // El cliente nuevo tiene que ser de este comercio (antes no se
       // filtraba por tenant y el cobro podía quedar a nombre de un cliente
       // de otro comercio).
       const nuevoPersonaCliente = await prisma.persona_Cliente.findFirst({
-        where: { Id: BigInt(nuevoClienteId), Persona: { TenantId: BigInt(tenantId) } },
+        where: { Id: BigInt(nuevoClienteId!), Persona: { TenantId: BigInt(tenantId) } },
         select: {
           ActivarCtaCte: true,
           TieneLimiteCompra: true,
@@ -188,9 +208,7 @@ export async function POST(
       clienteParaValidar = nuevoPersonaCliente as typeof clienteActual;
     }
 
-    const clienteIdFinal = nuevoClienteId
-      ? BigInt(nuevoClienteId)
-      : factura.ClienteId;
+    const clienteIdFinal = cambiaCliente ? BigInt(nuevoClienteId!) : factura.ClienteId;
 
     for (const fp of formasPago) {
       if (fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
@@ -214,31 +232,81 @@ export async function POST(
       }
     }
 
+    // Acumuladores de entrada de la caja: solo dinero recibido. La parte a
+    // crédito (medio 4) no suma. Varias líneas del mismo medio suman una vez por campo.
+    const incrementosCaja: Record<string, number> = {};
+    const montoPorMedio = new Map<number, number>();
+    for (const fp of formasPago) {
+      const campo = campoEntradaCaja(fp.tipoPago);
+      if (!campo) continue;
+      incrementosCaja[campo] = (incrementosCaja[campo] ?? 0) + fp.monto;
+      montoPorMedio.set(fp.tipoPago, (montoPorMedio.get(fp.tipoPago) ?? 0) + fp.monto);
+    }
+
+    const tenant = BigInt(tenantId);
+    const actor = BigInt(usuarioId);
+
     // Ejecutar en transacción
-    const result = await prisma.$transaction(async (tx) => {
-      // Reclamo del cobro: primera escritura de la transacción. Si dos pedidos
-      // llegan a la vez, solo uno pasa la factura de PENDIENTE a CONFIRMADO; el
-      // otro no encuentra filas y se corta antes de crear pagos o movimientos.
+    const result = await prisma.$transaction(
+      async (tx) => {
+      // 0. Timeout de locks, autorización, lock de sucursal y caja abierta. Es
+      // lo primero: la caja de la sucursal se resuelve acá adentro, nunca antes.
+      await configurarTimeoutLocks(tx);
+      const sesion = await exigirCajaParaEscritura(
+        tx,
+        { tenantId: tenant, usuarioId: actor, sucursalId: sucursalCobro },
+        { permisoDominio: SET_PERMISSIONS.CAJA },
+      );
+      const caja = sesion.caja;
+
+      // 1. Reclamo del cobro. Si dos pedidos llegan a la vez, solo uno pasa la
+      // factura de PENDIENTE a CONFIRMADO; el otro no encuentra filas y se corta
+      // antes de crear pagos o movimientos. Filtra por comercio y por la
+      // sucursal de la factura (null para las históricas sin sucursal).
       const reclamo = await tx.comprobante_Factura.updateMany({
-        where: { Id: comprobanteId, Estado: ESTADO_FACTURA.PENDIENTE },
+        where: {
+          Id: comprobanteId,
+          Estado: ESTADO_FACTURA.PENDIENTE,
+          Comprobante: { TenantId: tenant, SucursalId: comprobante.SucursalId },
+        },
         data: { Estado: ESTADO_FACTURA.CONFIRMADO },
       });
       if (reclamo.count === 0) {
         throw createError.conflict("Este comprobante ya fue cobrado");
       }
 
-      // Cambiar cliente si corresponde (solo desde Consumidor Final)
-      if (nuevoClienteId) {
-        const personaActual = factura.Persona_Cliente?.Persona;
-        const esConsumidorFinal =
-          personaActual?.Nombre === "Consumidor" &&
-          personaActual?.Apellido === "Final";
-        if (esConsumidorFinal) {
-          await tx.comprobante_Factura.update({
-            where: { Id: comprobanteId },
-            data: { ClienteId: BigInt(nuevoClienteId) },
-          });
-        }
+      // 2. Acumuladores de la caja, condicionados a que siga abierta en esta
+      // sucursal. Sin filas afectadas la caja se cerró: 409 y rollback.
+      const whereCaja = {
+        Id: caja.Id,
+        TenantId: tenant,
+        SucursalId: sucursalCobro,
+        FechaCierre: null,
+      };
+      const campos = Object.entries(incrementosCaja);
+      const afectadas =
+        campos.length > 0
+          ? (
+              await tx.caja.updateMany({
+                where: whereCaja,
+                data: Object.fromEntries(
+                  campos.map(([campo, monto]) => [campo, { increment: monto }]),
+                ),
+              })
+            ).count
+          : await tx.caja.count({ where: whereCaja });
+      if (afectadas === 0) {
+        throw createError.conflict(
+          "La caja se cerró mientras se registraba el cobro: recargá y volvé a intentar",
+        );
+      }
+
+      // 3. Cambiar cliente si corresponde (solo desde Consumidor Final)
+      if (cambiaCliente) {
+        await tx.comprobante_Factura.update({
+          where: { Id: comprobanteId },
+          data: { ClienteId: clienteIdFinal },
+        });
       }
 
       // Cambiar tipo de comprobante si se solicita
@@ -249,11 +317,11 @@ export async function POST(
         });
       }
 
-      // Crear FormaPago records
+      // 4. Crear FormaPago records (la fuente de los importes por medio)
       for (const fp of formasPago) {
         const formaPago = await tx.formaPago.create({
           data: {
-            TenantId: BigInt(tenantId),
+            TenantId: tenant,
             ComprobanteId: comprobanteId,
             TipoPago: fp.tipoPago,
             Monto: fp.monto,
@@ -271,56 +339,29 @@ export async function POST(
         }
       }
 
-      // Crear Movimiento
+      // 5. Movimiento: evento de caja con la sucursal y el operador efectivo
       await tx.movimiento.create({
         data: {
           CajaId: caja.Id,
-          TenantId: BigInt(tenantId),
-          UsuarioId: BigInt(usuarioId),
+          TenantId: tenant,
+          UsuarioId: actor,
           ComprobanteId: comprobanteId,
           Monto: comprobante.Total,
           Fecha: new Date(),
           Descripcion: `Cobro diferido - Comp #${Number(comprobante.Numero)}`,
           TipoMovimiento: TIPO_MOVIMIENTO.ENTRADA,
           EstaEliminado: false,
-          SucursalId: caja.SucursalId ?? undefined,
+          SucursalId: sucursalCobro,
         },
       });
 
-      // Actualizar Caja totales + DetalleCaja por forma de pago
-      for (const fp of formasPago) {
-        let fieldToUpdate: string | undefined;
-        switch (fp.tipoPago) {
-          case TIPO_PAGO.EFECTIVO:
-            fieldToUpdate = "TotalEntradaEfectivo";
-            break;
-          case TIPO_PAGO.TARJETA:
-            fieldToUpdate = "TotalEntradaTarjeta";
-            break;
-          case TIPO_PAGO.CHEQUE:
-            fieldToUpdate = "TotalEntradaCheque";
-            break;
-          case TIPO_PAGO.CUENTA_CORRIENTE:
-            fieldToUpdate = "TotalEntradaCtaCte";
-            break;
-          case TIPO_PAGO.TRANSFERENCIA:
-            fieldToUpdate = "TotalEntradaTransf";
-            break;
-        }
-
-        if (fieldToUpdate) {
-          await tx.caja.update({
-            where: { Id: caja.Id },
-            data: { [fieldToUpdate]: { increment: fp.monto } },
-          });
-        }
-
-        // Upsert DetalleCaja
+      // 6. DetalleCaja por medio (solo dinero recibido, sin el crédito)
+      for (const [tipoPago, monto] of montoPorMedio) {
         const existingDetalle = await tx.detalleCaja.findFirst({
           where: {
             CajaId: caja.Id,
-            TipoPago: fp.tipoPago,
-            TenantId: BigInt(tenantId),
+            TipoPago: tipoPago,
+            TenantId: tenant,
             EstaEliminado: false,
           },
         });
@@ -328,15 +369,15 @@ export async function POST(
         if (existingDetalle) {
           await tx.detalleCaja.update({
             where: { Id: existingDetalle.Id },
-            data: { Monto: { increment: fp.monto } },
+            data: { Monto: { increment: monto } },
           });
         } else {
           await tx.detalleCaja.create({
             data: {
               CajaId: caja.Id,
-              TipoPago: fp.tipoPago,
-              TenantId: BigInt(tenantId),
-              Monto: fp.monto,
+              TipoPago: tipoPago,
+              TenantId: tenant,
+              Monto: monto,
               EstaEliminado: false,
             },
           });
@@ -381,7 +422,9 @@ export async function POST(
         subtotal: Number(comprobante.SubTotal),
         descuento: Number(comprobante.Descuento),
       };
-    });
+      },
+      { timeout: 30000 },
+    );
 
     // ARCA: con "puesto de caja separado" la factura se emite en el mostrador
     // sin cobrar y recién se autoriza acá, al cobrarla (así no se pide CAE de
@@ -392,7 +435,7 @@ export async function POST(
       comprobanteId,
       tenantId: BigInt(tenantId),
       tipoComprobante: nuevoTipo ?? comprobante.TipoComprobante,
-      sucursalId: comprobante.SucursalId ?? caja.SucursalId,
+      sucursalId: comprobante.SucursalId ?? sucursalCobro,
     });
 
     // Datos que se imprimen (incluida la leyenda fiscal), leídos después de

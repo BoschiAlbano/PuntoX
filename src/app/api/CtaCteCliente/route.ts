@@ -12,8 +12,8 @@ import {
   formaPagoSchema,
 } from "@/lib/services/comprobantes";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
-import { getSupabaseServerClient } from "@/lib/supabase/serverClient";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { z } from "zod";
 
 export const pagoCtaCteSchema = z.object({
@@ -210,24 +210,18 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId, sucursalId: ctxSucursalId } = await getAuthContext({
+    const {
+      tenantId,
+      usuarioId: ctxUsuarioId,
+      sucursalId: ctxSucursalId,
+    } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CLIENTES,
     });
     const tenantIdBigInt = BigInt(tenantId);
 
-    // Get User and Service Data
-    const supabase = await getSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-    }
-
     const usuario = await prisma.usuario.findFirst({
-      where: { AuthUserId: user.id, EstaEliminado: false },
+      where: { Id: BigInt(ctxUsuarioId), TenantId: tenantIdBigInt, EstaEliminado: false },
       select: {
         Id: true,
         EmpleadoId: true,
@@ -272,20 +266,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Caja abierta del usuario en la sucursal (400 si la tiene en otra)
-    const caja = await buscarCajaAbierta({
-      tenantId: tenantIdBigInt,
-      usuarioId: usuario.Id,
-      sucursalId,
-    });
-
-    if (!caja) {
-      return NextResponse.json(
-        { error: "No tienes una caja abierta para registrar el pago" },
-        { status: 400 },
-      );
-    }
-
     // Parse Body
     const body = await req.json();
     const parsed = pagoCtaCteSchema.safeParse(body);
@@ -311,6 +291,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // La cuenta corriente es deuda, no plata: una deuda no se cobra con otra deuda (CTA-PAY-02)
+    if (formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)) {
+      return NextResponse.json(
+        { error: "No se puede cobrar una deuda con cuenta corriente" },
+        { status: 400 },
+      );
+    }
+
     // El cliente tiene que ser del comercio (la relación Persona lleva el TenantId).
     const cliente = await prisma.persona_Cliente.findFirst({
       where: { Id: BigInt(clienteId), Persona: { TenantId: tenantIdBigInt } },
@@ -323,29 +311,41 @@ export async function POST(req: NextRequest) {
     // Recibo de cuenta corriente del cliente
     const tipoComprobante = TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE;
 
-    const resultado = await prisma.$transaction(async (tx) => {
-      // Número del recibo: el servicio toma el lock del contador dentro de esta transacción.
-      const numero = await getNextNumeroComprobante(
-        tenantIdBigInt,
-        tipoComprobante,
-        sucursalId,
-        tx,
-      );
+    const resultado = await prisma.$transaction(
+      async (tx) => {
+        // Timeout de locks, autorización (caja:set + clientes:set) y lock de la caja de la
+        // sucursal (403/409). Va antes que el contador: el orden de locks es único.
+        await configurarTimeoutLocks(tx);
+        const { caja } = await exigirCajaParaEscritura(
+          tx,
+          { tenantId: tenantIdBigInt, usuarioId: usuario.Id, sucursalId },
+          { permisoDominio: SET_PERMISSIONS.CLIENTES },
+        );
 
-      // Registrar el pago
-      return registrarPagoCuentaCorriente(
-        tx,
-        tenantIdBigInt,
-        usuario.Id,
-        usuario.EmpleadoId!,
-        sucursalId,
-        caja.Id,
-        clienteId,
-        monto,
-        formasPago,
-        numero,
-      );
-    });
+        // Número del recibo: el servicio toma el lock del contador dentro de esta transacción.
+        const numero = await getNextNumeroComprobante(
+          tenantIdBigInt,
+          tipoComprobante,
+          sucursalId,
+          tx,
+        );
+
+        // Registrar el pago
+        return registrarPagoCuentaCorriente(
+          tx,
+          tenantIdBigInt,
+          usuario.Id,
+          usuario.EmpleadoId!,
+          sucursalId,
+          caja.Id,
+          clienteId,
+          monto,
+          formasPago,
+          numero,
+        );
+      },
+      { timeout: 30000 },
+    );
 
     return NextResponse.json(
       {

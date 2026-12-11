@@ -31,8 +31,21 @@ function filtroCajaAbierta(tenantId: bigint | number, usuarioId: bigint) {
  *   validación que dice en cuál.
  * - No tiene ninguna: devuelve `null` (cada ruta responde su mensaje).
  *
- * Es el único lugar que decide qué caja usa una operación: cuando llegue la
- * caja compartida, solo cambia esta función.
+ * ADAPTER TRANSITORIO (SPEC-CAJA-001 T06): conserva firma y comportamiento para
+ * los 8 consumidores actuales (ventas, compras, cobros, notas, gastos, cuentas
+ * corrientes). Busca solo la caja ABIERTA POR EL USUARIO, sin lock y con el
+ * cliente que se le pase; no autoriza una escritura por sí solo. La resolución
+ * definitiva (caja de la sucursal, modalidad, responsable y capacidades, con
+ * locks dentro de la transacción) es `exigirCajaParaEscritura()` de
+ * `sesionCaja.ts`; T07–T11 migran cada writer y este helper se retira.
+ *
+ * Acepta como segundo argumento el cliente de una transacción (`tx`) para leer
+ * dentro de ella; sin él usa el prisma global.
+ *
+ * Dato conocido (duda #16 de la caracterización): la segunda búsqueda usa
+ * `SucursalId: { not: x }`, que en SQL (`<>`) excluye las cajas con sucursal
+ * NULL. Una caja propia sin sucursal no dispara el aviso de "abierta en otra
+ * sucursal". Está fijado con test y no se cambia acá.
  */
 export async function buscarCajaAbierta(
   { tenantId, usuarioId, sucursalId }: BuscarCajaAbiertaParams,

@@ -9,9 +9,17 @@ import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
+const ordenLocks = vi.hoisted(() => [] as string[]);
+vi.mock("@/lib/db/lock", () => ({
+  bloquearClave: vi.fn(async (_tx: unknown, clave: string) => {
+    ordenLocks.push(clave);
+  }),
+}));
 const tx = vi.hoisted(() => ({
   tenant: { update: vi.fn() },
-  configuracion: { create: vi.fn(), update: vi.fn() },
+  configuracion: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() },
+  sucursal: { findMany: vi.fn() },
+  caja: { findMany: vi.fn() },
 }));
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -22,13 +30,7 @@ vi.mock("@/DB/prisma", () => ({
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   },
 }));
-vi.mock("@/lib/errors/handler", () => ({
-  handleError: vi.fn((err: unknown) => {
-    const msg = err instanceof PermisoError ? err.message : "Error interno";
-    const status = err instanceof PermisoError ? err.status : 500;
-    return new Response(JSON.stringify({ error: msg }), { status });
-  }),
-}));
+// handleError es el real: así se ve el 400/409 de createError.*
 
 describe("GET /api/configuracion", () => {
   beforeEach(() => {
@@ -40,6 +42,10 @@ describe("GET /api/configuracion", () => {
       Cuit: "20123456789",
       Direccion: "Calle 123",
       LocalidadId: 1,
+      PuestoCajaSeparado: true,
+      TipoFormaPagoPorDefectoVenta: null,
+      TipoFormaPagoPorDefectoCompra: 0,
+      ModalidadCajaPredeterminada: "COMPARTIDA",
     } as any);
   });
 
@@ -68,6 +74,41 @@ describe("GET /api/configuracion", () => {
     expect(res.status).toBe(200);
     expect(data.configuracion).toBeDefined();
     expect(data.configuracion.razonSocial).toBe("Empresa Test");
+  });
+
+  it("expone la modalidad de caja predeterminada y que está disponible", async () => {
+    const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminada).toBe("COMPARTIDA");
+    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+  });
+
+  it("un POR_USUARIO almacenado se informa pero figura no disponible (etapa 1)", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: "POR_USUARIO",
+    } as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminada).toBe("POR_USUARIO");
+    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(false);
+  });
+
+  it("lee la fila canónica del tenant de la sesión (última Id)", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 9 } as any);
+    await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    const arg = vi.mocked(prisma.configuracion.findFirst).mock.calls[0][0] as any;
+    expect(arg.where).toEqual({ TenantId: 9n, EstaEliminado: false });
+    expect(arg.orderBy).toEqual({ Id: "desc" });
+    expect(arg.select.ModalidadCajaPredeterminada).toBe(true);
+  });
+
+  it("no toca PuestoCajaSeparado ni las preferencias de medio de pago (fallback vigente)", async () => {
+    const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    const { configuracion } = await res.json();
+    expect(configuracion.puestoCajaSeparado).toBe(true);
+    expect(configuracion.tipoFormaPagoPorDefectoVenta).toBe(0); // null → 0, igual que antes
+    expect(configuracion.tipoFormaPagoPorDefectoCompra).toBe(0);
   });
 });
 
@@ -148,5 +189,465 @@ describe("PUT /api/configuracion — perfil del negocio en una sola transacción
     expect(res.status).toBe(200);
     expect(tx.tenant.update).not.toHaveBeenCalled();
     expect(tx.configuracion.update).toHaveBeenCalled();
+  });
+});
+
+describe("PUT /api/configuracion — modalidad de caja predeterminada", () => {
+  const perfil = {
+    razonSocial: "Empresa Test",
+    cuit: "20123456789",
+    direccion: "Calle 123",
+    localidadId: 5,
+  };
+  const pedido = (body: object) =>
+    PUT(
+      new NextRequest("http://localhost:3000/api/configuracion", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1 } as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({ Id: BigInt(1) } as any);
+    vi.mocked(prisma.tenant.findFirst).mockResolvedValue(null);
+    tx.configuracion.findFirst.mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    });
+    tx.configuracion.update.mockResolvedValue({
+      Id: BigInt(1),
+      RazonSocial: "Empresa Test",
+      LocalidadId: BigInt(5),
+      MontoMaximoRetiroCaja: 0,
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    tx.sucursal.findMany.mockResolvedValue([]);
+    tx.caja.findMany.mockResolvedValue([]);
+  });
+
+  it("guarda COMPARTIDA en una transacción y la devuelve", async () => {
+    const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(200);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.configuracion.update).toHaveBeenCalledWith({
+      where: { Id: BigInt(1), TenantId: BigInt(1) },
+      data: { ModalidadCajaPredeterminada: "COMPARTIDA" },
+      select: { Id: true },
+    });
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminada).toBe("COMPARTIDA");
+  });
+
+  it("sin el campo no toma locks de caja ni toca la modalidad", async () => {
+    const res = await pedido(perfil);
+    expect(res.status).toBe(200);
+    expect(ordenLocks).toEqual([]);
+    expect(tx.configuracion.findFirst).not.toHaveBeenCalled();
+    for (const [arg] of tx.configuracion.update.mock.calls as any[]) {
+      expect(arg.data.ModalidadCajaPredeterminada).toBeUndefined();
+    }
+  });
+
+  it("valor inválido → 400 sin abrir transacción", async () => {
+    const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "OTRA" });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("modalidadCajaPredeterminada");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("POR_USUARIO → 400 claro (no está en etapa 1) y no guarda nada", async () => {
+    const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "POR_USUARIO" });
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.error.message).toContain("todavía no está disponible");
+    expect(ordenLocks).toEqual([]);
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+  });
+
+  it("caja abierta en una sucursal que hereda → 409 con la lista y sin guardar", async () => {
+    tx.sucursal.findMany.mockResolvedValue([
+      { Id: BigInt(1), Nombre: "Centro" },
+      { Id: BigInt(2), Nombre: "Norte" },
+    ]);
+    tx.caja.findMany.mockResolvedValue([{ SucursalId: BigInt(2) }]);
+    const res = await pedido({
+      ...perfil,
+      modalidadCajaPredeterminada: "COMPARTIDA",
+      tenant: { nombre: "Mi Kiosco" },
+    });
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body.error.message).toContain("Norte");
+    expect(body.error.details.sucursales).toEqual([{ id: 2, nombre: "Norte" }]);
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+    expect(tx.tenant.update).not.toHaveBeenCalled();
+  });
+
+  it("sucursal con override propio no se bloquea ni frena el cambio", async () => {
+    // La consulta sólo trae las que heredan (ModalidadCaja null): la de override no llega.
+    tx.sucursal.findMany.mockResolvedValue([{ Id: BigInt(1), Nombre: "Centro" }]);
+    const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(200);
+    expect(tx.sucursal.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { TenantId: BigInt(1), ModalidadCaja: null } }),
+    );
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:1"]);
+  });
+
+  it("orden de locks: caja-config primero y sucursales en Id ascendente", async () => {
+    tx.sucursal.findMany.mockResolvedValue([
+      { Id: BigInt(7), Nombre: "G" },
+      { Id: BigInt(3), Nombre: "C" },
+    ]);
+    await pedido({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:3", "caja:1:7"]);
+  });
+
+  it("el tenant sale de la sesión: un tenantId en el body se ignora", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 5 } as any);
+    tx.sucursal.findMany.mockResolvedValue([{ Id: BigInt(1), Nombre: "A" }]);
+    await pedido({ ...perfil, tenantId: 99, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(ordenLocks).toEqual(["caja-config:5", "caja:5:1"]);
+    expect(tx.sucursal.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { TenantId: BigInt(5), ModalidadCaja: null } }),
+    );
+  });
+
+  it("mismo valor que el vigente: toma caja-config pero no bloquea sucursales", async () => {
+    tx.configuracion.findFirst.mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(200);
+    expect(ordenLocks).toEqual(["caja-config:1"]);
+    expect(tx.sucursal.findMany).not.toHaveBeenCalled();
+  });
+
+  it("no toca PuestoCajaSeparado ni las preferencias de medio de pago si no vienen", async () => {
+    await pedido({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    const [arg] = tx.configuracion.update.mock.calls.at(-1) as any[];
+    expect(arg.data.PuestoCajaSeparado).toBeUndefined();
+    expect(arg.data.TipoFormaPagoPorDefectoVenta).toBeUndefined();
+    expect(arg.data.TipoFormaPagoPorDefectoCompra).toBeUndefined();
+  });
+
+  it("sin configuración previa la crea con la modalidad pedida", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    tx.configuracion.findFirst.mockResolvedValue(null);
+    tx.configuracion.create.mockResolvedValue({
+      Id: BigInt(2),
+      LocalidadId: BigInt(5),
+      MontoMaximoRetiroCaja: 0,
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(201);
+    const [arg] = tx.configuracion.create.mock.calls[0] as any[];
+    expect(arg.data.ModalidadCajaPredeterminada).toBe("COMPARTIDA");
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Revisión desde la aceptación de T05 (spec §13.3: "Configurar modalidad
+// predeterminada", "Usuario sin permiso no modifica modalidad", transversalidad).
+// ---------------------------------------------------------------------------
+
+describe("/api/configuracion — permisos y sesión", () => {
+  const perfil = {
+    razonSocial: "Empresa Test",
+    cuit: "20123456789",
+    direccion: "Calle 123",
+    localidadId: 5,
+  };
+  const pedirPut = (body: object) =>
+    PUT(
+      new NextRequest("http://localhost:3000/api/configuracion", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1 } as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({ Id: BigInt(1) } as any);
+    vi.mocked(prisma.tenant.findFirst).mockResolvedValue(null);
+    tx.configuracion.findFirst.mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    });
+    tx.configuracion.update.mockResolvedValue({
+      Id: BigInt(1),
+      LocalidadId: BigInt(5),
+      MontoMaximoRetiroCaja: 0,
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    tx.sucursal.findMany.mockResolvedValue([]);
+    tx.caja.findMany.mockResolvedValue([]);
+  });
+
+  it("GET exige configuracion:get y PUT exige configuracion:set (lectura no modifica)", async () => {
+    await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    await pedirPut(perfil);
+    const permisos = vi.mocked(getAuthContext).mock.calls.map(([o]) => (o as any).permission);
+    expect(permisos).toEqual(["configuracion:get", "configuracion:set"]);
+  });
+
+  it("PUT sin tenant en la sesión: 401 y no abre transacción ni toma locks", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: null } as any);
+    const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(401);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(ordenLocks).toEqual([]);
+  });
+
+  it("PUT con cuerpo no JSON: 400 sin tocar nada", async () => {
+    const res = await PUT(
+      new NextRequest("http://localhost:3000/api/configuracion", { method: "PUT", body: "no es json" }),
+    );
+    expect(res.status).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  // Spec: "Usuario sin permiso no modifica modalidad" pide un rechazo limpio (403 JSON).
+  it("PUT sin permiso configuracion:set responde 403 JSON", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+    const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(403);
+  });
+
+  it("GET sin permiso configuracion:get responde 403 JSON", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+    const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    expect(res.status).toBe(403);
+  });
+
+  it("sin permiso (cualquier rechazo) la modalidad nunca llega a tocarse", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+    const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(403);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(ordenLocks).toEqual([]);
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("/api/configuracion — modalidad: lectura y datos del comercio", () => {
+  const perfil = {
+    razonSocial: "Empresa Test",
+    cuit: "20123456789",
+    direccion: "Calle 123",
+    localidadId: 5,
+  };
+  const pedirPut = (body: object) =>
+    PUT(
+      new NextRequest("http://localhost:3000/api/configuracion", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1 } as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({ Id: BigInt(1) } as any);
+    vi.mocked(prisma.tenant.findFirst).mockResolvedValue(null);
+    tx.configuracion.findFirst.mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    });
+    tx.configuracion.update.mockResolvedValue({
+      Id: BigInt(1),
+      LocalidadId: BigInt(5),
+      MontoMaximoRetiroCaja: 0,
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    tx.sucursal.findMany.mockResolvedValue([]);
+    tx.caja.findMany.mockResolvedValue([]);
+  });
+
+  it("GET de una configuración legacy sin modalidad informa TURNO_UNICO disponible", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: null,
+    } as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminada).toBe("TURNO_UNICO");
+    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+  });
+
+  it("GET de TURNO_UNICO explícito también figura disponible", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    } as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+  });
+
+  it("GET no filtra por tipo de comercio ni por módulos: solo tenant de la sesión y no eliminada", async () => {
+    await GET(new NextRequest("http://localhost:3000/api/configuracion"));
+    const arg = vi.mocked(prisma.configuracion.findFirst).mock.calls[0][0] as any;
+    expect(Object.keys(arg.where).sort()).toEqual(["EstaEliminado", "TenantId"]);
+  });
+
+  it("el PUT devuelve la modalidad guardada y que está disponible en etapa 1", async () => {
+    const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminada).toBe("COMPARTIDA");
+    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+  });
+
+  it("cambiar la modalidad no consulta ni exige Tenant.Tipo ni módulos del Portal", async () => {
+    const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBe(200);
+    expect(prisma.tenant.findFirst).not.toHaveBeenCalled(); // solo se consulta con tenant.dominio
+    expect(tx.tenant.update).not.toHaveBeenCalled();
+  });
+
+  it("volver a TURNO_UNICO sobre una configuración en COMPARTIDA se guarda", async () => {
+    tx.configuracion.findFirst.mockResolvedValue({
+      Id: BigInt(1),
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "TURNO_UNICO" });
+    expect(res.status).toBe(200);
+    expect(tx.configuracion.update).toHaveBeenCalledWith({
+      where: { Id: BigInt(1), TenantId: BigInt(1) },
+      data: { ModalidadCajaPredeterminada: "TURNO_UNICO" },
+      select: { Id: true },
+    });
+  });
+
+  it("null o número como modalidad es inválido (400) y no abre transacción", async () => {
+    for (const valor of [null, 1, "", "turno_unico"]) {
+      vi.mocked(prisma.$transaction).mockClear();
+      const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: valor });
+      expect(res.status).toBe(400);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    }
+  });
+
+  it("el 409 por caja abierta no deja guardar el perfil del comercio ni el resto de la configuración", async () => {
+    tx.sucursal.findMany.mockResolvedValue([{ Id: BigInt(4), Nombre: "Sur" }]);
+    tx.caja.findMany.mockResolvedValue([{ SucursalId: BigInt(4) }]);
+    const res = await pedirPut({
+      ...perfil,
+      modalidadCajaPredeterminada: "COMPARTIDA",
+      tenant: { nombre: "Otro nombre", dominio: "otro.com" },
+      puestoCajaSeparado: true,
+    });
+    expect(res.status).toBe(409);
+    expect(tx.tenant.update).not.toHaveBeenCalled();
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+    expect(tx.configuracion.create).not.toHaveBeenCalled();
+  });
+
+  it("el cambio de modalidad se resuelve antes que el resto de las escrituras de la transacción", async () => {
+    const eventos: string[] = [];
+    tx.sucursal.findMany.mockImplementation(async () => {
+      eventos.push("sucursales");
+      return [];
+    });
+    tx.tenant.update.mockImplementation(async () => {
+      eventos.push("tenant");
+      return {};
+    });
+    tx.configuracion.update.mockImplementation(async () => {
+      eventos.push("configuracion");
+      return { Id: BigInt(1), LocalidadId: BigInt(5), MontoMaximoRetiroCaja: 0 };
+    });
+    await pedirPut({
+      ...perfil,
+      modalidadCajaPredeterminada: "COMPARTIDA",
+      tenant: { nombre: "Mi Kiosco" },
+    });
+    expect(eventos.indexOf("sucursales")).toBeLessThan(eventos.indexOf("tenant"));
+    expect(eventos.indexOf("sucursales")).toBeLessThan(eventos.indexOf("configuracion"));
+  });
+
+  it("sin configuración previa y sin el campo, la alta no fija modalidad (rige el default de la base)", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    tx.configuracion.create.mockResolvedValue({
+      Id: BigInt(2),
+      LocalidadId: BigInt(5),
+      MontoMaximoRetiroCaja: 0,
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    });
+    const res = await pedirPut(perfil);
+    expect(res.status).toBe(201);
+    const [arg] = tx.configuracion.create.mock.calls.at(-1) as any[];
+    expect(arg.data.ModalidadCajaPredeterminada).toBeUndefined();
+    expect(ordenLocks).toEqual([]);
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminada).toBe("TURNO_UNICO");
+  });
+
+  it("el alta de la primera configuración usa el tenant de la sesión aunque el body traiga otro", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 4 } as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    tx.configuracion.findFirst.mockResolvedValue(null);
+    tx.configuracion.create.mockResolvedValue({
+      Id: BigInt(2),
+      LocalidadId: BigInt(5),
+      MontoMaximoRetiroCaja: 0,
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    await pedirPut({
+      ...perfil,
+      TenantId: 99,
+      tenantId: 99,
+      modalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    const [arg] = tx.configuracion.create.mock.calls.at(-1) as any[];
+    expect(arg.data.TenantId).toBe(BigInt(4));
+    expect(ordenLocks[0]).toBe("caja-config:4");
+  });
+
+  it("la actualización de una configuración existente va con el tenant de la sesión", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 8 } as any);
+    await pedirPut({ ...perfil, tenantId: 1, modalidadCajaPredeterminada: "COMPARTIDA" });
+    for (const [arg] of tx.configuracion.update.mock.calls as any[]) {
+      expect(Number(arg.where.TenantId)).toBe(8);
+    }
+    expect(tx.configuracion.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { TenantId: BigInt(8), EstaEliminado: false } }),
+    );
+  });
+
+  it("las preferencias de medio de pago 0 se guardan tal cual (la normalización es de SPEC-PAGO-001)", async () => {
+    await pedirPut({
+      ...perfil,
+      tipoFormaPagoPorDefectoVenta: 0,
+      tipoFormaPagoPorDefectoCompra: 0,
+      modalidadCajaPredeterminada: "COMPARTIDA",
+    });
+    const [arg] = tx.configuracion.update.mock.calls.at(-1) as any[];
+    expect(arg.data.TipoFormaPagoPorDefectoVenta).toBe(0);
+    expect(arg.data.TipoFormaPagoPorDefectoCompra).toBe(0);
+  });
+
+  it("PuestoCajaSeparado se guarda solo cuando se envía y no depende de la modalidad", async () => {
+    await pedirPut({ ...perfil, puestoCajaSeparado: true, modalidadCajaPredeterminada: "COMPARTIDA" });
+    const [conPuesto] = tx.configuracion.update.mock.calls.at(-1) as any[];
+    expect(conPuesto.data.PuestoCajaSeparado).toBe(true);
+    await pedirPut({ ...perfil, modalidadCajaPredeterminada: "TURNO_UNICO" });
+    const [sinPuesto] = tx.configuracion.update.mock.calls.at(-1) as any[];
+    expect(sinPuesto.data.PuestoCajaSeparado).toBeUndefined();
+  });
+
+  it("un error de lock/transacción inesperado no se confunde con un éxito", async () => {
+    vi.mocked(prisma.$transaction).mockRejectedValueOnce(new Error("lock timeout"));
+    const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
+    expect(res.status).toBeGreaterThanOrEqual(500);
   });
 });

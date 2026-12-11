@@ -11,7 +11,8 @@ import {
 } from "@/lib/constants/comprobantes";
 import { ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
 import { createNotaCredito } from "@/lib/services/comprobantes";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import {
   autorizarComprobante,
@@ -31,6 +32,11 @@ import { crearNotaCreditoSchema } from "@/lib/validations/notaCredito.schema";
  * parcial). Precios, descuento y letra salen de la factura, y no se puede
  * acreditar más de lo facturado. Si el comercio tiene ARCA habilitado, la
  * factura tiene que estar autorizada y la nota se envía a ARCA.
+ *
+ * CAJA-001 T10: la caja se resuelve DENTRO de la transacción. Orden de locks:
+ * timeout → autorización + lock de la sucursal (403/409) → `FOR UPDATE` de la
+ * factura → contador → escrituras. Sólo las formas de pago reales mueven la caja:
+ * una devolución a cuenta corriente es crédito, no efectivo. ARCA va después del commit.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -113,73 +119,82 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [caja, configuracion] = await Promise.all([
-      buscarCajaAbierta({ tenantId, usuarioId: usuario.Id, sucursalId }),
-      prisma.configuracion.findFirst({
-        where: { TenantId: tenantId, EstaEliminado: false },
-        select: { FacturaDescuentaStock: true },
-      }),
-    ]);
-    if (!caja) throw createError.validation("No tenés una caja abierta");
+    const configuracion = await prisma.configuracion.findFirst({
+      where: { TenantId: tenantId, EstaEliminado: false },
+      select: { FacturaDescuentaStock: true },
+    });
 
     const clienteId = Number(factura.Comprobante_Factura.ClienteId);
 
-    const nota = await prisma.$transaction(async (tx) => {
-      // Bloquea la factura: dos notas a la vez no pueden acreditar lo mismo
-      await tx.$queryRaw`SELECT "Id" FROM "Comprobante" WHERE "Id" = ${factura.Id} FOR UPDATE`;
-      const anteriores = await tx.comprobante_NotaCredito.findMany({
-        where: {
-          ComprobanteId: factura.Id,
-          Comprobante_Comprobante_NotaCredito_IdToComprobante: { EstaEliminado: false },
-        },
-        select: SELECT_ACREDITADO,
-      });
+    const nota = await prisma.$transaction(
+      async (tx) => {
+        // Timeout de locks y caja de la sucursal resuelta con auth + lock (403/409):
+        // va antes que el FOR UPDATE de la factura y que el contador.
+        await configurarTimeoutLocks(tx);
+        const { caja } = await exigirCajaParaEscritura(
+          tx,
+          { tenantId, usuarioId: usuario.Id, sucursalId },
+          { permisoDominio: SET_PERMISSIONS.VENTAS },
+        );
 
-      const calculo = calcularNotaCredito(
-        {
-          subtotal: Number(factura.SubTotal),
-          descuento: Number(factura.Descuento),
-          lineas: factura.DetalleComprobante.map(aLineaFactura),
-        },
-        acreditadoDe(anteriores),
-        datos.items,
-      );
-      if (!calculo.ok) throw createError.validation(calculo.error);
+        // Bloquea la factura: dos notas a la vez no pueden acreditar lo mismo
+        await tx.$queryRaw`SELECT "Id" FROM "Comprobante" WHERE "Id" = ${factura.Id} FOR UPDATE`;
+        const anteriores = await tx.comprobante_NotaCredito.findMany({
+          where: {
+            ComprobanteId: factura.Id,
+            Comprobante_Comprobante_NotaCredito_IdToComprobante: { EstaEliminado: false },
+          },
+          select: SELECT_ACREDITADO,
+        });
 
-      const numero = await getNextNumeroComprobante(
-        tenantId,
-        TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-        null,
-        tx,
-      );
-      return createNotaCredito(
-        tx,
-        {
-          tipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+        const calculo = calcularNotaCredito(
+          {
+            subtotal: Number(factura.SubTotal),
+            descuento: Number(factura.Descuento),
+            lineas: factura.DetalleComprobante.map(aLineaFactura),
+          },
+          acreditadoDe(anteriores),
+          datos.items,
+        );
+        if (!calculo.ok) throw createError.validation(calculo.error);
+
+        const numero = await getNextNumeroComprobante(
+          tenantId,
+          TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+          null,
+          tx,
+        );
+        return createNotaCredito(
+          tx,
+          {
+            tipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+            clienteId,
+            descuento: calculo.descuento,
+            detalles: calculo.detalles,
+            formasPago: [
+              {
+                tipoPago: datos.tipoPago,
+                monto: calculo.total,
+                ...(datos.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE ? { clienteId } : {}),
+              },
+            ],
+          },
+          tenantId,
+          usuario.Id,
+          usuario.EmpleadoId,
+          numero,
           clienteId,
-          descuento: calculo.descuento,
-          detalles: calculo.detalles,
-          formasPago: [
-            {
-              tipoPago: datos.tipoPago,
-              monto: calculo.total,
-              ...(datos.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE ? { clienteId } : {}),
-            },
-          ],
-        },
-        tenantId,
-        usuario.Id,
-        usuario.EmpleadoId,
-        numero,
-        clienteId,
-        calculo.iva21,
-        calculo.iva105,
-        !!configuracion?.FacturaDescuentaStock,
-        sucursalId,
-        caja.Id,
-        factura.Id,
-      );
-    });
+          calculo.iva21,
+          calculo.iva105,
+          !!configuracion?.FacturaDescuentaStock,
+          sucursalId,
+          caja.Id,
+          factura.Id,
+        );
+      },
+      // Margen para el lock de caja (hasta 5 s) y el resto de la nota
+      { timeout: 30000 },
+    );
 
     // ARCA: si falla, la nota queda registrada y se puede reprocesar desde Caja
     let arca = null;

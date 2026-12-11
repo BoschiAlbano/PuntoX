@@ -45,6 +45,11 @@ async function cerrarCaja(page: Page, montoContado: string) {
   const modal = page.getByRole("dialog");
   await expect(modal.getByText("Cierre de Caja")).toBeVisible();
   await modal.getByLabel("Efectivo contado en la caja").fill(montoContado);
+  // SPEC-CAJA-001: si el contado no coincide con el esperado, el cierre exige motivo.
+  const motivo = modal.getByLabel("Motivo de la diferencia");
+  if (await motivo.isVisible()) {
+    await motivo.fill("Cierre de prueba E2E");
+  }
   await modal.getByRole("button", { name: "Confirmar Cierre" }).click();
   await expect(
     page.getByText("La caja se cerró exitosamente").first(),

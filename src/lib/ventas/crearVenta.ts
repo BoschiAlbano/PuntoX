@@ -1,8 +1,16 @@
 import prisma from "@/DB/prisma";
 import type { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
-import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import {
+  exigirCajaParaEscritura,
+  resolverSesionCaja,
+} from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
+import {
+  SET_PERMISSIONS,
+  TIPO_COMPROBANTE_VENTA,
+  TIPO_PAGO,
+} from "@/lib/constants/comprobantes";
 import {
   createFacturaA,
   createFacturaB,
@@ -11,6 +19,7 @@ import {
   createRemito,
   createCuentaCorrienteCliente,
   ensureConsumerFinal,
+  assertTiposPagoValidos,
   type CreateComprobanteData,
 } from "@/lib/services/comprobantes";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
@@ -55,11 +64,56 @@ export interface CrearVentaParams {
 }
 
 /**
- * Registra una venta: valida receptor, artículos, stock, formas de pago y caja;
- * crea el comprobante según su tipo en una sola transacción; después avisa
- * stock bajo y pide el CAE a ARCA si corresponde. Los errores de negocio se
- * lanzan con `createError.*`. Devuelve el comprobante, si es diferido y el
- * resultado de ARCA (null si no se autorizó).
+ * Autoriza la escritura de la venta dentro de la transacción y devuelve la caja
+ * donde se registra (undefined en la venta diferida).
+ *
+ * - Venta con cobro: `exigirCajaParaEscritura` (auth compartida + lock exclusivo
+ *   de la sucursal + caja abierta + modalidad), con `caja:set` y `ventas:set`.
+ * - Venta diferida: no exige caja ni `caja:set` (la toma quien cobra), pero sí
+ *   toma la autorización y el lock de la sucursal para serializar el alta de la
+ *   pendiente frente al cierre, y exige `ventas:set` y acceso a la sucursal.
+ */
+async function autorizarEscrituraVenta(
+  tx: TransaccionVenta,
+  params: { tenantId: bigint; usuarioId: bigint; sucursalId: bigint },
+  esDiferido: boolean,
+): Promise<bigint | undefined> {
+  if (!esDiferido) {
+    const sesion = await exigirCajaParaEscritura(tx, params, {
+      permisoDominio: SET_PERMISSIONS.VENTAS,
+    });
+    return sesion.caja.Id;
+  }
+
+  const { autorizacion } = await resolverSesionCaja(tx, params);
+  const tienePermisoVentas =
+    autorizacion.esSuperAdmin ||
+    autorizacion.esAdministrador ||
+    autorizacion.permisos.includes(SET_PERMISSIONS.VENTAS);
+  if (
+    !autorizacion.usuarioActivo ||
+    !autorizacion.accesoSucursal ||
+    !autorizacion.sucursalActiva ||
+    !tienePermisoVentas
+  ) {
+    throw createError.forbidden("No tenés permiso para realizar esta operación");
+  }
+  return undefined;
+}
+
+/**
+ * Registra una venta: valida receptor, artículos, stock y formas de pago; crea el
+ * comprobante según su tipo en una sola transacción; después avisa stock bajo y
+ * pide el CAE a ARCA si corresponde. Los errores de negocio se lanzan con
+ * `createError.*`. Devuelve el comprobante, si es diferido y el resultado de ARCA
+ * (null si no se autorizó).
+ *
+ * Caja (SPEC-CAJA-001 T07): la sesión de caja, el modo, los permisos y el lock de
+ * la sucursal se resuelven DENTRO de la transacción, antes del contador. Ninguna
+ * lectura previa autoriza la escritura. La venta diferida (`PuestoCajaSeparado`)
+ * no exige caja abierta, pero también toma la autorización y el lock de la
+ * sucursal, y no admite formas de pago (se cobran después). ARCA va después del
+ * commit, sin locks.
  */
 export async function crearVenta({
   tenantId,
@@ -78,6 +132,18 @@ export async function crearVenta({
     );
   }
   const tenantIdBigInt = BigInt(tenantId);
+
+  // Medios soportados (1..5), sin coerción: antes de leer o escribir nada.
+  assertTiposPagoValidos(data.formasPago);
+
+  // Un cobro de cuenta corriente (tipo 7) no se paga con más cuenta corriente
+  // (CTA-PAY-02; spec 2.2.1): deuda no es dinero.
+  if (
+    data.tipoComprobante === TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE &&
+    data.formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)
+  ) {
+    throw createError.validation("No se puede cobrar una deuda con cuenta corriente");
+  }
 
   // Si clienteId es null o undefined, usar 0 para Consumidor Final
   if (data.clienteId === null || data.clienteId === undefined) {
@@ -260,6 +326,14 @@ export async function crearVenta({
       ] as number[]
     ).includes(data.tipoComprobante);
 
+  // Una venta diferida se cobra después desde Caja: si el payload trae formas de
+  // pago se rechaza antes de escribir (hoy quedaban guardadas y huérfanas).
+  if (esDiferido && data.formasPago.length > 0) {
+    throw createError.validation(
+      "Una venta diferida no lleva formas de pago: se cobra después desde Caja",
+    );
+  }
+
   // Validar formas de pago (solo si no es diferido)
   const totalFormasPago = data.formasPago.reduce(
     (sum, fp) => sum + fp.monto,
@@ -272,201 +346,187 @@ export async function crearVenta({
     );
   }
 
-  // Find Open Caja (solo si no es diferido)
-  let cajaId: bigint | undefined;
-
-  if (!esDiferido) {
-    const caja = await buscarCajaAbierta({
-      tenantId: tenantIdBigInt,
-      usuarioId,
-      sucursalId,
-    });
-
-    if (!caja) {
-      throw createError.validation("No tienes una caja abierta");
-    }
-
-    cajaId = caja.Id;
-  }
-
-  if (
-    data.tipoComprobante ===
-      TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE &&
-    !cajaId
-  ) {
-    throw createError.validation(
-      "No tienes una caja abierta para realizar cobros en cuenta corriente.",
-    );
-  }
-
   // Transaction
-  const resultado = await prisma.$transaction(async (tx) => {
-    // 0. Resolver cliente
-    let cliente = null;
-    if (clienteIdFinal == 0) {
-      clienteIdFinal = await ensureConsumerFinal(tx, tenantIdBigInt);
-    } else {
-      // Verificar que el cliente exista y sea de este comercio (antes no
-      // se filtraba por tenant: una venta podía quedar a nombre de un
-      // cliente de otro comercio y mostrar sus datos en el comprobante).
-      cliente = await tx.persona.findFirst({
-        where: { Id: clienteIdFinal, TenantId: tenantIdBigInt },
-      });
-      if (!cliente) {
-        throw new Error("Cliente no encontrado");
-      }
-    }
+  const resultado = await prisma.$transaction(
+    async (tx) => {
+      // 0. Timeout de locks, autorización y lock de la caja de la sucursal. Va
+      // antes que el contador: el orden de locks es único.
+      await configurarTimeoutLocks(tx);
+      const cajaId = await autorizarEscrituraVenta(
+        tx,
+        { tenantId: tenantIdBigInt, usuarioId, sucursalId },
+        esDiferido,
+      );
 
-    switch (data.tipoComprobante) {
-      case TIPO_COMPROBANTE_VENTA.FACTURA_A: {
-        // Obtener próximo número dentro de la transacción
-        const numeroA = await getNextNumeroComprobante(
-          tenantIdBigInt,
-          data.tipoComprobante,
-          null,
-          tx,
-        );
-        const comprobante = await createFacturaA(
-          tx,
-          data,
-          tenantIdBigInt,
-          usuarioId,
-          empleadoId,
-          numeroA,
-          clienteIdFinal,
-          iva21,
-          iva105,
-          !!descuentaStock,
-          sucursalId,
-          cajaId,
-          esDiferido,
-        );
-        await alConfirmar?.(tx, comprobante);
-        return comprobante;
-      }
-      case TIPO_COMPROBANTE_VENTA.FACTURA_B: {
-        const numeroB = await getNextNumeroComprobante(
-          tenantIdBigInt,
-          data.tipoComprobante,
-          null,
-          tx,
-        );
-        const comprobante = await createFacturaB(
-          tx,
-          data,
-          tenantIdBigInt,
-          usuarioId,
-          empleadoId,
-          numeroB,
-          clienteIdFinal,
-          iva21,
-          iva105,
-          !!descuentaStock,
-          sucursalId,
-          cajaId,
-          esDiferido,
-        );
-        await alConfirmar?.(tx, comprobante);
-        return comprobante;
-      }
-      case TIPO_COMPROBANTE_VENTA.FACTURA_C: {
-        const numeroC = await getNextNumeroComprobante(
-          tenantIdBigInt,
-          data.tipoComprobante,
-          null,
-          tx,
-        );
-        const comprobante = await createFacturaC(
-          tx,
-          data,
-          tenantIdBigInt,
-          usuarioId,
-          empleadoId,
-          numeroC,
-          clienteIdFinal,
-          !!descuentaStock,
-          sucursalId,
-          cajaId,
-          esDiferido,
-        );
-        await alConfirmar?.(tx, comprobante);
-        return comprobante;
-      }
-      case TIPO_COMPROBANTE_VENTA.PRESUPUESTO: {
-        const numeroP = await getNextNumeroComprobante(
-          tenantIdBigInt,
-          data.tipoComprobante,
-          null,
-          tx,
-        );
-        const comprobante = await createPresupuesto(
-          tx,
-          data,
-          tenantIdBigInt,
-          usuarioId,
-          empleadoId,
-          numeroP,
-          clienteIdFinal,
-          !!descuentaStock,
-          sucursalId,
-          cajaId,
-        );
-        await alConfirmar?.(tx, comprobante);
-        return comprobante;
-      }
-      case TIPO_COMPROBANTE_VENTA.REMITO: {
-        const numeroR = await getNextNumeroComprobante(
-          tenantIdBigInt,
-          data.tipoComprobante,
-          null,
-          tx,
-        );
-        const comprobante = await createRemito(
-          tx,
-          data,
-          tenantIdBigInt,
-          usuarioId,
-          empleadoId,
-          numeroR,
-          clienteIdFinal,
-          !!descuentaStock,
-          sucursalId,
-          cajaId,
-        );
-        await alConfirmar?.(tx, comprobante);
-        return comprobante;
-      }
-      case TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE: {
+      // 1. Resolver cliente
+      let cliente = null;
+      if (clienteIdFinal == 0) {
+        clienteIdFinal = await ensureConsumerFinal(tx, tenantIdBigInt);
+      } else {
+        // Verificar que el cliente exista y sea de este comercio (antes no
+        // se filtraba por tenant: una venta podía quedar a nombre de un
+        // cliente de otro comercio y mostrar sus datos en el comprobante).
+        cliente = await tx.persona.findFirst({
+          where: { Id: clienteIdFinal, TenantId: tenantIdBigInt },
+        });
         if (!cliente) {
           throw new Error("Cliente no encontrado");
         }
-        // Nota: Cuenta Corriente Cliente usa comprobante pero ¿usa numeración?
-        // Revisando createCuentaCorrienteCliente... sí, usa numero.
-        const numeroCC = await getNextNumeroComprobante(
-          tenantIdBigInt,
-          data.tipoComprobante,
-          null,
-          tx,
-        );
-        // Caja y sucursal en el orden de la firma (antes iban invertidas: E12)
-        const comprobante = await createCuentaCorrienteCliente(
-          tx,
-          data,
-          tenantIdBigInt,
-          usuarioId,
-          empleadoId,
-          numeroCC,
-          clienteIdFinal,
-          cajaId!,
-          sucursalId,
-        );
-        await alConfirmar?.(tx, comprobante);
-        return comprobante;
       }
-      default:
-        throw new Error("Tipo de comprobante no soportado");
-    }
-  });
+
+      switch (data.tipoComprobante) {
+        case TIPO_COMPROBANTE_VENTA.FACTURA_A: {
+          // Obtener próximo número dentro de la transacción
+          const numeroA = await getNextNumeroComprobante(
+            tenantIdBigInt,
+            data.tipoComprobante,
+            null,
+            tx,
+          );
+          const comprobante = await createFacturaA(
+            tx,
+            data,
+            tenantIdBigInt,
+            usuarioId,
+            empleadoId,
+            numeroA,
+            clienteIdFinal,
+            iva21,
+            iva105,
+            !!descuentaStock,
+            sucursalId,
+            cajaId,
+            esDiferido,
+          );
+          await alConfirmar?.(tx, comprobante);
+          return comprobante;
+        }
+        case TIPO_COMPROBANTE_VENTA.FACTURA_B: {
+          const numeroB = await getNextNumeroComprobante(
+            tenantIdBigInt,
+            data.tipoComprobante,
+            null,
+            tx,
+          );
+          const comprobante = await createFacturaB(
+            tx,
+            data,
+            tenantIdBigInt,
+            usuarioId,
+            empleadoId,
+            numeroB,
+            clienteIdFinal,
+            iva21,
+            iva105,
+            !!descuentaStock,
+            sucursalId,
+            cajaId,
+            esDiferido,
+          );
+          await alConfirmar?.(tx, comprobante);
+          return comprobante;
+        }
+        case TIPO_COMPROBANTE_VENTA.FACTURA_C: {
+          const numeroC = await getNextNumeroComprobante(
+            tenantIdBigInt,
+            data.tipoComprobante,
+            null,
+            tx,
+          );
+          const comprobante = await createFacturaC(
+            tx,
+            data,
+            tenantIdBigInt,
+            usuarioId,
+            empleadoId,
+            numeroC,
+            clienteIdFinal,
+            !!descuentaStock,
+            sucursalId,
+            cajaId,
+            esDiferido,
+          );
+          await alConfirmar?.(tx, comprobante);
+          return comprobante;
+        }
+        case TIPO_COMPROBANTE_VENTA.PRESUPUESTO: {
+          const numeroP = await getNextNumeroComprobante(
+            tenantIdBigInt,
+            data.tipoComprobante,
+            null,
+            tx,
+          );
+          const comprobante = await createPresupuesto(
+            tx,
+            data,
+            tenantIdBigInt,
+            usuarioId,
+            empleadoId,
+            numeroP,
+            clienteIdFinal,
+            !!descuentaStock,
+            sucursalId,
+            cajaId,
+          );
+          await alConfirmar?.(tx, comprobante);
+          return comprobante;
+        }
+        case TIPO_COMPROBANTE_VENTA.REMITO: {
+          const numeroR = await getNextNumeroComprobante(
+            tenantIdBigInt,
+            data.tipoComprobante,
+            null,
+            tx,
+          );
+          const comprobante = await createRemito(
+            tx,
+            data,
+            tenantIdBigInt,
+            usuarioId,
+            empleadoId,
+            numeroR,
+            clienteIdFinal,
+            !!descuentaStock,
+            sucursalId,
+            cajaId,
+          );
+          await alConfirmar?.(tx, comprobante);
+          return comprobante;
+        }
+        case TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE: {
+          if (!cliente) {
+            throw new Error("Cliente no encontrado");
+          }
+          // Nota: Cuenta Corriente Cliente usa comprobante pero ¿usa numeración?
+          // Revisando createCuentaCorrienteCliente... sí, usa numero.
+          const numeroCC = await getNextNumeroComprobante(
+            tenantIdBigInt,
+            data.tipoComprobante,
+            null,
+            tx,
+          );
+          // Caja y sucursal en el orden de la firma (antes iban invertidas: E12)
+          const comprobante = await createCuentaCorrienteCliente(
+            tx,
+            data,
+            tenantIdBigInt,
+            usuarioId,
+            empleadoId,
+            numeroCC,
+            clienteIdFinal,
+            cajaId!,
+            sucursalId,
+          );
+          await alConfirmar?.(tx, comprobante);
+          return comprobante;
+        }
+        default:
+          throw new Error("Tipo de comprobante no soportado");
+      }
+    },
+    // Margen para el lock de caja (hasta 5 s) y el resto de la venta
+    { timeout: 30000 },
+  );
 
   // Post-transacción: verificar stock bajo y emitir notificaciones (fire-and-forget)
   // Solo si el comprobante descontó stock y la preferencia está habilitada

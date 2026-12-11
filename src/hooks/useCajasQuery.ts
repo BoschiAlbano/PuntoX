@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useUserStore } from "@/store/useUserStore";
-import { Caja } from "./useCaja";
+import { Caja, leerErrorCaja } from "./useCaja";
 import { dynamicDataQueryOptions } from "@/lib/react-query/queryDefaults";
 
 export interface CajasFilters {
@@ -12,14 +12,19 @@ export interface CajasFilters {
   limit?: number;
 }
 
+/** Paginación estándar de la API (`createPaginationResponse`). */
+export interface CajasPagination {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasNextPage?: boolean;
+  hasPreviousPage?: boolean;
+}
+
 export interface CajasResponse {
   data: Caja[];
-  meta: {
-    total: number;
-    page: number;
-    limit: number;
-    totalPages: number;
-  };
+  pagination: CajasPagination;
 }
 
 const fetchCajas = async (
@@ -40,11 +45,18 @@ const fetchCajas = async (
   const response = await fetch(`/api/cajas?${params.toString()}`);
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw new Error(errorData.error || "Error al obtener las cajas");
+    throw await leerErrorCaja(response, "Error al obtener las cajas");
   }
 
-  return response.json();
+  // La API responde `{ data, pagination }`.
+  const json = await response.json();
+  const pagination: CajasPagination = json.pagination ?? {
+    total: 0,
+    page: filters.page || 1,
+    limit: filters.limit || 10,
+    totalPages: 0,
+  };
+  return { ...json, pagination };
 };
 
 export function useCajasQuery(filters: CajasFilters) {

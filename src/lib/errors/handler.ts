@@ -27,10 +27,42 @@ export function isDatabaseConnectionError(error: unknown): boolean {
   return false;
 }
 
+/** Códigos de Postgres de lock vencido (55P03), deadlock (40P01) y serialización (40001). */
+const CODIGOS_PG_CONCURRENCIA = new Set(["55P03", "40P01", "40001"]);
+
+/**
+ * Detecta una colisión de concurrencia que se resuelve volviendo a mirar el
+ * estado y reintentando a mano (nunca automático):
+ * - Prisma `P2034` (conflicto de escritura o deadlock en la transacción).
+ * - Postgres `55P03` / `40P01` / `40001`, ya sea con `code` directo o dentro de
+ *   un `P2010` (consulta cruda) en `meta.code`.
+ */
+export function isConcurrencyError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === "P2034") return true;
+  if (typeof code === "string" && CODIGOS_PG_CONCURRENCIA.has(code)) return true;
+  if (code === "P2010") {
+    const metaCode = (error as { meta?: { code?: unknown } }).meta?.code;
+    return typeof metaCode === "string" && CODIGOS_PG_CONCURRENCIA.has(metaCode);
+  }
+  return false;
+}
+
+/** 409 estándar de concurrencia: sin escrituras parciales, se recarga y se reintenta. */
+function conflictoDeConcurrencia(): AppErrorClass {
+  return createError.conflict(
+    "Otra operación está en curso sobre estos datos; recargá y probá de nuevo",
+    { motivo: "CONCURRENCIA" },
+  );
+}
+
 /**
  * Convierte un error de Prisma a AppError
  */
 export function handlePrismaError(error: unknown): AppErrorClass {
+  if (isConcurrencyError(error)) return conflictoDeConcurrencia();
+
   if (error instanceof PrismaClientKnownRequestError) {
     switch (error.code) {
       case "P2002":
@@ -167,6 +199,22 @@ export function handleError(error: unknown): NextResponse {
     return NextResponse.json(
       {
         error: errorResponse,
+      },
+      { status: appError.statusCode },
+    );
+  }
+
+  // Colisión de concurrencia que no llegó como error de Prisma (ej. error crudo
+  // del driver con `code` de Postgres): también es un 409.
+  if (isConcurrencyError(error)) {
+    const appError = conflictoDeConcurrencia();
+    return NextResponse.json(
+      {
+        error: {
+          code: appError.code,
+          message: appError.message,
+          details: appError.details,
+        },
       },
       { status: appError.statusCode },
     );

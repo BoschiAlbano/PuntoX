@@ -1,6 +1,6 @@
 # 🔌 Inventario de la API — PuntoX
 
-**Actualizado:** 2 de diciembre de 2026 · **99 rutas, 168 operaciones** (`src/app/api/**/route.ts`)
+**Actualizado:** 11 de diciembre de 2026 (Caja y Configuración, por SPEC-CAJA-001) · **99 rutas, 168 operaciones** (`src/app/api/**/route.ts`)
 
 Todas las rutas de la API, agrupadas por módulo, con el permiso que exige cada una. Sirve para ubicar un endpoint y para revisar la seguridad: si una ruta nueva no aparece acá, falta documentarla.
 
@@ -34,10 +34,10 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Listar y emitir comprobantes; PATCH corrige fecha o tipo de uno rechazado por ARCA. El POST y el detalle (`GET ?id=`) devuelven `datosImpresion`: la foto de lo que se imprime (comercio, cliente, leyenda fiscal y pie), con `origen` `EMISION` (foto guardada) o `ACTUAL` (comprobantes anteriores, armada con los datos de hoy) |
+| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Listar y emitir comprobantes (una venta con cobro necesita además `caja:set` y la caja abierta de la sucursal; la venta diferida del puesto de caja separado no); PATCH corrige fecha o tipo de uno rechazado por ARCA. El POST y el detalle (`GET ?id=`) devuelven `datosImpresion`: la foto de lo que se imprime (comercio, cliente, leyenda fiscal y pie), con `origen` `EMISION` (foto guardada) o `ACTUAL` (comprobantes anteriores, armada con los datos de hoy) |
 | `/api/comprobantes/enlace` | GET · POST · DELETE | `ventas:get` / `ventas:set` | Link público para compartir un comprobante (`?comprobanteId=`). GET devuelve el link vigente (`token`, `ruta`, accesos) o `null`; POST lo crea o devuelve el que ya existe (201 / 200); una factura o nota que pasó por ARCA solo se comparte con CAE (400 si no); DELETE lo anula. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
-| `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito desde una factura (productos y cantidades a devolver); caja de la sucursal activa |
-| `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito sobre una factura (concepto e importe libre); caja de la sucursal activa |
+| `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito desde una factura (productos y cantidades a devolver); la caja de la sucursal activa se resuelve en la transacción (`caja:set` además de `ventas:set`) |
+| `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito sobre una factura (concepto e importe libre); la caja de la sucursal activa se resuelve en la transacción (`caja:set` además de `ventas:set`) |
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda de productos del punto de venta (código exacto o texto) |
 | `/api/ventas/clientes` | GET | `clientes:get` | Búsqueda de clientes del punto de venta (máx. 50) |
 | `/api/contadores` | GET | Según el tipo de comprobante | Próximo número de comprobante |
@@ -47,31 +47,102 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 ## Caja, gastos y cobros
 
-**Caja de la sucursal** ([SPEC-VENT-001](../Specs/portal-proveedores/orquestacion-venta-compra/spec.md), D8): toda ruta que mueve plata (ventas, compras, NC, ND, cobros, gastos, pagos de cuenta corriente de clientes y proveedores) usa la caja abierta del usuario en la sucursal de la operación. Si la tiene abierta en otra sucursal, responde 400 "Tu caja está abierta en {sucursal}: cambiá a esa sucursal".
+**Caja de la sucursal** ([SPEC-VENT-001](../Specs/portal-proveedores/orquestacion-venta-compra/spec.md) D8 y [SPEC-CAJA-001](../Specs/portal-proveedores/caja-compartida/spec.md)): toda ruta que mueve plata (ventas con cobro, compras, NC, ND, cobros diferidos, gastos y pagos de cuenta corriente de clientes y proveedores) resuelve la caja **dentro de su transacción** con `exigirCajaParaEscritura()` (`src/lib/caja/sesionCaja.ts`): toma los locks de autorización y el de la sucursal, relee permisos y acceso de la base y recién ahí busca la caja abierta de **esa** sucursal (la del header `x-sucursal-id` o la predeterminada). Nunca usa la caja de otra sucursal. Para escribir hacen falta `caja:set`, el permiso del dominio (`ventas:set`, `compras:set`, `clientes:set`, `proveedores:set`; en gastos y cobros, `caja:set`) y acceso a la sucursal. La venta diferida (puesto de caja separado) pide `ventas:set` y no `caja:set`: no mueve plata. Errores comunes de estas rutas:
+
+| Código | Cuándo |
+|---|---|
+| 403 | Sin `caja:set` o sin el permiso del dominio; sin acceso a la sucursal; `TURNO_UNICO` y no es el responsable (`details.motivo = NO_ES_RESPONSABLE`); `COMPARTIDA` suspendida porque el responsable perdió permiso, acceso o fue bloqueado (`SESION_SUSPENDIDA`) |
+| 409 | "No hay una caja abierta en esta sucursal"; la caja se cerró durante la operación; conflicto de concurrencia (`details.motivo = CONCURRENCIA`: lock vencido tras 5 s, deadlock o conflicto de serialización; no quedan cambios parciales, se reintenta a mano) |
+
+La cuenta corriente es deuda, no plata: `TipoPago` 4 se rechaza en gastos, en pagos a proveedores y al cobrar deuda de clientes (400). Los medios de pago válidos son `TipoPago` 1 a 5.
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/caja` | GET · POST · PATCH | `caja:get` / `caja:set` | Caja actual; POST abre (403 si `?sucursalId=` no es accesible; 400 "Ya tenés una caja abierta en …" si el usuario tiene otra abierta en cualquier sucursal); PATCH cierra (409 si ya estaba cerrada) o agrega un gasto |
-| `/api/cajas` | GET | `caja:get` | Historial de cajas |
-| `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja; PUT y DELETE responden 409 si el gasto ya fue modificado o eliminado |
+| `/api/caja` | GET · POST · PATCH | GET y PATCH: sin permiso en `getAuthContext` (se decide por capacidades, ver abajo) · POST: `caja:set` | Caja de la sucursal: consulta, apertura y cierre. Contrato completo en [Caja actual](#caja-actual--apicaja) |
+| `/api/cajas` | GET | Sin permiso en `getAuthContext`; `caja:get`, supervisión de consulta o ADMINISTRADOR/SUPERADMIN | Historial de cajas paginado, por sucursal. Ver [Historial](#historial-de-cajas--apicajas) |
+| `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja de la sucursal (con su autor); POST, PUT y DELETE resuelven la caja en la transacción y responden 409 si la caja ya se cerró o el gasto ya fue modificado o eliminado. El autor lo asigna el servidor |
 | `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto (sin nombres repetidos) |
 | `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro de la sucursal activa (modo "puesto de caja separado"), de la más vieja a la más nueva |
-| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente en la caja abierta del usuario (misma sucursal) y autorizarla en ARCA; devuelve `datosImpresion` para el ticket. 409 si ya fue cobrada |
+| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente en la caja de la sucursal activa, que tiene que ser la de emisión de la factura (409 si es de otra sucursal), y autorizarla en ARCA después del commit; devuelve `datosImpresion` para el ticket. El reclamo es condicional: 409 si ya fue cobrada |
+
+### Caja actual — `/api/caja`
+
+Los permisos **no** se deciden con el JWT: cada variante relee usuario, roles y acceso a la sucursal de la base (`consultarSesionCaja()` / `resolverSesionCaja()`).
+
+Capacidades (módulo `caja_supervision`, etiqueta "Supervisión de caja", con `page`/`get`/`set`; no se asigna a ningún rol por migración):
+
+| Capacidad | Requiere |
+|---|---|
+| Consultar | `caja:get` con acceso a la sucursal, o supervisión de consulta (`caja_supervision:page` + `:get`) |
+| Operar | `caja:set` con acceso a una sucursal **activa**; en `TURNO_UNICO` solo el responsable de la apertura; en `COMPARTIDA`, cualquiera con esos permisos mientras el responsable siga habilitado |
+| Cierre ordinario | `caja:set` y ser el responsable de la apertura (en ambas modalidades); un operador con `caja:set` no cierra la caja de otro |
+| Cierre excepcional | `caja_supervision:page` + `:get` + `:set` y acceso a la sucursal; `caja_supervision:set` solo no habilita operar |
+
+ADMINISTRADOR (de su comercio) y SUPERADMIN tienen consulta y cierre excepcional sobre todas las sucursales de su comercio, sin asignación de rol. Los permisos de `caja_supervision` no incluyen `caja:set`: supervisar no es operar.
+
+**GET** — según el parámetro:
+
+| Consulta | Respuesta |
+|---|---|
+| `?id={cajaId}` | La caja del comercio (la sucursal sale de la caja, no del query). 400 id inválido; 404 si no existe; 403 sin acceso a su sucursal (las históricas sin sucursal solo las ve ADMINISTRADOR/SUPERADMIN). `{ resumenFinanciero, inconsistencias, desfases, listaMovimientos: { total, mostrados, truncada }, caja }`. El resumen sale de **todas** las `FormaPago` (sin el límite de 50): `caja.Movimiento` es la lista de pantalla, truncada a 50 |
+| `?soloAbierta=true&sucursalId=` | La caja abierta de la sucursal o `caja: null`, más `sesion`: `modalidad`, `responsable { id, nombre }`, `esResponsable`, `suspendida` y `capacidades { consultar, operar, cerrarOrdinariamente, cerrarExcepcionalmente }`. Las capacidades son informativas: cada escritura las vuelve a resolver con locks. 400 sin `sucursalId`; 404 sucursal que no es del comercio; 403 sin consulta. Sin locks: no frena a las ventas |
+| `?resumenDia=true&sucursalId=` | Resumen del día calendario **en hora Argentina** de esa sucursal: `resumenDia { fecha, sucursalId, cantidadCajas, cantidadCajasLegacy, integro, inconsistencias, totales, cajas[] }`. Los totales por medio salen del ledger de `FormaPago`; la cuenta corriente va aparte (`totales.cuentaCorriente`) y no entra en `totalCaja`. La pantalla actual no lo consume |
+| `?sucursalId=&historial=true&page=&limit=` | Listado paginado `{ data, pagination }` de las cajas de esa sucursal. Sin `sucursalId` solo lista las históricas sin sucursal, y únicamente para ADMINISTRADOR/SUPERADMIN (403 al resto). El historial por sucursales con filtros está en `/api/cajas` |
+
+`Caja.Ganancia` se escribe una vez al abrir (siempre 0) y **no** es la ganancia real; usar `GananciaVentas`, que no es efectivo y no entra en el arqueo.
+
+**POST** (`caja:set`) — `?sucursalId=` obligatorio; body `{ montoInicial }` (≥ 0). Abre la caja en una sola transacción: `caja-config` compartido → autorización compartida → `caja:{tenant}:{sucursal}` exclusivo. La modalidad efectiva de la sucursal se copia a `Caja.ModalidadCaja` y no cambia durante la sesión. Responde `{ caja }`.
+
+| Código | Cuándo |
+|---|---|
+| 400 | Falta o es inválido `sucursalId`; JSON inválido; `montoInicial` negativo o mayor al máximo (`{ error }` como texto) |
+| 401 | Usuario no encontrado |
+| 403 | Sin acceso a la sucursal; sin permiso para abrir la caja en esa sucursal |
+| 404 | Sucursal inexistente, de otro comercio o inactiva |
+| 409 | Ya hay una caja abierta en la sucursal (`{ error, cajaAbierta: { Id, FechaApertura, UsuarioApertura, ModalidadCaja } }`; el mensaje cambia si es propia, compartida o de otro turno); la modalidad efectiva es `POR_USUARIO` (no disponible); conflicto de concurrencia |
+
+Una caja abierta del mismo usuario en **otra** sucursal no impide abrir esta (CAJA-4 por sucursal).
+
+**PATCH `?accion=cerrar&sucursalId=`** — cierre terminal, en una sola transacción de hasta 30 s. En `getAuthContext` no se pide permiso: la capacidad se decide dentro de la transacción (un supervisor sin `caja:set` puede cerrar en excepción). Body ordinario: `{ montoCierre, motivoDiferencia? }`. Body excepcional: además `{ cajaId, motivoCierreExcepcional }` (los dos juntos; `cajaId` debe ser la caja abierta de la sucursal).
+
+Orden dentro de la transacción: sesión con locks → capacidad → cobros pendientes de la sucursal (sólo bloquean el ordinario) → ledger completo → integridad → arqueo → `updateMany` condicionado a `FechaCierre IS NULL`. Escribe `FechaCierre`, `UsuarioCierreId`, `MontoCierre` (efectivo contado, redondeado a centavos), `EfectivoEsperadoCierre`, `DiferenciaCierre` (contado − esperado), `MotivoDiferencia`, `TipoCierre` (`ORDINARIO` | `EXCEPCIONAL`), `MotivoCierreExcepcional` y el snapshot `ResumenFinancieroCierre` con `VersionResumenCierre = 1`. Si la diferencia no es cero, el motivo es obligatorio (hasta 500 caracteres). La notificación y el email de cierre salen después del commit y nunca hacen fallar el cierre.
+
+Respuesta: `{ caja, arqueo { efectivoEsperado, montoContado, diferencia, motivoDiferencia, tipoCierre, motivoCierreExcepcional }, resumenFinanciero { version, montoInicial, filas, totales, efectivoEsperado, cuentaCorriente }, desfases, pendientesNoAsignados, pendientesExceptuados }`.
+
+| Código | Cuándo |
+|---|---|
+| 400 | `accion` distinta de `cerrar` (`{ error }`); falta `sucursalId`; JSON inválido; `montoCierre` inválido; excepcional sin `cajaId` o sin motivo (`{ error }` como texto); hay diferencia y falta el motivo (`VALIDATION_ERROR`, `details.campo = motivoDiferencia`) |
+| 401 | Usuario no encontrado |
+| 403 | Sin acceso a la sucursal; cierre ordinario sin `caja:set`; cierre excepcional sin la capacidad; cierre ordinario de quien no es el responsable (`details.motivo = NO_ES_RESPONSABLE`); `COMPARTIDA` suspendida (`SESION_SUSPENDIDA`: solo queda el cierre excepcional) |
+| 404 | Sucursal inexistente o de otro comercio |
+| 409 | No hay caja abierta en la sucursal; `cajaId` distinto de la caja abierta; modalidad no disponible; **`COBROS_PENDIENTES`**, sólo en el cierre ordinario (`details.codigo`, `details.pendientesCount`: facturas A/B/C pendientes de cobro de **esa** sucursal; no usa el estado fiscal ni la cuenta corriente; los pendientes sin sucursal no bloquean, se informan en `pendientesNoAsignados`); **`INTEGRIDAD_FINANCIERA_INCONSISTENTE`** (`details.codigo`, `details.inconsistencias`: un pago asociado a cajas, direcciones o actores incompatibles); la caja ya fue cerrada; conflicto de concurrencia (`details.motivo = CONCURRENCIA`) |
+
+Los pendientes bloquean sólo el cierre ordinario: el excepcional los exceptúa (V11), no cambia su estado y devuelve su cantidad en `pendientesExceptuados`. La integridad del ledger bloquea ambos. Una sesión cerrada no se reabre ni admite escrituras.
+
+Orden de locks de Postgres (único, en `src/lib/caja/` y `src/lib/db/lock.ts`): `caja-config:{tenant}` → `auth-usuario:{tenant}:{usuario}` → `auth-rol:{tenant}:{rol}` (ids ascendentes; compartidos en las escrituras, exclusivos en las revocaciones) → `caja:{tenant}:{sucursal}` (exclusivo) → contador y filas. Toda transacción de caja fija `lock_timeout = 5 s`: si vence responde 409 `CONCURRENCIA`.
+
+### Historial de cajas — `/api/cajas`
+
+`GET`. Sin permiso en `getAuthContext`: la autorización se relee de la base y exige `caja:get`, supervisión de consulta (`caja_supervision:page` + `:get`) o ADMINISTRADOR/SUPERADMIN (403 si no). Solo lectura, sin locks.
+
+- **Alcance por sucursal:** ADMINISTRADOR y SUPERADMIN ven todas las sucursales de su comercio (también las dadas de baja); un `?sucursalId=` ajeno al comercio es 404. El resto ve solo las sucursales que tiene asignadas: sin `sucursalId` lista las suyas y con una no asignada responde 403 `{ error: "No tienes acceso a esta sucursal" }`.
+- **Filtros:** `q` (nombre, apellido o DNI de quien abrió), `estado` (`todas` | `abierta` | `cerrada`), `fechaDesde`, `fechaHasta` y `page`/`limit`. Las fechas `YYYY-MM-DD` se interpretan en hora Argentina y `fechaHasta` incluye **todo** ese día (límite superior exclusivo a las 00:00 del día siguiente).
+- **Respuesta:** `{ data, pagination: { total, page, limit, totalPages, hasNextPage, hasPreviousPage } }`. Cada caja trae sucursal, modalidad, usuarios de apertura y cierre, y los campos del arqueo (`EfectivoEsperadoCierre`, `DiferenciaCierre`, `MotivoDiferencia`, `TipoCierre`, `MotivoCierreExcepcional`; vacíos en las cajas cerradas antes del snapshot).
 
 ## Clientes
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
 | `/api/clientes` | GET · POST · PATCH · DELETE | `clientes:get` / `clientes:set` | CRUD de clientes (`?Id=` trae uno) |
-| `/api/CtaCteCliente` | GET · POST | `clientes:get` / `clientes:set` | Cuenta corriente: movimientos y pagos (404 si el cliente no es del comercio); el pago usa la sucursal del header (o la predeterminada) y su caja |
+| `/api/CtaCteCliente` | GET · POST | `clientes:get` / `clientes:set` | Cuenta corriente: movimientos y pagos (404 si el cliente no es del comercio); el pago usa la sucursal del header (o la predeterminada) y su caja (`clientes:set` + `caja:set`); rechaza `TipoPago` 4 |
 
 ## Proveedores y compras
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
 | `/api/proveedores` | GET · POST · PATCH · DELETE | `proveedores:get` / `proveedores:set` | CRUD de proveedores (`?Id=` trae uno) |
-| `/api/proveedores/cta-cte` | GET · POST | `proveedores:get` / `proveedores:set` | Cuenta corriente del proveedor y pagos (404 si el proveedor no es del comercio); el pago usa la sucursal del header (o la predeterminada) y su caja |
-| `/api/compras` | POST | `compras:set` | Registrar una compra (stock, costos, pagos) en la sucursal del header (o la predeterminada) |
+| `/api/proveedores/cta-cte` | GET · POST | `proveedores:get` / `proveedores:set` | Cuenta corriente del proveedor y pagos (404 si el proveedor no es del comercio); el pago usa la sucursal del header (o la predeterminada) y su caja (`proveedores:set` + `caja:set`); rechaza `TipoPago` 4 |
+| `/api/compras` | POST | `compras:set` | Registrar una compra (stock, costos, pagos) en la sucursal del header (o la predeterminada); la caja se resuelve en la transacción (`compras:set` + `caja:set`) y responde 409 si no hay caja abierta |
 | `/api/compras/productos` | GET | `compras:get` | Búsqueda de productos con precio de costo |
 
 ## Productos y catálogos
@@ -95,18 +166,18 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/sucursales` | GET · POST · DELETE | `sucursales:get` / `sucursales:set` | Listar, crear (controla el plan) y dar de baja (`?Id=`) |
-| `/api/sucursales/[id]` | GET · PATCH · DELETE | `sucursales:get` / `sucursales:set` | Ver, editar, activar/desactivar una sucursal |
+| `/api/sucursales` | GET · POST · DELETE | `sucursales:get` / `sucursales:set` | Listar, crear (controla el plan) y dar de baja (`?Id=`). Las respuestas traen la modalidad de caja: `modalidadCajaPropia` (`null` = hereda), `modalidadCajaEfectiva` y `modalidadHeredada`. El alta acepta `modalidadCaja` (`TURNO_UNICO` o `COMPARTIDA`; `POR_USUARIO` da 400). La baja con la caja abierta da 409 |
+| `/api/sucursales/[id]` | GET · PATCH · DELETE | `sucursales:get` / `sucursales:set` | Ver, editar, activar/desactivar una sucursal. PATCH acepta `modalidadCaja` (`null` vuelve a heredar la del comercio; ausente no la toca; `POR_USUARIO` da 400). Cambiar la modalidad **efectiva**, desactivar o dar de baja una sucursal con la caja abierta responde 409; toma `caja-config` y el lock de la sucursal para serializarse con las aperturas |
 | `/api/sucursales/cambiar` | POST | Sesión | Cambiar la sucursal activa del usuario |
 
 ## Empleados, roles y auditoría
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/empleados` | GET · POST · PUT · PATCH · DELETE | `empleados:get` / `empleados:set` | CRUD de empleados y su usuario (alta con contraseña o invitación) |
+| `/api/empleados` | GET · POST · PUT · PATCH · DELETE | `empleados:get` / `empleados:set` | CRUD de empleados y su usuario (alta con contraseña o invitación). Bloquear, dar de baja, cambiar el rol o las sucursales de un usuario toma el lock de autorización `auth-usuario` (exclusivo): espera a las escrituras de caja en curso y frena a las nuevas |
 | `/api/empleados/cambiar-password` | PUT | `empleados:set` | Cambiar la contraseña de otro empleado (no la del dueño) |
 | `/api/empleados/reenviar-invitacion` | POST | `empleados:set` | Reenviar la invitación por email |
-| `/api/roles` | GET · POST · PATCH · DELETE | `empleados:get` / `empleados:set` | Roles y sus permisos (no se puede crear tipo SUPERADMIN) |
+| `/api/roles` | GET · POST · PATCH · DELETE | `empleados:get` / `empleados:set` | Roles y sus permisos (no se puede crear tipo SUPERADMIN). Editar o borrar un rol toma el lock `auth-rol` (exclusivo), igual que las revocaciones de empleados. El módulo `caja_supervision` (Supervisión de caja) se asigna acá |
 | `/api/permisos` | GET | Sesión | Permisos del usuario actual |
 | `/api/auditoria-empleados` | GET | `auditoria:get` | Bitácora de acciones sobre empleados |
 
@@ -114,7 +185,7 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/configuracion` | GET · PUT | `configuracion:get` / `configuracion:set` | Perfil del negocio y preferencias (guardado atómico con el nombre del comercio) |
+| `/api/configuracion` | GET · PUT | `configuracion:get` / `configuracion:set` | Perfil del negocio y preferencias (guardado atómico con el nombre del comercio). Incluye la modalidad de caja del comercio: `modalidadCajaPredeterminada` (`TURNO_UNICO` por defecto o `COMPARTIDA`) y, en la respuesta, `modalidadCajaPredeterminadaDisponible`. El PUT con `POR_USUARIO` da 400; cambiar la modalidad con alguna sucursal que **hereda** y tiene la caja abierta da 409 (`details.sucursales` lista cuáles). Sin permiso responde 403. El interruptor `puestoCajaSeparado` ("Separar venta y cobro") es independiente de la modalidad |
 | `/api/configuracion/preferencias` | GET · PUT | `configuracion:get` / `configuracion:set` | Preferencias de venta |
 | `/api/configuracion/notificaciones` | GET · PUT | `configuracion:get` / `configuracion:set` | Interruptores de notificaciones y emails |
 | `/api/configuracion/branding` | GET · PUT | `configuracion:get` / `configuracion:set` | Logo y colores |

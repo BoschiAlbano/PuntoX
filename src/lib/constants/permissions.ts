@@ -20,6 +20,18 @@ export const PERMISSION_DEFINITIONS = {
     get: "caja:get",
     set: "caja:set",
   },
+  /**
+   * Supervisión de caja (SPEC-CAJA-001). page: navegación; page+get: consultar
+   * cajas de otras personas; page+get+set: solo cierre excepcional auditado.
+   * `set` nunca habilita operar ventas, gastos ni movimientos.
+   */
+  CAJA_SUPERVISION: {
+    module: "caja_supervision",
+    label: "Supervisión de caja",
+    page: "caja_supervision:page",
+    get: "caja_supervision:get",
+    set: "caja_supervision:set",
+  },
   PRODUCTOS: {
     module: "productos",
     label: "Productos",

@@ -1,8 +1,10 @@
 import prisma from "@/DB/prisma";
 import type { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 import {
+  SET_PERMISSIONS,
   TIPO_COMPROBANTE_COMPRA,
   TIPO_MOVIMIENTO,
   TIPO_PAGO,
@@ -33,11 +35,28 @@ export interface CrearCompraParams {
   ) => Promise<void>;
 }
 
+/** Medios de pago válidos (1..5). */
+const TIPOS_PAGO_VALIDOS: number[] = Object.values(TIPO_PAGO);
+
+/** Acumulador de salidas de la caja por medio. La cuenta corriente no es plata. */
+const CAMPO_SALIDA_POR_MEDIO: Record<number, string> = {
+  [TIPO_PAGO.EFECTIVO]: "TotalSalidaEfectivo",
+  [TIPO_PAGO.TARJETA]: "TotalSalidaTarjeta",
+  [TIPO_PAGO.CHEQUE]: "TotalSalidaCheque",
+  [TIPO_PAGO.TRANSFERENCIA]: "TotalSalidaTransf",
+};
+
 /**
  * Registra una compra a proveedor: cabecera, renglones, suba de stock, costos,
  * listas de precios, formas de pago, caja y cuenta corriente del proveedor,
  * todo en una sola transacción. Los errores de negocio se lanzan con
  * `createError.*`. Devuelve el comprobante creado.
+ *
+ * Caja (SPEC-CAJA-001 T08): adentro de la transacción, primero el timeout de
+ * locks, después la autorización y el lock de la caja de la sucursal (403/409) y
+ * recién entonces el contador y las escrituras. La línea de cuenta corriente es
+ * deuda con el proveedor, no una salida de dinero: no suma a la caja ni genera
+ * DetalleCaja; se cuenta cuando se le paga.
  */
 export async function crearCompra({
   tenantId,
@@ -65,13 +84,10 @@ export async function crearCompra({
   });
   void configuracion;
 
-  // Verificar caja abierta
-  const caja = await buscarCajaAbierta({
-    tenantId: tenantIdBigInt,
-    usuarioId,
-    sucursalId,
-  });
-  if (!caja) throw createError.validation("No tienes una caja abierta");
+  // Medios de pago válidos (1..5): el esquema ya lo exige, esto cubre a otros callers
+  if (data.formasPago.some((fp) => !TIPOS_PAGO_VALIDOS.includes(fp.tipoPago))) {
+    throw createError.validation("Medio de pago inválido");
+  }
 
   // Buscar artículos
   const articulosIds = data.detalles.map((d) => BigInt(d.articuloId));
@@ -112,6 +128,15 @@ export async function crearCompra({
   const resultado = await prisma.$transaction(
     async (tx) => {
       const fechaCompra = new Date(data.fecha);
+
+      // 0. Timeout de locks, autorización y lock de la caja de la sucursal (403/409).
+      // Va antes que el contador: el orden de locks es único.
+      await configurarTimeoutLocks(tx);
+      const { caja } = await exigirCajaParaEscritura(
+        tx,
+        { tenantId: tenantIdBigInt, usuarioId, sucursalId },
+        { permisoDominio: SET_PERMISSIONS.COMPRAS },
+      );
 
       // 1. Número de comprobante
       const numero = await getNextNumeroComprobante(
@@ -231,7 +256,18 @@ export async function crearCompra({
         }
       }
 
-      // 5. Formas de pago + actualización Caja por tipo
+      // Compra 100% a cuenta corriente: no hay acumulador que sumar, pero igual se
+      // confirma que la sesión siga abierta (el Movimiento va a esta caja).
+      if (data.formasPago.every((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)) {
+        const abierta = await tx.caja.count({
+          where: { Id: caja.Id, TenantId: tenantIdBigInt, FechaCierre: null },
+        });
+        if (abierta === 0) {
+          throw createError.conflict("La caja ya fue cerrada: no se puede registrar la compra");
+        }
+      }
+
+      // 5. Una FormaPago por línea (varias del mismo medio) + salidas de caja por medio
       for (const pago of data.formasPago) {
         await tx.formaPago.create({
           data: {
@@ -243,32 +279,17 @@ export async function crearCompra({
           },
         });
 
-        // Determinar el campo TotalSalidaXxx según el tipo de pago
-        let fieldToUpdate: string | undefined;
-        switch (pago.tipoPago) {
-          case TIPO_PAGO.EFECTIVO:
-            fieldToUpdate = "TotalSalidaEfectivo";
-            break;
-          case TIPO_PAGO.TARJETA:
-            fieldToUpdate = "TotalSalidaTarjeta";
-            break;
-          case TIPO_PAGO.CHEQUE:
-            fieldToUpdate = "TotalSalidaCheque";
-            break;
-          case TIPO_PAGO.CUENTA_CORRIENTE:
-            fieldToUpdate = "TotalSalidaCtaCte";
-            break;
-          case TIPO_PAGO.TRANSFERENCIA:
-            fieldToUpdate = "TotalSalidaTransf";
-            break;
-        }
+        // La cuenta corriente es crédito del proveedor, no plata que sale de la caja
+        if (pago.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) continue;
 
-        if (fieldToUpdate) {
-          // Actualizar campo de salida en Caja
-          await tx.caja.update({
-            where: { Id: caja.Id },
-            data: { [fieldToUpdate]: { increment: pago.monto } },
-          });
+        // Acumulador de salida: solo si la caja sigue abierta (0 filas = 409)
+        const campo = CAMPO_SALIDA_POR_MEDIO[pago.tipoPago];
+        const actualizada = await tx.caja.updateMany({
+          where: { Id: caja.Id, TenantId: tenantIdBigInt, FechaCierre: null },
+          data: { [campo]: { increment: pago.monto } },
+        });
+        if (actualizada.count === 0) {
+          throw createError.conflict("La caja ya fue cerrada: no se puede registrar la compra");
         }
 
         // Actualizar o crear DetalleCaja (registra en negativo porque es salida)

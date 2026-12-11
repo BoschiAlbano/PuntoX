@@ -10,12 +10,33 @@ import {
   ModalBody,
   ModalFooter,
   Button,
+  Chip,
   Input,
+  Select,
+  SelectItem,
   Switch,
   addToast,
 } from "@heroui/react";
-import { Building2, MapPin, Phone, Star } from "lucide-react";
+import { AlertTriangle, Building2, MapPin, Phone, Star, Wallet } from "lucide-react";
 import { useUserStore } from "@/store/useUserStore";
+import { useConfiguracion } from "@/hooks/useConfiguracion";
+
+type Modalidad = "TURNO_UNICO" | "COMPARTIDA" | "POR_USUARIO";
+
+/** Clave del selector para "heredar" (en la API es `null`). */
+const HEREDAR = "heredar";
+
+const ETIQUETAS_MODALIDAD: Record<Modalidad, string> = {
+  TURNO_UNICO: "Turno único",
+  COMPARTIDA: "Caja compartida",
+  POR_USUARIO: "Por usuario",
+};
+
+const AYUDA_MODALIDAD: Record<"TURNO_UNICO" | "COMPARTIDA", string> = {
+  TURNO_UNICO: "Cada caja la opera solamente quien la abrió.",
+  COMPARTIDA:
+    "Varios usuarios con permiso de caja operan la misma caja; solo quien la abrió la cierra.",
+};
 
 interface Sucursal {
   Id?: number;
@@ -24,6 +45,11 @@ interface Sucursal {
   telefono: string | null;
   esPrincipal: boolean;
   estaActiva?: boolean;
+  /** Modalidad propia (null = hereda la del comercio). */
+  modalidadCajaPropia?: Modalidad | null;
+  /** La que rige hoy en la sucursal. */
+  modalidadCajaEfectiva?: Modalidad;
+  modalidadHeredada?: boolean;
 }
 
 interface SucursalFormProps {
@@ -48,8 +74,18 @@ export default function SucursalForm({
     esPrincipal: false,
     estaActiva: true,
   });
+  /** HEREDAR (usa la del comercio) o una modalidad propia. */
+  const [modalidadSel, setModalidadSel] = useState<string>(HEREDAR);
+  /** Mensaje del 409 por caja abierta: bloquea guardar hasta cambiar la elección. */
+  const [conflictoModalidad, setConflictoModalidad] = useState<string | null>(
+    null,
+  );
+
+  // La modalidad del comercio se necesita para mostrar "Usar la del comercio (X)".
+  const { configuracion } = useConfiguracion({ enableConfiguracion: isOpen });
 
   useEffect(() => {
+    setConflictoModalidad(null);
     if (sucursal) {
       setFormData({
         nombre: sucursal.nombre,
@@ -58,6 +94,7 @@ export default function SucursalForm({
         esPrincipal: sucursal.esPrincipal,
         estaActiva: sucursal.estaActiva ?? true,
       });
+      setModalidadSel(sucursal.modalidadCajaPropia ?? HEREDAR);
     } else {
       setFormData({
         nombre: "",
@@ -66,8 +103,22 @@ export default function SucursalForm({
         esPrincipal: false,
         estaActiva: true,
       });
+      setModalidadSel(HEREDAR);
     }
   }, [sucursal, isOpen]);
+
+  const modalidadInicial = sucursal?.modalidadCajaPropia ?? null;
+  const modalidadElegida =
+    modalidadSel === HEREDAR ? null : (modalidadSel as Modalidad);
+
+  // Modalidad del comercio: la efectiva si la sucursal hereda, si no la configurada.
+  const modalidadComercio: Modalidad | undefined = sucursal?.modalidadHeredada
+    ? sucursal.modalidadCajaEfectiva
+    : configuracion?.modalidadCajaPredeterminada;
+  const etiquetaComercio = modalidadComercio
+    ? ETIQUETAS_MODALIDAD[modalidadComercio]
+    : null;
+  const modalidadEfectiva = modalidadElegida ?? modalidadComercio ?? null;
 
   const handleGuardar = async () => {
     if (!formData.nombre.trim()) {
@@ -86,10 +137,17 @@ export default function SucursalForm({
         : "/api/sucursales";
       const method = sucursal ? "PATCH" : "POST";
 
+      // null = hereda la del comercio. Al editar solo se manda si cambió, así un
+      // cambio de nombre o teléfono nunca choca con una caja abierta.
+      const incluirModalidad = !sucursal || modalidadElegida !== modalidadInicial;
+
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          ...(incluirModalidad ? { modalidadCaja: modalidadElegida } : {}),
+        }),
       });
 
       if (res.ok) {
@@ -122,12 +180,14 @@ export default function SucursalForm({
         onSuccess();
         onClose();
       } else {
-        const errorData = await res.json();
-        addToast({
-          title: "Error",
-          description: extractErrorMessage(errorData, "Error al guardar"),
-          color: "danger",
-        });
+        const errorData = await res.json().catch(() => null);
+        const mensaje = extractErrorMessage(errorData, "Error al guardar");
+        if (res.status === 409 && incluirModalidad) {
+          // Caja abierta: se explica en el formulario y se conserva la elección.
+          setConflictoModalidad(mensaje);
+        } else {
+          addToast({ title: "Error", description: mensaje, color: "danger" });
+        }
       }
     } catch (error) {
       addToast({
@@ -263,6 +323,80 @@ export default function SucursalForm({
                 />
               </div>
 
+              <div className="flex flex-col gap-3 p-4 rounded-2xl bg-slate-50/50 border border-slate-100 transition-all hover:bg-white hover:shadow-sm">
+                <div className="flex gap-3 items-center">
+                  <div className="p-2 rounded-xl bg-blue-50 text-[#0066ff]">
+                    <Wallet size={20} />
+                  </div>
+                  <div className="flex flex-col flex-1 min-w-0">
+                    <div className="text-sm font-bold text-slate-700 flex flex-wrap items-center gap-2">
+                      Modalidad de caja
+                      <Chip
+                        size="sm"
+                        variant="flat"
+                        color={modalidadSel === HEREDAR ? "default" : "primary"}
+                      >
+                        {modalidadSel === HEREDAR ? "Heredada" : "Propia"}
+                      </Chip>
+                    </div>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      {modalidadEfectiva
+                        ? `Hoy rige: ${ETIQUETAS_MODALIDAD[modalidadEfectiva]}`
+                        : "Usa la modalidad del comercio o elegí una propia"}
+                    </p>
+                  </div>
+                </div>
+                <Select
+                  aria-label="Modalidad de caja de la sucursal"
+                  variant="bordered"
+                  selectedKeys={[modalidadSel]}
+                  disallowEmptySelection
+                  onSelectionChange={(keys) => {
+                    const v = Array.from(keys)[0];
+                    if (!v) return;
+                    setConflictoModalidad(null);
+                    setModalidadSel(String(v));
+                  }}
+                  isDisabled={isSaving}
+                  description={
+                    modalidadEfectiva && modalidadEfectiva !== "POR_USUARIO"
+                      ? AYUDA_MODALIDAD[modalidadEfectiva]
+                      : undefined
+                  }
+                >
+                  <SelectItem
+                    key={HEREDAR}
+                    textValue={
+                      etiquetaComercio
+                        ? `Usar la del comercio (${etiquetaComercio})`
+                        : "Usar la del comercio"
+                    }
+                  >
+                    {etiquetaComercio
+                      ? `Usar la del comercio (${etiquetaComercio})`
+                      : "Usar la del comercio"}
+                  </SelectItem>
+                  <SelectItem key="TURNO_UNICO" textValue="Turno único">
+                    Turno único
+                  </SelectItem>
+                  <SelectItem key="COMPARTIDA" textValue="Caja compartida">
+                    Caja compartida
+                  </SelectItem>
+                </Select>
+                {conflictoModalidad && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                  >
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    <span>
+                      {conflictoModalidad} Para guardar otros cambios sin tocar la
+                      modalidad, volvé a elegir la que tenía.
+                    </span>
+                  </div>
+                )}
+              </div>
+
               {sucursal && (
                 <div className="flex items-center justify-between p-4 rounded-2xl bg-slate-50/50 border border-slate-100 transition-all hover:bg-white hover:shadow-sm">
                   <div className="flex gap-3 items-center">
@@ -304,6 +438,7 @@ export default function SucursalForm({
                 color="primary"
                 onPress={handleGuardar}
                 isLoading={isSaving}
+                isDisabled={!!conflictoModalidad}
                 className="modal-primary-action font-bold px-8 rounded-xl transform transition-transform active:scale-95"
               >
                 {sucursal ? "Actualizar Cambios" : "Crear Sucursal"}

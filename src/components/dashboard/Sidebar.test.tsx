@@ -28,11 +28,21 @@ vi.mock("@/lib/permissions/routePermissions", () => ({
 vi.mock("@/components/sucursal", () => ({
   SucursalSelector: () => <div data-testid="sucursal-selector">Sucursal</div>,
 }));
+// Permisos de página del usuario simulado; `null` = acceso a todas las rutas.
+const { estado } = vi.hoisted(() => ({
+  estado: { permisos: null as string[] | null },
+}));
 vi.mock("@/store/useUserStore", () => ({
   useUserStore: () => ({
     branches: [{ Id: 1, Nombre: "Central" }],
     roles: [{ Tipo: "EMPLEADO" }],
-    canAccessRoute: () => true,
+    permissions: estado.permisos ?? [],
+    // Réplica mínima del mapeo real: /caja/* requiere caja:page
+    canAccessRoute: (ruta: string) =>
+      estado.permisos === null ||
+      (ruta.startsWith("/caja")
+        ? estado.permisos.includes("caja:page")
+        : estado.permisos.includes("ventas:page")),
     tenant: { OnboardingCompleto: true }, // sin esto los links apuntan a "#"
     isSuperAdmin: false,
   }),
@@ -45,7 +55,10 @@ vi.mock("next/image", () => ({
 }));
 
 describe("Sidebar", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    estado.permisos = null;
+  });
 
   it("renderiza sin crash y muestra enlace Ventas", () => {
     render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
@@ -60,5 +73,36 @@ describe("Sidebar", () => {
     expect(
       await screen.findByRole("link", { name: /^productos$/i }),
     ).toHaveAttribute("href", "/productos");
+  });
+  describe("supervisión de caja (CAJA-001 T14)", () => {
+    const abrirVentas = () =>
+      fireEvent.click(screen.getByRole("button", { name: /^ventas$/i }));
+
+    it("caja_supervision:page muestra el historial de cajas aunque no tenga caja:page", async () => {
+      estado.permisos = ["caja_supervision:page"];
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      // Sin ventas:page: solo queda la sección con el historial
+      const seccion = screen.getByRole("button", { name: /^ventas$/i });
+      fireEvent.click(seccion);
+      expect(
+        await screen.findByRole("link", { name: /historial de cajas/i }),
+      ).toHaveAttribute("href", "/caja/historial");
+      // No concede la caja ordinaria
+      expect(screen.queryByRole("link", { name: /caja actual/i })).toBeNull();
+    });
+
+    it("sin caja:page ni caja_supervision:page no aparece el historial", () => {
+      estado.permisos = ["ventas:page"];
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      abrirVentas();
+      expect(screen.queryByRole("link", { name: /historial de cajas/i })).toBeNull();
+    });
+
+    it("caja_supervision:get o :set sin :page tampoco muestran navegación", () => {
+      estado.permisos = ["ventas:page", "caja_supervision:get", "caja_supervision:set"];
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      abrirVentas();
+      expect(screen.queryByRole("link", { name: /historial de cajas/i })).toBeNull();
+    });
   });
 });

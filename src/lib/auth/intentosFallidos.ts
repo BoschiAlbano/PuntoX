@@ -3,6 +3,8 @@ import prisma from "@/DB/prisma";
 import { registrarAuditoria } from "@/lib/auditoria/registrarAuditoria";
 import { notificarCuentaBloqueada } from "@/lib/notificaciones/seguridad";
 import { PerfilTipo } from "../../../prisma/generated/prisma";
+import { bloquearClave, configurarTimeoutLocks } from "@/lib/db/lock";
+import { claveAuthUsuario } from "@/lib/caja/autorizacionCaja";
 
 /** Minutos sin intentos tras los cuales el contador vuelve a cero. */
 export const RESET_MINUTOS = 30;
@@ -99,14 +101,25 @@ export async function registrarIntentoFallido(
   const nuevosIntentos = intentosBase + 1;
   const debeBloquear = nuevosIntentos >= umbral;
 
-  await prisma.usuario.update({
-    where: { Id: usuario.Id },
-    data: {
-      IntentosFallidos: nuevosIntentos,
-      FechaUltimoIntento: new Date(),
-      ...(debeBloquear ? { EstaBloqueado: true } : {}),
-    },
-  });
+  const datos = {
+    IntentosFallidos: nuevosIntentos,
+    FechaUltimoIntento: new Date(),
+  };
+  if (debeBloquear) {
+    // Bloquear cambia la autorización de caja del usuario (CAJA-001 T14): lock
+    // exclusivo, igual que el bloqueo manual. Solo este caso lo toma: sumar un
+    // intento sin bloquear no toca el acceso.
+    await prisma.$transaction(async (tx) => {
+      await configurarTimeoutLocks(tx);
+      await bloquearClave(tx, claveAuthUsuario(usuario.TenantId, usuario.Id));
+      await tx.usuario.update({
+        where: { Id: usuario.Id },
+        data: { ...datos, EstaBloqueado: true },
+      });
+    });
+  } else {
+    await prisma.usuario.update({ where: { Id: usuario.Id }, data: datos });
+  }
 
   if (debeBloquear) {
     await notificarCuentaBloqueada({

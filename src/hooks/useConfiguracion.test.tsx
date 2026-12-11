@@ -6,10 +6,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useConfiguracion } from "./useConfiguracion";
+import { useConfiguracion, ConfiguracionApiError } from "./useConfiguracion";
+import { handleError } from "@/lib/auth/errorHandler";
 
 vi.mock("@heroui/react", () => ({ addToast: vi.fn() }));
-vi.mock("@/lib/auth/errorHandler", () => ({ handleError: vi.fn() }));
+vi.mock("@/lib/auth/errorHandler", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/auth/errorHandler")>()),
+  handleError: vi.fn(),
+}));
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -78,5 +82,57 @@ describe("useConfiguracion", () => {
     expect(typeof result.current.saveConfiguracion).toBe("function");
     expect(typeof result.current.savePreferenciasVenta).toBe("function");
     expect(result.current.refetchConfiguracion).toBeDefined();
+  });
+  it("un 409 de modalidad conserva el mensaje y las sucursales y no duplica el toast", async () => {
+    const body = {
+      error: {
+        code: "CONFLICT",
+        message: "No se puede cambiar la modalidad: hay caja abierta en Centro.",
+        details: { sucursales: [{ id: 1, nombre: "Centro" }] },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        json: () => Promise.resolve(body),
+      })
+    );
+
+    const { result } = renderHook(() => useConfiguracion(), {
+      wrapper: createWrapper(),
+    });
+
+    const error = await result.current
+      .saveConfiguracion({ modalidadCajaPredeterminada: "COMPARTIDA" })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ConfiguracionApiError);
+    expect((error as ConfiguracionApiError).message).toBe(body.error.message);
+    expect((error as ConfiguracionApiError).status).toBe(409);
+    expect((error as ConfiguracionApiError).details?.sucursales).toEqual([
+      { id: 1, nombre: "Centro" },
+    ]);
+    expect(handleError).not.toHaveBeenCalled();
+  });
+
+  it("un error común al guardar sí muestra el aviso con el mensaje del servidor", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        json: () =>
+          Promise.resolve({ error: { code: "VALIDATION", message: "Dato inválido" } }),
+      })
+    );
+
+    const { result } = renderHook(() => useConfiguracion(), {
+      wrapper: createWrapper(),
+    });
+
+    await expect(result.current.saveConfiguracion({})).rejects.toThrow("Dato inválido");
+    await waitFor(() => expect(handleError).toHaveBeenCalled());
   });
 });

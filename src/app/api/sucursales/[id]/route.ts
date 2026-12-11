@@ -16,6 +16,15 @@ import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
+import { bloquearClave } from "@/lib/db/lock";
+import {
+  modalidadCajaSchema,
+  modalidadDisponibleEtapa1,
+  obtenerModalidadPredeterminada,
+  resolverModalidadEfectiva,
+  type ModalidadCaja,
+} from "@/lib/caja/configuracionModalidad";
 import { assertDentroDeLimite } from "@/lib/planes/features";
 import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
 
@@ -26,7 +35,22 @@ const actualizarSucursalSchema = z.object({
   telefono: z.string().max(25).nullable().optional(),
   esPrincipal: z.boolean().optional(),
   estaActiva: z.boolean().optional(),
+  // Override de modalidad de caja: null = hereda la del comercio; ausente = no se toca
+  modalidadCaja: modalidadCajaSchema.nullable().optional(),
 });
+
+/** Campos de modalidad que devuelven las respuestas de sucursal. */
+function camposModalidad(
+  propia: ModalidadCaja | null,
+  predeterminada: ModalidadCaja,
+) {
+  const m = resolverModalidadEfectiva(propia, predeterminada);
+  return {
+    modalidadCajaPropia: m.modalidadCajaPropia,
+    modalidadCajaEfectiva: m.modalidadCajaEfectiva,
+    modalidadHeredada: m.modalidadHeredada,
+  };
+}
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -87,6 +111,8 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
       );
     }
 
+    const predeterminada = await obtenerModalidadPredeterminada(prisma, tenantId);
+
     return NextResponse.json({
       sucursal: {
         Id: Number(sucursal.Id),
@@ -95,6 +121,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
         telefono: sucursal.Telefono,
         esPrincipal: sucursal.EsPrincipal,
         estaActiva: sucursal.EstaActiva,
+        ...camposModalidad(sucursal.ModalidadCaja ?? null, predeterminada),
         fechaCreacion: sucursal.FechaCreacion,
         usuarios: sucursal.UsuariosSucursales.map((us) => ({
           id: Number(us.Usuario.Id),
@@ -160,25 +187,29 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       }
     }
 
+    // Etapa 1: POR_USUARIO existe en el enum pero todavía no se puede elegir
+    const modalidadNueva = data.modalidadCaja;
+    if (
+      modalidadNueva !== undefined &&
+      modalidadNueva !== null &&
+      !modalidadDisponibleEtapa1(modalidadNueva)
+    ) {
+      throw createError.validation(
+        "La modalidad de caja por usuario todavía no está disponible: usá TURNO_UNICO o COMPARTIDA",
+      );
+    }
+
     // Desactivar: las mismas protecciones que eliminar
     const desactivando =
       data.estaActiva === false && sucursalExistente.EstaActiva;
-    if (desactivando) {
-      if (sucursalExistente.EsPrincipal || data.esPrincipal === true) {
-        return NextResponse.json(
-          { error: "No se puede desactivar la sucursal principal" },
-          { status: 400 },
-        );
-      }
-      const cajasAbiertas = await prisma.caja.count({
-        where: { SucursalId: sucursalId, FechaCierre: null, EstaEliminado: false },
-      });
-      if (cajasAbiertas > 0) {
-        return NextResponse.json(
-          { error: "No se puede desactivar una sucursal con la caja abierta" },
-          { status: 400 },
-        );
-      }
+    if (
+      desactivando &&
+      (sucursalExistente.EsPrincipal || data.esPrincipal === true)
+    ) {
+      return NextResponse.json(
+        { error: "No se puede desactivar la sucursal principal" },
+        { status: 400 },
+      );
     }
 
     // Reactivar vuelve a ocupar un lugar del plan
@@ -186,33 +217,93 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       await assertDentroDeLimite(tenantId, "sucursales");
     }
 
-    // Si se marca como principal, quitar el flag de las demás
-    if (data.esPrincipal === true && !sucursalExistente.EsPrincipal) {
-      await prisma.sucursal.updateMany({
-        where: {
-          TenantId: BigInt(tenantId),
-          EsPrincipal: true,
-          Id: { not: sucursalId },
-        },
+    const resultado = await prisma.$transaction(async (tx) => {
+      // Cambiar la modalidad o desactivar toca lo que ven las aperturas de caja:
+      // locks en el orden del plan (caja-config → caja de la sucursal) y recién
+      // después se relee y se controla.
+      const tocaCaja =
+        modalidadNueva !== undefined || data.estaActiva === false;
+      if (tocaCaja) {
+        await bloquearClave(tx, `caja-config:${BigInt(tenantId)}`);
+        await bloquearClave(tx, `caja:${BigInt(tenantId)}:${sucursalId}`);
+      }
+
+      const actual = tocaCaja
+        ? await tx.sucursal.findFirst({
+            where: {
+              Id: sucursalId,
+              TenantId: BigInt(tenantId),
+              EstaEliminado: false,
+            },
+          })
+        : sucursalExistente;
+      if (!actual) throw createError.notFound("Sucursal no encontrada");
+
+      const predeterminada = await obtenerModalidadPredeterminada(tx, tenantId);
+
+      if (tocaCaja) {
+        const propiaActual = actual.ModalidadCaja ?? null;
+        const cambiaEfectiva =
+          modalidadNueva !== undefined &&
+          resolverModalidadEfectiva(propiaActual, predeterminada)
+            .modalidadCajaEfectiva !==
+            resolverModalidadEfectiva(modalidadNueva, predeterminada)
+              .modalidadCajaEfectiva;
+        const desactivandoAhora =
+          data.estaActiva === false && actual.EstaActiva;
+
+        if (cambiaEfectiva || desactivandoAhora) {
+          const cajasAbiertas = await tx.caja.count({
+            where: {
+              TenantId: BigInt(tenantId),
+              SucursalId: sucursalId,
+              FechaCierre: null,
+              UsuarioCierreId: null,
+              EstaEliminado: false,
+            },
+          });
+          if (cajasAbiertas > 0) {
+            throw createError.conflict(
+              cambiaEfectiva
+                ? "No se puede cambiar la modalidad de caja de la sucursal mientras tenga la caja abierta. Cerrala y volvé a intentar."
+                : "No se puede desactivar una sucursal con la caja abierta. Cerrala y volvé a intentar.",
+            );
+          }
+        }
+      }
+
+      // Si se marca como principal, quitar el flag de las demás
+      if (data.esPrincipal === true && !actual.EsPrincipal) {
+        await tx.sucursal.updateMany({
+          where: {
+            TenantId: BigInt(tenantId),
+            EsPrincipal: true,
+            Id: { not: sucursalId },
+          },
+          data: {
+            EsPrincipal: false,
+          },
+        });
+      }
+
+      // Actualizar sucursal
+      const actualizada = await tx.sucursal.update({
+        where: { Id: sucursalId, TenantId: BigInt(tenantId) },
         data: {
-          EsPrincipal: false,
+          ...(data.nombre && { Nombre: data.nombre }),
+          ...(data.direccion !== undefined && { Direccion: data.direccion }),
+          ...(data.telefono !== undefined && { Telefono: data.telefono }),
+          ...(data.esPrincipal !== undefined && {
+            EsPrincipal: data.esPrincipal,
+          }),
+          ...(data.estaActiva !== undefined && { EstaActiva: data.estaActiva }),
+          ...(modalidadNueva !== undefined && { ModalidadCaja: modalidadNueva }),
         },
       });
-    }
-
-    // Actualizar sucursal
-    const sucursalActualizada = await prisma.sucursal.update({
-      where: { Id: sucursalId },
-      data: {
-        ...(data.nombre && { Nombre: data.nombre }),
-        ...(data.direccion !== undefined && { Direccion: data.direccion }),
-        ...(data.telefono !== undefined && { Telefono: data.telefono }),
-        ...(data.esPrincipal !== undefined && {
-          EsPrincipal: data.esPrincipal,
-        }),
-        ...(data.estaActiva !== undefined && { EstaActiva: data.estaActiva }),
-      },
+      return { actualizada, predeterminada };
     });
+
+    const { actualizada: sucursalActualizada, predeterminada } = resultado;
 
     return NextResponse.json({
       sucursal: {
@@ -222,6 +313,10 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
         telefono: sucursalActualizada.Telefono,
         esPrincipal: sucursalActualizada.EsPrincipal,
         estaActiva: sucursalActualizada.EstaActiva,
+        ...camposModalidad(
+          sucursalActualizada.ModalidadCaja ?? null,
+          predeterminada,
+        ),
       },
     });
   } catch (error) {
@@ -273,29 +368,35 @@ export async function DELETE(req: NextRequest, { params }: RouteParams) {
       );
     }
 
-    // Verificar que no tenga cajas abiertas
-    const cajasAbiertas = await prisma.caja.count({
-      where: {
-        SucursalId: sucursalId,
-        FechaCierre: null,
-        EstaEliminado: false,
-      },
-    });
+    // Baja lógica dentro de una transacción: con los locks de configuración y de
+    // la sucursal tomados, se controla que no haya una caja abierta (no se cierra
+    // ni se borra ninguna). Orden: caja-config → caja de la sucursal.
+    await prisma.$transaction(async (tx) => {
+      await bloquearClave(tx, `caja-config:${BigInt(tenantId)}`);
+      await bloquearClave(tx, `caja:${BigInt(tenantId)}:${sucursalId}`);
 
-    if (cajasAbiertas > 0) {
-      return NextResponse.json(
-        { error: "No se puede eliminar una sucursal con cajas abiertas" },
-        { status: 400 },
-      );
-    }
+      const cajasAbiertas = await tx.caja.count({
+        where: {
+          TenantId: BigInt(tenantId),
+          SucursalId: sucursalId,
+          FechaCierre: null,
+          UsuarioCierreId: null,
+          EstaEliminado: false,
+        },
+      });
+      if (cajasAbiertas > 0) {
+        throw createError.conflict(
+          "No se puede eliminar una sucursal con la caja abierta. Cerrala y volvé a intentar.",
+        );
+      }
 
-    // Soft delete
-    await prisma.sucursal.update({
-      where: { Id: sucursalId },
-      data: {
-        EstaEliminado: true,
-        EstaActiva: false,
-      },
+      await tx.sucursal.update({
+        where: { Id: sucursalId, TenantId: BigInt(tenantId) },
+        data: {
+          EstaEliminado: true,
+          EstaActiva: false,
+        },
+      });
     });
 
     return NextResponse.json({ success: true });

@@ -113,6 +113,8 @@ model Sucursal {
   /// Domicilio fiscal registrado en AFIP para este punto de venta
   DomicilioFiscal      String?              @db.VarChar(400)
   FacturasElectronicas FacturaElectronica[]
+  /// Modalidad de caja propia de la sucursal. NULL hereda Configuracion.ModalidadCajaPredeterminada.
+  ModalidadCaja        ModalidadCaja?
 
   // Ã ndices y constraints
   @@unique([TenantId, Nombre]) // No puede haber dos sucursales con el mismo nombre en un tenant
@@ -357,6 +359,22 @@ model Caja {
   /// Sucursal donde se abriÃ³ esta caja (nullable durante migraciÃ³n, luego required)
   SucursalId                              BigInt?
   Tenant                                  Tenant        @relation(fields: [TenantId], references: [Id])
+  /// Modalidad efectiva copiada al abrir la sesión (inmutable)
+  ModalidadCaja                           ModalidadCaja @default(TURNO_UNICO)
+  /// Efectivo esperado al cierre (saldo inicial + flujos físicos). NULL en cierres históricos
+  EfectivoEsperadoCierre                  Decimal?      @db.Decimal(18, 2)
+  /// MontoCierre (contado) - EfectivoEsperadoCierre. NULL en cierres históricos
+  DiferenciaCierre                        Decimal?      @db.Decimal(18, 2)
+  /// Motivo de la diferencia de arqueo (obligatorio si DiferenciaCierre != 0)
+  MotivoDiferencia                        String?       @db.VarChar(500)
+  /// Tipo de cierre. NULL en cierres históricos
+  TipoCierre                              TipoCierreCaja?
+  /// Motivo del cierre excepcional (obligatorio si TipoCierre = EXCEPCIONAL)
+  MotivoCierreExcepcional                 String?       @db.VarChar(500)
+  /// Snapshot versionado del resumen financiero del cierre: { filas: [{ usuarioId, usuarioNombre, tipoPago, direccion, monto }] }
+  ResumenFinancieroCierre                 Json?
+  /// Versión del contrato de ResumenFinancieroCierre (hoy 1)
+  VersionResumenCierre                    Int?
   Sucursal                                Sucursal?     @relation(fields: [SucursalId], references: [Id])
   Usuario_Caja_UsuarioAperturaIdToUsuario Usuario       @relation("Caja_UsuarioAperturaIdToUsuario", fields: [UsuarioAperturaId], references: [Id], onUpdate: NoAction)
   Usuario_Caja_UsuarioCierreIdToUsuario   Usuario?      @relation("Caja_UsuarioCierreIdToUsuario", fields: [UsuarioCierreId], references: [Id], onDelete: NoAction, onUpdate: NoAction)
@@ -369,6 +387,8 @@ model Caja {
   @@index([SucursalId])
   @@index([UsuarioAperturaId])
   @@index([UsuarioCierreId])
+  @@index([TenantId, UsuarioAperturaId, FechaCierre])
+  @@index([TenantId, SucursalId, FechaCierre])
 }
 
 /// Cheques recibidos de clientes.
@@ -666,6 +686,8 @@ model Configuracion {
   BloquearPorInactividad                 Boolean       @default(false)
   TiempoInactividadMinutos               Int?          @default(30)
   RecordarSesion30Dias                   Boolean       @default(true)
+  /// Modalidad de caja predeterminada del comercio (cada sucursal puede tener la propia)
+  ModalidadCajaPredeterminada            ModalidadCaja @default(TURNO_UNICO)
   CondicionIva                           CondicionIva? @relation(fields: [CondicionIvaId], references: [Id], onUpdate: NoAction)
   Localidad                              Localidad?    @relation(fields: [LocalidadId], references: [Id], onUpdate: NoAction)
   Tenant                                 Tenant        @relation(fields: [TenantId], references: [Id])
@@ -936,6 +958,9 @@ model Gasto {
   ConceptoGastos  ConceptoGastos @relation(fields: [ConceptoGastoId], references: [Id], onUpdate: NoAction)
   Tenant          Tenant         @relation(fields: [TenantId], references: [Id])
   Sucursal        Sucursal?      @relation(fields: [SucursalId], references: [Id])
+  /// Usuario que registró el gasto. NULL en gastos históricos (sin backfill)
+  UsuarioId       BigInt?
+  Usuario         Usuario?       @relation("Gasto_UsuarioIdToUsuario", fields: [UsuarioId], references: [Id], onDelete: SetNull)
   FormaPago       FormaPago[]
 
   @@index([TenantId])
@@ -943,6 +968,7 @@ model Gasto {
   @@index([SucursalId])
   @@index([CajaId])
   @@index([ConceptoGastoId])
+  @@index([TenantId, CajaId, UsuarioId])
 }
 
 /// Tabla de tipos de IVA disponibles.
@@ -1221,6 +1247,7 @@ model Usuario {
   Caja_Caja_UsuarioCierreIdToUsuario   Caja[]                 @relation("Caja_UsuarioCierreIdToUsuario")
   Codigos2FA                           Codigo2FA[]
   Comprobante                          Comprobante[]
+  Gastos                               Gasto[]                @relation("Gasto_UsuarioIdToUsuario")
   DispositivosConfiable                DispositivoConfiable[]
   Movimiento                           Movimiento[]
   PerfilUsuario                        PerfilUsuario[]
@@ -1419,6 +1446,20 @@ enum PerfilTipo {
 enum TiposVenta {
   UNIDAD
   PESO
+}
+
+/// Modalidad de caja: una sesión por sucursal (TURNO_UNICO), compartida entre usuarios (COMPARTIDA)
+/// o una caja propia por usuario (POR_USUARIO, se habilita recién en SPEC-CAJA-002).
+enum ModalidadCaja {
+  TURNO_UNICO
+  COMPARTIDA
+  POR_USUARIO
+}
+
+/// Tipo de cierre de una sesión de caja. NULL en sesiones históricas.
+enum TipoCierreCaja {
+  ORDINARIO
+  EXCEPCIONAL
 }
 
 /// Sistema de Notificaciones

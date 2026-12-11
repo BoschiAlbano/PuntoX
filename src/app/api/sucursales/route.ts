@@ -19,6 +19,15 @@ import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/c
 import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
 import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/features";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
+import { bloquearClave } from "@/lib/db/lock";
+import {
+  modalidadCajaSchema,
+  obtenerModalidadPredeterminada,
+  resolverModalidadEfectiva,
+  modalidadDisponibleEtapa1,
+  type ModalidadCaja,
+} from "@/lib/caja/configuracionModalidad";
 import {
   parsePaginationParams,
   createPaginationResponse,
@@ -30,7 +39,22 @@ const crearSucursalSchema = z.object({
   direccion: z.string().max(400).optional(),
   telefono: z.string().max(25).optional(),
   esPrincipal: z.boolean().optional().default(false),
+  // Override de modalidad de caja: null (o ausente) = hereda la del comercio
+  modalidadCaja: modalidadCajaSchema.nullable().optional(),
 });
+
+/** Campos de modalidad que devuelven las respuestas de sucursal. */
+function camposModalidad(
+  propia: ModalidadCaja | null,
+  predeterminada: ModalidadCaja,
+) {
+  const m = resolverModalidadEfectiva(propia, predeterminada);
+  return {
+    modalidadCajaPropia: m.modalidadCajaPropia,
+    modalidadCajaEfectiva: m.modalidadCajaEfectiva,
+    modalidadHeredada: m.modalidadHeredada,
+  };
+}
 
 /**
  * GET /api/sucursales
@@ -73,6 +97,7 @@ export async function GET(req: NextRequest) {
     }
 
     const total = await prisma.sucursal.count({ where });
+    const predeterminada = await obtenerModalidadPredeterminada(prisma, tenantId);
 
     // Obtener sucursales
     const sucursales = await prisma.sucursal.findMany({
@@ -87,6 +112,7 @@ export async function GET(req: NextRequest) {
         Telefono: true,
         EsPrincipal: true,
         EstaActiva: true,
+        ModalidadCaja: true,
         FechaCreacion: true,
         _count: {
           select: {
@@ -103,6 +129,7 @@ export async function GET(req: NextRequest) {
       telefono: s.Telefono,
       esPrincipal: s.EsPrincipal,
       estaActiva: s.EstaActiva,
+      ...camposModalidad(s.ModalidadCaja ?? null, predeterminada),
       fechaCreacion: s.FechaCreacion,
       cantidadUsuarios: s._count.UsuariosSucursales,
     }));
@@ -135,6 +162,14 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const data = crearSucursalSchema.parse(body);
 
+    // Etapa 1: POR_USUARIO existe en el enum pero todavía no se puede elegir
+    const modalidadNueva = data.modalidadCaja ?? null;
+    if (modalidadNueva !== null && !modalidadDisponibleEtapa1(modalidadNueva)) {
+      throw createError.validation(
+        "La modalidad de caja por usuario todavía no está disponible: usá TURNO_UNICO o COMPARTIDA",
+      );
+    }
+
     // Verificar que no exista una sucursal con el mismo nombre
     const duplicado = await avisoNombreDuplicado(BigInt(tenantId), data.nombre);
     if (duplicado) {
@@ -164,6 +199,7 @@ export async function POST(req: NextRequest) {
         EsPrincipal: data.esPrincipal,
         EstaActiva: true,
         EstaEliminado: false,
+        ModalidadCaja: modalidadNueva,
         // Crear relación automática con el usuario creador
         UsuariosSucursales: {
           create: {
@@ -177,6 +213,8 @@ export async function POST(req: NextRequest) {
 
     await notificarSiAlcanzoLimite(tenantId, "sucursales");
 
+    const predeterminada = await obtenerModalidadPredeterminada(prisma, tenantId);
+
     return NextResponse.json(
       {
         sucursal: {
@@ -186,6 +224,7 @@ export async function POST(req: NextRequest) {
           telefono: nuevaSucursal.Telefono,
           esPrincipal: nuevaSucursal.EsPrincipal,
           estaActiva: nuevaSucursal.EstaActiva,
+          ...camposModalidad(nuevaSucursal.ModalidadCaja ?? null, predeterminada),
         },
       },
       { status: 201 },
@@ -242,13 +281,35 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Soft delete
-    await prisma.sucursal.update({
-      where: { Id: sucursalId },
-      data: {
-        EstaEliminado: true,
-        EstaActiva: false,
-      },
+    // Baja lógica dentro de una transacción: con los locks de configuración y de
+    // la sucursal tomados, se controla que no haya una caja abierta (no se cierra
+    // ni se borra ninguna). Orden: caja-config → caja de la sucursal.
+    await prisma.$transaction(async (tx) => {
+      await bloquearClave(tx, `caja-config:${BigInt(tenantId)}`);
+      await bloquearClave(tx, `caja:${BigInt(tenantId)}:${sucursalId}`);
+
+      const cajasAbiertas = await tx.caja.count({
+        where: {
+          TenantId: BigInt(tenantId),
+          SucursalId: sucursalId,
+          FechaCierre: null,
+          UsuarioCierreId: null,
+          EstaEliminado: false,
+        },
+      });
+      if (cajasAbiertas > 0) {
+        throw createError.conflict(
+          "No se puede eliminar una sucursal con la caja abierta. Cerrala y volvé a intentar.",
+        );
+      }
+
+      await tx.sucursal.update({
+        where: { Id: sucursalId, TenantId: BigInt(tenantId) },
+        data: {
+          EstaEliminado: true,
+          EstaActiva: false,
+        },
+      });
     });
 
     return NextResponse.json({ success: true });

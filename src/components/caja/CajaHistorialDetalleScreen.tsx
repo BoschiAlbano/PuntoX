@@ -5,7 +5,6 @@ import { Button, Card, CardBody, Chip, Tooltip } from "@heroui/react";
 import {
   ArrowLeft,
   Eye,
-  FileText,
   Printer,
   TrendingDown,
   TrendingUp,
@@ -17,11 +16,16 @@ import { ReporteCajaImprimible } from "./ReporteCajaImprimible";
 import { useReactToPrint } from "react-to-print";
 import { useRouter } from "next/navigation";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
-import CajaResumenCompartido from "@/components/caja/CajaResumenCompartido";
+import CajaResumenCompartido, {
+  AvisoListaTruncada,
+  presentarResumenCaja,
+} from "@/components/caja/CajaResumenCompartido";
+import { ETIQUETA_SIN_AUTOR_CIERRE } from "@/lib/caja/presentacionCierre";
 
 const movimientosColumns: Column[] = [
   { uid: "fecha", name: "Fecha", sortable: false },
   { uid: "descripcion", name: "Descripción", sortable: false },
+  { uid: "usuario", name: "Usuario", sortable: false },
   { uid: "tipo", name: "Tipo", sortable: false, align: "center" },
   {
     uid: "monto",
@@ -35,7 +39,26 @@ const movimientosColumns: Column[] = [
 
 export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
   const router = useRouter();
-  const { data: cajaActual, isLoading, isError } = useCajaByIdQuery(id);
+  const { data, isLoading, isError, error } = useCajaByIdQuery(id);
+  // Caja histórica con el resumen que arma el backend (snapshot o legacy): sólo lectura.
+  const cajaActual = data?.caja;
+  const resumenFinanciero = data?.resumenFinanciero ?? null;
+  const listaMovimientos = data?.listaMovimientos ?? null;
+
+  const cierre = useMemo(
+    () =>
+      cajaActual ? presentarResumenCaja(cajaActual, resumenFinanciero) : null,
+    [cajaActual, resumenFinanciero],
+  );
+
+  // Nombres de quienes figuran en el resumen (para rotular el autor de cada gasto).
+  const autoresPorId = useMemo(() => {
+    const mapa = new Map<string, string>();
+    for (const u of cierre?.porUsuario ?? []) {
+      if (u.usuarioId) mapa.set(u.usuarioId, u.nombre);
+    }
+    return mapa;
+  }, [cierre]);
 
   const printContentRef = useRef<HTMLDivElement>(null);
   const handlePrint = useReactToPrint({
@@ -122,15 +145,24 @@ export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
       switch (columnKey) {
         case "fecha":
           return (
-            <div className="flex flex-col">
-              <span className="text-small">{formatDate(mov.Fecha)}</span>
-              {!mov._esGasto && (
-                <span className="text-tiny text-default-400">
-                  {mov.Usuario?.Nombre || "-"}
-                </span>
-              )}
-            </div>
+            <span className="text-small">{formatDate(mov.Fecha)}</span>
           );
+        case "usuario": {
+          // Gasto: autor si figura en el resumen; los anteriores a la autoría se
+          // muestran como histórico, nunca a nombre de otra persona.
+          const autor = mov._esGasto
+            ? mov._gasto?.UsuarioId != null
+              ? (autoresPorId.get(String(mov._gasto.UsuarioId)) ?? "-")
+              : ETIQUETA_SIN_AUTOR_CIERRE
+            : mov.Usuario?.Nombre || "-";
+          return (
+            <span
+              className={`text-small ${autor === ETIQUETA_SIN_AUTOR_CIERRE ? "text-default-400 italic" : ""}`}
+            >
+              {autor}
+            </span>
+          );
+        }
         case "descripcion":
           return (
             <div className="flex flex-col">
@@ -212,7 +244,7 @@ export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
           return null;
       }
     },
-    [router, handleViewGasto],
+    [router, handleViewGasto, autoresPorId],
   );
 
   if (isLoading) {
@@ -226,8 +258,10 @@ export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
   if (isError || !cajaActual) {
     return (
       <div className="flex flex-col h-full w-full items-center justify-center bg-[#F5F8FD]">
-        <p className="text-slate-500 mb-4">
-          No se encontró información de la caja.
+        <p role="alert" className="text-slate-500 mb-4 text-center px-4">
+          {isError && error?.message
+            ? error.message
+            : "No se encontró información de la caja."}
         </p>
         <Button
           onPress={() => router.back()}
@@ -247,6 +281,7 @@ export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
           <Button
             isIconOnly
             variant="flat"
+            aria-label="Volver"
             className="bg-white hover:bg-slate-100 shadow-sm rounded-xl"
             onPress={() => router.back()}
           >
@@ -256,11 +291,39 @@ export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
             <h1 className="text-2xl font-bold text-slate-800 tracking-tight">
               Historial de Caja
             </h1>
-            <p className="text-slate-500 text-sm flex items-center gap-2">
+            <p className="text-slate-500 text-sm">
+              Abrió{" "}
               {cajaActual.UsuarioApertura?.NombreCompleto ||
                 cajaActual.UsuarioApertura?.Nombre ||
                 "Usuario"}
+              {" · "}
+              {formatDate(cajaActual.FechaApertura)}
+              {cajaActual.FechaCierre && (
+                <>
+                  {" · Cerró "}
+                  {cajaActual.UsuarioCierre?.NombreCompleto ||
+                    cajaActual.UsuarioCierre?.Nombre ||
+                    "Usuario"}
+                  {" · "}
+                  {formatDate(cajaActual.FechaCierre)}
+                </>
+              )}
             </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <Chip size="sm" variant="flat" color={cajaActual.FechaCierre ? "default" : "success"}>
+                {cajaActual.FechaCierre ? "Cerrada · solo lectura" : "Abierta"}
+              </Chip>
+              {cierre?.arqueo?.tipoCierre === "EXCEPCIONAL" && (
+                <Chip size="sm" variant="flat" color="warning">
+                  Cierre excepcional
+                </Chip>
+              )}
+              {cierre?.legacy && (
+                <Chip size="sm" variant="flat" color="warning">
+                  Legacy: sin arqueo
+                </Chip>
+              )}
+            </div>
           </div>
         </div>
 
@@ -277,7 +340,12 @@ export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
         </div>
       </div>
 
-      <CajaResumenCompartido cajaActual={cajaActual} isLoading={isLoading}>
+      <CajaResumenCompartido
+        caja={cajaActual}
+        resumenFinanciero={resumenFinanciero}
+        isLoading={isLoading}
+      >
+        <AvisoListaTruncada listaMovimientos={listaMovimientos} />
         <Card className="shadow-sm border-none bg-white rounded-2xl">
           <CardBody className="p-0">
             <GenericTable
@@ -302,7 +370,12 @@ export default function CajaHistorialDetalleScreen({ id }: { id: number }) {
       </CajaResumenCompartido>
 
       <div style={{ display: "none" }}>
-        <ReporteCajaImprimible ref={printContentRef} cajaActual={cajaActual} />
+        <ReporteCajaImprimible
+          ref={printContentRef}
+          cajaActual={cajaActual}
+          resumenFinanciero={resumenFinanciero}
+          listaMovimientos={listaMovimientos}
+        />
       </div>
     </div>
   );

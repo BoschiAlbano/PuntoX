@@ -3,13 +3,30 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
-import { GET, POST } from "./route";
+import { GET, POST, DELETE } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
 import { AppErrorClass } from "@/lib/errors/types";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
+const ordenLocks = vi.hoisted(() => [] as string[]);
+vi.mock("@/lib/db/lock", () => ({
+  bloquearClave: vi.fn(async (_tx: unknown, clave: string) => {
+    ordenLocks.push(clave);
+  }),
+}));
+const tx = vi.hoisted(() => ({
+  sucursal: { update: vi.fn() },
+  caja: {
+    count: vi.fn(),
+    // La baja nunca cierra ni borra cajas: estos espías lo comprueban
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    delete: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+}));
 vi.mock("@/DB/prisma", () => ({
   default: {
     sucursal: {
@@ -17,13 +34,17 @@ vi.mock("@/DB/prisma", () => ({
       findFirst: vi.fn(),
       create: vi.fn(),
       updateMany: vi.fn(),
+      update: vi.fn(),
       count: vi.fn(),
     },
+    configuracion: { findFirst: vi.fn() },
     tenant: {
       findUnique: vi.fn(),
     },
+    $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   },
 }));
+// handleError es el real: así se ve el 400/409 de createError.*
 const authOk = {
   tenantId: 1,
   usuarioId: 1,
@@ -37,6 +58,10 @@ describe("GET /api/sucursales", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: 1n,
+      ModalidadCajaPredeterminada: "COMPARTIDA",
+    } as any);
     vi.mocked(prisma.sucursal.findMany).mockResolvedValue([
       {
         Id: BigInt(1),
@@ -45,6 +70,7 @@ describe("GET /api/sucursales", () => {
         Telefono: null,
         EsPrincipal: true,
         EstaActiva: true,
+        ModalidadCaja: null,
         FechaCreacion: new Date(),
         _count: { UsuariosSucursales: 2 },
       },
@@ -68,6 +94,31 @@ describe("GET /api/sucursales", () => {
     expect(Array.isArray(data.data)).toBe(true);
     expect(data.pagination).toBeDefined();
   });
+
+  it("informa la modalidad propia, efectiva y heredada de cada sucursal", async () => {
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([
+      { Id: 1n, Nombre: "A", EsPrincipal: true, EstaActiva: true, ModalidadCaja: null, FechaCreacion: new Date(), _count: { UsuariosSucursales: 1 } },
+      { Id: 2n, Nombre: "B", EsPrincipal: false, EstaActiva: true, ModalidadCaja: "TURNO_UNICO", FechaCreacion: new Date(), _count: { UsuariosSucursales: 1 } },
+    ] as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/sucursales"));
+    const { data } = await res.json();
+    expect(data[0]).toMatchObject({
+      modalidadCajaPropia: null,
+      modalidadCajaEfectiva: "COMPARTIDA",
+      modalidadHeredada: true,
+    });
+    expect(data[1]).toMatchObject({
+      modalidadCajaPropia: "TURNO_UNICO",
+      modalidadCajaEfectiva: "TURNO_UNICO",
+      modalidadHeredada: false,
+    });
+  });
+
+  it("lee la configuración del comercio de la sesión", async () => {
+    await GET(new NextRequest("http://localhost:3000/api/sucursales"));
+    const arg = vi.mocked(prisma.configuracion.findFirst).mock.calls[0][0] as any;
+    expect(arg.where.TenantId).toBe(1n);
+  });
 });
 
 describe("POST /api/sucursales", () => {
@@ -78,6 +129,7 @@ describe("POST /api/sucursales", () => {
       Plan: { Caracteristicas: null },
     } as any);
     vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
     vi.mocked(prisma.sucursal.updateMany).mockResolvedValue({ count: 0 });
     vi.mocked(prisma.sucursal.create).mockResolvedValue({
       Id: BigInt(1),
@@ -86,6 +138,7 @@ describe("POST /api/sucursales", () => {
       Telefono: null,
       EsPrincipal: false,
       EstaActiva: true,
+      ModalidadCaja: null,
     } as any);
   });
 
@@ -145,5 +198,404 @@ describe("POST /api/sucursales", () => {
     const res = await POST(req);
     expect(res.status).toBe(403);
     expect(prisma.sucursal.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/sucursales — modalidad de caja", () => {
+  const crear = (body: object) =>
+    POST(
+      new NextRequest("http://localhost:3000/api/sucursales", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({
+      Plan: { Caracteristicas: null },
+    } as any);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: 1n,
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    } as any);
+    vi.mocked(prisma.sucursal.create).mockResolvedValue({
+      Id: 3n,
+      Nombre: "Nueva",
+      Direccion: null,
+      Telefono: null,
+      EsPrincipal: false,
+      EstaActiva: true,
+      ModalidadCaja: "COMPARTIDA",
+    } as any);
+  });
+
+  it("guarda el override y responde propia, efectiva y heredada", async () => {
+    const res = await crear({ nombre: "Nueva", modalidadCaja: "COMPARTIDA" });
+    const data = await res.json();
+    expect(res.status).toBe(201);
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.ModalidadCaja).toBe("COMPARTIDA");
+    expect(data.sucursal).toMatchObject({
+      modalidadCajaPropia: "COMPARTIDA",
+      modalidadCajaEfectiva: "COMPARTIDA",
+      modalidadHeredada: false,
+    });
+  });
+
+  it("sin modalidadCaja (o null) hereda la del comercio", async () => {
+    vi.mocked(prisma.sucursal.create).mockResolvedValue({
+      Id: 3n, Nombre: "Nueva", EsPrincipal: false, EstaActiva: true, ModalidadCaja: null,
+    } as any);
+    const res = await crear({ nombre: "Nueva", modalidadCaja: null });
+    const data = await res.json();
+    expect(res.status).toBe(201);
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.ModalidadCaja).toBeNull();
+    expect(data.sucursal).toMatchObject({
+      modalidadCajaPropia: null,
+      modalidadCajaEfectiva: "TURNO_UNICO",
+      modalidadHeredada: true,
+    });
+  });
+
+  it("rechaza POR_USUARIO con 400 (etapa 1) y no crea nada", async () => {
+    const res = await crear({ nombre: "Nueva", modalidadCaja: "POR_USUARIO" });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toContain("por usuario");
+    expect(prisma.sucursal.create).not.toHaveBeenCalled();
+  });
+
+  it("rechaza una modalidad desconocida con 400", async () => {
+    const res = await crear({ nombre: "Nueva", modalidadCaja: "OTRA" });
+    expect(res.status).toBe(400);
+    expect(prisma.sucursal.create).not.toHaveBeenCalled();
+  });
+
+  it("el comercio sale de la sesión: un tenantId en el body no se usa", async () => {
+    await crear({ nombre: "Nueva", tenantId: 99 });
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.TenantId).toBe(1n);
+  });
+});
+
+describe("DELETE /api/sucursales?Id=", () => {
+  const baja = (id = "2") =>
+    DELETE(
+      new NextRequest(`http://localhost:3000/api/sucursales?Id=${id}`, {
+        method: "DELETE",
+      }),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Norte", EsPrincipal: false, EstaActiva: true,
+    } as any);
+    tx.caja.count.mockResolvedValue(0);
+    tx.sucursal.update.mockResolvedValue({} as any);
+  });
+
+  it("con la caja abierta responde 409 y no da de baja", async () => {
+    tx.caja.count.mockResolvedValue(1);
+    const res = await baja();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toContain("caja abierta");
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+  });
+
+  it("controla la caja abierta de este comercio y sucursal, sin cerradas ni eliminadas", async () => {
+    await baja();
+    expect(tx.caja.count).toHaveBeenCalledWith({
+      where: {
+        TenantId: 1n,
+        SucursalId: 2n,
+        FechaCierre: null,
+        UsuarioCierreId: null,
+        EstaEliminado: false,
+      },
+    });
+  });
+
+  it("toma caja-config y después la caja de la sucursal, antes de controlar", async () => {
+    await baja();
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2"]);
+  });
+
+  it("sin caja abierta da de baja lógica filtrando por comercio", async () => {
+    const res = await baja();
+    expect(res.status).toBe(200);
+    expect(tx.sucursal.update).toHaveBeenCalledWith({
+      where: { Id: 2n, TenantId: 1n },
+      data: { EstaEliminado: true, EstaActiva: false },
+    });
+  });
+
+  it("una sucursal de otro comercio da 404 y no toma locks", async () => {
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(null);
+    const res = await baja("77");
+    expect(res.status).toBe(404);
+    expect(ordenLocks).toEqual([]);
+    const arg = vi.mocked(prisma.sucursal.findFirst).mock.calls[0][0] as any;
+    expect(arg.where.TenantId).toBe(1n);
+  });
+
+  it("no deja eliminar la sucursal principal", async () => {
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Central", EsPrincipal: true,
+    } as any);
+    const res = await baja();
+    expect(res.status).toBe(400);
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/sucursales — modalidad (T5B)", () => {
+  const listar = (qs = "") => GET(new NextRequest(`http://localhost:3000/api/sucursales${qs}`));
+  const fila = (id: bigint, modalidad: string | null, extra: object = {}) => ({
+    Id: id, Nombre: `S${id}`, EsPrincipal: false, EstaActiva: true, ModalidadCaja: modalidad,
+    FechaCreacion: new Date(), _count: { UsuariosSucursales: 0 }, ...extra,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: 1n, ModalidadCajaPredeterminada: "TURNO_UNICO",
+    } as any);
+    vi.mocked(prisma.sucursal.count).mockResolvedValue(2);
+  });
+
+  it("filtra el listado y el conteo por el comercio de la sesión", async () => {
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([] as any);
+    await listar();
+    const lista = vi.mocked(prisma.sucursal.findMany).mock.calls[0][0] as any;
+    const cuenta = vi.mocked(prisma.sucursal.count).mock.calls[0][0] as any;
+    expect(lista.where.TenantId).toBe(1n);
+    expect(cuenta.where.TenantId).toBe(1n);
+  });
+
+  it("pide al select el override propio de cada sucursal", async () => {
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([] as any);
+    await listar();
+    const lista = vi.mocked(prisma.sucursal.findMany).mock.calls[0][0] as any;
+    expect(lista.select.ModalidadCaja).toBe(true);
+  });
+
+  it("sin configuración del comercio las que heredan muestran TURNO_UNICO", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([fila(1n, null)] as any);
+    const { data } = await (await listar()).json();
+    expect(data[0]).toMatchObject({
+      modalidadCajaPropia: null,
+      modalidadCajaEfectiva: "TURNO_UNICO",
+      modalidadHeredada: true,
+    });
+  });
+
+  it("un override igual al del comercio sigue figurando como propio (no heredado)", async () => {
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([fila(1n, "TURNO_UNICO")] as any);
+    const { data } = await (await listar()).json();
+    expect(data[0]).toMatchObject({
+      modalidadCajaPropia: "TURNO_UNICO",
+      modalidadCajaEfectiva: "TURNO_UNICO",
+      modalidadHeredada: false,
+    });
+  });
+
+  it("cambiar la predeterminada del comercio mueve solo a las que heredan", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: 1n, ModalidadCajaPredeterminada: "COMPARTIDA",
+    } as any);
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([
+      fila(1n, null),
+      fila(2n, "TURNO_UNICO"),
+    ] as any);
+    const { data } = await (await listar()).json();
+    expect(data[0].modalidadCajaEfectiva).toBe("COMPARTIDA");
+    expect(data[1].modalidadCajaEfectiva).toBe("TURNO_UNICO");
+  });
+
+  it("una sucursal desactivada (listada con incluirInactivos) conserva su modalidad", async () => {
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([
+      fila(3n, "COMPARTIDA", { EstaActiva: false }),
+    ] as any);
+    const res = await listar("?incluirInactivos=true");
+    const { data } = await res.json();
+    const lista = vi.mocked(prisma.sucursal.findMany).mock.calls[0][0] as any;
+    expect(lista.where.EstaActiva).toBeUndefined();
+    expect(data[0]).toMatchObject({
+      estaActiva: false,
+      modalidadCajaPropia: "COMPARTIDA",
+      modalidadHeredada: false,
+    });
+  });
+});
+
+describe("POST /api/sucursales — modalidad, otros casos (T5B)", () => {
+  const crear = (body: object) =>
+    POST(
+      new NextRequest("http://localhost:3000/api/sucursales", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({ Plan: { Caracteristicas: null } } as any);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: 1n, ModalidadCajaPredeterminada: "COMPARTIDA",
+    } as any);
+    vi.mocked(prisma.sucursal.create).mockImplementation((async ({ data }: any) => ({
+      Id: 5n, Nombre: data.Nombre, Direccion: null, Telefono: null, EsPrincipal: false,
+      EstaActiva: true, ModalidadCaja: data.ModalidadCaja,
+    })) as any);
+  });
+
+  it("un override distinto al del comercio se guarda y se informa como propio", async () => {
+    const res = await crear({ nombre: "Sur", modalidadCaja: "TURNO_UNICO" });
+    expect(res.status).toBe(201);
+    expect((await res.json()).sucursal).toMatchObject({
+      modalidadCajaPropia: "TURNO_UNICO",
+      modalidadCajaEfectiva: "TURNO_UNICO",
+      modalidadHeredada: false,
+    });
+  });
+
+  it("sin modalidadCaja en el body guarda null y hereda la del comercio", async () => {
+    const res = await crear({ nombre: "Sur" });
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.ModalidadCaja).toBeNull();
+    expect((await res.json()).sucursal).toMatchObject({
+      modalidadCajaPropia: null,
+      modalidadCajaEfectiva: "COMPARTIDA",
+      modalidadHeredada: true,
+    });
+  });
+
+  it("POR_USUARIO se rechaza antes de buscar nombres duplicados o escribir", async () => {
+    const res = await crear({ nombre: "Sur", modalidadCaja: "POR_USUARIO" });
+    expect(res.status).toBe(400);
+    expect(prisma.sucursal.findFirst).not.toHaveBeenCalled();
+    expect(prisma.sucursal.updateMany).not.toHaveBeenCalled();
+    expect(prisma.sucursal.create).not.toHaveBeenCalled();
+  });
+
+  it("un tipo inválido (número) da 400 y no crea", async () => {
+    const res = await crear({ nombre: "Sur", modalidadCaja: 3 });
+    expect(res.status).toBe(400);
+    expect(prisma.sucursal.create).not.toHaveBeenCalled();
+  });
+
+  it("el alta de una sucursal sin cajas no necesita locks de caja", async () => {
+    await crear({ nombre: "Sur", modalidadCaja: "COMPARTIDA" });
+    expect(ordenLocks).toEqual([]);
+  });
+
+  it("tenantId o ModalidadCaja del body no se filtran a otras columnas de pertenencia", async () => {
+    await crear({ nombre: "Sur", tenantId: 99, TenantId: 99, modalidadCaja: "COMPARTIDA" });
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.TenantId).toBe(1n);
+    expect(arg.data.UsuariosSucursales.create.TenantId).toBe(1n);
+    const conf = vi.mocked(prisma.configuracion.findFirst).mock.calls[0][0] as any;
+    expect(conf.where.TenantId).toBe(1n);
+  });
+});
+
+describe("DELETE /api/sucursales?Id= — orden y límites (T5B)", () => {
+  const baja = (qs = "?Id=2") =>
+    DELETE(new NextRequest(`http://localhost:3000/api/sucursales${qs}`, { method: "DELETE" }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Norte", EsPrincipal: false, EstaActiva: true,
+    } as any);
+    tx.caja.count.mockImplementation(async () => {
+      ordenLocks.push("count");
+      return 0;
+    });
+    tx.sucursal.update.mockImplementation(async () => {
+      ordenLocks.push("update");
+      return {};
+    });
+  });
+
+  it("orden: locks, control de cajas y recién después la baja", async () => {
+    await baja();
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "update"]);
+  });
+
+  it("con 409 el código es CONFLICT, los locks ya estaban tomados y no se escribe", async () => {
+    tx.caja.count.mockImplementation(async () => {
+      ordenLocks.push("count");
+      return 1;
+    });
+    const res = await baja();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.code).toBe("CONFLICT");
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count"]);
+  });
+
+  it("la baja con caja abierta no cierra ni borra la sesión", async () => {
+    tx.caja.count.mockResolvedValue(1);
+    await baja();
+    expect(tx.caja.update).not.toHaveBeenCalled();
+    expect(tx.caja.updateMany).not.toHaveBeenCalled();
+    expect(tx.caja.delete).not.toHaveBeenCalled();
+    expect(tx.caja.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("la baja sin caja abierta conserva las cajas históricas", async () => {
+    const res = await baja();
+    expect(res.status).toBe(200);
+    expect(tx.caja.delete).not.toHaveBeenCalled();
+    expect(tx.caja.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("acepta el parámetro en minúscula (?id=)", async () => {
+    const res = await baja("?id=2");
+    expect(res.status).toBe(200);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "update"]);
+  });
+
+  it("sin Id responde 400 y no consulta nada", async () => {
+    const res = await baja("");
+    expect(res.status).toBe(400);
+    expect(prisma.sucursal.findFirst).not.toHaveBeenCalled();
+    expect(ordenLocks).toEqual([]);
+  });
+
+  it("busca la sucursal no eliminada del comercio de la sesión", async () => {
+    await baja();
+    const arg = vi.mocked(prisma.sucursal.findFirst).mock.calls[0][0] as any;
+    expect(arg.where).toMatchObject({ Id: 2n, TenantId: 1n, EstaEliminado: false });
+  });
+
+  it("la principal se rechaza antes de tomar locks", async () => {
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Central", EsPrincipal: true,
+    } as any);
+    await baja();
+    expect(ordenLocks).toEqual([]);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin permiso responde 403 y no toca nada", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+    const res = await baja();
+    expect(res.status).toBe(403);
+    expect(prisma.sucursal.findFirst).not.toHaveBeenCalled();
+    expect(ordenLocks).toEqual([]);
   });
 });

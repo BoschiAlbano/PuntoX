@@ -7,6 +7,36 @@ import { handleError } from "@/lib/auth/errorHandler";
 // Si silentCount > 0, no se muestran notificaciones
 let silentCount = 0;
 
+/** Modalidad de caja del comercio (la etapa 1 solo habilita las dos primeras). */
+export type ModalidadCajaConfig = "TURNO_UNICO" | "COMPARTIDA" | "POR_USUARIO";
+
+/** Sucursal que bloquea un cambio de modalidad por tener la caja abierta. */
+export interface SucursalBloqueante {
+  id: number;
+  nombre: string;
+}
+
+/**
+ * Error de la API de configuración. Conserva el status y los `details`
+ * (por ejemplo, las sucursales con caja abierta de un 409) para que la
+ * pantalla los pueda mostrar.
+ */
+export class ConfiguracionApiError extends Error {
+  status: number;
+  details?: { sucursales?: SucursalBloqueante[] } & Record<string, unknown>;
+
+  constructor(
+    message: string,
+    status: number,
+    details?: ConfiguracionApiError["details"],
+  ) {
+    super(message);
+    this.name = "ConfiguracionApiError";
+    this.status = status;
+    this.details = details;
+  }
+}
+
 export interface Tenant {
   nombre: string;
   dominio: string | null;
@@ -40,6 +70,10 @@ export interface Configuracion {
   tipoFormaPagoPorDefectoCompra?: number;
   ingresoManualCajaInicial?: boolean;
   puestoCajaSeparado?: boolean;
+  /** Modalidad que heredan las sucursales sin una propia. */
+  modalidadCajaPredeterminada?: ModalidadCajaConfig;
+  /** false si la modalidad guardada todavía no se puede operar (etapa 1). */
+  modalidadCajaPredeterminadaDisponible?: boolean;
   activarRetiroDeCaja?: boolean;
   montoMaximoRetiroCaja?: number;
   unificarRenglonesIngresarMismoProducto?: boolean;
@@ -172,7 +206,10 @@ const fetchConfiguracion = async ({
         .json()
         .catch(() => ({ error: "Error desconocido" }));
       throw new Error(
-        error?.error || `Error al cargar configuración (${response.status})`,
+        extractErrorMessage(
+          error,
+          `Error al cargar configuración (${response.status})`,
+        ),
       );
     }
 
@@ -485,7 +522,13 @@ const saveConfiguracion = async (
     const error = await response
       .json()
       .catch(() => ({ error: "Error desconocido" }));
-    throw new Error(extractErrorMessage(error, "Error al guardar configuración"));
+    // Formato `{ error: { code, message, details } }`: se conservan los details.
+    const details = error?.error?.details;
+    throw new ConfiguracionApiError(
+      extractErrorMessage(error, "Error al guardar configuración"),
+      response.status,
+      details && typeof details === "object" ? details : undefined,
+    );
   }
 
   const data = await response.json();
@@ -771,6 +814,13 @@ export function useConfiguracion(options?: {
       }
     },
     onError: (error: Error) => {
+      // Un 409 con sucursales bloqueantes lo explica la pantalla de caja: sin toast duplicado.
+      if (
+        error instanceof ConfiguracionApiError &&
+        error.details?.sucursales?.length
+      ) {
+        return;
+      }
       handleError(error, "Error al guardar configuración");
     },
   });

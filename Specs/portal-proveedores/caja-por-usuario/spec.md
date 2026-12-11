@@ -5,13 +5,13 @@
 | **Identificador** | `SPEC-CAJA-002` *(núcleo — Etapa 2)* |
 | **Número de seguimiento** | `27` (en mapa de dependencias; funcionalidad transversal, no exclusiva del Portal de Proveedores) |
 | **Versión** | `1.4.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (1.4.0); sin `plan.md` ni `task.md` (se planifica después de implementar SPEC-CAJA-001); implementación no iniciada |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (1.4.0); sin `plan.md` ni `task.md` (se planifica ahora que SPEC-CAJA-001 está implementada en DEV, 10–11/12/2026); implementación no iniciada |
 | **Fecha de actualización** | 2026-12-10 |
 | **Clasificación** | Núcleo transversal de PuntoX; disponible para comercios generales y proveedores sin depender de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Módulos relacionados** | Caja, Supervisión de Caja, Ventas/POS, Cobros diferidos, Cuenta Corriente, Compras, Pagos a Proveedores, Gastos, NC/ND/Devoluciones, Configuración, Sucursales, Roles y Reportes |
-| **Depende de** | [SPEC-CAJA-001 v2.2.0](../caja-compartida/spec.md) ([plan.md](../caja-compartida/plan.md), [task.md](../caja-compartida/task.md)), [SPEC-VENT-001](../orquestacion-venta-compra/spec.md), [SPEC-COR-001](../../correcciones-auditoria/spec.md), [SPEC-CTA-001](../plazo-pago-deuda-vencida/spec.md) |
-| **Gate productivo** | **No habilitar `POR_USUARIO` en producción** sin: (1) `SPEC-CAJA-001` implementada y validada, (2) requisitos de `SPEC-CAJA-002` implementados y validados, (3) gate obligatorio de [SPEC-FISC-003 v1.2.0](../../integridad-concurrencia-fiscal/spec.md) aprobado en PostgreSQL real, (4) pruebas reales de concurrencia/revocación y gate financiero/fiscal completo |
-| **Integración relacionada** | [SPEC-FISC-004 v1.2.0](../../gestion-general-comprobantes/spec.md), [SPEC-FISC-005](../../politicas-autorizacion-fiscal/spec.md), [SPEC-PAGO-001 v0.3.0](../../gestion-medios-pago/spec.md), [flujo-y-reglas.md](../flujo-y-reglas.md) |
+| **Depende de** | [SPEC-CAJA-001 v2.2.1](../caja-compartida/spec.md) ([plan.md](../caja-compartida/plan.md), [task.md](../caja-compartida/task.md)), [SPEC-VENT-001](../orquestacion-venta-compra/spec.md), [SPEC-COR-001](../../correcciones-auditoria/spec.md), [SPEC-CTA-001](../plazo-pago-deuda-vencida/spec.md) |
+| **Gate productivo** | **No habilitar `POR_USUARIO` en producción** sin: (1) `SPEC-CAJA-001` implementada y validada, (2) requisitos de `SPEC-CAJA-002` implementados y validados, (3) gate obligatorio de [SPEC-FISC-003 v1.3.0](../../integridad-concurrencia-fiscal/spec.md) aprobado en PostgreSQL real, (4) pruebas reales de concurrencia/revocación y gate financiero/fiscal completo |
+| **Integración relacionada** | [SPEC-FISC-004 v1.2.1](../../gestion-general-comprobantes/spec.md), [SPEC-FISC-005](../../politicas-autorizacion-fiscal/spec.md), [SPEC-PAGO-001 v0.4.0](../../gestion-medios-pago/spec.md), [flujo-y-reglas.md](../flujo-y-reglas.md) |
 
 ### Historial de cambios
 
@@ -69,7 +69,7 @@ Es obligatorio distinguir tres planos reales (relevados sobre rama `Varela-featu
 - Reglas de revocación granular por titular en `POR_USUARIO` vs sesión compartida en `COMPARTIDA`.
 - Reglas de cierre concurrente cuando restan múltiples cajas o las últimas cajas con ventas pendientes en la sucursal.
 - Ampliación de filtros de Historial de Cajas (`Cajas.tsx` + `/api/cajas`).
-- Compatibilidad funcional con `SPEC-FISC-003..005` y `SPEC-PAGO-001 v0.3.0` (`PAGO-D01..D09`, `PAGO-P01..P07`); todas son núcleo transversal.
+- Compatibilidad funcional con `SPEC-FISC-003..005` y `SPEC-PAGO-001 v0.4.0` (`PAGO-D01..D09`, `PAGO-P01..P07`); todas son núcleo transversal.
 
 ### Excluye explícitamente (§22)
 - **Tesorería integral**, caja fuerte, cuentas bancarias, conciliación bancaria y liquidaciones de plataformas.
@@ -315,11 +315,11 @@ Visible únicamente con `caja_supervision:page + get` (desacoplado de operación
 
 ## 15. Compatibilidad con Medios de Pago y Fiscalidad
 
-- **Medios de pago ([SPEC-PAGO-001 v0.3.0](../../gestion-medios-pago/spec.md), `PAGO-D01..D09`, `PAGO-P01..P07`):**
+- **Medios de pago ([SPEC-PAGO-001 v0.4.0](../../gestion-medios-pago/spec.md), `PAGO-D01..D09`, `PAGO-P01..P07`):**
   - `SPEC-CAJA-002` **no** modifica modelos de pago, **no** duplica catálogos ni acumuladores por usuario, y exige usar `FormaPago` (con múltiples líneas permitidas por medio, `TipoPago` 1..5 sin coerción de `0`, débito/crédito/plataformas manuales futuras como metadato no monetario).
   - Un pago registrado en tarjeta/transferencia o plataforma externa manual **nunca** suma como efectivo físico en arqueo ni representa acreditación bancaria o disponibilidad en Tesorería.
   - **Dependencia documentada:** la spec PAGO está aprobada funcionalmente y consolidada para aprobación humana. Una futura versión de lectura del reporte/consolidado (`VersionResumenCierre >= 2`) podrá desglosar por plataforma/canal como dimensión informativa **sin alterar signos, importes ni `ResumenFinancieroCierre v1`** de cierres históricos.
-- **Fiscalidad ([SPEC-FISC-003 v1.2.0](../../integridad-concurrencia-fiscal/spec.md), FISC-004/005):**
+- **Fiscalidad ([SPEC-FISC-003 v1.3.0](../../integridad-concurrencia-fiscal/spec.md), FISC-004/005):**
   - El punto de venta fiscal ARCA pertenece a la sucursal (`FIS-D01`); múltiples cajas en `POR_USUARIO` comparten el mismo PV sin crear PVs por cajero.
   - Toda solicitud ARCA ocurre **después** de liberar locks y confirmar transacciones de caja (`SPEC-COR-001 R5`).
   - Cualquier autorización, verificación o recuperación posterior desde `/comprobantes` cuando la caja ya cerró **jamás** reabre la caja ni altera arqueos o snapshots cerrados (`F3-RN-05`).
@@ -348,7 +348,7 @@ Inventario verificado sobre el código actual (`Varela-features-v1`, `9e47fe6`) 
 | `src/app/api/caja/route.ts` — `POST` apertura (`L748-888`) | Implementado con bloqueo único por sucursal (`caja:{tenant}:{sucursal}`) + `CAJA-4` | **C. AMPLIAR** *(sobre `SPEC-CAJA-001`)* | En `POR_USUARIO`, permite múltiples cajas de usuarios distintos en la sucursal manteniendo `CAJA-4` por sucursal y orden global de locks. |
 | `src/app/api/caja/route.ts` — `PATCH ?accion=cerrar` (`L947-1076`) | Implementado (`findFirst` por sucursal, pendientes globales sin sucursal) | **B. CORREGIR / C. AMPLIAR** | Validar `cajaId` o caja propia exacta + `otrasCajasOperativasAbiertas` bajo lock de sucursal + cierre excepcional vía `caja_supervision:set`. |
 | `src/app/api/cajas/route.ts` + `src/hooks/useCajasQuery.ts` | Implementado (sin filtro `UsuarioSucursal` cuando falta `sucursalId`, N+1 en `GananciaVentas`) | **B. CORREGIR / C. AMPLIAR** | Exigir filtro estricto de sucursales autorizadas; añadir filtros de responsable, modalidad, tipo cierre y cerrador; evitar N+1. |
-| `src/lib/caja/resumenFinanciero.ts`, `pendientesCaja.ts`, `calcularArqueo.ts`, `autorizacionCaja.ts`, `configuracionModalidad.ts` (`SPEC-CAJA-001`) | Especificados en `SPEC-CAJA-001` *(aún no creados)* | **A. REUTILIZAR / C. AMPLIAR** | Reutilizados íntegramente; `resumenFinanciero.ts` provee agregación multi-caja de lectura para Monitor y Consolidados; `pendientesCaja.ts` suma chequeo de otras cajas operativas. |
+| `src/lib/caja/resumenFinanciero.ts`, `pendientesCaja.ts`, `calcularArqueo.ts`, `autorizacionCaja.ts`, `configuracionModalidad.ts` (`SPEC-CAJA-001`) | Implementados en `SPEC-CAJA-001` (DEV, 11/12/2026) | **A. REUTILIZAR / C. AMPLIAR** | Reutilizados íntegramente; `resumenFinanciero.ts` provee agregación multi-caja de lectura para Monitor y Consolidados; `pendientesCaja.ts` suma chequeo de otras cajas operativas. |
 | `Caja.TotalEntrada*`, `TotalSalida*` y `DetalleCaja` | Implementados en Prisma y APIs | **H. PRESERVAR POR COMPATIBILIDAD** | Se conservan por compatibilidad histórica y reconciliación de legacy (`SPEC-CAJA-001`), **prohibiendo** sumarlos como ledger o duplicarlos por usuario. |
 | `Caja.Ganancia` y `src/lib/caja/ganancias.ts` | Implementados (`Total - Costo`) | **H. PRESERVAR / I. RESERVAR** | No representa efectivo ni entra en arqueo/consolidado de caja; su semántica comercial pertenece a Analíticas (`CAJA-001` plan T02). |
 | `src/hooks/useCaja.ts` (`fetchCajaActual`, `fetchCajaById`, tipos `Caja`) | Implementado | **C. AMPLIAR / E. UNIFICAR** | Recibe modalidad, capacidades, y reemplaza `useResumenDia` obsoleto por hook/query de monitor y consolidado tras migrar sus consumidores. |
@@ -608,7 +608,7 @@ Reutiliza y extiende la pirámide de `SPEC-CAJA-001` sin duplicar suites complet
 
 ### Riesgos y mitigaciones
 - **Riesgo de N+1 o sobrecarga en Monitor y Consolidados:** evitar calcular `calcularGananciaVentasCaja` por fila o sumar en memoria miles de movimientos sin agregación SQL agrupada/indexada sobre `FormaPago` y `ResumenFinancieroCierre`.
-- **Riesgo de desfase entre `CAJA-001` y `CAJA-002` al redactar `plan.md`:** dado que `SPEC-CAJA-001` aún no inicia implementación, el futuro `plan.md` de `SPEC-CAJA-002` deberá partir del código realmente integrado tras concluir `SPEC-CAJA-001`.
+- **Riesgo de desfase entre `CAJA-001` y `CAJA-002` al redactar `plan.md`:** dado que `SPEC-CAJA-001` ya está implementada en DEV (11/12/2026), el futuro `plan.md` de `SPEC-CAJA-002` deberá partir del código realmente integrado tras concluir `SPEC-CAJA-001`.
 - **Riesgo fiscal concurrente al compartir PV entre cajeros:** mitigado por el gate duro con `SPEC-FISC-003` (`FIS-D01`).
 
 ### Gate productivo obligatorio (§18)
@@ -619,5 +619,5 @@ Reutiliza y extiende la pirámide de `SPEC-CAJA-001` sin duplicar suites complet
 
 ### Decisiones / pendientes realmente necesarios (ninguna pregunta abierta funcional)
 1. **Unicidad: resuelta** (10/12/2026) con locks de Postgres, igual que SPEC-COR-001 D5; rige también para múltiples sesiones `POR_USUARIO`.
-2. **Compatibilidad con SPEC-PAGO-001 v0.3.0:** un desglose informativo futuro por plataforma/canal sólo podrá agregarse en `VersionResumenCierre >= 2`, sin modificar v1, signos ni importes; la aprobación funcional de Pago no implementa cambios aquí.
+2. **Compatibilidad con SPEC-PAGO-001 v0.4.0:** un desglose informativo futuro por plataforma/canal sólo podrá agregarse en `VersionResumenCierre >= 2`, sin modificar v1, signos ni importes; la aprobación funcional de Pago no implementa cambios aquí.
 3. **Retirada de `resumenDia=true`:** CAJA-001 T02/T16 identifica consumidores reales y documenta reemplazo/compatibilidad o retiro seguro antes de habilitar consolidación multi-caja.

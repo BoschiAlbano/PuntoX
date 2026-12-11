@@ -16,7 +16,7 @@ Specs/
 | [link-compartir-comprobante](link-compartir-comprobante/spec.md) | `SPEC-COMP-002` | 🟢 Implementada (03/12/2026) |
 | [instalar-app-pwa](instalar-app-pwa/spec.md) | `SPEC-PWA-001` | 🟢 Implementada (05/12/2026) |
 | [correcciones-auditoria](correcciones-auditoria/spec.md) | `SPEC-COR-001` | 🟢 Implementada (09/12/2026) |
-| Núcleo transversal de cajas: [SPEC-CAJA-001 v2](portal-proveedores/caja-compartida/spec.md) (26) · [SPEC-CAJA-002](portal-proveedores/caja-por-usuario/spec.md) (27) | `SPEC-CAJA-001`, `SPEC-CAJA-002` | ✅ Specs aprobadas por Albano el 10/12/2026 (CAJA-4 por sucursal; ADMINISTRADOR y SUPERADMIN supervisan; unicidad con locks de Postgres). CAJA-001 tiene plan/task aprobados el 10/12/2026 (T05C pasó a SPEC-PAGO-001); implementación habilitada en DEV, todavía sin empezar; CAJA-002 sin plan y depende de CAJA-001; implementación no iniciada. Gate FISC-003 obligatorio antes de habilitar COMPARTIDA/POR_USUARIO en producción |
+| Núcleo transversal de cajas: [SPEC-CAJA-001 v2.2.1](portal-proveedores/caja-compartida/spec.md) (26, núcleo de caja) · [SPEC-CAJA-002](portal-proveedores/caja-por-usuario/spec.md) (27, Caja por Usuario) | `SPEC-CAJA-001`, `SPEC-CAJA-002` | ✅ Specs aprobadas por Albano el 10/12/2026 (CAJA-4 por sucursal; ADMINISTRADOR y SUPERADMIN supervisan; unicidad con locks de Postgres). 🟢 **CAJA-001 implementada en DEV (10–11/12/2026)**: migración aplicada en la base de prueba, concurrencia PostgreSQL y E2E completa en verde. CAJA-002 sin plan/task ni implementación (parte de CAJA-001). **`COMPARTIDA` y `POR_USUARIO` siguen bloqueadas en producción hasta el gate FISC-003**; `TURNO_UNICO` es la modalidad predeterminada |
 | [Gestión de medios y plataformas de pago](gestion-medios-pago/spec.md) | `SPEC-PAGO-001` | ✅ Aprobada (10/12/2026); sin plan/task ni implementación. Núcleo transversal, independiente del Portal |
 | [Integridad y concurrencia fiscal](integridad-concurrencia-fiscal/spec.md) | `SPEC-FISC-003` | ✅ Aprobada (10/12/2026); sin plan/task ni implementación. Gate productivo de COMPARTIDA/POR_USUARIO; DEV puede avanzar tras aprobación aplicable |
 | [Gestión general de comprobantes](gestion-general-comprobantes/spec.md) | `SPEC-FISC-004` | ✅ Aprobada (10/12/2026); sin plan/task ni implementación. Independiente de los gates de caja |
@@ -95,20 +95,19 @@ En un punto de control del plan, una decisión crítica o el cierre de la spec, 
 - Pueden trabajar dos agentes a la vez **solo si tocan archivos distintos** (por ejemplo, los tests de una tarea mientras se implementa la siguiente). Nunca dos sobre los mismos archivos, ni una instalación de dependencias mientras otro corre la suite.
 - Las otras sesiones de Claude abiertas por el usuario (por ejemplo, en otra ventana de VS Code) no son agentes del equipo: el líder no las cierra ni les manda trabajo.
 
-Al terminar todas las tareas: `pnpm test`, `npx tsc --noEmit`, `npx eslint src --quiet`, las fases E2E afectadas (ver abajo), documentación ([CHANGELOG](../docs/CHANGELOG.md), módulo, [API](../docs/API.md)) y la spec pasa a 🟢 Implementada.
+Al terminar todas las tareas: `pnpm test`, `npx tsc --noEmit`, `npx eslint src --quiet`, las fases E2E afectadas y después la suite E2E completa (ver abajo), documentación ([CHANGELOG](../docs/CHANGELOG.md), módulo, [API](../docs/API.md)) y la spec pasa a 🟢 Implementada.
 
 ### E2E: fases afectadas o suite completa
 
-La suite completa (14 fases, un worker) tarda unos 30 minutos, así que no se corre al cerrar cada spec.
+La suite completa (setup 0 más las fases 1–13, 14 en total, un worker) tarda unos 30 minutos. Desde el 07/12/2026, por decisión de Albano, se corre **al cerrar cada spec**.
 
-- **Al cerrar una spec:** se corren solo las fases que figuran en **Fases E2E afectadas** de su `task.md`. Si una fase usa datos de otra (marcados con ⚠️ en su `README-fase-XX.md` de [e2e/journey/](../e2e/journey/README.md)), se corren las dos, en orden.
+- **Al cerrar una spec:** primero las fases que figuran en **Fases E2E afectadas** de su `task.md` y después la suite completa. Si una fase usa datos de otra (marcados con ⚠️ en su `README-fase-XX.md` de [e2e/journey/](../e2e/journey/README.md)), se corren las dos, en orden.
   ```bash
   npx playwright test e2e/journey/06-caja.spec.ts e2e/journey/07-ventas.spec.ts --project=chromium --workers=1
   ```
 - **Suite completa** ([docs/TESTING.md](../docs/TESTING.md)):
-  - antes de un push o deploy a producción;
-  - cuando la spec toca algo transversal: `prisma/schema.prisma`, `getAuthContext`, permisos, multi-sucursal, ventas netas (`src/lib/analiticas/ventas.ts`) o el layout general;
-  - cada 2 o 3 specs cerradas, aunque ninguna haya sido transversal.
+  - al cerrar cada spec, después de las fases afectadas;
+  - antes de un push o deploy a producción.
 - Mientras corren los E2E contra `pnpm dev`, no se edita código: cada recarga del servidor puede hacer fallar un test que está bien. Se puede seguir con la `spec.md` o el `plan.md` de la próxima spec.
 
 | Fase | Archivo | Cubre |

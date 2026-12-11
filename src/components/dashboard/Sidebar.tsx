@@ -610,12 +610,21 @@ const menuSections: MenuSection[] = [
   },
 ];
 
+/**
+ * Rutas que además de su permiso de página se muestran con otro (CAJA-001 T14):
+ * `caja_supervision:page` solo habilita la navegación al historial/cajas del
+ * comercio; la consulta real la valida la API con `caja_supervision:get`.
+ */
+const PERMISO_ALTERNATIVO_RUTA: Record<string, string> = {
+  "/caja/historial": "caja_supervision:page",
+};
+
 function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
 
   // Use global store
-  const { canAccessRoute, tenant, isSuperAdmin } = useUserStore();
+  const { canAccessRoute, tenant, isSuperAdmin, permissions } = useUserStore();
 
   // Leer configuración para saber si cobro diferido está habilitado
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
@@ -664,7 +673,12 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
       .map((section) => ({
         ...section,
         items: section.items
-          .filter((item) => canAccessRoute(item.href))
+          .filter(
+            (item) =>
+              canAccessRoute(item.href) ||
+              (PERMISO_ALTERNATIVO_RUTA[item.href] !== undefined &&
+                !!permissions?.includes(PERMISO_ALTERNATIVO_RUTA[item.href])),
+          )
           .map((item) => {
             if (item.href === "/caja/cobros" && cobrosCount > 0) {
               return {
@@ -676,7 +690,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
           }),
       }))
       .filter((section) => section.items.length > 0);
-  }, [canAccessRoute, cobrosCount]);
+  }, [canAccessRoute, permissions, cobrosCount]);
 
   // Prefetch todas las rutas disponibles al montar el componente para navegación instantánea
   useEffect(() => {

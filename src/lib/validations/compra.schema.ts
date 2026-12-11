@@ -24,7 +24,15 @@ export const createCompraSchema = z.object({
     .min(1, "Debe agregar al menos un producto"),
   formasPago: z
     .array(
-      z.object({ tipoPago: z.number().int(), monto: z.number().positive() }),
+      z.object({
+        // 1 efectivo, 2 tarjeta, 3 cheque, 4 cuenta corriente, 5 transferencia
+        tipoPago: z
+          .number()
+          .int()
+          .min(1, "Medio de pago inválido")
+          .max(5, "Medio de pago inválido"),
+        monto: z.number().positive(),
+      }),
     )
     .min(1, "Debe agregar al menos una forma de pago"),
   fecha: z.string(),
