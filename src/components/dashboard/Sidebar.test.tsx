@@ -45,6 +45,8 @@ vi.mock("@/store/useUserStore", () => ({
         : estado.permisos.includes("ventas:page")),
     tenant: { OnboardingCompleto: true }, // sin esto los links apuntan a "#"
     isSuperAdmin: false,
+    // `permisos = null` simula un ADMINISTRADOR (acceso a todo)
+    isAdministrador: estado.permisos === null,
   }),
 }));
 vi.mock("@/hooks/useTheme", () => ({
@@ -98,11 +100,39 @@ describe("Sidebar", () => {
       expect(screen.queryByRole("link", { name: /historial de cajas/i })).toBeNull();
     });
 
+    it("'Supervisión de caja' apunta a /caja/supervision con caja_supervision:page", async () => {
+      estado.permisos = ["caja_supervision:page"];
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /^ventas$/i }));
+      expect(
+        await screen.findByRole("link", { name: /supervisión de caja/i }),
+      ).toHaveAttribute("href", "/caja/supervision");
+    });
+
+    it("ADMINISTRADOR ve 'Supervisión de caja' sin tener el permiso de página", async () => {
+      estado.permisos = null;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      abrirVentas();
+      expect(
+        await screen.findByRole("link", { name: /supervisión de caja/i }),
+      ).toHaveAttribute("href", "/caja/supervision");
+    });
+
+    it("caja:page sola no concede 'Supervisión de caja'", async () => {
+      estado.permisos = ["ventas:page", "caja:page"];
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      abrirVentas();
+      // La caja ordinaria sí está; la supervisión no
+      expect(await screen.findByRole("link", { name: /caja actual/i })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /supervisión de caja/i })).toBeNull();
+    });
+
     it("caja_supervision:get o :set sin :page tampoco muestran navegación", () => {
       estado.permisos = ["ventas:page", "caja_supervision:get", "caja_supervision:set"];
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
       abrirVentas();
       expect(screen.queryByRole("link", { name: /historial de cajas/i })).toBeNull();
+      expect(screen.queryByRole("link", { name: /supervisión de caja/i })).toBeNull();
     });
   });
 });

@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import {
   CajaApiError,
+  esUltimaCajaOperativaError,
   leerErrorCaja,
   pendientesDeError,
   useCaja,
@@ -200,6 +201,25 @@ describe("pendientesDeError", () => {
     expect(pendientesDeError(null)).toBeNull();
     expect(pendientesDeError(undefined)).toBeNull();
     expect(pendientesDeError({ details: { codigo: "COBROS_PENDIENTES", pendientesCount: 2 } })).toBeNull();
+  });
+});
+
+describe("esUltimaCajaOperativaError", () => {
+  const conflicto = (details?: Record<string, unknown>) =>
+    new CajaApiError("x", 409, "CONFLICT", details);
+
+  it("es true sólo con el 409 COBROS_PENDIENTES marcado como última caja operativa", () => {
+    expect(
+      esUltimaCajaOperativaError(
+        conflicto({ codigo: "COBROS_PENDIENTES", pendientesCount: 2, ultimaCajaOperativa: true }),
+      ),
+    ).toBe(true);
+    expect(
+      esUltimaCajaOperativaError(conflicto({ codigo: "COBROS_PENDIENTES", pendientesCount: 2 })),
+    ).toBe(false);
+    expect(esUltimaCajaOperativaError(conflicto({ ultimaCajaOperativa: true }))).toBe(false);
+    expect(esUltimaCajaOperativaError(new Error("x"))).toBe(false);
+    expect(esUltimaCajaOperativaError(null)).toBe(false);
   });
 });
 

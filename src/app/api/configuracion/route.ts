@@ -11,7 +11,6 @@ import {
 import {
   cambiarModalidadPredeterminada,
   modalidadCajaSchema,
-  modalidadDisponibleEtapa1,
 } from "@/lib/caja/configuracionModalidad";
 
 const payloadSchema = z.object({
@@ -64,7 +63,7 @@ const payloadSchema = z.object({
   tipoFormaPagoPorDefectoCompra: z.number().int().min(0).max(10).optional(),
   ingresoManualCajaInicial: z.boolean().optional(),
   puestoCajaSeparado: z.boolean().optional(),
-  // Modalidad de caja predeterminada del comercio (etapa 1: TURNO_UNICO | COMPARTIDA)
+  // Modalidad de caja predeterminada del comercio (TURNO_UNICO | COMPARTIDA | POR_USUARIO)
   modalidadCajaPredeterminada: modalidadCajaSchema.optional(),
   activarRetiroDeCaja: z.boolean().optional(),
   montoMaximoRetiroCaja: z
@@ -231,9 +230,6 @@ export async function GET(req: NextRequest) {
           puestoCajaSeparado: config.PuestoCajaSeparado ?? false,
           modalidadCajaPredeterminada:
             config.ModalidadCajaPredeterminada ?? "TURNO_UNICO",
-          modalidadCajaPredeterminadaDisponible: modalidadDisponibleEtapa1(
-            config.ModalidadCajaPredeterminada ?? "TURNO_UNICO",
-          ),
           activarRetiroDeCaja: config.ActivarRetiroDeCaja ?? false,
           montoMaximoRetiroCaja: Number(config.MontoMaximoRetiroCaja) ?? 0,
           unificarRenglonesIngresarMismoProducto:
@@ -552,9 +548,6 @@ export async function PUT(req: NextRequest) {
           puestoCajaSeparado: configResult.PuestoCajaSeparado ?? false,
           modalidadCajaPredeterminada:
             configResult.ModalidadCajaPredeterminada ?? "TURNO_UNICO",
-          modalidadCajaPredeterminadaDisponible: modalidadDisponibleEtapa1(
-            configResult.ModalidadCajaPredeterminada ?? "TURNO_UNICO",
-          ),
           activarRetiroDeCaja: configResult.ActivarRetiroDeCaja ?? false,
           montoMaximoRetiroCaja:
             Number(configResult.MontoMaximoRetiroCaja) ?? 0,

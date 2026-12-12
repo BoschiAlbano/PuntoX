@@ -24,7 +24,11 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { CajaApiError, pendientesDeError } from "@/hooks/useCaja";
+import {
+  CajaApiError,
+  esUltimaCajaOperativaError,
+  pendientesDeError,
+} from "@/hooks/useCaja";
 import { handleMontoConMiles, parseMontoConMiles } from "@/lib/input/number";
 import { modalMotionProps } from "@/lib/motionConfig";
 import {
@@ -59,7 +63,8 @@ interface ModalCerrarCajaProps {
   isClosing: boolean;
   /** Hace el cierre; si falla, tiene que lanzar el error (se muestra en el modal). */
   onConfirmar: (datos: DatosCierre) => Promise<void>;
-  onImprimir: () => void;
+  /** Sin esta función no se ofrece "Imprimir Reporte" (ej.: cierre excepcional desde supervisión). */
+  onImprimir?: () => void;
 }
 
 /** El contado se escribe con punto de miles y coma decimal ("6.000,50"). */
@@ -111,6 +116,7 @@ export function ModalCerrarCaja({
   };
 
   const pendientes = pendientesDeError(error);
+  const ultimaCajaOperativa = esUltimaCajaOperativaError(error);
 
   const confirmar = async () => {
     setIntento(true);
@@ -394,6 +400,13 @@ export function ModalCerrarCaja({
                         </Link>
                       </span>
                     )}
+                    {ultimaCajaOperativa && (
+                      <span className="text-xs">
+                        Sos la última caja operativa de la sucursal: con cobros
+                        pendientes solo supervisión puede hacer un cierre
+                        excepcional.
+                      </span>
+                    )}
                     {error instanceof CajaApiError &&
                       error.details?.motivo === "SESION_SUSPENDIDA" && (
                         <span className="text-xs">
@@ -406,15 +419,17 @@ export function ModalCerrarCaja({
             </ModalBody>
 
             <ModalFooter className="gap-2 flex-wrap">
-              <div className="flex w-full gap-2 mb-2">
-                <Button
-                  onPress={onImprimir}
-                  className="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-bold px-6 rounded-xl shadow-md transition-all"
-                  startContent={<FileText size={15} strokeWidth={2.5} aria-hidden />}
-                >
-                  Imprimir Reporte
-                </Button>
-              </div>
+              {onImprimir && (
+                <div className="flex w-full gap-2 mb-2">
+                  <Button
+                    onPress={onImprimir}
+                    className="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-bold px-6 rounded-xl shadow-md transition-all"
+                    startContent={<FileText size={15} strokeWidth={2.5} aria-hidden />}
+                  >
+                    Imprimir Reporte
+                  </Button>
+                </div>
+              )}
               <Button
                 variant="flat"
                 className="font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"

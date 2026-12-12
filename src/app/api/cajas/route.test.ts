@@ -9,6 +9,7 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
 import { consultarSesionCaja } from "@/lib/caja/sesionCaja";
+import { calcularGananciaVentasCajas } from "@/lib/caja/ganancias";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
@@ -17,7 +18,9 @@ vi.mock("@/lib/caja/sesionCaja", () => ({
   consultarSesionCaja: vi.fn(),
 }));
 vi.mock("@/lib/caja/ganancias", () => ({
-  calcularGananciaVentasCaja: vi.fn().mockResolvedValue(0),
+  calcularGananciaVentasCajas: vi.fn(
+    async (ids: bigint[]) => new Map(ids.map((id) => [id, 0])),
+  ),
 }));
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -315,6 +318,247 @@ describe("GET /api/cajas", () => {
 
       expect(res.status).toBe(200);
       expect(data.data[0]).toMatchObject({ Id: 4, SucursalId: 3, Ganancia: 0, GananciaVentas: 0 });
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CAJA-002 T09 — filtros del historial y ganancia agrupada. Antes eran los
+// tests de caracterización de T01 ("cambia en CAJA-002 (T09)").
+// ---------------------------------------------------------------------------
+describe("Historial CAJA-002 T09", () => {
+  const cajaDeLista = (id: bigint) => ({
+    Id: id,
+    TenantId: 1n,
+    SucursalId: 3n,
+    UsuarioAperturaId: 10n,
+    UsuarioCierreId: null,
+    MontoInicial: 100,
+    MontoCierre: null,
+    TotalEntradaEfectivo: 0,
+    TotalSalidaEfectivo: 0,
+    TotalEntradaTarjeta: 0,
+    TotalSalidaTarjeta: 0,
+    TotalEntradaCheque: 0,
+    TotalSalidaCheque: 0,
+    TotalEntradaCtaCte: 0,
+    TotalSalidaCtaCte: 0,
+    TotalEntradaTransf: 0,
+    TotalSalidaTransf: 0,
+    Ganancia: 0,
+    Usuario_Caja_UsuarioAperturaIdToUsuario: null,
+    Usuario_Caja_UsuarioCierreIdToUsuario: null,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.caja.count).mockResolvedValue(0);
+    vi.mocked(prisma.caja.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({ Id: 3n } as any);
+    vi.mocked(prisma.usuarioSucursal.findMany).mockResolvedValue([]);
+    sesion();
+    autorizar({ esAdministrador: true });
+  });
+
+  describe("ganancia sin N+1", () => {
+    it("10 filas → UNA sola llamada agrupada con los Id de la página", async () => {
+      const ids = Array.from({ length: 10 }, (_, i) => BigInt(i + 1));
+      vi.mocked(prisma.caja.count).mockResolvedValue(44);
+      vi.mocked(prisma.caja.findMany).mockResolvedValue(ids.map(cajaDeLista) as any);
+
+      const res = await pedir("?limit=10");
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.data).toHaveLength(10);
+      expect(calcularGananciaVentasCajas).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(calcularGananciaVentasCajas).mock.calls[0][0]).toEqual(ids);
+    });
+
+    it("cada fila lleva la GananciaVentas de su caja (y 0 si el mapa no la trae)", async () => {
+      vi.mocked(prisma.caja.findMany).mockResolvedValue([cajaDeLista(1n), cajaDeLista(2n)] as any);
+      vi.mocked(calcularGananciaVentasCajas).mockResolvedValueOnce(new Map([[1n, 125.5]]));
+
+      const data = await (await pedir()).json();
+
+      expect(data.data.map((c: any) => c.GananciaVentas)).toEqual([125.5, 0]);
+    });
+
+    it("sin filas se pide la ganancia de una lista vacía; la lista y el conteo salen de dos consultas con el mismo where, paginadas", async () => {
+      await pedir("?page=3&limit=10");
+
+      expect(vi.mocked(calcularGananciaVentasCajas).mock.calls[0][0]).toEqual([]);
+      expect(prisma.caja.count).toHaveBeenCalledTimes(1);
+      expect(prisma.caja.findMany).toHaveBeenCalledTimes(1);
+      const args = vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any;
+      expect(args).toMatchObject({ skip: 20, take: 10, orderBy: { FechaApertura: "desc" } });
+      expect(vi.mocked(prisma.caja.count).mock.calls[0][0]).toEqual({ where: args.where });
+    });
+  });
+
+  describe("filtros nuevos", () => {
+    it("sin filtros el where es sólo comercio y no eliminadas (administrador)", async () => {
+      await pedir();
+      expect(Object.keys(whereConsultado()).sort()).toEqual(["EstaEliminado", "TenantId"]);
+    });
+
+    it("responsableId, usuarioCierreId, modalidad y tipoCierre entran al where junto al comercio", async () => {
+      const res = await pedir(
+        "?responsableId=7&modalidad=POR_USUARIO&tipoCierre=EXCEPCIONAL&usuarioCierreId=9",
+      );
+
+      expect(res.status).toBe(200);
+      expect(whereConsultado()).toMatchObject({
+        TenantId: 1n,
+        EstaEliminado: false,
+        UsuarioAperturaId: 7n,
+        UsuarioCierreId: 9n,
+        ModalidadCaja: "POR_USUARIO",
+        TipoCierre: "EXCEPCIONAL",
+      });
+      // El conteo usa el mismo where que la lista.
+      expect(vi.mocked(prisma.caja.count).mock.calls[0][0]).toEqual({ where: whereConsultado() });
+    });
+
+    it("los enums se aceptan en minúscula y se normalizan", async () => {
+      await pedir("?modalidad=compartida&tipoCierre=ordinario");
+      expect(whereConsultado()).toMatchObject({
+        ModalidadCaja: "COMPARTIDA",
+        TipoCierre: "ORDINARIO",
+      });
+    });
+
+    it("los filtros vacíos se ignoran", async () => {
+      const res = await pedir("?responsableId=&modalidad=&tipoCierre=&usuarioCierreId=&estado=");
+      expect(res.status).toBe(200);
+      expect(Object.keys(whereConsultado()).sort()).toEqual(["EstaEliminado", "TenantId"]);
+    });
+
+    it.each([
+      "responsableId=abc",
+      "responsableId=0",
+      "responsableId=-3",
+      "responsableId=1.5",
+      "usuarioCierreId=x",
+      "usuarioCierreId=0",
+      "modalidad=OTRA",
+      "tipoCierre=AUTOMATICO",
+    ])("valor inválido (%s): 400 sin consultar cajas", async (query) => {
+      const res = await pedir(`?${query}`);
+      expect(res.status).toBe(400);
+      expect(prisma.caja.findMany).not.toHaveBeenCalled();
+      expect(prisma.caja.count).not.toHaveBeenCalled();
+    });
+
+    it("los filtros no amplían el alcance: un empleado con responsableId sigue limitado a sus sucursales", async () => {
+      autorizar({ permisos: ["caja:get"] });
+      vi.mocked(prisma.usuarioSucursal.findMany).mockResolvedValue([{ SucursalId: 3n }] as any);
+
+      await pedir("?responsableId=7&usuarioCierreId=9&modalidad=POR_USUARIO");
+
+      expect(whereConsultado()).toMatchObject({
+        TenantId: 1n,
+        SucursalId: { in: [3n] },
+        UsuarioAperturaId: 7n,
+        UsuarioCierreId: 9n,
+      });
+    });
+
+    it("con filtros, una sucursal no asignada sigue dando 403 sin consultar cajas", async () => {
+      autorizar({ permisos: ["caja:get"] });
+      vi.mocked(prisma.usuarioSucursal.findMany).mockResolvedValue([{ SucursalId: 3n }] as any);
+
+      const res = await pedir("?sucursalId=9&responsableId=7&modalidad=POR_USUARIO");
+
+      expect(res.status).toBe(403);
+      expect(prisma.caja.findMany).not.toHaveBeenCalled();
+    });
+
+    it("con filtros, un administrador pidiendo una sucursal de otro comercio sigue dando 404", async () => {
+      vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(null);
+      const res = await pedir("?sucursalId=99&tipoCierre=EXCEPCIONAL");
+      expect(res.status).toBe(404);
+      expect(prisma.caja.findMany).not.toHaveBeenCalled();
+    });
+
+    it("pagination se mantiene con filtros", async () => {
+      vi.mocked(prisma.caja.count).mockResolvedValue(25);
+      const data = await (await pedir("?modalidad=POR_USUARIO&page=2&limit=10")).json();
+      expect(data.pagination).toMatchObject({ total: 25, page: 2, limit: 10, totalPages: 3 });
+    });
+  });
+
+  describe("cajas POR_USUARIO ajenas (sin supervisión)", () => {
+    const restriccion = {
+      OR: [{ ModalidadCaja: { not: "POR_USUARIO" } }, { UsuarioAperturaId: 10n }],
+    };
+
+    beforeEach(() => {
+      vi.mocked(prisma.usuarioSucursal.findMany).mockResolvedValue([{ SucursalId: 3n }] as any);
+    });
+
+    it("cajero con sólo caja:get: las POR_USUARIO se listan únicamente si son suyas; las demás modalidades siguen visibles", async () => {
+      autorizar({ permisos: ["caja:get"] });
+      await pedir("?sucursalId=3");
+      expect(whereConsultado().AND).toEqual([restriccion]);
+      // El conteo usa el mismo where: paginación coherente.
+      expect(vi.mocked(prisma.caja.count).mock.calls[0][0]).toEqual({ where: whereConsultado() });
+    });
+
+    it("responsableId de otro usuario no saltea la restricción (se combinan con AND)", async () => {
+      autorizar({ permisos: ["caja:get"] });
+      await pedir("?sucursalId=3&responsableId=7&modalidad=POR_USUARIO");
+      expect(whereConsultado()).toMatchObject({ UsuarioAperturaId: 7n, ModalidadCaja: "POR_USUARIO" });
+      expect(whereConsultado().AND).toEqual([restriccion]);
+    });
+
+    it("supervisión de consulta (page+get) no tiene la restricción", async () => {
+      autorizar({ permisos: ["caja_supervision:page", "caja_supervision:get"] });
+      await pedir("?sucursalId=3");
+      expect(whereConsultado()).not.toHaveProperty("AND");
+    });
+
+    it("supervisión sólo con caja:get de supervisión sin page, más caja:get: sigue restringido", async () => {
+      autorizar({ permisos: ["caja:get", "caja_supervision:get"] });
+      await pedir("?sucursalId=3");
+      expect(whereConsultado().AND).toEqual([restriccion]);
+    });
+
+    it("ADMINISTRADOR y SUPERADMIN ven todo: sin restricción", async () => {
+      autorizar({ esAdministrador: true });
+      await pedir();
+      expect(whereConsultado()).not.toHaveProperty("AND");
+      vi.mocked(prisma.caja.findMany).mockClear();
+      autorizar({ esSuperAdmin: true });
+      await pedir();
+      expect(whereConsultado()).not.toHaveProperty("AND");
+    });
+  });
+
+  describe("estado", () => {
+    it.each([
+      ["abierta", null],
+      ["ABIERTA", null],
+    ])("estado=%s filtra FechaCierre nula", async (valor, esperado) => {
+      await pedir(`?estado=${valor}`);
+      expect(whereConsultado().FechaCierre).toBe(esperado);
+    });
+
+    it.each(["cerrada", "CERRADA"])("estado=%s excluye FechaCierre nula", async (valor) => {
+      await pedir(`?estado=${valor}`);
+      expect(whereConsultado().FechaCierre).toEqual({ not: null });
+    });
+
+    it.each(["todas", "TODAS"])("estado=%s no filtra por cierre", async (valor) => {
+      const res = await pedir(`?estado=${valor}`);
+      expect(res.status).toBe(200);
+      expect(whereConsultado()).not.toHaveProperty("FechaCierre");
+    });
+
+    it("un estado desconocido es 400 (antes se ignoraba)", async () => {
+      const res = await pedir("?estado=cualquiera");
+      expect(res.status).toBe(400);
+      expect(prisma.caja.findMany).not.toHaveBeenCalled();
     });
   });
 });

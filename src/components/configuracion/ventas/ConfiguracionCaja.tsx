@@ -35,9 +35,9 @@ import { useUserStore } from "@/store/useUserStore";
 import { VentasSection, ToggleRow } from "./VentasPrimitives";
 import { useReportDirty } from "../OnboardingDirtyContext";
 
-/** Modalidades que se pueden elegir hoy, con lo que significa cada una. */
+/** Modalidades que se pueden elegir, con lo que significa cada una. */
 const MODALIDADES: {
-  key: Exclude<ModalidadCajaConfig, "POR_USUARIO">;
+  key: ModalidadCajaConfig;
   label: string;
   description: string;
 }[] = [
@@ -53,16 +53,19 @@ const MODALIDADES: {
     description:
       "Varios usuarios con permiso de caja operan la misma caja abierta y cada movimiento queda a nombre de quien lo hizo. Solo quien la abrió puede cerrarla.",
   },
+  {
+    key: "POR_USUARIO",
+    label: "Caja por usuario",
+    description:
+      "Cada cajero abre y cierra su propia caja. Varios cajeros pueden operar a la vez en la misma sucursal, cada uno con su arqueo, y un supervisor ve todas las cajas abiertas.",
+  },
 ];
 
 const MODALIDAD_POR_DEFECTO: ModalidadCajaConfig = "TURNO_UNICO";
 
 /** Nombre legible de una modalidad para los textos. */
 function etiquetaModalidad(modalidad: ModalidadCajaConfig): string {
-  return (
-    MODALIDADES.find((m) => m.key === modalidad)?.label ??
-    "Por usuario (no disponible)"
-  );
+  return MODALIDADES.find((m) => m.key === modalidad)?.label ?? modalidad;
 }
 
 /** Conflicto 409: hay cajas abiertas en sucursales que heredan la modalidad. */
@@ -130,19 +133,13 @@ export function ConfiguracionCaja() {
   const modalidadCambio =
     !!configuracionData &&
     configCaja.modalidadCajaPredeterminada !== modalidadGuardada;
-  const modalidadNoDisponible =
-    configuracionData?.modalidadCajaPredeterminadaDisponible === false;
 
   /** Guarda todo; si la modalidad choca con cajas abiertas, deja el cambio pendiente y explica. */
   const guardar = async () => {
     if (!configuracionData) return;
-    // El flag de disponibilidad es solo de lectura y no viaja al guardar.
-    const {
-      modalidadCajaPredeterminadaDisponible: _disponible,
-      modalidadCajaPredeterminada: _guardada,
-      ...resto
-    } = configuracionData;
-    void _disponible;
+    // La modalidad solo viaja si cambió (ver más abajo).
+    const { modalidadCajaPredeterminada: _guardada, ...resto } =
+      configuracionData;
     void _guardada;
     const { modalidadCajaPredeterminada, ...otros } = configCaja;
     try {
@@ -198,11 +195,7 @@ export function ConfiguracionCaja() {
       >
         <RadioGroup
           aria-label="Modalidad de caja del comercio"
-          value={
-            modalidadNoDisponible
-              ? ""
-              : configCaja.modalidadCajaPredeterminada
-          }
+          value={configCaja.modalidadCajaPredeterminada}
           onValueChange={(v) => {
             setConflicto(null);
             setConfigCaja((p) => ({
@@ -234,20 +227,6 @@ export function ConfiguracionCaja() {
             Podés consultar la modalidad, pero solo quien administra la
             configuración del comercio puede cambiarla.
           </p>
-        )}
-
-        {modalidadNoDisponible && (
-          <div
-            role="status"
-            className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
-          >
-            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-            <span>
-              La modalidad guardada ({modalidadGuardada}) todavía no está
-              disponible. Elegí una de las dos modalidades de arriba para
-              seguir operando la caja.
-            </span>
-          </div>
         )}
 
         {modalidadCambio && !conflicto && (

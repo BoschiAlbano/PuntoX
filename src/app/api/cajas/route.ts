@@ -12,7 +12,8 @@ import {
   PAGE_PERMISSIONS,
 } from "@/lib/constants/permissions";
 import { Prisma } from "../../../../prisma/generated/prisma";
-import { calcularGananciaVentasCaja } from "@/lib/caja/ganancias";
+import { calcularGananciaVentasCajas } from "@/lib/caja/ganancias";
+import { z } from "zod";
 import { consultarSesionCaja } from "@/lib/caja/sesionCaja";
 import {
   parseFechaDesde,
@@ -20,6 +21,47 @@ import {
 } from "@/lib/utils/rangoFechas";
 
 const SOLO_FECHA = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Vacío o ausente = filtro no pedido. */
+const sinValor = (v: unknown) =>
+  v === null || v === undefined || String(v).trim() === "" ? undefined : v;
+
+/** Enum que acepta minúsculas y mayúsculas (`abierta` y `ABIERTA`), normalizado a mayúsculas. */
+const enumInsensible = <const T extends readonly [string, ...string[]]>(valores: T, nombre: string) =>
+  z.preprocess(
+    (v) => {
+      const valor = sinValor(v);
+      return typeof valor === "string" ? valor.trim().toUpperCase() : valor;
+    },
+    z.enum(valores, { error: `${nombre} no es válido` }).optional(),
+  );
+
+/** Id entero positivo (como texto) convertido a BigInt. */
+const idFiltro = (nombre: string) =>
+  z.preprocess(
+    (v) => {
+      const valor = sinValor(v);
+      return typeof valor === "string" ? valor.trim() : valor;
+    },
+    z
+      .string({ error: `${nombre} no es válido` })
+      .regex(/^[1-9]\d{0,17}$/, `${nombre} no es válido`)
+      .transform((v) => BigInt(v))
+      .optional(),
+  );
+
+/**
+ * Filtros del historial (querystring). `estado` conserva los valores en
+ * minúscula del contrato anterior y acepta `ABIERTA`/`CERRADA`/`TODAS`.
+ * Un valor desconocido es 400 (antes se ignoraba).
+ */
+const filtrosHistorialSchema = z.object({
+  responsableId: idFiltro("El responsable"),
+  usuarioCierreId: idFiltro("El usuario de cierre"),
+  modalidad: enumInsensible(["TURNO_UNICO", "COMPARTIDA", "POR_USUARIO"], "La modalidad"),
+  tipoCierre: enumInsensible(["ORDINARIO", "EXCEPCIONAL"], "El tipo de cierre"),
+  estado: enumInsensible(["TODAS", "ABIERTA", "CERRADA"], "El estado"),
+});
 
 /** Fecha de un filtro; 400 si no se puede interpretar. */
 function fechaDeFiltro(valor: string, nombre: string): Date {
@@ -39,6 +81,11 @@ function fechaDeFiltro(valor: string, nombre: string): Date {
  * Los permisos se releen de la base (el JWT y las cachés no son autoridad).
  * Solo lectura: no toma locks.
  *
+ * Filtros (SPEC-CAJA-002 T09): `responsableId`, `modalidad`, `estado`,
+ * `tipoCierre` y `usuarioCierreId`, validados con Zod y siempre dentro del
+ * alcance por sucursal. Sin supervisión de consulta, las cajas POR_USUARIO de
+ * otros no se listan. La ganancia de la página sale de una sola consulta.
+ *
  * `Ganancia` es la proyección legacy de la caja (no es una ganancia real ni
  * dinero en efectivo): se devuelve por compatibilidad, las pantallas usan
  * `GananciaVentas`.
@@ -55,10 +102,14 @@ export async function GET(req: NextRequest) {
     // Filtros
     const sucursalIdParam = searchParams.get("sucursalId");
     const q = searchParams.get("q"); // Nombre, Apellido, DNI
-    const estado = searchParams.get("estado") as
-      | "todas"
-      | "abierta"
-      | "cerrada"; // todas (default), abierta, cerrada
+    // responsableId, modalidad, estado, tipoCierre y usuarioCierreId (Zod)
+    const filtros = filtrosHistorialSchema.parse({
+      responsableId: searchParams.get("responsableId"),
+      usuarioCierreId: searchParams.get("usuarioCierreId"),
+      modalidad: searchParams.get("modalidad"),
+      tipoCierre: searchParams.get("tipoCierre"),
+      estado: searchParams.get("estado"),
+    });
     const fechaDesde = searchParams.get("fechaDesde");
     const fechaHasta = searchParams.get("fechaHasta");
 
@@ -80,12 +131,15 @@ export async function GET(req: NextRequest) {
     });
     const alcanceTotal = autorizacion.esAdministrador || autorizacion.esSuperAdmin;
     const permisos = autorizacion.permisos;
+    // Supervisión de consulta (mismo criterio que `supervisarConsulta` de
+    // `autorizacionCaja.ts`, sin atarlo a la sucursal de referencia).
+    const supervisaConsulta =
+      alcanceTotal ||
+      (permisos.includes(PAGE_PERMISSIONS.CAJA_SUPERVISION) &&
+        permisos.includes(GET_PERMISSIONS.CAJA_SUPERVISION));
     const puedeConsultar =
       autorizacion.usuarioActivo &&
-      (alcanceTotal ||
-        permisos.includes(GET_PERMISSIONS.CAJA) ||
-        (permisos.includes(PAGE_PERMISSIONS.CAJA_SUPERVISION) &&
-          permisos.includes(GET_PERMISSIONS.CAJA_SUPERVISION)));
+      (supervisaConsulta || permisos.includes(GET_PERMISSIONS.CAJA));
     if (!puedeConsultar) {
       throw createError.forbidden("No tenés permiso para consultar las cajas");
     }
@@ -131,12 +185,35 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Filtro por estado
-    if (estado === "abierta") {
+    // Sin supervisión, las cajas POR_USUARIO ajenas no se listan (spec: `caja:get`
+    // no muestra cajas de otros). Va en el where, así `count` y `pagination`
+    // coinciden, y se combina con AND: `responsableId` no lo puede saltear.
+    if (!supervisaConsulta) {
+      where.AND = [
+        {
+          OR: [
+            { ModalidadCaja: { not: "POR_USUARIO" } },
+            { UsuarioAperturaId: BigInt(usuarioId) },
+          ],
+        },
+      ];
+    }
+
+    // Filtros del historial. Se suman al alcance de sucursal ya armado arriba:
+    // ninguno lo puede ampliar.
+    if (filtros.estado === "ABIERTA") {
       where.FechaCierre = null;
-    } else if (estado === "cerrada") {
+    } else if (filtros.estado === "CERRADA") {
       where.FechaCierre = { not: null };
     }
+    if (filtros.responsableId !== undefined) {
+      where.UsuarioAperturaId = filtros.responsableId;
+    }
+    if (filtros.usuarioCierreId !== undefined) {
+      where.UsuarioCierreId = filtros.usuarioCierreId;
+    }
+    if (filtros.modalidad) where.ModalidadCaja = filtros.modalidad;
+    if (filtros.tipoCierre) where.TipoCierre = filtros.tipoCierre;
 
     // Filtro por fecha (FechaApertura), en hora Argentina. Un "YYYY-MM-DD" en
     // fechaHasta incluye TODO ese día: límite superior exclusivo (00:00 del día
@@ -241,9 +318,14 @@ export async function GET(req: NextRequest) {
       return usuario.Nombre || null;
     };
 
-    const data = await Promise.all(cajas.map(async (c) => {
-      const gananciaVentas = await calcularGananciaVentasCaja(c.Id);
-      
+    // Una sola consulta para las cajas de la página (sin una por fila).
+    const gananciasPorCaja = await calcularGananciaVentasCajas(
+      cajas.map((c) => c.Id),
+    );
+
+    const data = cajas.map((c) => {
+      const gananciaVentas = gananciasPorCaja.get(c.Id) ?? 0;
+
       return {
         ...c,
         Id: Number(c.Id),
@@ -284,7 +366,7 @@ export async function GET(req: NextRequest) {
             }
           : null,
       };
-    }));
+    });
 
     return NextResponse.json(createPaginationResponse(data, total, pagination));
   } catch (error) {

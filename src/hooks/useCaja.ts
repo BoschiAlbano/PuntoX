@@ -136,6 +136,12 @@ export type CapacidadesSesionCaja = {
 
 export type SesionCajaDto = {
   modalidad: ModalidadCaja | null;
+  /**
+   * Modalidad de las cajas abiertas de la sucursal aunque ninguna sea la del usuario
+   * (null si no hay ninguna abierta). En POR_USUARIO sin caja propia sirve para
+   * decir "Abrí tu caja" en vez de "La caja está cerrada".
+   */
+  modalidadCajasAbiertas?: ModalidadCaja | null;
   responsable: { id: number; nombre: string | null } | null;
   esResponsable: boolean;
   /** COMPARTIDA con el responsable sin autorización: nadie opera ni cierra de forma ordinaria. */
@@ -188,6 +194,11 @@ export type RespuestaCierreCaja = {
   pendientesNoAsignados: number;
   /** Pendientes de la sucursal que un cierre excepcional dejó sin cobrar (V11). */
   pendientesExceptuados?: number;
+  /**
+   * Pendientes de la sucursal que un cierre ordinario dejó sin tocar porque quedan
+   * otras cajas operativas (POR_USUARIO, CAJA2-RN-07).
+   */
+  pendientesInformados?: number;
 };
 
 /** Datos del cierre: ordinario, o excepcional si viene `cajaId` + `motivoCierreExcepcional`. */
@@ -253,6 +264,17 @@ export function pendientesDeError(error: unknown): number | null {
   if (error.details?.codigo !== "COBROS_PENDIENTES") return null;
   const cantidad = Number(error.details.pendientesCount);
   return Number.isFinite(cantidad) ? cantidad : 0;
+}
+
+/**
+ * El 409 `COBROS_PENDIENTES` que bloqueó el cierre porque es la última caja
+ * operativa de la sucursal (POR_USUARIO): sólo supervisión puede cerrarla.
+ */
+export function esUltimaCajaOperativaError(error: unknown): boolean {
+  return (
+    pendientesDeError(error) !== null &&
+    (error as CajaApiError).details?.ultimaCajaOperativa === true
+  );
 }
 
 // ---------------------------------------------------------------------------

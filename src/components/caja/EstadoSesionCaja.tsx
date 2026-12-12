@@ -36,28 +36,28 @@ export function EstadoSesionCaja({
     : "Si hace falta, pedí un cierre excepcional a supervisión.";
 
   let rol = "Solo consulta";
-  if (esResponsable) rol = "Sos la persona responsable";
+  if (esResponsable) {
+    rol = modalidad === "POR_USUARIO" ? "Es tu caja" : "Sos la persona responsable";
+  }
   else if (capacidades.operar) rol = "Podés operar en esta caja";
 
   let aviso: { tono: "info" | "alerta"; texto: string } | null = null;
-  if (modalidad === "POR_USUARIO") {
-    aviso = {
-      tono: "alerta",
-      texto:
-        "Esta caja usa una modalidad que todavía no está disponible. Solo se puede consultar.",
-    };
-  } else if (suspendida) {
-    aviso = {
-      tono: "alerta",
-      texto: `Caja suspendida: ${responsable} ya no puede operar. Nadie registra movimientos ni la cierra de forma ordinaria hasta que recupere el acceso. ${supervision}`,
-    };
+  if (suspendida) {
+    // POR_USUARIO: la suspensión alcanza sólo a esta caja (catálogo §7.2).
+    const texto =
+      modalidad === "POR_USUARIO"
+        ? "La sesión de caja está suspendida por pérdida de autorización del responsable; requiere cierre excepcional supervisado o restitución."
+        : `Caja suspendida: ${responsable} ya no puede operar. Nadie registra movimientos ni la cierra de forma ordinaria hasta que recupere el acceso.`;
+    aviso = { tono: "alerta", texto: `${texto} ${supervision}` };
   } else if (!capacidades.cerrarOrdinariamente) {
     const quien =
-      modalidad === "COMPARTIDA" && capacidades.operar
-        ? `Podés cobrar y registrar movimientos en esta caja, pero solo ${responsable} puede cerrarla.`
-        : modalidad === "TURNO_UNICO" && !capacidades.operar
-          ? `Esta caja la opera ${responsable}: la ves en modo consulta y solo ${responsable} puede cerrarla.`
-          : `Solo ${responsable} puede cerrar esta caja.`;
+      modalidad === "POR_USUARIO"
+        ? "No podés operar ni cerrar ordinariamente la caja de otro usuario."
+        : modalidad === "COMPARTIDA" && capacidades.operar
+          ? `Podés cobrar y registrar movimientos en esta caja, pero solo ${responsable} puede cerrarla.`
+          : modalidad === "TURNO_UNICO" && !capacidades.operar
+            ? `Esta caja la opera ${responsable}: la ves en modo consulta y solo ${responsable} puede cerrarla.`
+            : `Solo ${responsable} puede cerrar esta caja.`;
     aviso = { tono: "info", texto: `${quien} ${supervision}` };
   }
 

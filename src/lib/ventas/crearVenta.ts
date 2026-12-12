@@ -67,7 +67,7 @@ export interface CrearVentaParams {
  * Autoriza la escritura de la venta dentro de la transacción y devuelve la caja
  * donde se registra (undefined en la venta diferida).
  *
- * - Venta con cobro: `exigirCajaParaEscritura` (auth compartida + lock exclusivo
+ * - Venta con cobro: `exigirCajaParaEscritura` (auth compartida + lock compartido
  *   de la sucursal + caja abierta + modalidad), con `caja:set` y `ventas:set`.
  * - Venta diferida: no exige caja ni `caja:set` (la toma quien cobra), pero sí
  *   toma la autorización y el lock de la sucursal para serializar el alta de la
@@ -85,7 +85,7 @@ async function autorizarEscrituraVenta(
     return sesion.caja.Id;
   }
 
-  const { autorizacion } = await resolverSesionCaja(tx, params);
+  const { autorizacion } = await resolverSesionCaja(tx, params, "escritura");
   const tienePermisoVentas =
     autorizacion.esSuperAdmin ||
     autorizacion.esAdministrador ||

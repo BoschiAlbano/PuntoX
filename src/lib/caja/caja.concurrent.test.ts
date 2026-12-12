@@ -22,6 +22,15 @@
  *
  * Los mocks de ARCA NO acreditan seguridad fiscal ni habilitan COMPARTIDA en
  * producción: eso lo decide el gate de SPEC-FISC-003 (plan, "Gate de integridad").
+ *
+ * SPEC-CAJA-002 T15 amplía el archivo (secciones 11 a 16): aperturas POR_USUARIO
+ * (escenarios 3 a 6), escritura vs cierre (18), revocación de un titular sin frenar
+ * a otro (24), cierre simultáneo de las últimas cajas con pendientes (32), revocación
+ * vs último cierre en los dos órdenes (43 y 44) y D1 (el lock `caja:{t}:{s}` es
+ * compartido para las escrituras y exclusivo para apertura y cierre). Cada escenario
+ * nuevo deja el comercio propio en POR_USUARIO (herencia de A, B y D) y lo restaura al
+ * terminar (`afterEach` + `resetear`). Las secciones 1 a 10 son la regresión de CAJA-001
+ * con D1.
  */
 import {
   describe,
@@ -31,7 +40,9 @@ import {
   beforeAll,
   afterAll,
   beforeEach,
+  afterEach,
 } from "vitest";
+import { appendFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import { Prisma } from "../../../prisma/generated/prisma";
 import { bloquearClave, bloquearClaveCompartida } from "@/lib/db/lock";
@@ -170,6 +181,8 @@ const informe: string[] = [];
 const anotar = (linea: string) => {
   informe.push(linea);
   console.info(`[T18] ${linea}`);
+  // El reporter oculta los logs de los tests que pasan: con CAJA_DB_INFORME=<archivo> quedan todos los tiempos.
+  if (process.env.CAJA_DB_INFORME) appendFileSync(process.env.CAJA_DB_INFORME, `${linea}\n`);
 };
 
 const dormir = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -433,6 +446,115 @@ async function lockLibre(clave: string): Promise<boolean> {
     return r[0].ok;
   });
 }
+
+// --- SPEC-CAJA-002 T15: ayudas para POR_USUARIO ------------------------------
+
+/** Las sucursales A, B y D heredan la modalidad del comercio; C conserva su COMPARTIDA propia. */
+const usarPorUsuario = () =>
+  prisma.configuracion.updateMany({
+    where: { TenantId: F.tenantId },
+    data: { ModalidadCajaPredeterminada: "POR_USUARIO" },
+  });
+
+const activarPuestoSeparado = () =>
+  prisma.configuracion.updateMany({
+    where: { TenantId: F.tenantId },
+    data: { PuestoCajaSeparado: true },
+  });
+
+/** Abre la caja propia del usuario y comprueba que nació POR_USUARIO. */
+async function abrirPropia(u: U, suc: bigint, monto = 1000): Promise<bigint> {
+  const r = await abrir(u, suc, monto);
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  expect(r.body.caja.ModalidadCaja).toBe("POR_USUARIO");
+  expect(BigInt(r.body.caja.UsuarioAperturaId)).toBe(u.id);
+  return BigInt(r.body.caja.Id);
+}
+
+/** Crea una venta diferida (pendiente de cobro) y devuelve su comprobante. */
+async function crearPendiente(u: U, suc: bigint, total = 250): Promise<bigint> {
+  const r = await vender(u, suc, [], TIPO_COMPROBANTE_VENTA.FACTURA_B, total);
+  expect(r.status, JSON.stringify(r.body)).toBe(201);
+  return BigInt(r.body.comprobante.id);
+}
+
+const estadoDe = async (comprobanteId: bigint) =>
+  (await prisma.comprobante_Factura.findUniqueOrThrow({ where: { Id: comprobanteId } })).Estado;
+
+const pendientesDe = (suc: bigint) =>
+  prisma.comprobante.count({
+    where: {
+      TenantId: F.tenantId,
+      SucursalId: suc,
+      EstaEliminado: false,
+      Comprobante_Factura: { Estado: ESTADO_FACTURA.PENDIENTE },
+    },
+  });
+
+/** ¿Terminó ya la promesa? (para afirmar que una operación sigue esperando). */
+function seguimiento(p: Promise<unknown>) {
+  const s = { terminado: false };
+  void p.then(
+    () => {
+      s.terminado = true;
+    },
+    () => {
+      s.terminado = true;
+    },
+  );
+  return s;
+}
+
+/** Revocación que ya tomó `auth-usuario` exclusivo y todavía no confirmó (se confirma al soltar el gate). */
+function revocacionEnVuelo(objetivo: U) {
+  return retener(
+    async (tx) => {
+      await bloquearClave(tx, claveAuthUsuario(F.tenantId, objetivo.id));
+    },
+    async (tx) => {
+      await tx.usuario.update({ where: { Id: objetivo.id }, data: { EstaBloqueado: true } });
+    },
+  );
+}
+
+/** Revocación completa con el protocolo de locks (auth-usuario exclusivo), sin pasar por la ruta. */
+async function revocarRapido(objetivo: U) {
+  await prisma.$transaction(
+    async (tx) => {
+      await bloquearClave(tx, claveAuthUsuario(F.tenantId, objetivo.id));
+      await tx.usuario.update({ where: { Id: objetivo.id }, data: { EstaBloqueado: true } });
+    },
+    { timeout: 60_000, maxWait: 60_000 },
+  );
+}
+
+/** Cobro (por el total) de una venta diferida pendiente: el único "cobro" posible con `PuestoCajaSeparado`. */
+async function cobrarPendiente(u: U, suc: bigint, pendienteId: bigint) {
+  const total = Number((await prisma.comprobante.findUniqueOrThrow({ where: { Id: pendienteId } })).Total);
+  return cobrar(u, suc, Number(pendienteId), [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: total }]);
+}
+
+const quitarCajaSetAlRol = (rolId: bigint, nombre: string) =>
+  ejecutar(() =>
+    M.roles.PATCH(
+      peticion("/api/roles", F.u.admin, {
+        method: "PATCH",
+        body: {
+          Id: Number(rolId),
+          nombre,
+          tipo: "EMPLEADO",
+          permisos: PERMISOS_CAJERO.filter((p) => p !== "caja:set"),
+        },
+      }),
+    ),
+  );
+
+const cierreExcepcional = (suc: bigint, cajaId: bigint, montoCierre: number, motivo: string) =>
+  cerrar(F.u.admin, suc, {
+    montoCierre,
+    cajaId: Number(cajaId),
+    motivoCierreExcepcional: motivo,
+  });
 
 // --- lecturas de verificación ------------------------------------------------
 
@@ -2152,6 +2274,820 @@ describe.skipIf(!ACTIVO)(
         expect(JSON.stringify(cajaDespues)).toBe(fotoCaja);
         expect(await contarFilas()).toEqual(fotoFilas);
         expect(await auditarHuerfanos()).toEqual([]);
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    // SPEC-CAJA-002 T15: POR_USUARIO y D1 (lock de sucursal compartido para escrituras)
+    // -----------------------------------------------------------------------
+    describe("CAJA-002 T15: POR_USUARIO y locks D1 en PostgreSQL", () => {
+      // Antes de cada escenario: el `beforeEach` de arriba ya reseteó el comercio; acá queda
+      // en POR_USUARIO (A, B y D heredan; C conserva COMPARTIDA). Después se restaura.
+      beforeEach(async () => {
+        await usarPorUsuario();
+      }, TIMEOUT);
+      afterEach(async () => {
+        await resetear();
+      }, TIMEOUT);
+
+      // ---------------------------------------------------------------------
+      describe("11. Aperturas POR_USUARIO (escenarios 3 a 6)", () => {
+        it("esc. 3: dos cajeros abren a la vez su caja en la misma sucursal: quedan las dos, cada una con su titular", async () => {
+          const res = await Promise.all([abrir(F.u.c1, F.suc.A), abrir(F.u.c3, F.suc.A)]);
+          anotar(`11a aperturas simultáneas de dos cajeros (misma sucursal): ${res.map((r) => `${r.status} (${r.ms} ms)`).join(", ")}`);
+          expect(res.map((r) => r.status), JSON.stringify(res.map((r) => r.body))).toEqual([200, 200]);
+          for (const r of res) expect(r.body.caja.ModalidadCaja).toBe("POR_USUARIO");
+
+          const abiertas = await cajasAbiertas(F.suc.A);
+          expect(abiertas).toHaveLength(2);
+          expect(new Set(abiertas.map((c) => c.UsuarioAperturaId))).toEqual(
+            new Set([F.u.c1.id, F.u.c3.id]),
+          );
+          expect(abiertas.every((c) => c.ModalidadCaja === "POR_USUARIO")).toBe(true);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("esc. 3: tres cajeros a la vez: ninguna caja se duplica, cada 409 es de espera de locks y los reintentos abren", async () => {
+          const usuarios = [F.u.c1, F.u.c3, F.u.rev];
+          const res = await Promise.all(usuarios.map((u) => abrir(u, F.suc.A)));
+          anotar(`11b aperturas simultáneas de tres cajeros: ${res.map((r) => `${r.status} (${r.ms} ms)`).join(", ")}`);
+          for (const r of res) expect([200, 409]).toContain(r.status);
+          // El único motivo válido de un 409 acá es la espera de locks; nunca CAJA-4 (son tres usuarios distintos).
+          for (const r of res.filter((x) => x.status === 409)) {
+            expect(r.body.error.details.motivo).toBe("CONCURRENCIA");
+          }
+          const abiertas = await cajasAbiertas(F.suc.A);
+          expect(abiertas).toHaveLength(res.filter((r) => r.status === 200).length);
+          expect(new Set(abiertas.map((c) => c.UsuarioAperturaId)).size).toBe(abiertas.length);
+
+          // Los que perdieron por timeout de locks reintentan en serie y abren su propia caja.
+          for (const [i, u] of usuarios.entries()) {
+            if (res[i].status === 409) await abrirPropia(u, F.suc.A);
+          }
+          const final = await cajasAbiertas(F.suc.A);
+          expect(final).toHaveLength(3);
+          expect(new Set(final.map((c) => c.UsuarioAperturaId))).toEqual(
+            new Set(usuarios.map((u) => u.id)),
+          );
+        });
+
+        it("esc. 4: el mismo usuario no abre una segunda caja en la sucursal; la de otro cajero no le impide abrir la suya", async () => {
+          // Las notificaciones de otros escenarios (TURNO_UNICO) quedan en el comercio: se compara contra la cantidad previa.
+          const notificacionesAntes = await prisma.notificacion.count({ where: { TenantId: F.tenantId } });
+          await abrirPropia(F.u.c1, F.suc.A);
+          await abrirPropia(F.u.c3, F.suc.A); // hay una caja ajena abierta y no impide abrir
+          const segundaC1 = await abrir(F.u.c1, F.suc.A);
+          const segundaC3 = await abrir(F.u.c3, F.suc.A);
+          anotar(`11c segunda apertura del mismo usuario: c1=${segundaC1.status}, c3=${segundaC3.status}`);
+          expect(segundaC1.status).toBe(409);
+          expect(segundaC3.status).toBe(409);
+          expect(JSON.stringify(segundaC1.body)).toMatch(/Ya tenés una caja abierta en esta sucursal/);
+          expect(JSON.stringify(segundaC3.body)).toMatch(/Ya tenés una caja abierta en esta sucursal/);
+
+          const abiertas = await cajasAbiertas(F.suc.A);
+          expect(abiertas).toHaveLength(2);
+          expect(new Set(abiertas.map((c) => c.UsuarioAperturaId))).toEqual(
+            new Set([F.u.c1.id, F.u.c3.id]),
+          );
+          // En POR_USUARIO es normal que otros tengan caja abierta: no se avisa a nadie.
+          expect(await prisma.notificacion.count({ where: { TenantId: F.tenantId } })).toBe(notificacionesAntes);
+        });
+
+        it("esc. 5: el mismo usuario abre en otra sucursal y cada operación va a la caja de la sucursal en que se hace", async () => {
+          const cajaA = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const cajaD = await abrirPropia(F.u.c1, F.suc.D, 2000);
+          const cajaA3 = await abrirPropia(F.u.c3, F.suc.A, 500);
+
+          const propias = await prisma.caja.findMany({
+            where: { TenantId: F.tenantId, UsuarioAperturaId: F.u.c1.id, FechaCierre: null },
+            select: { SucursalId: true },
+          });
+          expect(new Set(propias.map((c) => c.SucursalId))).toEqual(new Set([F.suc.A, F.suc.D]));
+
+          const vA = await vender(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }]);
+          const vD = await vender(F.u.c1, F.suc.D, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 200 }]);
+          expect(vA.status).toBe(201);
+          expect(vD.status).toBe(201);
+          const movA = await prisma.movimiento.findMany({ where: { ComprobanteId: BigInt(vA.body.comprobante.id) } });
+          const movD = await prisma.movimiento.findMany({ where: { ComprobanteId: BigInt(vD.body.comprobante.id) } });
+          expect(movA).toHaveLength(1);
+          expect(movD).toHaveLength(1);
+          expect(movA[0]).toMatchObject({ CajaId: cajaA, UsuarioId: F.u.c1.id, SucursalId: F.suc.A });
+          expect(movD[0]).toMatchObject({ CajaId: cajaD, UsuarioId: F.u.c1.id, SucursalId: F.suc.D });
+          // La caja de otro cajero en la misma sucursal no recibe nada.
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaA3 } })).toBe(0);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("esc. 6: dos aperturas simultáneas del mismo usuario en la misma sucursal: una sola caja y 409 para la otra", async () => {
+          const res = await Promise.all([abrir(F.u.c1, F.suc.A), abrir(F.u.c1, F.suc.A)]);
+          anotar(`11d aperturas simultáneas del mismo usuario (misma sucursal): ${res.map((r) => `${r.status} (${r.ms} ms)`).join(", ")}`);
+          expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+          const perdedora = res.find((r) => r.status === 409)!;
+          expect(JSON.stringify(perdedora.body)).toMatch(/Ya tenés una caja abierta en esta sucursal/);
+          const propias = await prisma.caja.count({
+            where: { TenantId: F.tenantId, SucursalId: F.suc.A, UsuarioAperturaId: F.u.c1.id, FechaCierre: null },
+          });
+          expect(propias).toBe(1);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("esc. 6 (CAJA-4 por sucursal): las aperturas simultáneas del mismo usuario en sucursales distintas se permiten las dos", async () => {
+          // La spec dice "misma o distinta sucursal", pero CAJA2-D03 y el escenario 5 fijan CAJA-4 por sucursal:
+          // en sucursales distintas no hay conflicto.
+          const res = await Promise.all([abrir(F.u.c3, F.suc.B), abrir(F.u.c3, F.suc.D)]);
+          anotar(`11e aperturas simultáneas del mismo usuario (B y D): ${res.map((r) => `${r.status} (${r.ms} ms)`).join(", ")}`);
+          expect(res.map((r) => r.status), JSON.stringify(res.map((r) => r.body))).toEqual([200, 200]);
+          const propias = await prisma.caja.findMany({
+            where: { TenantId: F.tenantId, UsuarioAperturaId: F.u.c3.id, FechaCierre: null },
+            select: { SucursalId: true },
+          });
+          expect(new Set(propias.map((c) => c.SucursalId))).toEqual(new Set([F.suc.B, F.suc.D]));
+        });
+
+        it("esc. 6: carrera mixta (el mismo usuario dos veces y otro a la vez): jamás dos cajas del mismo titular", async () => {
+          const res = await Promise.all([
+            abrir(F.u.c1, F.suc.A),
+            abrir(F.u.c1, F.suc.A),
+            abrir(F.u.c3, F.suc.A),
+          ]);
+          anotar(`11f carrera mixta c1+c1+c3: ${res.map((r) => `${r.status} (${r.ms} ms)`).join(", ")}`);
+          for (const r of res) expect([200, 409]).toContain(r.status);
+          const abiertas = await cajasAbiertas(F.suc.A);
+          const porUsuario = new Map<bigint, number>();
+          for (const c of abiertas) {
+            porUsuario.set(c.UsuarioAperturaId, (porUsuario.get(c.UsuarioAperturaId) ?? 0) + 1);
+          }
+          for (const n of porUsuario.values()) expect(n).toBe(1);
+          // Las dos peticiones de c1 jamás ganan juntas.
+          expect(res.slice(0, 2).filter((r) => r.status === 200).length).toBeLessThanOrEqual(1);
+          // Cada 200 es una caja; cada 409 es CAJA-4 o espera de locks.
+          expect(abiertas).toHaveLength(res.filter((r) => r.status === 200).length);
+          for (const r of res.filter((x) => x.status === 409)) {
+            const texto = JSON.stringify(r.body);
+            expect(/Ya tenés una caja abierta en esta sucursal|CONCURRENCIA/.test(texto)).toBe(true);
+          }
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+      });
+
+      // ---------------------------------------------------------------------
+      describe("12. Escritura vs cierre en POR_USUARIO (escenario 18)", () => {
+        it("una venta en vuelo del titular hace esperar a SU cierre, que la incluye; la caja de otro cajero no se toca", async () => {
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const cajaC3 = await abrirPropia(F.u.c3, F.suc.A, 700);
+
+          const gate = nuevoGate();
+          const enVuelo = ventaEnVuelo(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 250 }], gate);
+          await esperarEnVuelo(enVuelo, gate);
+
+          const cierre = cerrar(F.u.c1, F.suc.A, { montoCierre: 1250 });
+          const seg = seguimiento(cierre);
+          const t0 = await esperarHasta(() => hayEspera(claveCajaSucursal(F.tenantId, F.suc.A)));
+          await dormir(800);
+          expect(seg.terminado).toBe(false);
+          gate.abrir();
+          const [v, c] = await Promise.all([enVuelo, cierre]);
+          anotar(`12a cierre esperó a la venta en vuelo: en espera tras ${t0} ms; venta=${v.status}; cierre=${c.status} (${c.ms} ms)`);
+          expect(v.status).toBe(201);
+          expect(c.status, JSON.stringify(c.body)).toBe(200);
+          expect(c.body.arqueo.efectivoEsperado).toBe("1250.00");
+          const { agregado } = await verificarCierreConsistente(cajaC1);
+          expect(agregado.totales.entradas).toBe("250.00");
+
+          // La caja del otro cajero sigue abierta, intacta y sin movimientos.
+          await verificarSinCierreParcial(cajaC3);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaC3 } })).toBe(0);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("un cierre en curso hace esperar a las escrituras: la de su titular da 409 sin filas y la de otro cajero se registra", async () => {
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const cajaC3 = await abrirPropia(F.u.c3, F.suc.A, 1000);
+          const antes = await contarFilas();
+
+          // Cierre en curso de la caja de c1: tiene el lock exclusivo de sucursal y la cierra antes de soltarlo.
+          const retenida = retener(
+            async (tx) => {
+              await bloquearClave(tx, claveCajaSucursal(F.tenantId, F.suc.A));
+            },
+            async (tx) => {
+              await tx.caja.updateMany({
+                where: { Id: cajaC1, FechaCierre: null },
+                data: { FechaCierre: new Date(), UsuarioCierreId: F.u.c1.id, MontoCierre: 1000 },
+              });
+            },
+          );
+          await retenida.gate.enVuelo;
+          const ventaC1 = vender(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }], TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          const ventaC3 = vender(F.u.c3, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 200 }], TIPO_COMPROBANTE_VENTA.FACTURA_C);
+          const seg1 = seguimiento(ventaC1);
+          const seg3 = seguimiento(ventaC3);
+          const t0 = await esperarHasta(() => hayEspera(claveCajaSucursal(F.tenantId, F.suc.A)));
+          await dormir(800);
+          expect(seg1.terminado).toBe(false);
+          expect(seg3.terminado).toBe(false);
+          retenida.gate.abrir();
+          await retenida.tx;
+          const [r1, r3] = await Promise.all([ventaC1, ventaC3]);
+          anotar(`12b escrituras esperaron al cierre en curso: en espera tras ${t0} ms; c1=${r1.status} (${r1.ms} ms), c3=${r3.status} (${r3.ms} ms)`);
+
+          // La del titular que cerró: caja cerrada, sin escritura posterior.
+          expect(r1.status).toBe(409);
+          expect(JSON.stringify(r1.body)).toMatch(/No tenés una caja abierta en esta sucursal/);
+          // La del otro cajero entra normalmente en SU caja.
+          expect(r3.status, JSON.stringify(r3.body)).toBe(201);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaC1 } })).toBe(0);
+          const movC3 = await prisma.movimiento.findMany({ where: { CajaId: cajaC3 } });
+          expect(movC3).toHaveLength(1);
+          expect(movC3[0].UsuarioId).toBe(F.u.c3.id);
+          const d = await deltaFilas(antes);
+          expect(d).toMatchObject({ comprobantes: 1, movimientos: 1, formasPago: 1 });
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("carrera real del titular (venta + gasto + cierre) con la venta de otro cajero: sin cierre parcial ni escrituras sueltas", async () => {
+          for (let i = 0; i < 2; i++) {
+            if (i > 0) {
+              await resetear();
+              await usarPorUsuario();
+            }
+            const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+            const cajaC3 = await abrirPropia(F.u.c3, F.suc.A, 1000);
+            const antes = await contarFilas();
+
+            const [venta, gasto, cierre, ajena] = await Promise.all([
+              vender(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 300 }], TIPO_COMPROBANTE_VENTA.FACTURA_B),
+              gastar(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 40 }]),
+              cerrar(F.u.c1, F.suc.A, { montoCierre: 1000, motivoDiferencia: "carrera CAJA-002" }),
+              vender(F.u.c3, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 150 }], TIPO_COMPROBANTE_VENTA.FACTURA_C),
+            ]);
+            anotar(
+              `12c carrera #${i + 1}: venta=${venta.status} (${venta.ms} ms), gasto=${gasto.status} (${gasto.ms} ms), cierre=${cierre.status} (${cierre.ms} ms), venta ajena=${ajena.status} (${ajena.ms} ms)`,
+            );
+            for (const r of [venta, gasto, cierre]) expect([200, 201, 409]).toContain(r.status);
+            expect([201, 409]).toContain(ajena.status);
+
+            // Las filas nuevas son exactamente las de las operaciones que respondieron bien.
+            const d = await deltaFilas(antes);
+            const ventas = (venta.status === 201 ? 1 : 0) + (ajena.status === 201 ? 1 : 0);
+            expect(d.comprobantes).toBe(ventas);
+            expect(d.movimientos).toBe(ventas);
+            expect(d.gastos).toBe(gasto.status === 200 ? 1 : 0);
+            expect(d.formasPago).toBe(ventas + (gasto.status === 200 ? 1 : 0));
+
+            if (cierre.status === 200) {
+              const { agregado } = await verificarCierreConsistente(cajaC1);
+              expect(agregado.totales.entradas).toBe(venta.status === 201 ? "300.00" : "0.00");
+            } else {
+              expect(cierre.status).toBe(409);
+              await verificarSinCierreParcial(cajaC1);
+            }
+            // La caja del otro cajero nunca queda cerrada ni a medias; su venta, si entró, es suya.
+            await verificarSinCierreParcial(cajaC3);
+            expect(await prisma.movimiento.count({ where: { CajaId: cajaC3 } })).toBe(ajena.status === 201 ? 1 : 0);
+            expect(await auditarHuerfanos()).toEqual([]);
+          }
+        });
+      });
+
+      // ---------------------------------------------------------------------
+      describe("13. Revocación de un titular sin frenar a otro (escenario 24)", () => {
+        it("una revocación en curso (auth-usuario exclusivo) no frena las escrituras de otro cajero; después la del revocado da 403", async () => {
+          const cajaRev = await abrirPropia(F.u.rev, F.suc.A, 1000);
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+
+          const revocacion = revocacionEnVuelo(F.u.rev);
+          await revocacion.gate.enVuelo;
+          const segRevocacion = seguimiento(revocacion.tx);
+
+          // Mientras la revocación de Laura está en curso, Sofía vende y gasta sin esperar.
+          const v1 = await vender(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }], TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          const g1 = await gastar(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 40 }]);
+          anotar(`13a con la revocación de Laura en curso: venta de Sofía=${v1.status} (${v1.ms} ms), gasto=${g1.status} (${g1.ms} ms)`);
+          expect(v1.status, JSON.stringify(v1.body)).toBe(201);
+          expect(g1.status, JSON.stringify(g1.body)).toBe(200);
+          expect(segRevocacion.terminado).toBe(false);
+
+          // La venta de Laura, en cambio, espera a su revocación y al confirmar falla.
+          const ventaRev = vender(F.u.rev, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 50 }], TIPO_COMPROBANTE_VENTA.FACTURA_C);
+          const segVentaRev = seguimiento(ventaRev);
+          await esperarHasta(() => hayEspera(claveAuthUsuario(F.tenantId, F.u.rev.id)));
+          await dormir(500);
+          expect(segVentaRev.terminado).toBe(false);
+          revocacion.gate.abrir();
+          await revocacion.tx;
+          const rRev = await ventaRev;
+          expect(rRev.status).toBe(403);
+
+          // Sofía sigue operando y cierra su propia caja sin interrupción.
+          const v2 = await vender(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 60 }], TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          expect(v2.status).toBe(201);
+          const cierre = await cerrar(F.u.c1, F.suc.A, { montoCierre: 1120 }); // 1000 + 100 - 40 + 60
+          expect(cierre.status, JSON.stringify(cierre.body)).toBe(200);
+          await verificarCierreConsistente(cajaC1);
+
+          // La caja de Laura no se cerró ni se reasignó: queda abierta, suya y sin movimientos.
+          await verificarSinCierreParcial(cajaRev);
+          const cajaLaura = await prisma.caja.findUniqueOrThrow({ where: { Id: cajaRev } });
+          expect(cajaLaura.UsuarioAperturaId).toBe(F.u.rev.id);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaRev } })).toBe(0);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("tras bloquear a Laura: ella no opera ni cierra; Sofía vende, gasta, cobra y cierra; supervisión cierra la de Laura sin reasignarla", async () => {
+          await activarPuestoSeparado();
+          const cajaRev = await abrirPropia(F.u.rev, F.suc.A, 1000);
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const pendienteId = await crearPendiente(F.u.c1, F.suc.A, 250);
+
+          const bloqueo = await bloquearUsuario(F.u.admin, F.u.rev);
+          expect(bloqueo.status).toBe(200);
+
+          // Laura: suspendida (sólo su caja).
+          // Con `PuestoCajaSeparado` la venta es diferida: lo que escribe en la caja es el cobro y el gasto.
+          const antes = await contarFilas();
+          const cobroLaura = await cobrarPendiente(F.u.rev, F.suc.A, pendienteId);
+          const gastoLaura = await gastar(F.u.rev, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 10 }]);
+          const cierreLaura = await cerrar(F.u.rev, F.suc.A, { montoCierre: 1000 });
+          anotar(`13b Laura bloqueada: cobro=${cobroLaura.status}, gasto=${gastoLaura.status}, cierre ordinario=${cierreLaura.status}`);
+          expect(cobroLaura.status).toBe(403);
+          expect(gastoLaura.status).toBe(403);
+          expect(cierreLaura.status).toBe(403);
+          expect(await deltaFilas(antes)).toEqual(SIN_CAMBIOS);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+
+          // Sofía: opera sin interrupción en su caja (gasto y cobro de la diferida).
+          const gasto = await gastar(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 40 }]);
+          const cobro = await cobrarPendiente(F.u.c1, F.suc.A, pendienteId);
+          expect(gasto.status, JSON.stringify(gasto.body)).toBe(200);
+          expect(cobro.status, JSON.stringify(cobro.body)).toBe(200);
+          const movCobro = await prisma.movimiento.findMany({ where: { ComprobanteId: pendienteId } });
+          expect(movCobro).toHaveLength(1);
+          expect(movCobro[0]).toMatchObject({ CajaId: cajaC1, UsuarioId: F.u.c1.id });
+
+          const { agregado } = await ledgerDe(cajaC1);
+          const cierre = await cerrar(F.u.c1, F.suc.A, { montoCierre: Number(agregado.efectivoEsperado) });
+          expect(cierre.status, JSON.stringify(cierre.body)).toBe(200);
+          await verificarCierreConsistente(cajaC1);
+
+          // La caja de Laura sigue abierta, es suya, sin movimientos, y sólo la cierra supervisión.
+          await verificarSinCierreParcial(cajaRev);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaRev } })).toBe(0);
+          const ex = await cierreExcepcional(F.suc.A, cajaRev, 1000, "Laura bloqueada durante la prueba CAJA-002");
+          expect(ex.status, JSON.stringify(ex.body)).toBe(200);
+          expect(ex.body.arqueo.tipoCierre).toBe("EXCEPCIONAL");
+          const cerrada = await prisma.caja.findUniqueOrThrow({ where: { Id: cajaRev } });
+          expect(cerrada.UsuarioAperturaId).toBe(F.u.rev.id);
+          expect(cerrada.UsuarioCierreId).toBe(F.u.admin.id);
+          await verificarCierreConsistente(cajaRev);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("quitarle caja:set al rol de Laura suspende sólo su caja; Sofía (otro rol) sigue operando", async () => {
+          const cajaRev = await abrirPropia(F.u.rev, F.suc.A, 1000);
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+
+          const cambio = await quitarCajaSetAlRol(F.rol.revocable, "CAJA-001 Cajero revocable");
+          expect(cambio.status, JSON.stringify(cambio.body)).toBe(200);
+
+          const antes = await contarFilas();
+          const ventaLaura = await vender(F.u.rev, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }]);
+          const cierreLaura = await cerrar(F.u.rev, F.suc.A, { montoCierre: 1000 });
+          anotar(`13c rol de Laura sin caja:set: venta=${ventaLaura.status}, cierre ordinario=${cierreLaura.status}`);
+          expect(ventaLaura.status).toBe(403);
+          expect(cierreLaura.status).toBe(403);
+          expect(await deltaFilas(antes)).toEqual(SIN_CAMBIOS);
+
+          const venta = await vender(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 80 }]);
+          const gasto = await gastar(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 30 }]);
+          expect(venta.status).toBe(201);
+          expect(gasto.status).toBe(200);
+          const cierre = await cerrar(F.u.c1, F.suc.A, { montoCierre: 1050 }); // 1000 + 80 - 30
+          expect(cierre.status, JSON.stringify(cierre.body)).toBe(200);
+          await verificarCierreConsistente(cajaC1);
+          await verificarSinCierreParcial(cajaRev);
+        });
+      });
+
+      // ---------------------------------------------------------------------
+      describe("14. Cierre simultáneo de las últimas cajas con pendientes (escenario 32)", () => {
+        it("las dos últimas cajas cierran a la vez con una pendiente: exactamente una cierra y la otra queda bloqueada", async () => {
+          for (let i = 0; i < 2; i++) {
+            if (i > 0) {
+              await resetear();
+              await usarPorUsuario();
+            }
+            await activarPuestoSeparado();
+            const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+            const cajaC3 = await abrirPropia(F.u.c3, F.suc.A, 1000);
+            const pendienteId = await crearPendiente(F.u.c1, F.suc.A, 250);
+
+            const res = await Promise.all([
+              cerrar(F.u.c1, F.suc.A, { montoCierre: 1000 }),
+              cerrar(F.u.c3, F.suc.A, { montoCierre: 1000 }),
+            ]);
+            anotar(`14a cierres simultáneos #${i + 1}: c1=${res[0].status} (${res[0].ms} ms), c3=${res[1].status} (${res[1].ms} ms)`);
+            const ganadoras = res.filter((r) => r.status === 200);
+            const perdedoras = res.filter((r) => r.status === 409);
+            expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+            expect(perdedoras).toHaveLength(1);
+            const perdedora = perdedoras[0];
+            // No es un timeout de locks: es la regla de la última caja operativa.
+            expect(perdedora.body.error.details.codigo).toBe("COBROS_PENDIENTES");
+            expect(perdedora.body.error.details.ultimaCajaOperativa).toBe(true);
+            // La que cerró primero vio otra caja operativa y dejó la pendiente sin tocar.
+            expect(ganadoras[0].body.pendientesInformados).toBe(1);
+
+            const idxGanadora = res.indexOf(ganadoras[0]);
+            const cajaGanadora = idxGanadora === 0 ? cajaC1 : cajaC3;
+            const cajaPerdedora = idxGanadora === 0 ? cajaC3 : cajaC1;
+            const usuarioPerdedora = idxGanadora === 0 ? F.u.c3 : F.u.c1;
+            const { caja } = await verificarCierreConsistente(cajaGanadora);
+            expect(caja.TipoCierre).toBe("ORDINARIO");
+            await verificarSinCierreParcial(cajaPerdedora);
+            expect(await cajasAbiertas(F.suc.A)).toHaveLength(1);
+            expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+
+            // Reintentar no sirve: sigue siendo la última con pendientes. Sólo la excepcional de supervisión.
+            const reintento = await cerrar(usuarioPerdedora, F.suc.A, { montoCierre: 1000 });
+            expect(reintento.status).toBe(409);
+            expect(reintento.body.error.details.codigo).toBe("COBROS_PENDIENTES");
+            const ex = await cierreExcepcional(F.suc.A, cajaPerdedora, 1000, "Última caja con pendientes (prueba CAJA-002)");
+            expect(ex.status, JSON.stringify(ex.body)).toBe(200);
+            expect(ex.body.pendientesExceptuados).toBe(1);
+            expect(ex.body.arqueo.tipoCierre).toBe("EXCEPCIONAL");
+            expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+            expect(await pendientesDe(F.suc.A)).toBe(1);
+            await verificarCierreConsistente(cajaPerdedora);
+            expect(await auditarHuerfanos()).toEqual([]);
+          }
+        });
+
+        it("con una tercera caja suspendida (no operativa) las dos últimas operativas siguen la misma regla", async () => {
+          await activarPuestoSeparado();
+          const cajaRev = await abrirPropia(F.u.rev, F.suc.A, 1000);
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const cajaC3 = await abrirPropia(F.u.c3, F.suc.A, 1000);
+          const pendienteId = await crearPendiente(F.u.c1, F.suc.A, 250);
+          expect((await bloquearUsuario(F.u.admin, F.u.rev)).status).toBe(200);
+
+          const res = await Promise.all([
+            cerrar(F.u.c1, F.suc.A, { montoCierre: 1000 }),
+            cerrar(F.u.c3, F.suc.A, { montoCierre: 1000 }),
+          ]);
+          anotar(`14b cierres simultáneos con una caja suspendida: c1=${res[0].status} (${res[0].ms} ms), c3=${res[1].status} (${res[1].ms} ms)`);
+          const ganadoras = res.filter((r) => r.status === 200);
+          const perdedoras = res.filter((r) => r.status === 409);
+          expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+          expect(perdedoras).toHaveLength(1);
+          // La suspendida no cuenta como operativa: la segunda es la última.
+          expect(perdedoras[0].body.error.details.codigo).toBe("COBROS_PENDIENTES");
+          expect(ganadoras[0].body.pendientesInformados).toBe(1);
+
+          const idxGanadora = res.indexOf(ganadoras[0]);
+          await verificarCierreConsistente(idxGanadora === 0 ? cajaC1 : cajaC3);
+          await verificarSinCierreParcial(idxGanadora === 0 ? cajaC3 : cajaC1);
+          await verificarSinCierreParcial(cajaRev);
+          expect(await cajasAbiertas(F.suc.A)).toHaveLength(2);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+        });
+      });
+
+      // ---------------------------------------------------------------------
+      describe("15. Revocación vs último cierre operativo (escenarios 43 y 44)", () => {
+        /** Martín (rev) y Ana (c1) con su caja abierta y una venta diferida pendiente en la sucursal. */
+        async function prepararAnaYMartin() {
+          await activarPuestoSeparado();
+          const cajaMartin = await abrirPropia(F.u.rev, F.suc.A, 1000);
+          const cajaAna = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const pendienteId = await crearPendiente(F.u.c1, F.suc.A, 250);
+          return { cajaAna, cajaMartin, pendienteId };
+        }
+
+        it("esc. 43: la revocación de Martín confirma primero; Ana ve los pendientes y su cierre ordinario se bloquea; sólo queda el excepcional", async () => {
+          const { cajaAna, cajaMartin, pendienteId } = await prepararAnaYMartin();
+
+          const bloqueo = await bloquearUsuario(F.u.admin, F.u.rev);
+          expect(bloqueo.status).toBe(200);
+
+          const cierreAna = await cerrar(F.u.c1, F.suc.A, { montoCierre: 1000 });
+          anotar(`15a (43) cierre de Ana tras la revocación de Martín: ${cierreAna.status} ${cierreAna.body?.error?.details?.codigo} (${cierreAna.ms} ms)`);
+          expect(cierreAna.status).toBe(409);
+          expect(cierreAna.body.error.details.codigo).toBe("COBROS_PENDIENTES");
+          expect(cierreAna.body.error.details.ultimaCajaOperativa).toBe(true);
+          await verificarSinCierreParcial(cajaAna);
+
+          // Martín queda suspendido: no opera ni cierra de forma ordinaria.
+          const antes = await contarFilas();
+          expect((await cobrarPendiente(F.u.rev, F.suc.A, pendienteId)).status).toBe(403);
+          expect((await gastar(F.u.rev, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 10 }])).status).toBe(403);
+          expect((await cerrar(F.u.rev, F.suc.A, { montoCierre: 1000 })).status).toBe(403);
+          expect(await deltaFilas(antes)).toEqual(SIN_CAMBIOS);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+
+          // Sólo la supervisión cierra: excepcional, con motivo, y la pendiente queda intacta.
+          const ex = await cierreExcepcional(F.suc.A, cajaAna, 1000, "Último cierre con Martín revocado (prueba CAJA-002)");
+          expect(ex.status, JSON.stringify(ex.body)).toBe(200);
+          expect(ex.body.pendientesExceptuados).toBe(1);
+          expect(ex.body.arqueo.tipoCierre).toBe("EXCEPCIONAL");
+          const cerrada = await prisma.caja.findUniqueOrThrow({ where: { Id: cajaAna } });
+          expect(cerrada.UsuarioAperturaId).toBe(F.u.c1.id);
+          expect(cerrada.UsuarioCierreId).toBe(F.u.admin.id);
+          expect(cerrada.MotivoCierreExcepcional).toMatch(/prueba CAJA-002/);
+          await verificarCierreConsistente(cajaAna);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+
+          // La caja de Martín sigue abierta y suya, a la espera de la supervisión o de su restitución.
+          await verificarSinCierreParcial(cajaMartin);
+          expect((await prisma.caja.findUniqueOrThrow({ where: { Id: cajaMartin } })).UsuarioAperturaId).toBe(F.u.rev.id);
+        });
+
+        it("esc. 43: Ana ya había pedido el cierre y esperaba el lock; la revocación de Martín confirma en medio y Ana re-evalúa y se bloquea", async () => {
+          const { cajaAna, cajaMartin, pendienteId } = await prepararAnaYMartin();
+
+          // Otra operación exclusiva de la sucursal en curso: Ana queda en la cola del lock.
+          const retenida = retener((tx) => bloquearClave(tx, claveCajaSucursal(F.tenantId, F.suc.A)));
+          await retenida.gate.enVuelo;
+          const cierreAna = cerrar(F.u.c1, F.suc.A, { montoCierre: 1000 });
+          const seg = seguimiento(cierreAna);
+          const t0 = await esperarHasta(() => hayEspera(claveCajaSucursal(F.tenantId, F.suc.A)));
+
+          // La revocación (auth-usuario exclusivo) confirma mientras Ana espera: no comparte locks con ella.
+          const tRev = Date.now();
+          await revocarRapido(F.u.rev);
+          const msRevocacion = Date.now() - tRev;
+          expect(seg.terminado).toBe(false);
+          retenida.gate.abrir();
+          await retenida.tx;
+          const r = await cierreAna;
+          anotar(`15b (43) Ana en cola (espera tras ${t0} ms), revocación de Martín=${msRevocacion} ms; cierre de Ana=${r.status} ${r.body?.error?.details?.codigo} (${r.ms} ms)`);
+          // Re-evaluó DENTRO del lock: ve a Martín suspendido, es la última operativa y se bloquea.
+          expect(r.status).toBe(409);
+          expect(r.body.error.details.codigo).toBe("COBROS_PENDIENTES");
+          await verificarSinCierreParcial(cajaAna);
+          await verificarSinCierreParcial(cajaMartin);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+        });
+
+        it("esc. 44: el cierre de Ana se serializa antes de que confirme la revocación de Martín; el cierre es terminal y la revocación no se frena", async () => {
+          const { cajaAna, cajaMartin, pendienteId } = await prepararAnaYMartin();
+
+          // La revocación de Martín ya tiene sus locks pero todavía no confirmó.
+          const revocacion = revocacionEnVuelo(F.u.rev);
+          await revocacion.gate.enVuelo;
+
+          // Ana cierra: Martín aún es operativo, así que es una caja válida para cerrar con pendientes en la sucursal.
+          const cierreAna = await cerrar(F.u.c1, F.suc.A, { montoCierre: 1000 });
+          anotar(`15c (44) cierre de Ana con la revocación de Martín sin confirmar: ${cierreAna.status} (${cierreAna.ms} ms); pendientesInformados=${cierreAna.body?.pendientesInformados}`);
+          expect(cierreAna.status, JSON.stringify(cierreAna.body)).toBe(200);
+          expect(cierreAna.body.pendientesInformados).toBe(1);
+          expect(cierreAna.body.arqueo.tipoCierre).toBe("ORDINARIO");
+          const fotoCierre = JSON.stringify(await prisma.caja.findUniqueOrThrow({ where: { Id: cajaAna } }));
+
+          // Ahora confirma la revocación: no se bloquea ni se revierte, y no toca el cierre ya confirmado.
+          revocacion.gate.abrir();
+          await revocacion.tx;
+          expect((await prisma.usuario.findUniqueOrThrow({ where: { Id: F.u.rev.id } })).EstaBloqueado).toBe(true);
+          expect(JSON.stringify(await prisma.caja.findUniqueOrThrow({ where: { Id: cajaAna } }))).toBe(fotoCierre);
+          await verificarCierreConsistente(cajaAna);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+
+          // Martín queda suspendido (no opera ni cierra de forma ordinaria) y su caja sigue abierta, sin mutación retroactiva.
+          const antes = await contarFilas();
+          expect((await cobrarPendiente(F.u.rev, F.suc.A, pendienteId)).status).toBe(403);
+          expect((await cerrar(F.u.rev, F.suc.A, { montoCierre: 1000 })).status).toBe(403);
+          expect(await deltaFilas(antes)).toEqual(SIN_CAMBIOS);
+          await verificarSinCierreParcial(cajaMartin);
+
+          // Recuperación posterior: supervisión, sin tocar el cierre de Ana.
+          const ex = await cierreExcepcional(F.suc.A, cajaMartin, 1000, "Martín revocado después del cierre de Ana (prueba CAJA-002)");
+          expect(ex.status, JSON.stringify(ex.body)).toBe(200);
+          expect(ex.body.pendientesExceptuados).toBe(1);
+          expect(JSON.stringify(await prisma.caja.findUniqueOrThrow({ where: { Id: cajaAna } }))).toBe(fotoCierre);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+        });
+
+        it("esc. 43/44: carrera real del cierre de Ana con la revocación de Martín: el resultado es uno de los dos órdenes y siempre consistente", async () => {
+          const { cajaAna, cajaMartin, pendienteId } = await prepararAnaYMartin();
+
+          const [cierreAna, bloqueo] = await Promise.all([
+            cerrar(F.u.c1, F.suc.A, { montoCierre: 1000 }),
+            bloquearUsuario(F.u.admin, F.u.rev),
+          ]);
+          anotar(`15d carrera cierre de Ana vs revocación de Martín: cierre=${cierreAna.status} ${cierreAna.body?.error?.details?.codigo ?? ""} (${cierreAna.ms} ms); revocación=${bloqueo.status} (${bloqueo.ms} ms)`);
+          // La revocación nunca se bloquea ni se revierte por motivos comerciales.
+          expect(bloqueo.status).toBe(200);
+          expect((await prisma.usuario.findUniqueOrThrow({ where: { Id: F.u.rev.id } })).EstaBloqueado).toBe(true);
+
+          if (cierreAna.status === 200) {
+            // Orden 44: el cierre de Ana se serializó antes y es terminal.
+            expect(cierreAna.body.pendientesInformados).toBe(1);
+            await verificarCierreConsistente(cajaAna);
+          } else {
+            // Orden 43: Ana ve a Martín suspendido y se bloquea por ser la última operativa.
+            expect(cierreAna.status).toBe(409);
+            expect(cierreAna.body.error.details.codigo).toBe("COBROS_PENDIENTES");
+            await verificarSinCierreParcial(cajaAna);
+          }
+          // En los dos órdenes: Martín suspendido, su caja abierta y la pendiente sin tocar.
+          const antes = await contarFilas();
+          expect((await cobrarPendiente(F.u.rev, F.suc.A, pendienteId)).status).toBe(403);
+          expect(await deltaFilas(antes)).toEqual(SIN_CAMBIOS);
+          await verificarSinCierreParcial(cajaMartin);
+          expect(await estadoDe(pendienteId)).toBe(ESTADO_FACTURA.PENDIENTE);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+      });
+
+      // ---------------------------------------------------------------------
+      describe("16. D1: escrituras de distintos cajeros no se esperan; apertura y cierre sí", () => {
+        const ef = (monto: number): Pago[] => [{ tipoPago: TIPO_PAGO.EFECTIVO, monto }];
+
+        it("D1: la venta (y el gasto) de un cajero avanza sin esperar mientras la venta de otro cajero de la misma sucursal sigue abierta", async () => {
+          await abrirPropia(F.u.c1, F.suc.A);
+          await abrirPropia(F.u.c3, F.suc.A);
+          // Referencia: la misma venta sola.
+          const sola = await vender(F.u.c3, F.suc.A, ef(100), TIPO_COMPROBANTE_VENTA.FACTURA_C);
+          expect(sola.status).toBe(201);
+
+          // Tipos distintos (B y C) para no compartir el lock del contador, que no es el de la sucursal.
+          const gate = nuevoGate();
+          const enVuelo = ventaEnVuelo(F.u.c1, F.suc.A, ef(100), gate, TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          await esperarEnVuelo(enVuelo, gate);
+          const seg = seguimiento(enVuelo);
+
+          const libre = await vender(F.u.c3, F.suc.A, ef(200), TIPO_COMPROBANTE_VENTA.FACTURA_C);
+          const gasto = await gastar(F.u.c3, F.suc.A, ef(30));
+          const hayEsperaDeSucursal = await hayEspera(claveCajaSucursal(F.tenantId, F.suc.A));
+          // La venta de c1 sigue retenida con su lock compartido: las de c3 terminaron mientras tanto.
+          const retenidaSigue = !seg.terminado;
+          gate.abrir();
+          const retenida = await enVuelo;
+          anotar(
+            `16a D1 dos cajeros, misma sucursal: venta sola=${sola.ms} ms; venta con otra en vuelo=${libre.status} (${libre.ms} ms); gasto=${gasto.status} (${gasto.ms} ms); retenida=${retenida.status} (${retenida.ms} ms); espera en caja:=${hayEsperaDeSucursal}`,
+          );
+          expect(retenidaSigue).toBe(true);
+          expect(libre.status, JSON.stringify(libre.body)).toBe(201);
+          expect(gasto.status, JSON.stringify(gasto.body)).toBe(200);
+          expect(retenida.status).toBe(201);
+          expect(hayEsperaDeSucursal).toBe(false);
+          // Si esperara, daría 409 a los 5 s de lock_timeout; el margen es generoso (2x la venta sola + 2 s).
+          expect(JSON.stringify(libre.body)).not.toMatch(/CONCURRENCIA/);
+          expect(libre.ms).toBeLessThan(sola.ms * 2 + 2000);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        it("D1: una apertura (exclusiva) espera a la venta en vuelo de otro cajero y recién después abre", async () => {
+          await abrirPropia(F.u.c1, F.suc.A);
+          const gate = nuevoGate();
+          const enVuelo = ventaEnVuelo(F.u.c1, F.suc.A, ef(100), gate);
+          await esperarEnVuelo(enVuelo, gate);
+
+          const apertura = abrir(F.u.c3, F.suc.A);
+          const seg = seguimiento(apertura);
+          const t0 = await esperarHasta(() => hayEspera(claveCajaSucursal(F.tenantId, F.suc.A)));
+          await dormir(800);
+          expect(seg.terminado).toBe(false);
+          gate.abrir();
+          const [v, a] = await Promise.all([enVuelo, apertura]);
+          anotar(`16b D1 apertura esperó a la venta en vuelo: en espera tras ${t0} ms; venta=${v.status}; apertura=${a.status} (${a.ms} ms)`);
+          expect(v.status).toBe(201);
+          expect(a.status, JSON.stringify(a.body)).toBe(200);
+          expect(a.body.caja.ModalidadCaja).toBe("POR_USUARIO");
+          expect(await cajasAbiertas(F.suc.A)).toHaveLength(2);
+        });
+
+        it("D1: el cierre (exclusivo) de un cajero espera a la venta en vuelo de otro de la sucursal; ninguna de las dos cajas se mezcla", async () => {
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const cajaC3 = await abrirPropia(F.u.c3, F.suc.A, 1000);
+          const gate = nuevoGate();
+          const enVuelo = ventaEnVuelo(F.u.c1, F.suc.A, ef(100), gate);
+          await esperarEnVuelo(enVuelo, gate);
+
+          const cierre = cerrar(F.u.c3, F.suc.A, { montoCierre: 1000 });
+          const seg = seguimiento(cierre);
+          const t0 = await esperarHasta(() => hayEspera(claveCajaSucursal(F.tenantId, F.suc.A)));
+          await dormir(800);
+          expect(seg.terminado).toBe(false);
+          gate.abrir();
+          const [v, c] = await Promise.all([enVuelo, cierre]);
+          anotar(`16c D1 cierre esperó a la venta en vuelo de otro cajero: en espera tras ${t0} ms; venta=${v.status}; cierre=${c.status} (${c.ms} ms)`);
+          expect(v.status).toBe(201);
+          expect(c.status, JSON.stringify(c.body)).toBe(200);
+          await verificarCierreConsistente(cajaC3);
+          // La venta de c1 quedó en la caja de c1, que sigue abierta con su movimiento.
+          await verificarSinCierreParcial(cajaC1);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaC1 } })).toBe(1);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaC3 } })).toBe(0);
+        });
+
+        it("D1: una apertura o cierre en curso (exclusivo) hace esperar a las escrituras de los dos cajeros, que luego avanzan juntas sin esperarse", async () => {
+          const cajaC1 = await abrirPropia(F.u.c1, F.suc.A, 1000);
+          const cajaC3 = await abrirPropia(F.u.c3, F.suc.A, 1000);
+          const retenida = retener((tx) => bloquearClave(tx, claveCajaSucursal(F.tenantId, F.suc.A)));
+          await retenida.gate.enVuelo;
+
+          const v1 = vender(F.u.c1, F.suc.A, ef(100), TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          const v3 = vender(F.u.c3, F.suc.A, ef(200), TIPO_COMPROBANTE_VENTA.FACTURA_C);
+          const seg1 = seguimiento(v1);
+          const seg3 = seguimiento(v3);
+          const t0 = await esperarHasta(() => hayEspera(claveCajaSucursal(F.tenantId, F.suc.A)));
+          await dormir(800);
+          expect(seg1.terminado).toBe(false);
+          expect(seg3.terminado).toBe(false);
+          retenida.gate.abrir();
+          await retenida.tx;
+          const [r1, r3] = await Promise.all([v1, v3]);
+          anotar(`16d D1 dos escrituras esperaron a la operación exclusiva: en espera tras ${t0} ms; c1=${r1.status} (${r1.ms} ms), c3=${r3.status} (${r3.ms} ms)`);
+          expect(r1.status, JSON.stringify(r1.body)).toBe(201);
+          expect(r3.status, JSON.stringify(r3.body)).toBe(201);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaC1 } })).toBe(1);
+          expect(await prisma.movimiento.count({ where: { CajaId: cajaC3 } })).toBe(1);
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        /** COMPARTIDA (sucursal C): c1 es el responsable; c2, un operador. */
+        async function abrirCompartida() {
+          const apertura = await abrir(F.u.c1, F.suc.C, 1000);
+          expect(apertura.status, JSON.stringify(apertura.body)).toBe(200);
+          expect(apertura.body.caja.ModalidadCaja).toBe("COMPARTIDA");
+          return BigInt(apertura.body.caja.Id);
+        }
+
+        it("D1 en COMPARTIDA: el lock de sucursal es compartido (sin espera advisory), pero dos escrituras de la MISMA caja se ordenan por su fila", async () => {
+          // Plan D1: "dos escrituras sobre la misma caja ya se ordenan por la fila de Caja en el reclamo".
+          // El lock de sucursal compartido no las serializa; la fila de Caja (updateMany del reclamo) sí.
+          const cajaC = await abrirCompartida();
+          const gate = nuevoGate();
+          const enVuelo = ventaEnVuelo(F.u.c1, F.suc.C, ef(100), gate, TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          await esperarEnVuelo(enVuelo, gate);
+          const seg = seguimiento(enVuelo);
+
+          const operador = vender(F.u.c2, F.suc.C, ef(200), TIPO_COMPROBANTE_VENTA.FACTURA_C);
+          const segOperador = seguimiento(operador);
+          const t0 = await esperarHasta(hayEsperaDeFila);
+          const esperaAdvisory = await hayEspera(claveCajaSucursal(F.tenantId, F.suc.C));
+          await dormir(500);
+          expect(segOperador.terminado).toBe(false);
+          expect(seg.terminado).toBe(false);
+          gate.abrir();
+          const [retenida, op] = await Promise.all([enVuelo, operador]);
+          anotar(`16e D1 COMPARTIDA: el operador esperó la fila de Caja (tras ${t0} ms) y NO el lock de sucursal (espera advisory=${esperaAdvisory}); operador=${op.status} (${op.ms} ms); retenida=${retenida.status} (${retenida.ms} ms)`);
+          expect(esperaAdvisory).toBe(false);
+          expect(retenida.status).toBe(201);
+          expect(op.status, JSON.stringify(op.body)).toBe(201);
+          // Las dos entraron en la misma caja compartida, cada una a nombre de quien la hizo.
+          const movs = await prisma.movimiento.findMany({ where: { CajaId: cajaC } });
+          expect(new Set(movs.map((m) => m.UsuarioId))).toEqual(new Set([F.u.c1.id, F.u.c2.id]));
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
+
+        /**
+         * HALLAZGO (producción, `handler.ts:40-50`): la espera por la fila de Caja (reclamo `updateMany`)
+         * vence con `lock_timeout` (55P03) y Prisma la reporta como `PrismaClientUnknownRequestError` SIN
+         * `code` ni `meta.code`: `isConcurrencyError` no la reconoce y el cliente recibe 500 en lugar del 409
+         * CONCURRENCIA. Antes de D1 el que esperaba lo hacía en el lock advisory (`$executeRaw` -> P2010 con
+         * `meta.code`), que sí se traduce. El 55P03 del ORM se mapea en `isConcurrencyError` (handler.ts).
+         */
+        it("D1 en COMPARTIDA: si el operador espera más de 5 s la fila de Caja, la respuesta es 409 CONCURRENCIA", async () => {
+          await abrirCompartida();
+          const gate = nuevoGate();
+          const enVuelo = ventaEnVuelo(F.u.c1, F.suc.C, ef(100), gate, TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          await esperarEnVuelo(enVuelo, gate);
+          try {
+            const operador = vender(F.u.c2, F.suc.C, ef(200), TIPO_COMPROBANTE_VENTA.FACTURA_C);
+            await esperarHasta(hayEsperaDeFila);
+            await dormir(6500); // más que el lock_timeout de 5 s
+            const op = await operador;
+            anotar(`16e' operador tras >5 s de espera por la fila de Caja: ${op.status} ${JSON.stringify(op.body?.error ?? op.body)}`);
+            expect(op.status).toBe(409);
+            expect(op.body.error.details.motivo).toBe("CONCURRENCIA");
+          } finally {
+            gate.abrir();
+            await enVuelo;
+          }
+        });
+
+        it("medición: dos ventas simultáneas del mismo tipo de dos cajeros (comparten el lock del contador, no el de la sucursal)", async () => {
+          await abrirPropia(F.u.c1, F.suc.A);
+          await abrirPropia(F.u.c3, F.suc.A);
+          const sola = await vender(F.u.c1, F.suc.A, ef(100), TIPO_COMPROBANTE_VENTA.FACTURA_B);
+          expect(sola.status).toBe(201);
+
+          const t0 = Date.now();
+          const [a, b] = await Promise.all([
+            vender(F.u.c1, F.suc.A, ef(100), TIPO_COMPROBANTE_VENTA.FACTURA_B),
+            vender(F.u.c3, F.suc.A, ef(200), TIPO_COMPROBANTE_VENTA.FACTURA_B),
+          ]);
+          const total = Date.now() - t0;
+          anotar(`16f medición mismo tipo, dos cajeros: sola=${sola.ms} ms; c1=${a.status} (${a.ms} ms), c3=${b.status} (${b.ms} ms); total=${total} ms`);
+          for (const r of [a, b]) {
+            expect([201, 409]).toContain(r.status);
+            if (r.status === 409) expect(r.body.error.details.motivo).toBe("CONCURRENCIA");
+          }
+          expect(await auditarHuerfanos()).toEqual([]);
+        });
       });
     });
   },

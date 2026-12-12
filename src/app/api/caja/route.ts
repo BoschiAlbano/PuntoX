@@ -12,11 +12,15 @@ import { bloquearClaveCompartida, configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
 import {
   claveCajaConfig,
+  consultarCajaPorId,
   consultarSesionCaja,
   nombreResponsable,
   resolverSesionCaja,
 } from "@/lib/caja/sesionCaja";
-import { resolverModalidadSucursal } from "@/lib/caja/configuracionModalidad";
+import {
+  resolverModalidadSucursal,
+  type ModalidadCaja,
+} from "@/lib/caja/configuracionModalidad";
 import {
   conciliarProyecciones,
   construirAgregado,
@@ -24,12 +28,10 @@ import {
   exigirIntegridadFinanciera,
   leerFilasMonetarias,
   resumirCaja,
-  totalizarCajas,
   VERSION_RESUMEN_CIERRE,
 } from "@/lib/caja/resumenFinanciero";
 import { calcularArqueo, MOTIVO_MAX } from "@/lib/caja/calcularArqueo";
-import { consultarPendientesCaja, exigirSinPendientes } from "@/lib/caja/pendientesCaja";
-import { rangoDiaArgentina } from "@/lib/utils/rangoFechas";
+import { resolverPendientesCierre } from "@/lib/caja/pendientesCaja";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import type { Prisma } from "../../../../prisma/generated/prisma";
 
@@ -109,6 +111,13 @@ export const cerrarCajaSchema = z
 // Función helper para calcular la Ganancia de Ventas de una caja específica
 import { calcularGananciaVentasCaja } from "@/lib/caja/ganancias";
 
+/** Mensaje del catálogo (§7.2) para quien no tiene caja propia en POR_USUARIO. */
+const MENSAJE_SIN_CAJA_PROPIA =
+  "No tenés una caja abierta en esta sucursal. Abrí tu caja para operar.";
+
+/** Caja que se cierra: la propia (ordinario) o la que indica `cajaId` (excepcional). */
+type CajaACerrar = Prisma.CajaGetPayload<object>;
+
 /** Id (de sucursal o de caja) del query string: solo dígitos (hasta 18) y mayor a 0; si no, null. */
 function parsearSucursalId(valor: string | null): bigint | null {
   if (!valor || !/^\d{1,18}$/.test(valor.trim())) return null;
@@ -122,6 +131,14 @@ function parsearSucursalId(valor: string | null): bigint | null {
  * sucursal o supervisión de consulta (`caja_supervision` page+get; ADMINISTRADOR y
  * SUPERADMIN ven todas las sucursales de su comercio). Lo histórico sin sucursal
  * sólo lo ve ADMINISTRADOR/SUPERADMIN del comercio.
+ *
+ * Si se pasa `caja` y es una caja POR_USUARIO de otro titular, además se exige
+ * supervisión con acceso a su sucursal (`consultarCajaPorId`, CAJA2 escenario 26):
+ * con `caja:get` a secas solo se ve la caja propia.
+ *
+ * Devuelve si el usuario supervisa (alcance total o `caja_supervision` page+get con
+ * acceso a la sucursal) y su id, para filtrar el listado: sin supervisión no se
+ * listan las cajas POR_USUARIO ajenas.
  */
 async function exigirConsultaDeCaja(params: {
   tenantId: number;
@@ -130,12 +147,14 @@ async function exigirConsultaDeCaja(params: {
   esAdministrador: boolean;
   /** 404 cuando la sucursal no es del comercio (por defecto, el de una caja puntual). */
   noEncontrada?: string;
-}): Promise<void> {
+  /** Caja puntual que se quiere ver (`?id=`); sin ella solo se autoriza la sucursal. */
+  caja?: { Id: bigint; ModalidadCaja: string; UsuarioAperturaId: bigint };
+}): Promise<{ supervisa: boolean; usuarioId: bigint | null }> {
   if (params.sucursalId === null) {
     if (!params.esAdministrador) {
       throw createError.forbidden("No tenés acceso a esta caja");
     }
-    return;
+    return { supervisa: true, usuarioId: null };
   }
 
   const usuario = await prisma.usuario.findFirst({
@@ -161,13 +180,31 @@ async function exigirConsultaDeCaja(params: {
         where: { Id: params.sucursalId, TenantId: BigInt(params.tenantId), EstaEliminado: true },
         select: { Id: true },
       });
-      if (eliminada) return;
+      if (eliminada) return { supervisa: true, usuarioId: usuario.Id };
     }
     throw createError.notFound(params.noEncontrada ?? "Caja no encontrada");
   }
   if (!sesion.capacidades.consultar) {
     throw createError.forbidden("No tenés acceso a la caja de esta sucursal");
   }
+
+  // POR_USUARIO: la caja de otro cajero solo la ve la supervisión (el titular, la suya).
+  const { caja } = params;
+  if (
+    caja &&
+    caja.ModalidadCaja === "POR_USUARIO" &&
+    caja.UsuarioAperturaId !== usuario.Id
+  ) {
+    await consultarCajaPorId(prisma, {
+      tenantId: params.tenantId,
+      usuarioId: usuario.Id,
+      cajaId: caja.Id,
+    });
+  }
+  return {
+    supervisa: params.esAdministrador || sesion.autorizacion.supervisarConsulta,
+    usuarioId: usuario.Id,
+  };
 }
 
 // GET: Obtener caja actual o historial
@@ -180,8 +217,8 @@ async function exigirConsultaDeCaja(params: {
 export async function GET(req: NextRequest) {
   try {
     // Sin `permission`: se conserva sesión y suscripción, pero el permiso de lectura
-    // NO se decide con las claves de la sesión. Cada variante (?id=, soloAbierta,
-    // resumenDia y el listado) lo resuelve acá con `consultarSesionCaja` (releído de
+    // NO se decide con las claves de la sesión. Cada variante (?id=, soloAbierta y
+    // el listado) lo resuelve acá con `consultarSesionCaja` (releído de
     // la base, sin locks): `caja:get` o supervisión page+get con acceso a la
     // sucursal; ADMINISTRADOR y SUPERADMIN, todas las del comercio.
     const { tenantId, user, isAdministrador, isSuperAdmin } = await getAuthContext({
@@ -192,7 +229,6 @@ export async function GET(req: NextRequest) {
     const cajaId = searchParams.get("id");
     const soloAbierta = searchParams.get("soloAbierta") === "true";
     const historial = searchParams.get("historial") === "true";
-    const resumenDia = searchParams.get("resumenDia") === "true";
     const pagination = parsePaginationParams(req);
 
     const sucursalIdParam = req.nextUrl.searchParams.get("sucursalId");
@@ -313,6 +349,7 @@ export async function GET(req: NextRequest) {
         authUserId: user.id,
         sucursalId: caja.SucursalId,
         esAdministrador: !!(isAdministrador || isSuperAdmin),
+        caja,
       });
 
       // Formatear nombre completo del usuario
@@ -410,7 +447,8 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Si se solicita la caja abierta de la sucursal (cualquier usuario/turno)
+    // Si se solicita la caja abierta de la sucursal: la de la sucursal en TURNO_UNICO y
+    // COMPARTIDA; en POR_USUARIO, la propia del usuario (nunca la de otro cajero).
     if (soloAbierta) {
       const usuario = await prisma.usuario.findFirst({
         where: {
@@ -453,6 +491,9 @@ export async function GET(req: NextRequest) {
 
       const sesionDto = {
         modalidad: sesion.modalidad,
+        // Modalidad de las cajas abiertas de la sucursal, aunque ninguna sea la del
+        // usuario: en POR_USUARIO sin caja propia sirve para decir "Abrí tu caja".
+        modalidadCajasAbiertas: sesion.modalidadCajasAbiertas,
         responsable: sesion.caja
           ? {
               id: Number(sesion.caja.UsuarioAperturaId),
@@ -472,6 +513,11 @@ export async function GET(req: NextRequest) {
               SucursalId: sesion.caja.SucursalId,
               EstaEliminado: false,
               FechaCierre: null,
+              // POR_USUARIO: nunca se lee una caja con otro titular (el resolver ya
+              // devuelve la propia; esto es defensa extra).
+              ...(sesion.modalidad === "POR_USUARIO"
+                ? { UsuarioAperturaId: usuario.Id }
+                : {}),
             },
             include: {
               // Cantidad total de movimientos: la lista de abajo está paginada a 50.
@@ -550,7 +596,8 @@ export async function GET(req: NextRequest) {
       }
 
       // Aviso "caja abierta por otro usuario" solo en TURNO_UNICO y solo a quien
-      // podría operar: en COMPARTIDA se trabaja sobre la misma caja, y quien solo
+      // podría operar: en COMPARTIDA se trabaja sobre la misma caja, en POR_USUARIO
+      // cada cajero tiene la suya (que haya otras abiertas es lo normal), y quien solo
       // consulta o supervisa no tiene un turno que empezar.
       if (
         sesion.modalidad === "TURNO_UNICO" &&
@@ -673,216 +720,6 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Resumen del día de UNA sucursal (día calendario en hora Argentina), calculado
-    // con el clasificador de FormaPago: no suma acumuladores ni cuenta corriente.
-    if (resumenDia) {
-      const usuario = await prisma.usuario.findFirst({
-        where: {
-          AuthUserId: user.id,
-          TenantId: BigInt(tenantId),
-          EstaEliminado: false,
-        },
-        select: { Id: true },
-      });
-
-      if (!usuario) {
-        return NextResponse.json(
-          { error: "Usuario no encontrado" },
-          { status: 401 },
-        );
-      }
-
-      const sucursalSolicitada = parsearSucursalId(sucursalIdParam);
-      if (sucursalSolicitada === null) {
-        throw createError.validation("Indicá la sucursal (sucursalId)");
-      }
-
-      // Sucursal autorizada: releída de la base, sin locks (lectura de pantalla).
-      const sesion = await consultarSesionCaja(prisma, {
-        tenantId,
-        usuarioId: usuario.Id,
-        sucursalId: sucursalSolicitada,
-      });
-      if (!sesion.autorizacion.sucursalDelTenant) {
-        throw createError.notFound("Sucursal no encontrada");
-      }
-      if (!sesion.capacidades.consultar) {
-        throw createError.forbidden("No tenés acceso a la caja de esta sucursal");
-      }
-
-      // El servidor corre en UTC: el día se cuenta en hora Argentina.
-      const { fecha, desde, hasta } = rangoDiaArgentina();
-
-      const cajasDelDia = await prisma.caja.findMany({
-        where: {
-          TenantId: BigInt(tenantId),
-          SucursalId: sucursalSolicitada,
-          EstaEliminado: false,
-          FechaApertura: {
-            gte: desde,
-            lt: hasta,
-          },
-        },
-        include: {
-          DetalleCaja: {
-            where: { EstaEliminado: false },
-          },
-          Usuario_Caja_UsuarioAperturaIdToUsuario: {
-            select: {
-              Id: true,
-              Nombre: true,
-              Persona_Empleado: {
-                select: {
-                  Persona: {
-                    select: {
-                      Nombre: true,
-                      Apellido: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
-          Usuario_Caja_UsuarioCierreIdToUsuario: {
-            select: {
-              Id: true,
-              Nombre: true,
-              Persona_Empleado: {
-                select: {
-                  Persona: {
-                    select: {
-                      Nombre: true,
-                      Apellido: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-        orderBy: { FechaApertura: "asc" },
-      });
-
-      // Abierta: ledger vigente; cerrada con snapshot: el snapshot; cerrada
-      // anterior al snapshot (legacy): sin desglose, no se reconstruye.
-      const resumenes = await Promise.all(
-        cajasDelDia.map((c) => resumirCaja(prisma, c)),
-      );
-
-      const totales = totalizarCajas(
-        resumenes.map((r) => ({
-          montoInicial: r.resumenFinanciero.montoInicial,
-          filas: r.resumenFinanciero.filas,
-          cuentaCorriente: r.resumenFinanciero.cuentaCorriente,
-        })),
-      );
-
-      // Formatear nombre completo del usuario
-      const formatearNombreUsuario = (usuario: any) => {
-        if (!usuario) return null;
-        const persona = usuario.Persona_Empleado?.[0]?.Persona;
-        if (persona) {
-          return `${persona.Nombre} ${persona.Apellido}`.trim();
-        }
-        return usuario.Nombre || null;
-      };
-
-      // Obtener ganancia de ventas por cada caja
-      const cajasGanancias = await Promise.all(
-        cajasDelDia.map(c => calcularGananciaVentasCaja(c.Id))
-      );
-      const gananciaVentasTotal = cajasGanancias.reduce((a, b) => a + b, 0);
-
-      const efectivoDe = (idx: number, dir: "entradas" | "salidas") => {
-        const medio = resumenes[idx].resumenFinanciero.totales?.porMedio.find(
-          (m) => m.tipoPago === 1,
-        );
-        return Number(medio?.[dir] ?? 0);
-      };
-
-      return NextResponse.json({
-        resumenDia: {
-          /** Día calendario en hora Argentina (YYYY-MM-DD). */
-          fecha,
-          sucursalId: Number(sucursalSolicitada),
-          cantidadCajas: cajasDelDia.length,
-          /** Cajas cerradas antes del snapshot: sin desglose, no entran a los importes por medio. */
-          cantidadCajasLegacy: resumenes.filter((r) => r.resumenFinanciero.legacy).length,
-          /** Falso si alguna caja abierta tiene pagos con asociación inconsistente. */
-          integro: resumenes.every((r) => r.resumenFinanciero.integro),
-          inconsistencias: resumenes.flatMap((r, idx) =>
-            r.inconsistencias.map((i) => ({ cajaId: Number(cajasDelDia[idx].Id), ...i })),
-          ),
-          totales: {
-            montoInicial: Number(totales.montoInicial),
-            totalEntradaEfectivo: Number(totales.entradaEfectivo),
-            totalSalidaEfectivo: Number(totales.salidaEfectivo),
-            totalEntradaTarjeta: Number(totales.entradaTarjeta),
-            totalSalidaTarjeta: Number(totales.salidaTarjeta),
-            totalEntradaCheque: Number(totales.entradaCheque),
-            totalSalidaCheque: Number(totales.salidaCheque),
-            totalEntradaTransf: Number(totales.entradaTransf),
-            totalSalidaTransf: Number(totales.salidaTransf),
-            /** Compatibilidad: `Caja.Ganancia` se escribe una vez al abrir (siempre 0); NO es ganancia real. */
-            ganancia: cajasDelDia.reduce((a, c) => a + Number(c.Ganancia), 0),
-            efectivo: Number(totales.efectivo),
-            tarjeta: Number(totales.tarjeta),
-            cheque: Number(totales.cheque),
-            transferencia: Number(totales.transferencia),
-            /** Crédito de cuenta corriente: informativo, NO es dinero y no entra en `totalCaja`. */
-            cuentaCorriente: {
-              creditoOtorgado: Number(totales.creditoOtorgado),
-              creditoRecibido: Number(totales.creditoRecibido),
-            },
-            /** Efectivo + tarjeta + cheque + transferencia (sin cuenta corriente). */
-            totalCaja: Number(totales.totalCaja),
-            gananciaVentas: gananciaVentasTotal,
-          },
-          cajas: cajasDelDia.map((c, idx) => ({
-            Id: Number(c.Id),
-            FechaApertura: c.FechaApertura,
-            FechaCierre: c.FechaCierre,
-            MontoInicial: Number(c.MontoInicial),
-            MontoCierre: c.MontoCierre ? Number(c.MontoCierre) : null,
-            origen: resumenes[idx].resumenFinanciero.origen,
-            legacy: resumenes[idx].resumenFinanciero.legacy,
-            efectivoEsperado:
-              resumenes[idx].resumenFinanciero.efectivoEsperado === null
-                ? null
-                : Number(resumenes[idx].resumenFinanciero.efectivoEsperado),
-            // Entradas/salidas de efectivo del ledger (null si la caja es legacy).
-            TotalEntradaEfectivo: resumenes[idx].resumenFinanciero.totales
-              ? efectivoDe(idx, "entradas")
-              : null,
-            TotalSalidaEfectivo: resumenes[idx].resumenFinanciero.totales
-              ? efectivoDe(idx, "salidas")
-              : null,
-            Ganancia: Number(c.Ganancia),
-            GananciaVentas: cajasGanancias[idx],
-            estaCerrada: !!c.FechaCierre,
-            UsuarioApertura: c.Usuario_Caja_UsuarioAperturaIdToUsuario
-              ? {
-                  Id: Number(c.Usuario_Caja_UsuarioAperturaIdToUsuario.Id),
-                  Nombre: c.Usuario_Caja_UsuarioAperturaIdToUsuario.Nombre,
-                  NombreCompleto: formatearNombreUsuario(
-                    c.Usuario_Caja_UsuarioAperturaIdToUsuario,
-                  ),
-                }
-              : null,
-            UsuarioCierre: c.Usuario_Caja_UsuarioCierreIdToUsuario
-              ? {
-                  Id: Number(c.Usuario_Caja_UsuarioCierreIdToUsuario.Id),
-                  Nombre: c.Usuario_Caja_UsuarioCierreIdToUsuario.Nombre,
-                  NombreCompleto: formatearNombreUsuario(
-                    c.Usuario_Caja_UsuarioCierreIdToUsuario,
-                  ),
-                }
-              : null,
-          })),
-        },
-      });
-    }
-
     // Listado de cajas: con sucursalId se autoriza igual que el resto (acceso releído
     // de la base; una sucursal sin acceso es 403, nunca cae al listado "sin sucursal").
     // Sin sucursalId solo se listan las cajas históricas sin sucursal: únicamente
@@ -893,7 +730,7 @@ export async function GET(req: NextRequest) {
         throw createError.validation("La sucursal no es válida");
       }
     }
-    await exigirConsultaDeCaja({
+    const consulta = await exigirConsultaDeCaja({
       tenantId,
       authUserId: user.id,
       sucursalId,
@@ -906,6 +743,19 @@ export async function GET(req: NextRequest) {
       SucursalId: sucursalId,
       EstaEliminado: false,
     };
+
+    // Sin supervisión, las cajas POR_USUARIO ajenas no se listan (spec: `caja:get`
+    // no muestra cajas de otros). Va en el where, así `count` y la paginación coinciden.
+    if (!consulta.supervisa && consulta.usuarioId !== null) {
+      where.AND = [
+        {
+          OR: [
+            { ModalidadCaja: { not: "POR_USUARIO" } },
+            { UsuarioAperturaId: consulta.usuarioId },
+          ],
+        },
+      ];
+    }
 
     if (historial) {
       where.FechaCierre = { isNot: null };
@@ -1048,15 +898,10 @@ export async function POST(req: NextRequest) {
         if (!modalidad) {
           throw createError.notFound("Sucursal no encontrada o inactiva");
         }
-        if (!modalidad.disponibleEnEtapa1) {
-          throw createError.conflict(
-            "La modalidad de caja por usuario todavía no está disponible. Cambiá la modalidad de la sucursal a Turno único o Compartida",
-            { modalidad: modalidad.modalidadCajaEfectiva },
-          );
-        }
-
-        // Una sola sesión por sucursal en TURNO_UNICO y COMPARTIDA (y CAJA-4 por sucursal).
-        // Una caja propia abierta en OTRA sucursal no impide abrir esta.
+        // `sesion.caja` es la caja abierta que le toca al usuario en ESTA sucursal:
+        // - TURNO_UNICO y COMPARTIDA: la única de la sucursal (de quien sea).
+        // - POR_USUARIO: solo la propia (CAJA-4); las de otros cajeros no impiden abrir.
+        // Una caja propia abierta en OTRA sucursal tampoco impide abrir esta.
         if (sesion.caja) return { cajaAbierta: sesion.caja, nuevaCaja: null };
 
         const nuevaCaja = await tx.caja.create({
@@ -1112,10 +957,12 @@ export async function POST(req: NextRequest) {
       const nombreApertura = nombreResponsable(cajaAbierta) ?? "otro usuario";
       const esPropia = cajaAbierta.UsuarioAperturaId === usuario.Id;
       const esCompartida = cajaAbierta.ModalidadCaja === "COMPARTIDA";
+      const esTurnoUnico = cajaAbierta.ModalidadCaja === "TURNO_UNICO";
 
       // Aviso de advertencia solo en TURNO_UNICO (hay un turno anterior que cerrar);
-      // anti-spam: solo si no hay una sin leer para esta caja.
-      if (!esCompartida && !esPropia) {
+      // anti-spam: solo si no hay una sin leer para esta caja. En POR_USUARIO el 409
+      // es siempre por la caja propia y no avisa a nadie.
+      if (esTurnoUnico && !esPropia) {
         const cajaIdStr = cajaAbierta.Id.toString();
         const existingNotif = await prisma.notificacion.findFirst({
           where: {
@@ -1202,12 +1049,18 @@ function nombreCompletoUsuario(usuario: {
 }
 
 /**
- * PATCH /api/caja?accion=cerrar&sucursalId=... — cierre terminal de la caja de la
- * sucursal (SPEC-CAJA-001 T12).
+ * PATCH /api/caja?accion=cerrar&sucursalId=... — cierre terminal de una caja de la
+ * sucursal (SPEC-CAJA-001 T12, SPEC-CAJA-002 T07).
  *
- * Body ordinario: `{ montoCierre, motivoDiferencia? }` (solo el responsable).
+ * Body ordinario: `{ montoCierre, motivoDiferencia? }`: cierra la caja PROPIA (en
+ * POR_USUARIO la del titular; en las otras, la de la sucursal si es el responsable).
  * Body excepcional: además `{ cajaId, motivoCierreExcepcional }` (supervisión:
- * `caja_supervision` page+get+set, ADMINISTRADOR o SUPERADMIN).
+ * `caja_supervision` page+get+set, ADMINISTRADOR o SUPERADMIN): cierra cualquier caja
+ * abierta de esa sucursal y del comercio. Quien no tiene el cierre excepcional recibe
+ * 403 sin que se lea la caja indicada (un `cajaId` ajeno nunca se cierra ni se lee).
+ *
+ * POR_USUARIO: con cobros pendientes, el ordinario se permite si quedan otras cajas
+ * operativas (`pendientesInformados`) y es 409 `COBROS_PENDIENTES` si es la última.
  *
  * Una sola transacción (30 s): timeout de locks -> sesión (auth compartida y
  * `caja:{tenant}:{sucursal}` exclusivo) -> capacidad -> cobros pendientes de la
@@ -1294,48 +1147,71 @@ export async function PATCH(req: NextRequest) {
           );
         }
 
-        const caja = sesion.caja;
-        if (!caja) {
-          throw createError.conflict("No hay una caja abierta en esta sucursal");
-        }
-        if (tipoCierre === "EXCEPCIONAL" && data.cajaId !== caja.Id) {
-          throw createError.conflict(
-            "La caja indicada no es la caja abierta de esta sucursal",
-          );
-        }
-        if (!sesion.modalidadDisponible) {
-          throw createError.conflict(
-            "La modalidad de esta caja todavía no está disponible",
-            { modalidad: sesion.modalidad },
-          );
-        }
-
-        if (tipoCierre === "ORDINARIO" && !capacidades.cerrarOrdinariamente) {
-          if (sesion.suspendida) {
-            throw createError.forbidden(
-              "La caja compartida está suspendida: el responsable ya no puede cerrarla. Pedí un cierre excepcional a supervisión",
-              { motivo: "SESION_SUSPENDIDA" },
+        // Ordinario: la caja propia (en POR_USUARIO el resolver sólo devuelve la del
+        // titular; en las otras, la de la sucursal). Excepcional: la caja que indica
+        // `cajaId`, validada acá contra el comercio, la sucursal y su estado.
+        let caja: CajaACerrar;
+        if (tipoCierre === "ORDINARIO") {
+          if (!sesion.caja) {
+            throw createError.conflict(
+              sesion.modalidadCajasAbiertas === "POR_USUARIO"
+                ? MENSAJE_SIN_CAJA_PROPIA
+                : "No hay una caja abierta en esta sucursal",
             );
           }
-          throw createError.forbidden(
-            `La caja está a cargo de ${nombreResponsable(caja) ?? "otro usuario"}: solo el responsable puede cerrarla. Si hace falta, pedí un cierre excepcional a supervisión`,
-            { motivo: "NO_ES_RESPONSABLE" },
-          );
-        }
-        if (tipoCierre === "EXCEPCIONAL" && !capacidades.cerrarExcepcionalmente) {
-          throw createError.forbidden(
-            "No tenés permiso para el cierre excepcional de esta caja",
-          );
+          caja = sesion.caja;
+          if (!capacidades.cerrarOrdinariamente) {
+            if (sesion.suspendida) {
+              throw createError.forbidden(
+                caja.ModalidadCaja === "POR_USUARIO"
+                  ? "La sesión de caja está suspendida por pérdida de autorización del responsable; requiere cierre excepcional supervisado o restitución."
+                  : "La caja compartida está suspendida: el responsable ya no puede cerrarla. Pedí un cierre excepcional a supervisión",
+                { motivo: "SESION_SUSPENDIDA" },
+              );
+            }
+            throw createError.forbidden(
+              caja.ModalidadCaja === "POR_USUARIO"
+                ? "No podés operar ni cerrar ordinariamente la caja de otro usuario."
+                : `La caja está a cargo de ${nombreResponsable(sesion.caja) ?? "otro usuario"}: solo el responsable puede cerrarla. Si hace falta, pedí un cierre excepcional a supervisión`,
+              { motivo: "NO_ES_RESPONSABLE" },
+            );
+          }
+        } else {
+          // Ya se exigió `cierreExcepcional` arriba: puede cerrar cualquier caja
+          // abierta de esta sucursal, no solo la suya.
+          const objetivo =
+            sesion.caja && sesion.caja.Id === data.cajaId
+              ? sesion.caja
+              : await tx.caja.findFirst({
+                  where: {
+                    Id: data.cajaId,
+                    TenantId: BigInt(tenantId),
+                    SucursalId: sucursalId,
+                    FechaCierre: null,
+                    UsuarioCierreId: null,
+                    EstaEliminado: false,
+                  },
+                });
+          if (!objetivo) {
+            throw createError.conflict(
+              "La caja indicada no es una caja abierta de esta sucursal",
+            );
+          }
+          caja = objetivo;
         }
 
         // Cobros pendientes de ESTA sucursal (tenant + sucursal). Los históricos sin
         // sucursal no bloquean: se informan aparte. V11: bloquean el cierre ordinario;
         // el excepcional (supervisión, motivo obligatorio) los exceptúa y los informa,
-        // sin tocar sus estados.
-        const pendientes =
-          tipoCierre === "EXCEPCIONAL"
-            ? await consultarPendientesCaja(tx, { tenantId, sucursalId })
-            : await exigirSinPendientes(tx, { tenantId, sucursalId });
+        // sin tocar sus estados. POR_USUARIO (CAJA2-RN-07): el ordinario sólo se
+        // bloquea si es la última caja operativa; si quedan otras, se informan.
+        const pendientes = await resolverPendientesCierre(tx, {
+          tenantId,
+          sucursalId,
+          cajaId: caja.Id,
+          modalidad: caja.ModalidadCaja as ModalidadCaja,
+          excepcional: tipoCierre === "EXCEPCIONAL",
+        });
 
         // Ledger completo (sin límite de 50) sobre la misma transacción y con el lock tomado.
         const filasLeidas = await leerFilasMonetarias(tx, {
@@ -1432,6 +1308,7 @@ export async function PATCH(req: NextRequest) {
           desfases,
           pendientesNoAsignados: pendientes.noAsignados,
           pendientesExceptuados: tipoCierre === "EXCEPCIONAL" ? pendientes.pendientes : 0,
+          pendientesInformados: pendientes.pendientesInformados,
         };
       },
       { timeout: 30000 },
@@ -1444,6 +1321,7 @@ export async function PATCH(req: NextRequest) {
       desfases,
       pendientesNoAsignados,
       pendientesExceptuados,
+      pendientesInformados,
     } = resultado;
 
     // Después del commit: nada de esto hace fallar el cierre ya confirmado.
@@ -1514,6 +1392,9 @@ export async function PATCH(req: NextRequest) {
       pendientesNoAsignados,
       // Pendientes de la sucursal que el cierre excepcional dejó sin cobrar.
       pendientesExceptuados,
+      // Pendientes de la sucursal que el cierre ordinario dejó sin tocar porque
+      // quedan otras cajas operativas (POR_USUARIO).
+      pendientesInformados,
     });
   } catch (error) {
     if (error instanceof z.ZodError) {

@@ -103,17 +103,53 @@ describe("EstadoSesionCaja", () => {
     expect(aviso).toHaveTextContent("Como supervisor podés hacer un cierre excepcional.");
   });
 
-  it("modalidad POR_USUARIO: avisa que no está disponible y es sólo consulta", () => {
+  it("modalidad POR_USUARIO, caja propia: chip de modalidad y rol, sin aviso de 'no disponible'", () => {
     render(
       <EstadoSesionCaja
-        sesion={sesion({ modalidad: "POR_USUARIO" })}
+        sesion={sesion({
+          modalidad: "POR_USUARIO",
+          esResponsable: true,
+          capacidades: capacidades({ operar: true, cerrarOrdinariamente: true }),
+        })}
         caja={cajaAbierta()}
         puedeCerrarExcepcional={false}
       />,
     );
     expect(screen.getByText("Caja por usuario")).toBeInTheDocument();
+    expect(screen.getByText("Es tu caja")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/todavía no está disponible/)).toBeNull();
+  });
+
+  it("modalidad POR_USUARIO suspendida: usa el mensaje del catálogo", () => {
+    render(
+      <EstadoSesionCaja
+        sesion={sesion({
+          modalidad: "POR_USUARIO",
+          esResponsable: true,
+          suspendida: true,
+          capacidades: capacidades({ operar: false }),
+        })}
+        caja={cajaAbierta()}
+        puedeCerrarExcepcional={false}
+      />,
+    );
+    expect(screen.getByText("Sesión suspendida")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "todavía no está disponible. Solo se puede consultar.",
+      "La sesión de caja está suspendida por pérdida de autorización del responsable; requiere cierre excepcional supervisado o restitución.",
+    );
+  });
+
+  it("modalidad POR_USUARIO sin poder cerrar: avisa que no es su caja (catálogo)", () => {
+    render(
+      <EstadoSesionCaja
+        sesion={sesion({ modalidad: "POR_USUARIO", capacidades: capacidades({ operar: false }) })}
+        caja={cajaAbierta()}
+        puedeCerrarExcepcional={false}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No podés operar ni cerrar ordinariamente la caja de otro usuario.",
     );
   });
 

@@ -76,14 +76,14 @@ describe("GET /api/configuracion", () => {
     expect(data.configuracion.razonSocial).toBe("Empresa Test");
   });
 
-  it("expone la modalidad de caja predeterminada y que está disponible", async () => {
+  it("expone la modalidad de caja predeterminada sin flag de disponibilidad", async () => {
     const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
     const { configuracion } = await res.json();
     expect(configuracion.modalidadCajaPredeterminada).toBe("COMPARTIDA");
-    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+    expect(configuracion).not.toHaveProperty("modalidadCajaPredeterminadaDisponible");
   });
 
-  it("un POR_USUARIO almacenado se informa pero figura no disponible (etapa 1)", async () => {
+  it("un POR_USUARIO almacenado se informa tal cual", async () => {
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
       Id: BigInt(1),
       ModalidadCajaPredeterminada: "POR_USUARIO",
@@ -91,7 +91,7 @@ describe("GET /api/configuracion", () => {
     const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
     const { configuracion } = await res.json();
     expect(configuracion.modalidadCajaPredeterminada).toBe("POR_USUARIO");
-    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(false);
+    expect(configuracion).not.toHaveProperty("modalidadCajaPredeterminadaDisponible");
   });
 
   it("lee la fila canónica del tenant de la sesión (última Id)", async () => {
@@ -258,12 +258,35 @@ describe("PUT /api/configuracion — modalidad de caja predeterminada", () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("POR_USUARIO → 400 claro (no está en etapa 1) y no guarda nada", async () => {
+  it("guarda POR_USUARIO en una transacción con caja-config primero", async () => {
+    tx.configuracion.update.mockResolvedValue({
+      Id: BigInt(1),
+      RazonSocial: "Empresa Test",
+      LocalidadId: BigInt(5),
+      MontoMaximoRetiroCaja: 0,
+      ModalidadCajaPredeterminada: "POR_USUARIO",
+    });
+    const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "POR_USUARIO" });
+    expect(res.status).toBe(200);
+    expect(ordenLocks[0]).toBe("caja-config:1");
+    expect(tx.configuracion.update).toHaveBeenCalledWith({
+      where: { Id: BigInt(1), TenantId: BigInt(1) },
+      data: { ModalidadCajaPredeterminada: "POR_USUARIO" },
+      select: { Id: true },
+    });
+    const { configuracion } = await res.json();
+    expect(configuracion.modalidadCajaPredeterminada).toBe("POR_USUARIO");
+    expect(configuracion).not.toHaveProperty("modalidadCajaPredeterminadaDisponible");
+  });
+
+  it("pasar a POR_USUARIO con caja abierta en una sucursal que hereda → 409 con la lista y sin guardar", async () => {
+    tx.sucursal.findMany.mockResolvedValue([{ Id: BigInt(2), Nombre: "Norte" }]);
+    tx.caja.findMany.mockResolvedValue([{ SucursalId: BigInt(2) }]);
     const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "POR_USUARIO" });
     const body = await res.json();
-    expect(res.status).toBe(400);
-    expect(body.error.message).toContain("todavía no está disponible");
-    expect(ordenLocks).toEqual([]);
+    expect(res.status).toBe(409);
+    expect(body.error.message).toContain("Norte");
+    expect(body.error.details.sucursales).toEqual([{ id: 2, nombre: "Norte" }]);
     expect(tx.configuracion.update).not.toHaveBeenCalled();
   });
 
@@ -473,7 +496,7 @@ describe("/api/configuracion — modalidad: lectura y datos del comercio", () =>
     tx.caja.findMany.mockResolvedValue([]);
   });
 
-  it("GET de una configuración legacy sin modalidad informa TURNO_UNICO disponible", async () => {
+  it("GET de una configuración legacy sin modalidad informa TURNO_UNICO", async () => {
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
       Id: BigInt(1),
       ModalidadCajaPredeterminada: null,
@@ -481,17 +504,17 @@ describe("/api/configuracion — modalidad: lectura y datos del comercio", () =>
     const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
     const { configuracion } = await res.json();
     expect(configuracion.modalidadCajaPredeterminada).toBe("TURNO_UNICO");
-    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+    expect(configuracion).not.toHaveProperty("modalidadCajaPredeterminadaDisponible");
   });
 
-  it("GET de TURNO_UNICO explícito también figura disponible", async () => {
+  it("GET de TURNO_UNICO explícito también se informa", async () => {
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
       Id: BigInt(1),
       ModalidadCajaPredeterminada: "TURNO_UNICO",
     } as any);
     const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
     const { configuracion } = await res.json();
-    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+    expect(configuracion).not.toHaveProperty("modalidadCajaPredeterminadaDisponible");
   });
 
   it("GET no filtra por tipo de comercio ni por módulos: solo tenant de la sesión y no eliminada", async () => {
@@ -500,11 +523,11 @@ describe("/api/configuracion — modalidad: lectura y datos del comercio", () =>
     expect(Object.keys(arg.where).sort()).toEqual(["EstaEliminado", "TenantId"]);
   });
 
-  it("el PUT devuelve la modalidad guardada y que está disponible en etapa 1", async () => {
+  it("el PUT devuelve la modalidad guardada", async () => {
     const res = await pedirPut({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
     const { configuracion } = await res.json();
     expect(configuracion.modalidadCajaPredeterminada).toBe("COMPARTIDA");
-    expect(configuracion.modalidadCajaPredeterminadaDisponible).toBe(true);
+    expect(configuracion).not.toHaveProperty("modalidadCajaPredeterminadaDisponible");
   });
 
   it("cambiar la modalidad no consulta ni exige Tenant.Tipo ni módulos del Portal", async () => {

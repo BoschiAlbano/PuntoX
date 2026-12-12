@@ -9,7 +9,11 @@ import {
   handleError,
 } from "./handler";
 import { AppErrorClass, createError, ErrorCode } from "./types";
-import { PrismaClientKnownRequestError, PrismaClientValidationError } from "@prisma/client/runtime/library";
+import {
+  PrismaClientKnownRequestError,
+  PrismaClientUnknownRequestError,
+  PrismaClientValidationError,
+} from "@prisma/client/runtime/library";
 
 describe("isDatabaseConnectionError", () => {
   it("retorna true para P1001", () => {
@@ -199,6 +203,28 @@ describe("handleError - concurrencia de caja (CAJA-001 T06)", () => {
     expect(handleError(prismaError("P2003")).status).toBe(400);
     expect(handleError({ code: "P1001" }).status).toBe(503);
     expect((await handleError(prismaError("P2002")).json()).error.message).toContain("existe");
+  });
+
+  it("lock_timeout de una consulta del ORM (UnknownRequestError sin code, 55P03 en el mensaje) → 409 CONCURRENCIA", async () => {
+    const err = new PrismaClientUnknownRequestError(
+      'Error occurred during query execution: ConnectorError(ConnectorError { kind: QueryError(PostgresError { code: "55P03", message: "canceling statement due to lock timeout" }) })',
+      { clientVersion: "6.19.3" },
+    );
+    expect(isConcurrencyError(err)).toBe(true);
+    const res = handleError(err);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.details).toEqual({ motivo: "CONCURRENCIA" });
+  });
+
+  it("deadlock en una consulta del ORM (40P01 en el mensaje) → concurrencia", () => {
+    const err = new PrismaClientUnknownRequestError("deadlock detected (40P01)", { clientVersion: "6.19.3" });
+    expect(isConcurrencyError(err)).toBe(true);
+  });
+
+  it("un UnknownRequestError sin código de concurrencia sigue siendo 500", () => {
+    const err = new PrismaClientUnknownRequestError("syntax error at or near", { clientVersion: "6.19.3" });
+    expect(isConcurrencyError(err)).toBe(false);
+    expect(handleError(err).status).toBe(500);
   });
 
   it("isConcurrencyError ignora valores que no son errores con código de concurrencia", () => {

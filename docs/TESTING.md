@@ -1,13 +1,14 @@
 # 🧪 Testing — PuntoX
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 11 de diciembre de 2026
 
 PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código) y **Playwright** (E2E del viaje completo del usuario).
 
 | Suite | Estado (03/12/2026) | Dónde |
 |---|---|---|
 | Vitest | 🟢 **1643/1643** en 213 archivos (~2 min) | `src/**/*.test.ts(x)` |
-| Playwright — fases 0 a 13 | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
+| Playwright — fases 0 a 13 | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14): **168 tests** en total | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
+| Concurrencia PostgreSQL (caja) | 🟢 **58 escenarios** (32 de SPEC-CAJA-001 y 26 de SPEC-CAJA-002); salteados sin `CAJA_DB_TESTS=1` | `src/lib/caja/caja.concurrent.test.ts` |
 
 ---
 
@@ -22,6 +23,9 @@ pnpm test:coverage        # Vitest con cobertura
 npx playwright test e2e/auth/login-completo.spec.ts e2e/journey/ --project=chromium --workers=1
 # Una fase
 pnpm test:e2e -- e2e/journey/03-productos.spec.ts --project=chromium
+
+# Concurrencia real de caja en PostgreSQL (solo contra una base de prueba aislada, con el .env cargado)
+CAJA_DB_TESTS=1 npx vitest run src/lib/caja/caja.concurrent.test.ts
 pnpm test:e2e:ui          # Interfaz visual
 npx playwright show-report
 ```
@@ -59,8 +63,8 @@ Los E2E corren contra la base de Supabase, sobre el comercio de prueba **"Tienda
 | 4 Productos | `03-productos.spec.ts` | 13 |
 | 5 Clientes | `04-clientes.spec.ts` | 14 |
 | 6 Proveedores | `05-proveedores.spec.ts` | 10 |
-| 7 Caja | `06-caja.spec.ts` | 11 |
-| 8 Ventas (con NC y ND) | `07-ventas.spec.ts` | 6 |
+| 7 Caja (incluye el bloque "Caja por usuario", 7.17–7.30) | `06-caja.spec.ts` | 25 |
+| 8 Ventas (con NC y ND) | `07-ventas.spec.ts` | 7 |
 | 9 Compras | `08-compras.spec.ts` | 2 |
 | 10 Empleados y roles | `09-empleados-roles.spec.ts` | 11 |
 | 11 Sucursales | `10-sucursales.spec.ts` | 11 |
@@ -68,6 +72,8 @@ Los E2E corren contra la base de Supabase, sobre el comercio de prueba **"Tienda
 | 13 Viaje completo | `12-viaje-completo.spec.ts` | 18 |
 
 Los specs sueltos fuera de `e2e/journey/` son smoke tests anteriores a las fases y no forman parte de la verificación.
+
+**Cajero E2E permanente:** el bloque "Caja por usuario" de la fase 7 usa un segundo usuario, `cajero_e2e` (rol "Rol Permanente Cajero E2E": Ventas, Caja, Productos y Clientes, en Casa Central). Una vez que inició sesión o vendió la app no deja borrarlo, así que no se crea uno por corrida: se lo desbloquea y se le pone una contraseña generada al empezar y se lo bloquea al terminar (la contraseña no se guarda en el repo). Ver [README de la fase 7](../e2e/journey/README-fase-07.md).
 
 ---
 

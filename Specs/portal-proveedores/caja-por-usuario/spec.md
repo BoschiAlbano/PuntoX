@@ -4,9 +4,9 @@
 |---|---|
 | **Identificador** | `SPEC-CAJA-002` *(núcleo — Etapa 2)* |
 | **Número de seguimiento** | `27` (en mapa de dependencias; funcionalidad transversal, no exclusiva del Portal de Proveedores) |
-| **Versión** | `1.4.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (1.4.0); sin `plan.md` ni `task.md` (se planifica ahora que SPEC-CAJA-001 está implementada en DEV, 10–11/12/2026); implementación no iniciada |
-| **Fecha de actualización** | 2026-12-10 |
+| **Versión** | `1.4.2` |
+| **Estado** | 🟢 **IMPLEMENTADA EN DEV (11/12/2026)**. Aprobada por Albano el 10/12/2026 (1.4.0); [plan.md](plan.md) ✅ aprobado el 11/12/2026 (D1 y D3; D2 descartada), [task.md](task.md) ✅ aprobado el 11/12/2026 y ejecutado (T01–T17). Sin migración. **`POR_USUARIO` no se usa con clientes reales hasta implementar y verificar SPEC-FISC-003** (regla de proceso, sin flags en el código) |
+| **Fecha de actualización** | 2026-12-11 |
 | **Clasificación** | Núcleo transversal de PuntoX; disponible para comercios generales y proveedores sin depender de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Módulos relacionados** | Caja, Supervisión de Caja, Ventas/POS, Cobros diferidos, Cuenta Corriente, Compras, Pagos a Proveedores, Gastos, NC/ND/Devoluciones, Configuración, Sucursales, Roles y Reportes |
 | **Depende de** | [SPEC-CAJA-001 v2.2.1](../caja-compartida/spec.md) ([plan.md](../caja-compartida/plan.md), [task.md](../caja-compartida/task.md)), [SPEC-VENT-001](../orquestacion-venta-compra/spec.md), [SPEC-COR-001](../../correcciones-auditoria/spec.md), [SPEC-CTA-001](../plazo-pago-deuda-vencida/spec.md) |
@@ -22,6 +22,8 @@
 | 1.2.0 | 2026-12-10 | Consolidación (`CAJA-002-CIERRE-01`): amplía el núcleo de `SPEC-CAJA-001 v2.1.2` sin duplicar servicios; formaliza matriz de reutilización sobre `SPEC-CAJA-001`, contratos de `buscarCajaAbierta()` y consumidores verificados en código, flujos completos (ventas, diferidos, CtaCte, compras, gastos, NC/ND, devoluciones, B2B y rendiciones), revocación de permisos, concurrencia en cierre de últimas cajas, monitor de múltiples cajas, consolidación financiera por sucursal/tenant de solo lectura, compatibilidad con `PAGO-D01..D09` y `SPEC-FISC-003..005 v1.1.0`, **Matriz de evolución y retirada de código obsoleto**, wireframes breves y 42 criterios de aceptación verificables. |
 | 1.3.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: agrega dos criterios PostgreSQL para ordenar revocación del responsable frente al último cierre operativo, con revocación siempre no bloqueante por motivos comerciales; precisa que la estrategia de unicidad sigue en decisión conjunta antes de CAJA-001 T03. No cambia modalidad, reglas financieras ni alcance de consolidación. |
 | 1.4.0 | 2026-12-10 | **Decisiones de Albano al revisar:** (1) `CAJA-4` pasa a ser por sucursal: un usuario puede tener una caja abierta en cada sucursal a la vez. (2) `ADMINISTRADOR` y `SUPERADMIN` tienen todas las capacidades de `caja_supervision` (monitor, consolidados y cierre excepcional) sin asignación de rol; `SUPERADMIN` deja de estar excluido. El resto de la spec se aprueba como está. |
+| 1.4.1 | 2026-12-11 | **Corrección de Albano (11/12/2026):** el escenario 06 (aperturas concurrentes del mismo usuario) se acota a la misma sucursal; en sucursales distintas se permiten ambas, coherente con `CAJA-4` por sucursal (v1.4.0) y el escenario 05. |
+| 1.4.2 | 2026-12-11 | **Implementada en DEV (T01–T17).** Sin cambios de alcance ni de reglas. Estado a 🟢. Decisiones del plan aprobado y de la implementación: D1 (las escrituras toman `caja:{t}:{s}` compartido; apertura, cierre, cambio de modalidad y baja de sucursal, exclusivo), D2 descartada (sin interruptor en código; el gate FISC-003 es regla de proceso) y D3. Rutas nuevas `GET /api/cajas/abiertas` y `GET /api/cajas/consolidado`; `resumenDia`, `buscarCajaAbierta()` y `modalidadCajaPredeterminadaDisponible` retirados; `tipoCierre=ORDINARIO` no incluye los cierres anteriores al snapshot (confirmado por Albano el 11/12/2026); un `lock_timeout` de una consulta del ORM responde 409 `CONCURRENCIA`. Verificación: concurrencia PostgreSQL de 58 escenarios y fase 7 E2E de 25 tests; el resultado de la suite E2E completa de cierre se registra en [task.md](task.md). |
 
 ---
 
@@ -400,9 +402,10 @@ Feature: Modalidad POR_USUARIO, concurrencia, supervisión y consolidación (SPE
     And cada operación usa la caja de la sucursal en la que se hace
 
   Scenario: 06. Aperturas concurrentes del mismo usuario
-    Given Laura no tiene caja abierta y dispara dos POST /api/caja concurrentes en la misma o distinta sucursal
+    Given Laura no tiene caja abierta y dispara dos POST /api/caja concurrentes en la misma sucursal
     When ambas transacciones compiten bajo locks en PostgreSQL
     Then exactamente una crea la sesión y la otra falla con conflicto 409 sin crear segunda caja
+    And si las dos aperturas son en sucursales distintas, se permiten ambas (CAJA-4 por sucursal, escenario 05)
 
   # --- Resolución de caja y seguridad ---
   Scenario: 07. Resolución correcta de caja propia

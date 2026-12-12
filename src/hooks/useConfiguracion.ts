@@ -7,7 +7,7 @@ import { handleError } from "@/lib/auth/errorHandler";
 // Si silentCount > 0, no se muestran notificaciones
 let silentCount = 0;
 
-/** Modalidad de caja del comercio (la etapa 1 solo habilita las dos primeras). */
+/** Modalidad de caja del comercio. */
 export type ModalidadCajaConfig = "TURNO_UNICO" | "COMPARTIDA" | "POR_USUARIO";
 
 /** Sucursal que bloquea un cambio de modalidad por tener la caja abierta. */
@@ -72,8 +72,6 @@ export interface Configuracion {
   puestoCajaSeparado?: boolean;
   /** Modalidad que heredan las sucursales sin una propia. */
   modalidadCajaPredeterminada?: ModalidadCajaConfig;
-  /** false si la modalidad guardada todavía no se puede operar (etapa 1). */
-  modalidadCajaPredeterminadaDisponible?: boolean;
   activarRetiroDeCaja?: boolean;
   montoMaximoRetiroCaja?: number;
   unificarRenglonesIngresarMismoProducto?: boolean;

@@ -5,9 +5,17 @@
  * Este archivo solo maneja el acceso a nivel de navegación/página.
  */
 
-export const ROUTE_TO_PERMISO_KEY: Record<string, string> = {
+/**
+ * Cada ruta pide un permiso de página, o cualquiera de una lista (basta uno). La
+ * ruta más específica gana siempre (ver `getPermisosForRoute`).
+ */
+export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = {
   "/ventas": "ventas:page",
   "/caja": "caja:page",
+  // Supervisión de caja (CAJA-002 T13): se concede con su propio permiso, no con `caja:page`.
+  "/caja/supervision": "caja_supervision:page",
+  // El historial y el detalle de cada caja también los ve quien supervisa.
+  "/caja/historial": ["caja:page", "caja_supervision:page"],
   "/clientes": "clientes:page",
   "/productos": "productos:page",
   "/proveedores": "proveedores:page",
@@ -24,6 +32,7 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string> = {
 export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "ventas:page": "Ventas",
   "caja:page": "Caja",
+  "caja_supervision:page": "Supervisión de caja",
   "clientes:page": "Clientes",
   "productos:page": "Productos",
   "proveedores:page": "Proveedores",
@@ -36,24 +45,34 @@ export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "auditoria:page": "Auditoría",
 };
 
+/** Rutas ordenadas de la más específica a la más general: `/caja/supervision` gana a `/caja`. */
+const RUTAS_POR_ESPECIFICIDAD = Object.entries(ROUTE_TO_PERMISO_KEY).sort(
+  ([a], [b]) => b.length - a.length,
+);
+
 /**
- * Obtiene la clave del permiso requerido para una ruta
+ * Permisos de página que habilitan una ruta (alcanza con uno), o null si es libre.
+ * Coincide la ruta exacta o por prefijo (`/configuracion/seguridad`); si varias
+ * coinciden, vale la más específica.
  */
-export function getPermisoForRoute(route: string): string | null {
+export function getPermisosForRoute(route: string): string[] | null {
   const normalizedRoute = route.split("?")[0].replace(/\/$/, "") || "/";
 
-  if (ROUTE_TO_PERMISO_KEY[normalizedRoute]) {
-    return ROUTE_TO_PERMISO_KEY[normalizedRoute];
-  }
-
-  // Subrutas: /configuracion/seguridad → configuracion:page
-  for (const [routePath, permisoKey] of Object.entries(ROUTE_TO_PERMISO_KEY)) {
+  for (const [routePath, permisoKey] of RUTAS_POR_ESPECIFICIDAD) {
     if (normalizedRoute.startsWith(routePath)) {
-      return permisoKey;
+      return typeof permisoKey === "string" ? [permisoKey] : [...permisoKey];
     }
   }
 
   return null;
+}
+
+/**
+ * Obtiene la clave del permiso requerido para una ruta (la primera, si acepta
+ * varias). Para decidir el acceso usar `tienePermisoParaRuta`.
+ */
+export function getPermisoForRoute(route: string): string | null {
+  return getPermisosForRoute(route)?.[0] ?? null;
 }
 
 /**
@@ -63,14 +82,14 @@ export function tienePermisoParaRuta(
   permisos: string[],
   route: string,
 ): boolean {
-  const permisoRequerido = getPermisoForRoute(route);
+  const permisosRequeridos = getPermisosForRoute(route);
 
-  if (!permisoRequerido) {
+  if (!permisosRequeridos) {
     // Ruta sin permiso requerido → acceso libre
     return true;
   }
 
-  return permisos.includes(permisoRequerido);
+  return permisosRequeridos.some((permiso) => permisos.includes(permiso));
 }
 
 /**

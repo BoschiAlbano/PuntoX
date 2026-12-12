@@ -29,13 +29,15 @@ const HEREDAR = "heredar";
 const ETIQUETAS_MODALIDAD: Record<Modalidad, string> = {
   TURNO_UNICO: "Turno único",
   COMPARTIDA: "Caja compartida",
-  POR_USUARIO: "Por usuario",
+  POR_USUARIO: "Caja por usuario",
 };
 
-const AYUDA_MODALIDAD: Record<"TURNO_UNICO" | "COMPARTIDA", string> = {
+const AYUDA_MODALIDAD: Record<Modalidad, string> = {
   TURNO_UNICO: "Cada caja la opera solamente quien la abrió.",
   COMPARTIDA:
     "Varios usuarios con permiso de caja operan la misma caja; solo quien la abrió la cierra.",
+  POR_USUARIO:
+    "Cada cajero abre y cierra su propia caja; varios pueden operar a la vez en la sucursal.",
 };
 
 interface Sucursal {
@@ -359,7 +361,7 @@ export default function SucursalForm({
                   }}
                   isDisabled={isSaving}
                   description={
-                    modalidadEfectiva && modalidadEfectiva !== "POR_USUARIO"
+                    modalidadEfectiva
                       ? AYUDA_MODALIDAD[modalidadEfectiva]
                       : undefined
                   }
@@ -381,6 +383,9 @@ export default function SucursalForm({
                   </SelectItem>
                   <SelectItem key="COMPARTIDA" textValue="Caja compartida">
                     Caja compartida
+                  </SelectItem>
+                  <SelectItem key="POR_USUARIO" textValue="Caja por usuario">
+                    Caja por usuario
                   </SelectItem>
                 </Select>
                 {conflictoModalidad && (

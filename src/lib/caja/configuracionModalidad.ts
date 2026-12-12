@@ -8,23 +8,20 @@ import { createError } from "@/lib/errors/types";
  *
  * - `TURNO_UNICO`: una sesión de caja por sucursal.
  * - `COMPARTIDA`: una sesión por sucursal, operada por varios usuarios.
- * - `POR_USUARIO`: existe en el enum, pero recién se habilita en SPEC-CAJA-002.
+ * - `POR_USUARIO`: una caja propia por cajero (SPEC-CAJA-002).
  */
 export type ModalidadCaja = "TURNO_UNICO" | "COMPARTIDA" | "POR_USUARIO";
-
-/** Modalidades que la etapa 1 acepta escribir. */
-export const MODALIDADES_ETAPA_1 = ["TURNO_UNICO", "COMPARTIDA"] as const;
 
 /** Valor de fábrica de `Configuracion.ModalidadCajaPredeterminada`. */
 export const MODALIDAD_CAJA_POR_DEFECTO: ModalidadCaja = "TURNO_UNICO";
 
-/**
- * Valores que reconoce la API. `POR_USUARIO` se acepta en el schema para
- * poder responder un 400 claro desde el servicio en vez de "valor inválido".
- */
+/** Valores que reconoce la API. */
 export const modalidadCajaSchema = z.enum(
   ["TURNO_UNICO", "COMPARTIDA", "POR_USUARIO"],
-  { message: "Modalidad de caja inválida: usá TURNO_UNICO o COMPARTIDA" },
+  {
+    message:
+      "Modalidad de caja inválida: usá TURNO_UNICO, COMPARTIDA o POR_USUARIO",
+  },
 );
 
 /** Cliente de Prisma o transacción: solo hacen falta estos modelos. */
@@ -32,11 +29,6 @@ type ClienteModalidad = Pick<
   Prisma.TransactionClient,
   "configuracion" | "sucursal" | "caja"
 >;
-
-/** ¿La etapa 1 puede operar con esta modalidad? */
-export function modalidadDisponibleEtapa1(modalidad: ModalidadCaja): boolean {
-  return (MODALIDADES_ETAPA_1 as readonly string[]).includes(modalidad);
-}
 
 /** Resultado de resolver la modalidad de una sucursal. */
 export interface ModalidadSucursal {
@@ -46,8 +38,6 @@ export interface ModalidadSucursal {
   modalidadCajaEfectiva: ModalidadCaja;
   /** true si la sucursal no tiene override y usa la del comercio. */
   modalidadHeredada: boolean;
-  /** false si la efectiva es POR_USUARIO, que la etapa 1 no habilita. */
-  disponibleEnEtapa1: boolean;
 }
 
 /**
@@ -64,7 +54,6 @@ export function resolverModalidadEfectiva(
     modalidadCajaPropia: propia,
     modalidadCajaEfectiva: efectiva,
     modalidadHeredada: propia === null,
-    disponibleEnEtapa1: modalidadDisponibleEtapa1(efectiva),
   };
 }
 
@@ -136,7 +125,7 @@ export interface ResultadoCambioModalidad {
  * de todas las sucursales que heredan (ModalidadCaja null), en Id ascendente.
  * Así una apertura nunca ve la modalidad a medio actualizar.
  *
- * - POR_USUARIO se rechaza con 400 (etapa 1).
+ * - Un valor fuera del enum se rechaza con 400.
  * - Si el valor no cambia, no bloquea sucursales ni escribe.
  * - Si alguna sucursal heredera tiene caja abierta, 409 con la lista.
  * - Si no hay fila de Configuracion no escribe: quien la crea (la ruta) debe
@@ -146,11 +135,9 @@ export async function cambiarModalidadPredeterminada(
   tx: Prisma.TransactionClient,
   { tenantId, modalidad }: CambiarModalidadPredeterminadaParams,
 ): Promise<ResultadoCambioModalidad> {
-  if (!modalidadDisponibleEtapa1(modalidad)) {
+  if (!modalidadCajaSchema.safeParse(modalidad).success) {
     throw createError.validation(
-      modalidad === "POR_USUARIO"
-        ? "La modalidad de caja por usuario todavía no está disponible"
-        : "Modalidad de caja inválida: usá TURNO_UNICO o COMPARTIDA",
+      "Modalidad de caja inválida: usá TURNO_UNICO, COMPARTIDA o POR_USUARIO",
     );
   }
 

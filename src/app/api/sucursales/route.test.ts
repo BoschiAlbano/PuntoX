@@ -261,11 +261,20 @@ describe("POST /api/sucursales — modalidad de caja", () => {
     });
   });
 
-  it("rechaza POR_USUARIO con 400 (etapa 1) y no crea nada", async () => {
+  it("acepta POR_USUARIO y lo guarda como override de la sucursal", async () => {
+    vi.mocked(prisma.sucursal.create).mockResolvedValue({
+      Id: 3n, Nombre: "Nueva", EsPrincipal: false, EstaActiva: true, ModalidadCaja: "POR_USUARIO",
+    } as any);
     const res = await crear({ nombre: "Nueva", modalidadCaja: "POR_USUARIO" });
-    expect(res.status).toBe(400);
-    expect((await res.json()).error.message).toContain("por usuario");
-    expect(prisma.sucursal.create).not.toHaveBeenCalled();
+    const data = await res.json();
+    expect(res.status).toBe(201);
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.ModalidadCaja).toBe("POR_USUARIO");
+    expect(data.sucursal).toMatchObject({
+      modalidadCajaPropia: "POR_USUARIO",
+      modalidadCajaEfectiva: "POR_USUARIO",
+      modalidadHeredada: false,
+    });
   });
 
   it("rechaza una modalidad desconocida con 400", async () => {
@@ -481,8 +490,8 @@ describe("POST /api/sucursales — modalidad, otros casos (T5B)", () => {
     });
   });
 
-  it("POR_USUARIO se rechaza antes de buscar nombres duplicados o escribir", async () => {
-    const res = await crear({ nombre: "Sur", modalidadCaja: "POR_USUARIO" });
+  it("una modalidad inválida se rechaza antes de buscar nombres duplicados o escribir", async () => {
+    const res = await crear({ nombre: "Sur", modalidadCaja: "OTRA" });
     expect(res.status).toBe(400);
     expect(prisma.sucursal.findFirst).not.toHaveBeenCalled();
     expect(prisma.sucursal.updateMany).not.toHaveBeenCalled();

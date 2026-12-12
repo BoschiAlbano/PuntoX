@@ -292,6 +292,44 @@ describe("ModalCerrarCaja", () => {
       );
     });
 
+    it("409 de la última caja operativa (POR_USUARIO): lo dice claro y ofrece Cobros", async () => {
+      const user = userEvent.setup();
+      montar({
+        onConfirmar: vi.fn().mockRejectedValue(
+          new CajaApiError(
+            "No se puede cerrar la caja: es la última caja operativa de la sucursal y hay 2 comprobantes pendientes de cobro.",
+            409,
+            "CONFLICT",
+            { codigo: "COBROS_PENDIENTES", pendientesCount: 2, ultimaCajaOperativa: true },
+          ),
+        ),
+      });
+      await user.type(campoContado(), "6000");
+      await user.click(botonConfirmar());
+
+      const alerta = await screen.findByRole("alert");
+      expect(alerta).toHaveTextContent("es la última caja operativa de la sucursal");
+      expect(alerta).toHaveTextContent("solo supervisión puede hacer un cierre excepcional");
+      expect(screen.getByText("2 cobros pendientes")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Ir a Cobros" })).toBeInTheDocument();
+    });
+
+    it("el 409 de pendientes común no muestra el aviso de última caja", async () => {
+      const user = userEvent.setup();
+      montar({
+        onConfirmar: vi.fn().mockRejectedValue(
+          new CajaApiError("hay 3 pendientes", 409, "CONFLICT", {
+            codigo: "COBROS_PENDIENTES",
+            pendientesCount: 3,
+          }),
+        ),
+      });
+      await user.type(campoContado(), "6000");
+      await user.click(botonConfirmar());
+      await screen.findByRole("alert");
+      expect(screen.queryByText(/última caja operativa/)).toBeNull();
+    });
+
     it("un solo cobro pendiente va en singular", async () => {
       const user = userEvent.setup();
       montar({

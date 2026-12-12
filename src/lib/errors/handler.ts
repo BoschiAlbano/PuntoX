@@ -29,6 +29,8 @@ export function isDatabaseConnectionError(error: unknown): boolean {
 
 /** Códigos de Postgres de lock vencido (55P03), deadlock (40P01) y serialización (40001). */
 const CODIGOS_PG_CONCURRENCIA = new Set(["55P03", "40P01", "40001"]);
+const MENSAJE_PG_CONCURRENCIA =
+  /\b(55P03|40P01|40001)\b|lock timeout|deadlock detected|could not serialize access/i;
 
 /**
  * Detecta una colisión de concurrencia que se resuelve volviendo a mirar el
@@ -45,6 +47,17 @@ export function isConcurrencyError(error: unknown): boolean {
   if (code === "P2010") {
     const metaCode = (error as { meta?: { code?: unknown } }).meta?.code;
     return typeof metaCode === "string" && CODIGOS_PG_CONCURRENCIA.has(metaCode);
+  }
+  // Una consulta del ORM (no cruda) que vence el lock_timeout esperando una
+  // fila llega como PrismaClientUnknownRequestError sin `code`: el código de
+  // Postgres sólo aparece en el mensaje. Se compara por `name` porque el
+  // cliente generado (prisma/generated) trae su propia copia de la clase y
+  // `instanceof` contra @prisma/client/runtime no la reconoce.
+  if (
+    error instanceof Error &&
+    error.name === "PrismaClientUnknownRequestError"
+  ) {
+    return MENSAJE_PG_CONCURRENCIA.test(error.message);
   }
   return false;
 }

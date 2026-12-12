@@ -24,6 +24,8 @@ import * as onboarding from "./onboarding/complete/route";
 import * as tenant from "./tenant/route";
 import * as roles from "./roles/route";
 import * as empleados from "./empleados/route";
+import * as cajasAbiertas from "./cajas/abiertas/route";
+import * as cajasConsolidado from "./cajas/consolidado/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -60,6 +62,10 @@ const casos: [string, Handler, string, string][] = [
   ["PUT empleado (cambio de rol/sucursales)", empleados.PUT, "PUT", SET_PERMISSIONS.EMPLEADOS],
   ["PATCH empleado (bloqueo/desbloqueo)", empleados.PATCH, "PATCH", SET_PERMISSIONS.EMPLEADOS],
   ["DELETE empleado (baja)", empleados.DELETE, "DELETE", SET_PERMISSIONS.EMPLEADOS],
+  // CAJA-002 T08: monitor y consolidados de supervisión (sólo lectura). Además del
+  // permiso de sesión, el alcance se relee de la base (page+get, ADMIN/SUPERADMIN).
+  ["GET monitor de cajas abiertas", cajasAbiertas.GET, "GET", GET_PERMISSIONS.CAJA_SUPERVISION],
+  ["GET consolidado de cajas", cajasConsolidado.GET, "GET", GET_PERMISSIONS.CAJA_SUPERVISION],
   // CAJA-001 T14: `GET /api/caja` y `GET /api/cajas` NO están en esta tabla a propósito:
   // llaman a `getAuthContext` sin `permission` y autorizan en la ruta con capacidades
   // releídas de la base (`caja:get` o supervisión page+get, ADMIN/SUPERADMIN). Se

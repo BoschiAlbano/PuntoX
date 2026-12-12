@@ -11,14 +11,20 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { verifyUserBranchAccess } from "@/lib/sucursal/verifyUserBranch";
 import { PermisoError } from "@/lib/requirePermiso";
+import { createError } from "@/lib/errors/types";
 import {
   bloquearClave,
   bloquearClaveCompartida,
   configurarTimeoutLocks,
 } from "@/lib/db/lock";
-import { consultarSesionCaja, resolverSesionCaja } from "@/lib/caja/sesionCaja";
+import {
+  consultarCajaPorId,
+  consultarSesionCaja,
+  resolverSesionCaja,
+} from "@/lib/caja/sesionCaja";
 import { resolverModalidadSucursal } from "@/lib/caja/configuracionModalidad";
 import { calcularGananciaVentasCaja } from "@/lib/caja/ganancias";
+import { resolverAutorizacionCaja } from "@/lib/caja/autorizacionCaja";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
@@ -67,6 +73,12 @@ vi.mock("@/lib/caja/sesionCaja", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/caja/sesionCaja")>()),
   resolverSesionCaja: vi.fn(),
   consultarSesionCaja: vi.fn(),
+  consultarCajaPorId: vi.fn(),
+}));
+// Autorización de los titulares de las otras cajas (última caja operativa): sin Prisma real.
+vi.mock("@/lib/caja/autorizacionCaja", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/caja/autorizacionCaja")>()),
+  resolverAutorizacionCaja: vi.fn(),
 }));
 vi.mock("@/lib/caja/configuracionModalidad", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/caja/configuracionModalidad")>()),
@@ -186,7 +198,7 @@ function sesionDe(over: Record<string, unknown> = {}) {
   return {
     caja,
     modalidad: caja ? (caja.ModalidadCaja ?? "TURNO_UNICO") : null,
-    modalidadDisponible: true,
+    modalidadCajasAbiertas: caja ? (caja.ModalidadCaja ?? "TURNO_UNICO") : null,
     responsableId: caja ? (caja.UsuarioAperturaId ?? 1n) : null,
     esResponsable: false,
     suspendida: false,
@@ -214,12 +226,11 @@ function cajaAjena(over: Record<string, unknown> = {}) {
   };
 }
 
-function modalidadDe(efectiva: string, disponible = true) {
+function modalidadDe(efectiva: string) {
   return {
     modalidadCajaPropia: null,
     modalidadCajaEfectiva: efectiva,
     modalidadHeredada: true,
-    disponibleEnEtapa1: disponible,
   };
 }
 
@@ -465,17 +476,22 @@ describe("POST /api/caja - locks, validaciones y alta (CAJA-001 T06)", () => {
     expect(res.status).toBe(403);
   });
 
-  it("modalidad efectiva POR_USUARIO: 409 claro, sin fallback a otra modalidad", async () => {
+  it("modalidad efectiva POR_USUARIO sin caja propia: abre (ya no hay 409 por modalidad) y copia la modalidad", async () => {
     vi.mocked(resolverModalidadSucursal).mockResolvedValue(
-      modalidadDe("POR_USUARIO", false) as never,
+      modalidadDe("POR_USUARIO") as never,
     );
 
     const res = await POST(reqAbrir("?sucursalId=5"));
     const data = await res.json();
 
-    expect(res.status).toBe(409);
-    expect(data.error.message).toContain("por usuario");
-    expect(prisma.caja.create).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(prisma.caja.create).toHaveBeenCalledTimes(1);
+    expect(datosCreados()).toMatchObject({
+      UsuarioAperturaId: 3n,
+      SucursalId: 5n,
+      ModalidadCaja: "POR_USUARIO",
+    });
+    expect(data.caja.ModalidadCaja).toBe("POR_USUARIO");
   });
 
   it("sucursal sin modalidad resoluble: 404", async () => {
@@ -1278,6 +1294,7 @@ describe("GET /api/caja?soloAbierta=true (CAJA-001 T01, T06)", () => {
     expect(data.caja).toBeNull();
     expect(data.sesion).toEqual({
       modalidad: null,
+      modalidadCajasAbiertas: null,
       responsable: null,
       esResponsable: false,
       suspendida: false,
@@ -1420,6 +1437,7 @@ describe("GET /api/caja?soloAbierta=true (CAJA-001 T01, T06)", () => {
     expect(caja.UsuarioCierre).toBeNull();
     expect(dto).toEqual({
       modalidad: "TURNO_UNICO",
+      modalidadCajasAbiertas: "TURNO_UNICO",
       responsable: { id: 1, nombre: "Ana Pérez" },
       esResponsable: true,
       suspendida: false,
@@ -1540,257 +1558,6 @@ describe("GET /api/caja?soloAbierta=true (CAJA-001 T01, T06)", () => {
   });
 });
 
-describe("GET /api/caja?resumenDia=true - totales del día de la sucursal (CAJA-001 T01, T13)", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(prisma.caja.findMany).mockReset();
-    vi.mocked(prisma.usuario.findFirst).mockReset();
-    vi.mocked(prisma.formaPago.findMany).mockReset();
-    vi.mocked(verifyUserBranchAccess).mockReset();
-    vi.mocked(consultarSesionCaja).mockReset();
-    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
-    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 1n } as any);
-    vi.mocked(consultarSesionCaja).mockResolvedValue(sesionDe() as never);
-    vi.mocked(prisma.formaPago.findMany).mockResolvedValue([]);
-    vi.mocked(calcularGananciaVentasCaja).mockReset();
-    vi.mocked(calcularGananciaVentasCaja).mockResolvedValue(0);
-  });
-
-  /** FormaPago por caja: el ledger de cada caja abierta. */
-  function ledgerPorCaja(porCaja: Record<string, unknown[]>) {
-    vi.mocked(prisma.formaPago.findMany).mockImplementation((async (args: any) =>
-      porCaja[String(args.where.OR[1].Gasto.CajaId)] ?? []) as never);
-  }
-
-  const snapshotFilas = [
-    { usuarioId: "1", usuarioNombre: "Ana Pérez", tipoPago: 1, direccion: "ENTRADA", monto: "500.00" },
-    { usuarioId: "1", usuarioNombre: "Ana Pérez", tipoPago: 1, direccion: "SALIDA", monto: "200.00" },
-    { usuarioId: "1", usuarioNombre: "Ana Pérez", tipoPago: 2, direccion: "ENTRADA", monto: "300.00" },
-  ];
-
-  // Cerrada con snapshot v1; los acumuladores a propósito NO coinciden (no se usan).
-  const cajaCerrada = cajaDb({
-    Id: 1n,
-    MontoInicial: "1000",
-    TotalEntradaEfectivo: "9999",
-    TotalEntradaCtaCte: "400",
-    Ganancia: "70",
-    FechaCierre: new Date("2026-12-09T20:00:00Z"),
-    MontoCierre: "1290",
-    EfectivoEsperadoCierre: "1300",
-    ResumenFinancieroCierre: { filas: snapshotFilas },
-    VersionResumenCierre: 1,
-  });
-  const cajaAbiertaDia = cajaDb({ Id: 2n, MontoInicial: "500", Ganancia: "5" });
-
-  it("sin sucursalId: 400 y no consulta cajas", async () => {
-    const res = await GET(reqGet("?resumenDia=true"));
-
-    expect(res.status).toBe(400);
-    expect(prisma.caja.findMany).not.toHaveBeenCalled();
-    expect(consultarSesionCaja).not.toHaveBeenCalled();
-  });
-
-  it("usuario inexistente: 401", async () => {
-    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(null);
-
-    const res = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-
-    expect(res.status).toBe(401);
-    expect(prisma.caja.findMany).not.toHaveBeenCalled();
-  });
-
-  it("sucursal de otro comercio: 404; sin acceso: 403; en ambos casos no lee cajas", async () => {
-    vi.mocked(consultarSesionCaja).mockResolvedValueOnce(
-      sesionDe({
-        autorizacion: autorizacionDe({ sucursalDelTenant: false, accesoSucursal: false }),
-        capacidades: { ...CAPACIDADES_NINGUNA, consultar: false },
-      }) as never,
-    );
-    const ajena = await GET(reqGet("?resumenDia=true&sucursalId=999"));
-
-    vi.mocked(consultarSesionCaja).mockResolvedValueOnce(
-      sesionDe({
-        autorizacion: autorizacionDe({ accesoSucursal: false }),
-        capacidades: { ...CAPACIDADES_NINGUNA, consultar: false },
-      }) as never,
-    );
-    const sinAcceso = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-
-    expect(ajena.status).toBe(404);
-    expect(sinAcceso.status).toBe(403);
-    expect(prisma.caja.findMany).not.toHaveBeenCalled();
-  });
-
-  // Caracterización CAJA-001 T01 (actualizada en T13): antes juntaba todo el comercio.
-  it("filtra por comercio y por la sucursal autorizada, sin pasar por verifyUserBranchAccess", async () => {
-    vi.mocked(prisma.caja.findMany).mockResolvedValue([]);
-
-    await GET(reqGet("?resumenDia=true&sucursalId=5"));
-
-    expect(consultarSesionCaja).toHaveBeenCalledWith(prisma, {
-      tenantId: 1,
-      usuarioId: 1n,
-      sucursalId: 5n,
-    });
-    const where = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where;
-    expect(where.TenantId).toBe(1n);
-    expect(where.SucursalId).toBe(5n);
-    expect(where.EstaEliminado).toBe(false);
-    expect(verifyUserBranchAccess).not.toHaveBeenCalled();
-  });
-
-  // Caracterización CAJA-001 T01 (actualizada en T13): antes era el día del servidor (UTC).
-  it("el día es el de Argentina (UTC-3) y se filtra por FechaApertura: a las 01:30 UTC todavía es el día anterior", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-12-10T01:30:00Z")); // 22:30 del 09/12 en Argentina
-      vi.mocked(prisma.caja.findMany).mockResolvedValue([]);
-
-      const res = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-      const { resumenDia } = await res.json();
-
-      const rango = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where.FechaApertura;
-      expect(rango.gte.toISOString()).toBe("2026-12-09T03:00:00.000Z");
-      expect(rango.lt.toISOString()).toBe("2026-12-10T03:00:00.000Z");
-      expect(resumenDia.fecha).toBe("2026-12-09");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("a las 15:30 UTC ya es el día nuevo en Argentina", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-12-10T15:30:00Z"));
-      vi.mocked(prisma.caja.findMany).mockResolvedValue([]);
-
-      const { resumenDia } = await (await GET(reqGet("?resumenDia=true&sucursalId=5"))).json();
-
-      const rango = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where.FechaApertura;
-      expect(rango.gte.toISOString()).toBe("2026-12-10T03:00:00.000Z");
-      expect(resumenDia.fecha).toBe("2026-12-10");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  // Caracterización CAJA-001 T01 (actualizada en T13): antes sumaba acumuladores y la cuenta corriente.
-  it("calcula con el clasificador, no con los acumuladores: la cuenta corriente no entra al total de caja", async () => {
-    vi.mocked(prisma.caja.findMany).mockResolvedValue([cajaCerrada, cajaAbiertaDia] as any);
-    ledgerPorCaja({
-      "2": [
-        formaPagoDb(1n, 1, "100.00", { cajaId: 2n }),
-        formaPagoDb(2n, 5, "50.00", { cajaId: 2n }),
-        formaPagoDb(3n, 4, "400.00", { cajaId: 2n }), // cuenta corriente: crédito
-      ],
-    });
-    vi.mocked(calcularGananciaVentasCaja).mockResolvedValueOnce(30).mockResolvedValueOnce(12);
-
-    const res = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-    const { resumenDia } = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(resumenDia.cantidadCajas).toBe(2);
-    expect(resumenDia.totales).toMatchObject({
-      montoInicial: 1500,
-      totalEntradaEfectivo: 600, // 500 (snapshot) + 100 (ledger)
-      totalSalidaEfectivo: 200,
-      totalEntradaTarjeta: 300,
-      totalEntradaTransf: 50,
-      // fondo inicial + entradas - salidas, solo en efectivo
-      efectivo: 1900,
-      tarjeta: 300,
-      cheque: 0,
-      transferencia: 50,
-      cuentaCorriente: { creditoOtorgado: 400, creditoRecibido: 0 },
-      gananciaVentas: 42,
-      // Compatibilidad: Caja.Ganancia (0 al abrir) NO es la ganancia real
-      ganancia: 75,
-    });
-    expect(resumenDia.totales.totalCaja).toBe(1900 + 300 + 50);
-    // Ya no se exponen los acumuladores legacy sumados
-    expect(resumenDia.totales).not.toHaveProperty("totalEntradaCtaCte");
-  });
-
-  it("una caja cerrada anterior al snapshot (legacy) no aporta desglose y se informa", async () => {
-    const legacy = cajaDb({
-      Id: 3n,
-      MontoInicial: "200",
-      FechaCierre: new Date("2026-12-09T15:00:00Z"),
-      MontoCierre: "250",
-    });
-    vi.mocked(prisma.caja.findMany).mockResolvedValue([legacy, cajaAbiertaDia] as any);
-    ledgerPorCaja({ "2": [formaPagoDb(1n, 1, "100.00", { cajaId: 2n })] });
-
-    const res = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-    const { resumenDia } = await res.json();
-
-    expect(resumenDia.cantidadCajasLegacy).toBe(1);
-    expect(resumenDia.totales.totalEntradaEfectivo).toBe(100);
-    expect(resumenDia.cajas[0]).toMatchObject({
-      Id: 3,
-      legacy: true,
-      origen: "LEGACY",
-      efectivoEsperado: null,
-      TotalEntradaEfectivo: null,
-    });
-  });
-
-  it("lista cada caja con su estado de cierre, su origen, el esperado y su ganancia de ventas", async () => {
-    vi.mocked(prisma.caja.findMany).mockResolvedValue([cajaCerrada, cajaAbiertaDia] as any);
-    ledgerPorCaja({ "2": [formaPagoDb(1n, 1, "100.00", { cajaId: 2n })] });
-    vi.mocked(calcularGananciaVentasCaja).mockResolvedValueOnce(30).mockResolvedValueOnce(12);
-
-    const res = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-    const { resumenDia } = await res.json();
-
-    expect(resumenDia.cajas.map((c: any) => [c.Id, c.estaCerrada, c.origen, c.GananciaVentas])).toEqual([
-      [1, true, "SNAPSHOT", 30],
-      [2, false, "LEDGER", 12],
-    ]);
-    expect(resumenDia.cajas[0].MontoInicial).toBe(1000);
-    expect(resumenDia.cajas[0].MontoCierre).toBe(1290);
-    expect(resumenDia.cajas[0].efectivoEsperado).toBe(1300);
-    expect(resumenDia.cajas[1].MontoCierre).toBeNull();
-    expect(resumenDia.cajas[1].efectivoEsperado).toBe(600);
-    expect(resumenDia.integro).toBe(true);
-  });
-
-  it("las inconsistencias de una caja abierta salen en el resumen con su cajaId", async () => {
-    vi.mocked(prisma.caja.findMany).mockResolvedValue([cajaAbiertaDia] as any);
-    ledgerPorCaja({
-      "2": [
-        formaPagoDb(1n, 1, "100.00", {
-          movimientos: [
-            { Id: 1n, TenantId: 1n, CajaId: 2n, SucursalId: 5n, UsuarioId: 1n, TipoMovimiento: 1, Usuario: null },
-            { Id: 2n, TenantId: 1n, CajaId: 9n, SucursalId: 5n, UsuarioId: 1n, TipoMovimiento: 1, Usuario: null },
-          ],
-        }),
-      ],
-    });
-
-    const { resumenDia } = await (await GET(reqGet("?resumenDia=true&sucursalId=5"))).json();
-
-    expect(resumenDia.integro).toBe(false);
-    expect(resumenDia.inconsistencias).toHaveLength(1);
-    expect(resumenDia.inconsistencias[0]).toMatchObject({ cajaId: 2, formaPagoId: "1" });
-    expect(resumenDia.totales.totalEntradaEfectivo).toBe(0);
-  });
-
-  it("sin cajas del día todo da 0", async () => {
-    vi.mocked(prisma.caja.findMany).mockResolvedValue([]);
-
-    const res = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-    const { resumenDia } = await res.json();
-
-    expect(resumenDia.cantidadCajas).toBe(0);
-    expect(resumenDia.totales.totalCaja).toBe(0);
-    expect(resumenDia.totales.gananciaVentas).toBe(0);
-    expect(resumenDia.cajas).toEqual([]);
-  });
-});
-
 describe("GET /api/caja - listado de cajas (CAJA-001 T01, T14)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1895,11 +1662,73 @@ describe("GET /api/caja - listado de cajas (CAJA-001 T01, T14)", () => {
 
     const whereCount = (vi.mocked(prisma.caja.count).mock.calls[0][0] as any).where;
     const arg = vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any;
-    expect(whereCount).toEqual({ TenantId: 1n, SucursalId: 5n, EstaEliminado: false });
+    expect(whereCount).toEqual({
+      TenantId: 1n,
+      SucursalId: 5n,
+      EstaEliminado: false,
+      AND: [{ OR: [{ ModalidadCaja: { not: "POR_USUARIO" } }, { UsuarioAperturaId: 1n }] }],
+    });
     expect(arg.where).toEqual(whereCount);
     expect(arg.orderBy).toEqual({ FechaApertura: "desc" });
     expect(arg.skip).toBe(0);
     expect(arg.take).toBe(20);
+  });
+
+  describe("cajas POR_USUARIO ajenas (CAJA-002 T10)", () => {
+    const filtroPropias = {
+      AND: [{ OR: [{ ModalidadCaja: { not: "POR_USUARIO" } }, { UsuarioAperturaId: 1n }] }],
+    };
+
+    it.each(["?sucursalId=5", "?sucursalId=5&historial=true"])(
+      "%s: con `caja:get` sin supervisión no lista la POR_USUARIO ajena; TURNO_UNICO/COMPARTIDA y la propia sí, y count y findMany usan el mismo where",
+      async (query) => {
+        await GET(reqGet(query));
+
+        const whereCount = (vi.mocked(prisma.caja.count).mock.calls[0][0] as any).where;
+        const whereLista = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where;
+        expect(whereCount).toMatchObject(filtroPropias);
+        expect(whereLista).toEqual(whereCount);
+      },
+    );
+
+    it("el usuario del filtro sale de la sesión (la base), no del query string", async () => {
+      await GET(reqGet("?sucursalId=5&usuarioId=99&responsableId=99"));
+
+      const where = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where;
+      expect(where.AND).toEqual(filtroPropias.AND);
+    });
+
+    it("supervisor (caja_supervision page+get con acceso a la sucursal): sin restricción", async () => {
+      vi.mocked(consultarSesionCaja).mockResolvedValue(
+        sesionDe({
+          autorizacion: autorizacionDe({ consultarCaja: false, supervisarConsulta: true }),
+        }) as never,
+      );
+
+      await GET(reqGet("?sucursalId=5"));
+
+      const where = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where;
+      expect(where).toEqual({ TenantId: 1n, SucursalId: 5n, EstaEliminado: false });
+      expect((vi.mocked(prisma.caja.count).mock.calls[0][0] as any).where).toEqual(where);
+    });
+
+    it("ADMINISTRADOR/SUPERADMIN: sin restricción, con o sin sucursal", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, isAdministrador: true } as any);
+      vi.mocked(consultarSesionCaja).mockResolvedValue(
+        sesionDe({
+          autorizacion: autorizacionDe({ esAdministrador: true, supervisarConsulta: true }),
+        }) as never,
+      );
+
+      await GET(reqGet("?sucursalId=5"));
+      await GET(reqGet(""));
+
+      const [conSucursal, sinSucursal] = vi
+        .mocked(prisma.caja.findMany)
+        .mock.calls.map((c) => (c[0] as any).where);
+      expect(conSucursal).toEqual({ TenantId: 1n, SucursalId: 5n, EstaEliminado: false });
+      expect(sinSucursal).toEqual({ TenantId: 1n, SucursalId: null, EstaEliminado: false });
+    });
   });
 
   it("con historial=true agrega el filtro de cajas cerradas", async () => {
@@ -1962,7 +1791,6 @@ describe("GET /api/caja - autorización de lectura por capacidades (CAJA-001 T14
   it.each([
     ["?id=7", "caja puntual"],
     ["?soloAbierta=true&sucursalId=5", "caja abierta"],
-    ["?resumenDia=true&sucursalId=5", "resumen del día"],
     ["?sucursalId=5", "listado"],
   ])("%s (%s): getAuthContext se llama sin `permission` (solo sesión y suscripción)", async (query) => {
     vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaDb() as any);
@@ -1977,7 +1805,6 @@ describe("GET /api/caja - autorización de lectura por capacidades (CAJA-001 T14
   it.each([
     ["?id=7", "caja puntual"],
     ["?soloAbierta=true&sucursalId=5", "caja abierta"],
-    ["?resumenDia=true&sucursalId=5", "resumen del día"],
     ["?sucursalId=5", "listado"],
   ])("%s (%s): sin caja:get ni supervisión, 403 y no lee datos", async (query) => {
     vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaDb() as any);
@@ -2108,30 +1935,10 @@ describe("GET /api/caja - autorización de lectura por capacidades (CAJA-001 T14
 
   it("el usuario se busca por comercio de la sesión (no solo por AuthUserId)", async () => {
     await GET(reqGet("?soloAbierta=true&sucursalId=5"));
-    await GET(reqGet("?resumenDia=true&sucursalId=5"));
 
     for (const [arg] of vi.mocked(prisma.usuario.findFirst).mock.calls) {
       expect((arg as any).where).toMatchObject({ AuthUserId: "auth-1", TenantId: 1n });
     }
-  });
-
-  it("resumenDia: el supervisor ve el resumen de su sucursal autorizada; sin acceso, 403", async () => {
-    const ok = await GET(reqGet("?resumenDia=true&sucursalId=5"));
-    expect(ok.status).toBe(200);
-    expect(vi.mocked(prisma.caja.findMany).mock.calls[0][0]).toMatchObject({
-      where: { TenantId: 1n, SucursalId: 5n },
-    });
-
-    vi.mocked(prisma.caja.findMany).mockClear();
-    vi.mocked(consultarSesionCaja).mockResolvedValue(
-      sesionDe({
-        autorizacion: autorizacionDe({ accesoSucursal: false, supervisarConsulta: false, consultarCaja: false }),
-        capacidades: { ...CAPACIDADES_NINGUNA, consultar: false },
-      }) as never,
-    );
-    const denegado = await GET(reqGet("?resumenDia=true&sucursalId=6"));
-    expect(denegado.status).toBe(403);
-    expect(prisma.caja.findMany).not.toHaveBeenCalled();
   });
 
   it("POST (apertura) sigue exigiendo caja:set en getAuthContext: la supervisión no abre cajas", async () => {
@@ -2661,20 +2468,6 @@ describe("PATCH /api/caja?accion=cerrar - cierre atómico (CAJA-001 T12)", () =>
     expect(prisma.caja.updateMany).not.toHaveBeenCalled();
   });
 
-  it("modalidad no disponible en la etapa 1 (POR_USUARIO): 409", async () => {
-    vi.mocked(resolverSesionCaja).mockResolvedValue(
-      sesionResponsable({
-        caja: cajaAbierta({ ModalidadCaja: "POR_USUARIO" }),
-        modalidadDisponible: false,
-      }) as never,
-    );
-
-    const res = await cerrar();
-
-    expect(res.status).toBe(409);
-    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
-  });
-
   // --- Cierre excepcional -------------------------------------------------------
 
   it("excepcional con caja_supervision page+get+set: 200, tipo EXCEPCIONAL con motivo, actor y caja", async () => {
@@ -3149,5 +2942,927 @@ describe("PATCH /api/caja?accion=cerrar - cierre atómico (CAJA-001 T12)", () =>
     }) as never);
     expect((await cerrar()).status).toBe(200);
     consola.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Caracterización SPEC-CAJA-002 T01 — lo que hoy hace /api/caja y CAJA-002
+// (T07, T10) todavía va a cambiar. Los tests "cambia en CAJA-002" fijan el
+// comportamiento de la etapa 1; el que lo cambie los reescribe a propósito.
+// Los de T05 (apertura y caja propia en `soloAbierta`) ya se reescribieron: ver
+// los bloques "CAJA-002 T05" de más abajo.
+//
+// Ya cubiertos arriba (no se duplican):
+//  - POST: `TURNO_UNICO con caja abierta por otro: 409` y `COMPARTIDA con caja
+//    abierta por otro: 409`; `una caja propia abierta en OTRA sucursal no impide
+//    abrir esta`.
+//  - PATCH: `excepcional con un cajaId que no es la caja abierta de la sucursal: 409`.
+//    (T07 retiró el 409 por modalidad no disponible: ver el bloque "CAJA-002 T07".)
+//  - GET soloAbierta: `TURNO_UNICO abierta por OTRO usuario ... aviso WARNING` y
+//    `COMPARTIDA abierta por otro: sin aviso`.
+//  - GET resumenDia: retirado en T10; el bloque "GET /api/caja?resumenDia=true (retirado en T10)" fija que se ignora.
+// ---------------------------------------------------------------------------
+describe("Caracterización CAJA-002 T01 — cambia en CAJA-002", () => {
+  const CAP_CONSULTA = {
+    consultar: true,
+    operar: false,
+    cerrarOrdinariamente: false,
+    cerrarExcepcionalmente: false,
+  };
+
+  describe("POST /api/caja (apertura)", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      // otros bloques dejan implementaciones (p. ej. un lock vencido): se limpian
+      vi.mocked(bloquearClaveCompartida).mockReset();
+      vi.mocked(configurarTimeoutLocks).mockReset();
+      vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+      vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 3n } as any);
+      vi.mocked(prisma.notificacion.findFirst).mockReset();
+      vi.mocked(prisma.caja.create).mockReset();
+      vi.mocked(prisma.caja.findFirst).mockReset();
+      vi.mocked(resolverSesionCaja).mockReset();
+      vi.mocked(resolverSesionCaja).mockResolvedValue(sesionDe() as never);
+      vi.mocked(resolverModalidadSucursal).mockReset();
+      vi.mocked(resolverModalidadSucursal).mockResolvedValue(
+        modalidadDe("TURNO_UNICO") as never,
+      );
+    });
+
+    it("TURNO_UNICO y COMPARTIDA siguen igual: cualquier caja abierta en la sucursal (sin mirar el titular) impide abrir: 409 y el alta nunca se intenta", async () => {
+      vi.mocked(prisma.notificacion.findFirst).mockResolvedValue({ Id: 1n } as any);
+      for (const modalidad of ["TURNO_UNICO", "COMPARTIDA"]) {
+        vi.mocked(resolverModalidadSucursal).mockResolvedValue(modalidadDe(modalidad) as never);
+        vi.mocked(resolverSesionCaja).mockResolvedValue(
+          sesionDe({
+            caja: cajaAjena({ ModalidadCaja: modalidad, UsuarioAperturaId: 99n }),
+          }) as never,
+        );
+
+        const res = await POST(reqAbrir("?sucursalId=5"));
+
+        expect(res.status, modalidad).toBe(409);
+      }
+      expect(prisma.caja.create).not.toHaveBeenCalled();
+    });
+
+    it("D1 (T03): la apertura llama a resolverSesionCaja(tx, params) SIN modo: queda el valor por defecto (lock de sucursal EXCLUSIVO)", async () => {
+      await POST(reqAbrir("?sucursalId=5"));
+
+      expect(vi.mocked(resolverSesionCaja).mock.calls[0]).toHaveLength(2);
+      // la ruta no toma `caja:` por su cuenta (solo caja-config compartido)
+      expect(bloquearClave).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("PATCH /api/caja?accion=cerrar", () => {
+    const cerrar = (body: unknown) =>
+      PATCH(
+        new NextRequest("http://localhost:3000/api/caja?accion=cerrar&sucursalId=5", {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        }),
+      );
+
+    /** Supervisor (3) que mira la caja 7, abierta por la usuaria 2. */
+    const sesionSupervisor = (over: Record<string, unknown> = {}) =>
+      sesionDe({
+        caja: cajaAjena({ UsuarioAperturaId: 2n }),
+        esResponsable: false,
+        capacidades: { ...CAP_CONSULTA, cerrarExcepcionalmente: true },
+        autorizacion: autorizacionDe({ operarCaja: false, cierreExcepcional: true }),
+        ...over,
+      });
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+      vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 3n } as any);
+      vi.mocked(prisma.caja.findFirst).mockReset();
+      vi.mocked(prisma.caja.updateMany).mockReset();
+      vi.mocked(resolverSesionCaja).mockReset();
+      vi.mocked(resolverSesionCaja).mockResolvedValue(sesionSupervisor() as never);
+    });
+
+    it("CAJA-002 T07: el excepcional con un cajaId que no es la caja de la sesión la busca por Id, tenant, sucursal y estado abierto; si no hay → 409 y no escribe", async () => {
+      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null as any);
+
+      const res = await cerrar({
+        montoCierre: 1000,
+        cajaId: 8, // otra caja: la sesión resuelve la 7
+        motivoCierreExcepcional: "El cajero no se presentó",
+      });
+      const data = await res.json();
+
+      expect(res.status).toBe(409);
+      expect(data.error.message).toBe(
+        "La caja indicada no es una caja abierta de esta sucursal",
+      );
+      expect(resolverSesionCaja).toHaveBeenCalledTimes(1);
+      expect(prisma.caja.findFirst).toHaveBeenCalledWith({
+        where: {
+          Id: 8n,
+          TenantId: 1n,
+          SucursalId: 5n,
+          FechaCierre: null,
+          UsuarioCierreId: null,
+          EstaEliminado: false,
+        },
+      });
+      expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("D1 (T03): el cierre llama a resolverSesionCaja(tx, params) SIN modo: queda el valor por defecto (lock de sucursal EXCLUSIVO) y la ruta no toma locks propios", async () => {
+      await cerrar({
+        montoCierre: 1000,
+        cajaId: 8,
+        motivoCierreExcepcional: "El cajero no se presentó",
+      });
+
+      expect(vi.mocked(resolverSesionCaja).mock.calls[0]).toHaveLength(2);
+      expect(bloquearClave).not.toHaveBeenCalled();
+      expect(bloquearClaveCompartida).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("GET /api/caja?resumenDia=true (retirado en T10)", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+      vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 1n } as any);
+      vi.mocked(consultarSesionCaja).mockReset();
+      vi.mocked(consultarSesionCaja).mockResolvedValue(sesionDe() as never);
+      vi.mocked(prisma.caja.count).mockReset();
+      vi.mocked(prisma.caja.count).mockResolvedValue(0);
+      vi.mocked(prisma.caja.findMany).mockReset();
+      vi.mocked(prisma.caja.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.formaPago.findMany).mockReset();
+      vi.mocked(prisma.formaPago.findMany).mockResolvedValue([]);
+      vi.mocked(calcularGananciaVentasCaja).mockReset();
+    });
+
+    it("T10 (esc. 42): `resumenDia` se ignora y se trata como el GET normal (listado): sin clave `resumenDia`, sin filtro por día, sin ledger ni ganancia", async () => {
+      const res = await GET(reqGet("?resumenDia=true&sucursalId=5"));
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data).not.toHaveProperty("resumenDia");
+      expect(data).toHaveProperty("data");
+      expect(data).toHaveProperty("pagination");
+      const where = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where;
+      expect(where).toEqual({
+        TenantId: 1n,
+        SucursalId: 5n,
+        EstaEliminado: false,
+        AND: [{ OR: [{ ModalidadCaja: { not: "POR_USUARIO" } }, { UsuarioAperturaId: 1n }] }],
+      });
+      expect(prisma.formaPago.findMany).not.toHaveBeenCalled();
+      expect(calcularGananciaVentasCaja).not.toHaveBeenCalled();
+    });
+
+    it("T10: sin `sucursalId` ya no es 400 (el parámetro no existe): sigue la regla del listado sin sucursal", async () => {
+      const res = await GET(reqGet("?resumenDia=true"));
+
+      // Sin sucursal y sin ser administrador: 403 del listado histórico, no 400.
+      expect(res.status).toBe(403);
+      expect(prisma.caja.findMany).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CAJA-002 T05 — POR_USUARIO en apertura, caja propia en soloAbierta y
+// `?id=` de una caja ajena. `resolverSesionCaja` se emula con una lista de cajas
+// abiertas y el MISMO filtro del resolver real (solo la del titular y la sucursal):
+// la ruta nunca ve la caja de otro cajero.
+// ---------------------------------------------------------------------------
+describe("POST /api/caja - POR_USUARIO (CAJA-002 T05, escenarios 3, 4 y 5)", () => {
+  /** Cajas abiertas del comercio, con la forma mínima que usa la ruta. */
+  let cajas: Array<Record<string, any>>;
+  /** Usuario que pega al endpoint. */
+  let usuarioActual: bigint;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    cajas = [];
+    usuarioActual = 3n;
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockReset();
+    vi.mocked(prisma.usuario.findFirst).mockImplementation((async () => ({
+      Id: usuarioActual,
+    })) as never);
+    vi.mocked(bloquearClaveCompartida).mockReset();
+    vi.mocked(configurarTimeoutLocks).mockReset();
+    vi.mocked(prisma.notificacion.findFirst).mockReset();
+    vi.mocked(resolverModalidadSucursal).mockReset();
+    vi.mocked(resolverModalidadSucursal).mockResolvedValue(
+      modalidadDe("POR_USUARIO") as never,
+    );
+    // Resolver de POR_USUARIO: solo la caja abierta DEL usuario en ESA sucursal.
+    vi.mocked(resolverSesionCaja).mockReset();
+    vi.mocked(resolverSesionCaja).mockImplementation((async (_tx: unknown, params: any) => {
+      const propia =
+        cajas.find(
+          (c) =>
+            c.SucursalId === params.sucursalId &&
+            c.UsuarioAperturaId === params.usuarioId,
+        ) ?? null;
+      return sesionDe({ caja: propia });
+    }) as never);
+    vi.mocked(prisma.caja.create).mockReset();
+    vi.mocked(prisma.caja.create).mockImplementation((async ({ data }: any) => {
+      const nueva = { Id: BigInt(100 + cajas.length), ...data };
+      cajas.push(nueva);
+      return nueva;
+    }) as never);
+  });
+
+  const abrirComo = (usuarioId: bigint, sucursalId: number) => {
+    usuarioActual = usuarioId;
+    return POST(reqAbrir(`?sucursalId=${sucursalId}`));
+  };
+
+  it("escenario 3: varios usuarios abren su caja en la misma sucursal y quedan abiertas a la vez, cada una con su titular", async () => {
+    const laura = await abrirComo(4n, 5);
+    const sofia = await abrirComo(3n, 5);
+
+    expect(laura.status).toBe(200);
+    expect(sofia.status).toBe(200);
+    expect(prisma.caja.create).toHaveBeenCalledTimes(2);
+    expect(cajas.map((c) => [c.SucursalId, c.UsuarioAperturaId, c.ModalidadCaja])).toEqual([
+      [5n, 4n, "POR_USUARIO"],
+      [5n, 3n, "POR_USUARIO"],
+    ]);
+    expect((await sofia.json()).caja.UsuarioAperturaId).toBe(3);
+    // abrir con otras cajas abiertas no avisa a nadie
+    expect(prisma.notificacion.findFirst).not.toHaveBeenCalled();
+    expect(prisma.notificacion.create).not.toHaveBeenCalled();
+  });
+
+  it("la apertura sigue usando el resolver exclusivo (sin modo) y la ruta no toma locks de sucursal por su cuenta", async () => {
+    await abrirComo(3n, 5);
+
+    expect(vi.mocked(resolverSesionCaja).mock.calls[0]).toHaveLength(2);
+    expect(bloquearClave).not.toHaveBeenCalled();
+    expect(vi.mocked(bloquearClaveCompartida).mock.calls.map((c) => c[1])).toEqual([
+      "caja-config:1",
+    ]);
+  });
+
+  it("escenario 4: el mismo usuario no abre una segunda caja en la misma sucursal: 409 'Ya tenés una caja abierta', sin alta ni aviso", async () => {
+    expect((await abrirComo(4n, 5)).status).toBe(200);
+    // otra persona con caja propia en la misma sucursal no cambia nada
+    expect((await abrirComo(3n, 5)).status).toBe(200);
+    vi.mocked(prisma.caja.create).mockClear();
+
+    const res = await abrirComo(4n, 5);
+    const data = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(data.error).toBe("Ya tenés una caja abierta en esta sucursal.");
+    expect(data.cajaAbierta).toMatchObject({ ModalidadCaja: "POR_USUARIO" });
+    expect(prisma.caja.create).not.toHaveBeenCalled();
+    expect(cajas).toHaveLength(2);
+    expect(prisma.notificacion.findFirst).not.toHaveBeenCalled();
+    expect(prisma.notificacion.create).not.toHaveBeenCalled();
+  });
+
+  it("escenario 5: el mismo usuario abre otra caja en OTRA sucursal y queda con una por sucursal", async () => {
+    const casaCentral = await abrirComo(4n, 5);
+    const norte = await abrirComo(4n, 6);
+
+    expect(casaCentral.status).toBe(200);
+    expect(norte.status).toBe(200);
+    expect(cajas.map((c) => [c.SucursalId, c.UsuarioAperturaId])).toEqual([
+      [5n, 4n],
+      [6n, 4n],
+    ]);
+    // cada resolución se hace con la sucursal del pedido
+    expect(
+      vi.mocked(resolverSesionCaja).mock.calls.map((c) => (c[1] as any).sucursalId),
+    ).toEqual([5n, 6n]);
+    expect(resolverModalidadSucursal).toHaveBeenNthCalledWith(2, prisma, 1, 6n);
+  });
+
+  it("sin permiso de caja:set o sin acceso a la sucursal sigue siendo 403 en POR_USUARIO", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue(
+      sesionDe({ autorizacion: autorizacionDe({ operarCaja: false }) }) as never,
+    );
+
+    const res = await abrirComo(4n, 5);
+
+    expect(res.status).toBe(403);
+    expect(prisma.caja.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/caja?soloAbierta=true - POR_USUARIO (CAJA-002 T05)", () => {
+  const CAP_TITULAR = {
+    consultar: true,
+    operar: true,
+    cerrarOrdinariamente: true,
+    cerrarExcepcionalmente: false,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.caja.findFirst).mockReset();
+    vi.mocked(prisma.notificacion.findFirst).mockReset();
+    vi.mocked(consultarSesionCaja).mockReset();
+    vi.mocked(prisma.formaPago.findMany).mockReset();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockReset();
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 3n } as any);
+    vi.mocked(prisma.formaPago.findMany).mockResolvedValue([]);
+    vi.mocked(calcularGananciaVentasCaja).mockResolvedValue(0);
+  });
+
+  it("devuelve la caja PROPIA y su sesión; la lee por Id, sucursal y titular, y no avisa de 'caja abierta por otro usuario'", async () => {
+    vi.mocked(consultarSesionCaja).mockResolvedValue(
+      sesionDe({
+        caja: cajaAjena({ ModalidadCaja: "POR_USUARIO", UsuarioAperturaId: 3n }),
+        esResponsable: true,
+        capacidades: CAP_TITULAR,
+      }) as never,
+    );
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(
+      cajaDb({ ModalidadCaja: "POR_USUARIO", UsuarioAperturaId: 3n }) as any,
+    );
+
+    const res = await GET(reqGet("?soloAbierta=true&sucursalId=5"));
+    const { caja, sesion: dto } = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(caja.Id).toBe(7);
+    expect(caja.ModalidadCaja).toBe("POR_USUARIO");
+    expect(dto).toMatchObject({
+      modalidad: "POR_USUARIO",
+      esResponsable: true,
+      responsable: { id: 3 },
+      capacidades: CAP_TITULAR,
+    });
+    const where = (vi.mocked(prisma.caja.findFirst).mock.calls[0][0] as any).where;
+    expect(where).toMatchObject({
+      Id: 7n,
+      TenantId: 1n,
+      SucursalId: 5n,
+      UsuarioAperturaId: 3n,
+      FechaCierre: null,
+    });
+    expect(prisma.notificacion.findFirst).not.toHaveBeenCalled();
+    expect(prisma.notificacion.create).not.toHaveBeenCalled();
+  });
+
+  it("con cajas de otros cajeros abiertas pero sin la propia: caja null, modalidad null y sin leer ninguna caja ni avisar", async () => {
+    // el resolver ya filtra por titular: sin caja propia devuelve la ausencia
+    vi.mocked(consultarSesionCaja).mockResolvedValue(
+      sesionDe({
+        caja: null,
+        modalidadCajasAbiertas: "POR_USUARIO",
+        capacidades: { ...CAP_TITULAR, operar: false, cerrarOrdinariamente: false },
+      }) as never,
+    );
+
+    const res = await GET(reqGet("?soloAbierta=true&sucursalId=5"));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.caja).toBeNull();
+    expect(data.sesion).toMatchObject({
+      modalidad: null,
+      responsable: null,
+      // la UI sabe que es POR_USUARIO aunque no tenga caja propia ("Abrí tu caja")
+      modalidadCajasAbiertas: "POR_USUARIO",
+    });
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(prisma.notificacion.create).not.toHaveBeenCalled();
+  });
+
+  it("sin ninguna caja abierta en la sucursal, modalidadCajasAbiertas es null", async () => {
+    vi.mocked(consultarSesionCaja).mockResolvedValue(sesionDe({ caja: null }) as never);
+
+    const data = await (await GET(reqGet("?soloAbierta=true&sucursalId=5"))).json();
+
+    expect(data.sesion.modalidadCajasAbiertas).toBeNull();
+  });
+
+  it("nunca devuelve una caja con otro titular: si el resolver la trajera, el where por titular no la encuentra y responde caja null", async () => {
+    vi.mocked(consultarSesionCaja).mockResolvedValue(
+      sesionDe({
+        caja: cajaAjena({ ModalidadCaja: "POR_USUARIO", UsuarioAperturaId: 2n }),
+      }) as never,
+    );
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+
+    const res = await GET(reqGet("?soloAbierta=true&sucursalId=5"));
+    const data = await res.json();
+
+    expect(data.caja).toBeNull();
+    const where = (vi.mocked(prisma.caja.findFirst).mock.calls[0][0] as any).where;
+    expect(where.UsuarioAperturaId).toBe(3n);
+    expect(prisma.notificacion.create).not.toHaveBeenCalled();
+  });
+
+  it("TURNO_UNICO sigue igual: devuelve la caja de la sucursal (sin filtrar por titular) y avisa al que podría operar", async () => {
+    vi.mocked(consultarSesionCaja).mockResolvedValue(
+      sesionDe({ caja: cajaAjena() }) as never,
+    );
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(
+      cajaDb({ UsuarioAperturaId: 2n }) as any,
+    );
+    vi.mocked(prisma.notificacion.findFirst).mockResolvedValue(null);
+
+    const res = await GET(reqGet("?soloAbierta=true&sucursalId=5"));
+
+    expect(res.status).toBe(200);
+    const where = (vi.mocked(prisma.caja.findFirst).mock.calls[0][0] as any).where;
+    expect(where).not.toHaveProperty("UsuarioAperturaId");
+    expect(prisma.notificacion.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("GET /api/caja?id= - caja POR_USUARIO ajena (CAJA-002 T05, escenario 26)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.caja.findFirst).mockReset();
+    vi.mocked(prisma.usuario.findFirst).mockReset();
+    vi.mocked(prisma.formaPago.findMany).mockReset();
+    vi.mocked(consultarSesionCaja).mockReset();
+    vi.mocked(consultarCajaPorId).mockReset();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 3n } as any);
+    vi.mocked(consultarSesionCaja).mockResolvedValue(sesionDe() as never);
+    vi.mocked(consultarCajaPorId).mockResolvedValue(sesionDe() as never);
+    vi.mocked(prisma.formaPago.findMany).mockResolvedValue([]);
+    vi.mocked(calcularGananciaVentasCaja).mockResolvedValue(0);
+  });
+
+  const cajaDeLaura = () =>
+    cajaDb({ ModalidadCaja: "POR_USUARIO", UsuarioAperturaId: 4n }) as any;
+
+  it("el titular ve la suya sin pasar por la consulta por id", async () => {
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(
+      cajaDb({ ModalidadCaja: "POR_USUARIO", UsuarioAperturaId: 3n }) as any,
+    );
+
+    const res = await GET(reqGet("?id=7"));
+
+    expect(res.status).toBe(200);
+    expect(consultarCajaPorId).not.toHaveBeenCalled();
+  });
+
+  it("la de otro cajero se valida con consultarCajaPorId (tenant de la sesión, usuario y caja) y, con supervisión, se devuelve", async () => {
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaDeLaura());
+
+    const res = await GET(reqGet("?id=7"));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.caja.Id).toBe(7);
+    expect(consultarCajaPorId).toHaveBeenCalledTimes(1);
+    expect(consultarCajaPorId).toHaveBeenCalledWith(prisma, {
+      tenantId: 1,
+      usuarioId: 3n,
+      cajaId: 7n,
+    });
+    // lectura sin locks ni transacción
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(bloquearClave).not.toHaveBeenCalled();
+    expect(bloquearClaveCompartida).not.toHaveBeenCalled();
+  });
+
+  it("sin supervisión (solo caja:get) o sin acceso a esa sucursal: 403 y no devuelve la caja ni lee el ledger", async () => {
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaDeLaura());
+    vi.mocked(consultarCajaPorId).mockRejectedValue(
+      createError.forbidden("Permiso insuficiente para ejecutar esta acción."),
+    );
+
+    const res = await GET(reqGet("?id=7"));
+    const data = await res.json();
+
+    expect(res.status).toBe(403);
+    expect(data).not.toHaveProperty("caja");
+    expect(prisma.formaPago.findMany).not.toHaveBeenCalled();
+    expect(calcularGananciaVentasCaja).not.toHaveBeenCalled();
+  });
+
+  it("TURNO_UNICO y COMPARTIDA no cambian: la ajena se ve con caja:get y no se llama a la consulta por id", async () => {
+    for (const modalidad of ["TURNO_UNICO", "COMPARTIDA"]) {
+      vi.mocked(prisma.caja.findFirst).mockResolvedValue(
+        cajaDb({ ModalidadCaja: modalidad, UsuarioAperturaId: 4n }) as any,
+      );
+
+      const res = await GET(reqGet("?id=7"));
+
+      expect(res.status, modalidad).toBe(200);
+    }
+    expect(consultarCajaPorId).not.toHaveBeenCalled();
+  });
+
+  it("sucursal dada de baja: ADMINISTRADOR sigue viendo la caja POR_USUARIO ajena (solo lectura) sin pasar por la consulta por id", async () => {
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaDeLaura());
+    vi.mocked(consultarSesionCaja).mockResolvedValue(
+      sesionDe({
+        autorizacion: autorizacionDe({ sucursalDelTenant: false, accesoSucursal: false }),
+        capacidades: { ...CAPACIDADES_NINGUNA, consultar: false },
+      }) as never,
+    );
+    vi.mocked((prisma as any).sucursal.findFirst).mockResolvedValue({ Id: 5n });
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, isAdministrador: true } as any);
+
+    const res = await GET(reqGet("?id=7"));
+
+    expect(res.status).toBe(200);
+    expect(consultarCajaPorId).not.toHaveBeenCalled();
+  });
+
+  it("sin acceso a la sucursal de la caja: 403 antes de la consulta por id", async () => {
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaDeLaura());
+    vi.mocked(consultarSesionCaja).mockResolvedValue(
+      sesionDe({
+        autorizacion: autorizacionDe({ accesoSucursal: false, consultarCaja: false }),
+        capacidades: { ...CAPACIDADES_NINGUNA, consultar: false },
+      }) as never,
+    );
+
+    const res = await GET(reqGet("?id=7"));
+
+    expect(res.status).toBe(403);
+    expect(consultarCajaPorId).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CAJA-002 T07 — cierre en POR_USUARIO: caja propia, cierre excepcional de
+// cualquier caja de la sucursal y última caja operativa (escenarios 8, 19-22,
+// 30, 31 y 36). `resolverSesionCaja` y la autorización de los otros titulares se
+// emulan; pendientes, ledger y arqueo son los reales.
+// ---------------------------------------------------------------------------
+describe("PATCH /api/caja?accion=cerrar - POR_USUARIO (CAJA-002 T07)", () => {
+  const CAP_TITULAR = {
+    consultar: true,
+    operar: true,
+    cerrarOrdinariamente: true,
+    cerrarExcepcionalmente: false,
+  };
+  /** Cajas abiertas de la sucursal 5: Sofía (3, quien pega), Laura (4) y Martín (6). */
+  const cajaPU = (id: bigint, titular: bigint) =>
+    cajaDb({ Id: id, UsuarioAperturaId: titular, ModalidadCaja: "POR_USUARIO" });
+
+  let pendientes: number;
+  /** Titulares con caja:set vigente (los demás están suspendidos). */
+  let habilitados: Set<bigint>;
+  /** Cajas abiertas de OTROS titulares que ve el conteo de "otras operativas". */
+  let otras: Array<{ UsuarioAperturaId: bigint }>;
+
+  const cerrar = (body: Record<string, unknown> = { montoCierre: 1000 }) =>
+    PATCH(
+      new NextRequest("http://localhost:3000/api/caja?accion=cerrar&sucursalId=5", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    );
+  const excepcionalPU = (cajaId: number, extra: Record<string, unknown> = {}) =>
+    cerrar({
+      montoCierre: 1000,
+      cajaId,
+      motivoCierreExcepcional: "Emergencia",
+      ...extra,
+    });
+  const datos = () =>
+    (vi.mocked(prisma.caja.updateMany).mock.calls[0][0] as any).data as Record<string, any>;
+
+  /** Sofía (3) cierra su propia caja 7. */
+  const sesionTitular = (over: Record<string, unknown> = {}) =>
+    sesionDe({
+      caja: cajaPU(7n, 3n),
+      esResponsable: true,
+      capacidades: CAP_TITULAR,
+      ...over,
+    });
+  /** Supervisor (3) sin caja propia, que cierra la de otro por `cajaId`. */
+  const sesionSupervisor = (over: Record<string, unknown> = {}) =>
+    sesionDe({
+      caja: null,
+      modalidadCajasAbiertas: "POR_USUARIO",
+      autorizacion: autorizacionDe({
+        operarCaja: false,
+        supervisarConsulta: true,
+        cierreExcepcional: true,
+      }),
+      capacidades: { ...CAPACIDADES_NINGUNA, cerrarExcepcionalmente: false },
+      ...over,
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    pendientes = 0;
+    habilitados = new Set([4n, 6n]);
+    otras = [{ UsuarioAperturaId: 4n }];
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({ Id: 3n } as any);
+    vi.mocked(configurarTimeoutLocks).mockReset();
+    vi.mocked(resolverSesionCaja).mockReset();
+    vi.mocked(resolverSesionCaja).mockResolvedValue(sesionTitular() as never);
+    vi.mocked(prisma.comprobante.count).mockReset();
+    vi.mocked(prisma.comprobante.count).mockImplementation((async ({ where }: any) =>
+      where.SucursalId === null ? 0 : pendientes) as never);
+    vi.mocked(prisma.caja.findMany).mockReset();
+    vi.mocked(prisma.caja.findMany).mockImplementation((async () => otras) as never);
+    vi.mocked(prisma.caja.findFirst).mockReset();
+    vi.mocked(resolverAutorizacionCaja).mockReset();
+    vi.mocked(resolverAutorizacionCaja).mockImplementation((async (_tx: unknown, p: any) => ({
+      operarCaja: habilitados.has(p.usuarioId),
+    })) as never);
+    vi.mocked(prisma.formaPago.findMany).mockReset();
+    vi.mocked(prisma.formaPago.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.detalleCaja.findMany).mockReset();
+    vi.mocked(prisma.detalleCaja.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.caja.updateMany).mockReset();
+    vi.mocked(prisma.caja.updateMany).mockResolvedValue({ count: 1 } as any);
+    vi.mocked(prisma.caja.findUniqueOrThrow).mockReset();
+    vi.mocked(prisma.caja.findUniqueOrThrow).mockImplementation((async () => ({
+      ...cajaPU(7n, 3n),
+      UsuarioCierreId: datos().UsuarioCierreId,
+      FechaCierre: datos().FechaCierre,
+      MontoCierre: datos().MontoCierre,
+      TipoCierre: datos().TipoCierre,
+      MotivoCierreExcepcional: datos().MotivoCierreExcepcional,
+      Usuario_Caja_UsuarioCierreIdToUsuario: { Id: 3n, Nombre: "sofia" },
+    })) as never);
+    vi.mocked(prisma.notificacion.updateMany).mockReset();
+    vi.mocked(prisma.notificacion.updateMany).mockResolvedValue({ count: 0 } as any);
+    vi.mocked(after).mockReset();
+    vi.mocked(enviarEmailCierreCaja).mockReset();
+  });
+
+  // --- Cierre ordinario de la caja propia (esc. 19 y 22) ------------------------
+
+  it("escenario 19: cierra SU caja con arqueo, snapshot v1 y su UsuarioCierreId, sin tocar las demás cajas", async () => {
+    const res = await cerrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    const arg = vi.mocked(prisma.caja.updateMany).mock.calls[0][0] as any;
+    expect(arg.where).toEqual({
+      Id: 7n,
+      TenantId: 1n,
+      SucursalId: 5n,
+      FechaCierre: null,
+      UsuarioCierreId: null,
+    });
+    expect(prisma.caja.updateMany).toHaveBeenCalledTimes(1);
+    expect(datos()).toMatchObject({
+      TipoCierre: "ORDINARIO",
+      UsuarioCierreId: 3n,
+      MotivoCierreExcepcional: null,
+      DiferenciaCierre: "0.00",
+      VersionResumenCierre: 1,
+    });
+    expect(Object.keys(datos().ResumenFinancieroCierre)).toEqual(["filas"]);
+    expect(data.pendientesInformados).toBe(0);
+    expect(data.pendientesExceptuados).toBe(0);
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(prisma.notificacion.updateMany).toHaveBeenCalledTimes(1);
+    // sin pendientes no hace falta mirar las otras cajas
+    expect(prisma.caja.findMany).not.toHaveBeenCalled();
+  });
+
+  it("escenario 22: con diferencia sin motivo se rechaza (400); con motivo guarda la diferencia y el motivo", async () => {
+    const sinMotivo = await cerrar({ montoCierre: 500 });
+    expect(sinMotivo.status).toBe(400);
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+
+    const res = await cerrar({ montoCierre: 500, motivoDiferencia: "Faltó el vuelto" });
+
+    expect(res.status).toBe(200);
+    expect(datos()).toMatchObject({
+      DiferenciaCierre: "-500.00",
+      MotivoDiferencia: "Faltó el vuelto",
+    });
+  });
+
+  it("sin caja propia en POR_USUARIO (hay otras abiertas): 409 con el mensaje del catálogo", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue(
+      sesionDe({ caja: null, modalidadCajasAbiertas: "POR_USUARIO" }) as never,
+    );
+
+    const res = await cerrar();
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toBe(
+      "No tenés una caja abierta en esta sucursal. Abrí tu caja para operar.",
+    );
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("escenario 23: el titular revocado (sin caja:set) no cierra ordinariamente su caja: 403, sin escribir", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue(
+      sesionTitular({
+        autorizacion: autorizacionDe({ operarCaja: false }),
+        capacidades: { ...CAP_TITULAR, operar: false, cerrarOrdinariamente: false },
+        suspendida: true,
+      }) as never,
+    );
+
+    const res = await cerrar();
+
+    expect(res.status).toBe(403);
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+  });
+
+  // --- cajaId ajeno (esc. 8 y 20) y cierre excepcional (esc. 21) ----------------
+
+  it("escenarios 8 y 20: sin supervisión, un cajaId ajeno es 403 antes de leer o tocar esa caja", async () => {
+    // Sofía tiene caja:set pero no caja_supervision:set; manda el cajaId de Laura
+    const res = await excepcionalPU(8);
+
+    expect(res.status).toBe(403);
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(prisma.caja.findMany).not.toHaveBeenCalled();
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+    expect(after).not.toHaveBeenCalled();
+  });
+
+  it("escenario 8: sin cajaId el ordinario solo ve la caja propia aunque la sucursal tenga otras abiertas", async () => {
+    await cerrar();
+
+    expect((vi.mocked(prisma.caja.updateMany).mock.calls[0][0] as any).where.Id).toBe(7n);
+    // la ruta no lee ninguna caja por su cuenta
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("escenario 21: el supervisor cierra la caja de Laura por cajaId: EXCEPCIONAL, motivo, UsuarioCierreId del supervisor, sin cambiar el titular", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue(sesionSupervisor() as never);
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaPU(8n, 4n) as any);
+
+    const res = await excepcionalPU(8);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(prisma.caja.findFirst).toHaveBeenCalledWith({
+      where: {
+        Id: 8n,
+        TenantId: 1n,
+        SucursalId: 5n,
+        FechaCierre: null,
+        UsuarioCierreId: null,
+        EstaEliminado: false,
+      },
+    });
+    const arg = vi.mocked(prisma.caja.updateMany).mock.calls[0][0] as any;
+    expect(arg.where).toMatchObject({ Id: 8n, TenantId: 1n, SucursalId: 5n, FechaCierre: null });
+    expect(arg.data).toMatchObject({
+      TipoCierre: "EXCEPCIONAL",
+      MotivoCierreExcepcional: "Emergencia",
+      UsuarioCierreId: 3n,
+    });
+    expect(arg.data).not.toHaveProperty("UsuarioAperturaId");
+    expect(data.arqueo.tipoCierre).toBe("EXCEPCIONAL");
+  });
+
+  it("el excepcional de una caja que no es abierta de la sucursal (otra sucursal, otro comercio, cerrada o inexistente): 409 y no escribe", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue(sesionSupervisor() as never);
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(null as any);
+
+    const res = await excepcionalPU(99);
+
+    expect(res.status).toBe(409);
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("el excepcional sobre la caja propia del supervisor no hace otra lectura de la caja", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue(
+      sesionTitular({
+        autorizacion: autorizacionDe({ cierreExcepcional: true, supervisarConsulta: true }),
+      }) as never,
+    );
+
+    const res = await excepcionalPU(7);
+
+    expect(res.status).toBe(200);
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+  });
+
+  // --- Pendientes y última caja operativa (esc. 30, 31, 36) ---------------------
+
+  it("escenario 30: con pendientes y OTRA caja operativa, el ordinario cierra e informa pendientesInformados", async () => {
+    pendientes = 1;
+
+    const res = await cerrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.pendientesInformados).toBe(1);
+    expect(data.pendientesExceptuados).toBe(0);
+    expect(datos().TipoCierre).toBe("ORDINARIO");
+    // las otras cajas: de la sucursal, distintas de la que se cierra, abiertas
+    const where = (vi.mocked(prisma.caja.findMany).mock.calls[0][0] as any).where;
+    expect(where).toMatchObject({
+      TenantId: 1n,
+      SucursalId: 5n,
+      FechaCierre: null,
+      UsuarioCierreId: null,
+      EstaEliminado: false,
+      Id: { not: 7n },
+    });
+  });
+
+  it("escenario 31: con pendientes y sin otras cajas, es la última: 409 COBROS_PENDIENTES y no cierra", async () => {
+    pendientes = 2;
+    otras = [];
+
+    const res = await cerrar();
+    const data = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(data.error.message).toContain("última caja operativa");
+    expect(data.error.details).toMatchObject({
+      codigo: "COBROS_PENDIENTES",
+      pendientesCount: 2,
+      ultimaCajaOperativa: true,
+    });
+    expect(prisma.formaPago.findMany).not.toHaveBeenCalled();
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+    expect(after).not.toHaveBeenCalled();
+  });
+
+  it("escenario 31: las otras cajas suspendidas (titular sin caja:set) no cuentan como operativas", async () => {
+    pendientes = 1;
+    otras = [{ UsuarioAperturaId: 4n }];
+    habilitados = new Set(); // Laura quedó suspendida
+
+    const res = await cerrar();
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.details.codigo).toBe("COBROS_PENDIENTES");
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("una suspendida y otra operativa: alcanza para permitir el cierre ordinario", async () => {
+    pendientes = 1;
+    otras = [{ UsuarioAperturaId: 4n }, { UsuarioAperturaId: 6n }];
+    habilitados = new Set([6n]);
+
+    const res = await cerrar();
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).pendientesInformados).toBe(1);
+  });
+
+  it("la última caja con pendientes sí se cierra de forma excepcional: exceptúa los pendientes y no mira las otras cajas", async () => {
+    pendientes = 3;
+    otras = [];
+    vi.mocked(resolverSesionCaja).mockResolvedValue(sesionSupervisor() as never);
+    vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaPU(8n, 4n) as any);
+
+    const res = await excepcionalPU(8);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.pendientesExceptuados).toBe(3);
+    expect(data.pendientesInformados).toBe(0);
+    expect(prisma.caja.findMany).not.toHaveBeenCalled();
+  });
+
+  it("TURNO_UNICO y COMPARTIDA no cambian: con pendientes bloquea el ordinario y no se cuentan otras cajas", async () => {
+    pendientes = 1;
+    for (const modalidad of ["TURNO_UNICO", "COMPARTIDA"]) {
+      vi.mocked(resolverSesionCaja).mockResolvedValue(
+        sesionTitular({
+          caja: cajaDb({ UsuarioAperturaId: 3n, ModalidadCaja: modalidad }),
+        }) as never,
+      );
+
+      const res = await cerrar();
+
+      expect(res.status, modalidad).toBe(409);
+      expect((await res.json()).error.message).toContain("hay 1 comprobante pendiente de cobro");
+    }
+    expect(prisma.caja.findMany).not.toHaveBeenCalled();
+    expect(prisma.caja.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("escenario 36: el snapshot que se guarda al cerrar en POR_USUARIO es el mismo agregado v1 que la respuesta", async () => {
+    vi.mocked(prisma.formaPago.findMany).mockResolvedValue([
+      formaPagoDb(1n, 1, "500.00"),
+    ] as any);
+
+    const res = await cerrar({ montoCierre: 1500 });
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(datos().VersionResumenCierre).toBe(1);
+    expect(data.resumenFinanciero.filas).toEqual(datos().ResumenFinancieroCierre.filas);
+  });
+
+  it("doble cierre de la misma caja propia (0 filas): 409 'La caja ya fue cerrada' sin mail ni notificación", async () => {
+    vi.mocked(prisma.caja.updateMany).mockResolvedValue({ count: 0 } as any);
+
+    const res = await cerrar();
+
+    expect(res.status).toBe(409);
+    expect(after).not.toHaveBeenCalled();
+    expect(prisma.notificacion.updateMany).not.toHaveBeenCalled();
   });
 });

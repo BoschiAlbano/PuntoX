@@ -7,7 +7,6 @@ import { AppErrorClass } from "@/lib/errors/types";
 import {
   cambiarModalidadPredeterminada,
   modalidadCajaSchema,
-  modalidadDisponibleEtapa1,
   obtenerConfiguracionCanonica,
   obtenerModalidadPredeterminada,
   resolverModalidadEfectiva,
@@ -87,7 +86,6 @@ describe("resolverModalidadEfectiva", () => {
       modalidadCajaPropia: null,
       modalidadCajaEfectiva: "COMPARTIDA",
       modalidadHeredada: true,
-      disponibleEnEtapa1: true,
     });
   });
 
@@ -96,7 +94,6 @@ describe("resolverModalidadEfectiva", () => {
       modalidadCajaPropia: "TURNO_UNICO",
       modalidadCajaEfectiva: "TURNO_UNICO",
       modalidadHeredada: false,
-      disponibleEnEtapa1: true,
     });
   });
 
@@ -106,11 +103,9 @@ describe("resolverModalidadEfectiva", () => {
     expect(r.modalidadHeredada).toBe(true);
   });
 
-  it("POR_USUARIO almacenado se informa pero queda no disponible en etapa 1", () => {
+  it("POR_USUARIO almacenado se informa como la efectiva", () => {
     const r = resolverModalidadEfectiva(null, "POR_USUARIO");
     expect(r.modalidadCajaEfectiva).toBe("POR_USUARIO");
-    expect(r.disponibleEnEtapa1).toBe(false);
-    expect(modalidadDisponibleEtapa1("POR_USUARIO")).toBe(false);
   });
 });
 
@@ -164,14 +159,31 @@ describe("lectura de la configuración canónica", () => {
 });
 
 describe("cambiarModalidadPredeterminada", () => {
-  it("rechaza POR_USUARIO con 400 sin tocar locks ni base", async () => {
-    const tx = crearTx({});
-    const err = await fallo(
-      cambiarModalidadPredeterminada(tx as any, { tenantId: 1, modalidad: "POR_USUARIO" }),
-    );
-    expect(err.statusCode).toBe(400);
-    expect(err.message).toContain("por usuario");
-    expect(orden).toEqual([]);
+  it("acepta POR_USUARIO: toma los locks en orden y guarda", async () => {
+    const tx = crearTx({ herederas: [suc(4), suc(1)] });
+    const r = await cambiarModalidadPredeterminada(tx as any, {
+      tenantId: 1,
+      modalidad: "POR_USUARIO",
+    });
+    expect(r).toMatchObject({
+      cambio: true,
+      modalidadAnterior: "TURNO_UNICO",
+      modalidadNueva: "POR_USUARIO",
+    });
+    expect(orden).toEqual([
+      "lock:caja-config:1",
+      "leer-config",
+      "leer-sucursales",
+      "lock:caja:1:1",
+      "lock:caja:1:4",
+      "leer-cajas",
+      "update-config",
+    ]);
+    expect(tx.configuracion.update).toHaveBeenCalledWith({
+      where: { Id: 10n, TenantId: 1n },
+      data: { ModalidadCajaPredeterminada: "POR_USUARIO" },
+      select: { Id: true },
+    });
   });
 
   it("rechaza un valor fuera del enum con 400", async () => {
@@ -318,7 +330,6 @@ describe("resolverModalidadSucursal — herencia y override", () => {
       modalidadCajaPropia: null,
       modalidadCajaEfectiva: "TURNO_UNICO",
       modalidadHeredada: true,
-      disponibleEnEtapa1: true,
     });
   });
 
@@ -331,7 +342,6 @@ describe("resolverModalidadSucursal — herencia y override", () => {
       modalidadCajaPropia: "TURNO_UNICO",
       modalidadCajaEfectiva: "TURNO_UNICO",
       modalidadHeredada: false,
-      disponibleEnEtapa1: true,
     });
   });
 
@@ -354,7 +364,7 @@ describe("resolverModalidadSucursal — herencia y override", () => {
     });
   });
 
-  it("un override POR_USUARIO ya guardado no está disponible en etapa 1 y no cae a otra modalidad", async () => {
+  it("un override POR_USUARIO ya guardado se respeta y no cae a otra modalidad", async () => {
     const tx = crearTx({
       config: { Id: 1n, ModalidadCajaPredeterminada: "TURNO_UNICO" },
       sucursal: { ModalidadCaja: "POR_USUARIO" },
@@ -363,7 +373,6 @@ describe("resolverModalidadSucursal — herencia y override", () => {
     expect(r).toMatchObject({
       modalidadCajaEfectiva: "POR_USUARIO",
       modalidadHeredada: false,
-      disponibleEnEtapa1: false,
     });
   });
 
@@ -391,17 +400,17 @@ describe("resolverModalidadEfectiva — casos borde", () => {
   it("POR_USUARIO como override de la sucursal gana sobre un comercio en COMPARTIDA", () => {
     const r = resolverModalidadEfectiva("POR_USUARIO", "COMPARTIDA");
     expect(r.modalidadCajaEfectiva).toBe("POR_USUARIO");
-    expect(r.disponibleEnEtapa1).toBe(false);
   });
 
   it("el comercio con null en la predeterminada cae a TURNO_UNICO", () => {
     expect(resolverModalidadEfectiva(null, null).modalidadCajaEfectiva).toBe("TURNO_UNICO");
   });
 
-  it("solo TURNO_UNICO y COMPARTIDA están disponibles en etapa 1", () => {
-    expect(modalidadDisponibleEtapa1("TURNO_UNICO")).toBe(true);
-    expect(modalidadDisponibleEtapa1("COMPARTIDA")).toBe(true);
-    expect(modalidadDisponibleEtapa1("POR_USUARIO")).toBe(false);
+  it("las tres modalidades están disponibles", () => {
+    for (const m of ["TURNO_UNICO", "COMPARTIDA", "POR_USUARIO"] as const) {
+      expect(modalidadCajaSchema.safeParse(m).success).toBe(true);
+      expect(resolverModalidadEfectiva(m, null).modalidadCajaEfectiva).toBe(m);
+    }
   });
 });
 
@@ -542,13 +551,15 @@ describe("cambiarModalidadPredeterminada — conflictos y serialización", () =>
     expect(tx.caja.findMany).not.toHaveBeenCalled();
   });
 
-  it("POR_USUARIO: el mensaje es claro y no hay fallback a otra modalidad ni escritura", async () => {
+  it("un valor fuera del enum: 400 con el mensaje de las tres modalidades y sin leer ni escribir", async () => {
     const tx = crearTx({ herederas: [suc(1)] });
     const err = await fallo(
-      cambiarModalidadPredeterminada(tx as any, { tenantId: 1, modalidad: "POR_USUARIO" }),
+      cambiarModalidadPredeterminada(tx as any, { tenantId: 1, modalidad: "XX" as any }),
     );
     expect(err.statusCode).toBe(400);
-    expect(err.message).toBe("La modalidad de caja por usuario todavía no está disponible");
+    expect(err.message).toBe(
+      "Modalidad de caja inválida: usá TURNO_UNICO, COMPARTIDA o POR_USUARIO",
+    );
     expect(tx.configuracion.update).not.toHaveBeenCalled();
     expect(tx.configuracion.findFirst).not.toHaveBeenCalled();
   });
@@ -573,5 +584,97 @@ describe("cambiarModalidadPredeterminada — aislamiento entre comercios", () =>
     const b = crearTx({ herederas: [suc(1)] });
     await cambiarModalidadPredeterminada(b as any, { tenantId: 6, modalidad: "COMPARTIDA" });
     expect(orden).toEqual(ordenBigint);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CAJA-002 T02: POR_USUARIO se puede guardar. T04 retiró
+// `MODALIDADES_ETAPA_1` / `modalidadDisponibleEtapa1`: la validez la fija el schema.
+// ---------------------------------------------------------------------------
+describe("POR_USUARIO habilitado (CAJA-002 T02)", () => {
+  it("el schema acepta las tres modalidades", () => {
+    expect(
+      (["TURNO_UNICO", "COMPARTIDA", "POR_USUARIO"] as const).map(
+        (m) => modalidadCajaSchema.safeParse(m).success,
+      ),
+    ).toEqual([true, true, true]);
+  });
+
+  it("el schema rechaza un valor inválido con un mensaje que nombra las tres modalidades", () => {
+    const r = modalidadCajaSchema.safeParse("OTRA");
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0].message).toBe(
+      "Modalidad de caja inválida: usá TURNO_UNICO, COMPARTIDA o POR_USUARIO",
+    );
+  });
+
+  it("POR_USUARIO con una heredera con caja abierta: 409 con la lista y sin escribir", async () => {
+    const tx = crearTx({ herederas: [suc(1, "Centro")], abiertas: [1n] });
+
+    const err = await fallo(
+      cambiarModalidadPredeterminada(tx as any, { tenantId: 1, modalidad: "POR_USUARIO" }),
+    );
+
+    expect(err.statusCode).toBe(409);
+    expect(err.details).toEqual({ sucursales: [{ id: 1, nombre: "Centro" }] });
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+  });
+
+  it("pedir POR_USUARIO cuando ya es la vigente no cambia nada ni bloquea sucursales", async () => {
+    const tx = crearTx({
+      config: { Id: 10n, ModalidadCajaPredeterminada: "POR_USUARIO" },
+      herederas: [suc(1)],
+    });
+
+    const r = await cambiarModalidadPredeterminada(tx as any, {
+      tenantId: 1,
+      modalidad: "POR_USUARIO",
+    });
+
+    expect(r.cambio).toBe(false);
+    expect(orden).toEqual(["lock:caja-config:1", "leer-config"]);
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+  });
+
+  it("salir de POR_USUARIO hacia otra modalidad sin cajas abiertas guarda", async () => {
+    const tx = crearTx({
+      config: { Id: 10n, ModalidadCajaPredeterminada: "POR_USUARIO" },
+      herederas: [suc(1, "Centro")],
+    });
+
+    const r = await cambiarModalidadPredeterminada(tx as any, {
+      tenantId: 1,
+      modalidad: "TURNO_UNICO",
+    });
+
+    expect(r).toMatchObject({ modalidadAnterior: "POR_USUARIO", modalidadNueva: "TURNO_UNICO", cambio: true });
+  });
+
+  it("salir de POR_USUARIO con caja abierta en una heredera: 409", async () => {
+    const tx = crearTx({
+      config: { Id: 10n, ModalidadCajaPredeterminada: "POR_USUARIO" },
+      herederas: [suc(1, "Centro")],
+      abiertas: [1n],
+    });
+
+    const err = await fallo(
+      cambiarModalidadPredeterminada(tx as any, { tenantId: 1, modalidad: "COMPARTIDA" }),
+    );
+
+    expect(err.statusCode).toBe(409);
+    expect(tx.configuracion.update).not.toHaveBeenCalled();
+  });
+
+  it("una sucursal que hereda POR_USUARIO del comercio lo resuelve como efectivo y heredado", async () => {
+    const tx = crearTx({
+      config: { Id: 1n, ModalidadCajaPredeterminada: "POR_USUARIO" },
+      sucursal: { ModalidadCaja: null },
+    });
+
+    expect(await resolverModalidadSucursal(tx as any, 1, 5)).toEqual({
+      modalidadCajaPropia: null,
+      modalidadCajaEfectiva: "POR_USUARIO",
+      modalidadHeredada: true,
+    });
   });
 });

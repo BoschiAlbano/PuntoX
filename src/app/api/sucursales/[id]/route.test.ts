@@ -337,12 +337,44 @@ describe("PATCH /api/sucursales/[id] — modalidad de caja", () => {
     }));
   });
 
-  it("rechaza POR_USUARIO con 400 (etapa 1) sin abrir transacción", async () => {
+  it("acepta POR_USUARIO como override y toma caja-config y la caja de la sucursal", async () => {
     dejarActual(null);
     const res = await pedido({ modalidadCaja: "POR_USUARIO" });
-    expect(res.status).toBe(400);
-    expect((await res.json()).error.message).toContain("por usuario");
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2"]);
+    expect(tx.sucursal.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ ModalidadCaja: "POR_USUARIO" }),
+      }),
+    );
+    expect(data.sucursal).toMatchObject({
+      modalidadCajaPropia: "POR_USUARIO",
+      modalidadCajaEfectiva: "POR_USUARIO",
+      modalidadHeredada: false,
+    });
+  });
+
+  it("cambiar a POR_USUARIO con la caja abierta: 409 y no escribe", async () => {
+    dejarActual(null); // hereda TURNO_UNICO → pasa a POR_USUARIO
+    tx.caja.count.mockResolvedValue(1);
+    const res = await pedido({ modalidadCaja: "POR_USUARIO" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toContain("caja abierta");
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+  });
+
+  it("salir de POR_USUARIO con caja abierta: 409; sin caja abierta guarda", async () => {
+    dejarActual("POR_USUARIO");
+    tx.caja.count.mockResolvedValue(1);
+    const bloqueada = await pedido({ modalidadCaja: "COMPARTIDA" });
+    expect(bloqueada.status).toBe(409);
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+
+    tx.caja.count.mockResolvedValue(0);
+    const ok = await pedido({ modalidadCaja: "COMPARTIDA" });
+    expect(ok.status).toBe(200);
+    expect(tx.sucursal.update).toHaveBeenCalled();
   });
 
   it("rechaza una modalidad desconocida con 400", async () => {

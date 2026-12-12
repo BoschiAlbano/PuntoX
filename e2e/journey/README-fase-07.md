@@ -10,7 +10,8 @@ Verificar el ciclo completo de la caja: abrir con monto inicial, registrar gasto
 
 ## Fixture a usar
 
-`e2ePage` (admin del tenant E2E)
+`e2ePage` (admin del tenant E2E). El bloque "Caja por usuario" (7.17 a 7.30) suma un
+segundo usuario, el **cajero de prueba**, que entra en un contexto de navegador aparte.
 
 ## Tareas
 
@@ -45,6 +46,35 @@ Verificar el ciclo completo de la caja: abrir con monto inicial, registrar gasto
 
 - [x] **7.16** Ir a tab "Historial" o lista de cajas → al menos un registro visible
 
+### Caja por usuario (SPEC-CAJA-002, Tarea 16) — al final de la fase
+
+Comprueba, en el navegador y sobre el comercio E2E, los escenarios 3, 9, 10, 26 a 29 y 30 de la
+spec [caja-por-usuario](../../Specs/portal-proveedores/caja-por-usuario/spec.md).
+
+- [x] **7.17** Preparación: se cierra la caja de la fase, se guarda la modalidad original del comercio (se lee de Configuración › Ventas) y se suma stock al producto de la venta
+- [x] **7.18** El cajero de prueba queda listo desde Empleados: rol, empleado (alta o, si ya existe, desbloqueo + contraseña nueva) y sucursal
+- [x] **7.19** Configuración › Ventas › "Caja por usuario" → "Guardar caja" → "Confirmar cambio"; al recargar persiste y la sucursal la hereda (`modalidadCajaEfectiva`)
+- [x] **7.20** El administrador abre su caja: chips "Caja por usuario" y "Es tu caja" _(esc. 3, primera caja)_
+- [x] **7.21** El cajero, sin caja propia: "Tu caja está cerrada", "Abrir mi caja", nunca ve la del administrador; en `/ventas` no puede confirmar (ofrece "Abrir Caja"); la API no le entrega caja _(esc. 9)_
+- [x] **7.22** El cajero abre su caja en la misma sucursal; el modal avisa que otras personas ya tienen la suya _(esc. 3)_
+- [x] **7.23** Cada uno vende en efectivo en su caja (el administrador 1 unidad, el cajero 2) _(esc. 10)_
+- [x] **7.24** Cada venta impacta sólo en su caja (movimientos y efectivo esperado); el cajero recibe 403 en el monitor, no lee la caja ajena y no puede hacerle un cierre excepcional
+- [x] **7.25** El administrador ve las dos cajas "Activa" en `/caja/supervision` (pestaña *Cajas abiertas*) y el consolidado con los tres bloques A, B y C; el efectivo esperado suma cada caja una sola vez _(esc. 27 a 29)_
+- [x] **7.26** El cajero cierra su caja (contando exacto) y la del administrador sigue abierta; el monitor ya no lo lista y el arqueo aparece en el bloque C _(esc. 30)_
+- [x] **7.27** El administrador cierra su caja; no queda ninguna `POR_USUARIO` abierta
+- [x] **7.28** Vuelta a la modalidad original del comercio (si ya era `POR_USUARIO`, a `TURNO_UNICO`)
+- [x] **7.29** Limpieza: el cajero de prueba queda **bloqueado**
+- [x] **7.30** La caja del administrador queda **abierta** para la Fase 8
+
+`afterAll` deshace el bloque si se corta a mitad (cierre excepcional de las cajas `POR_USUARIO`
+abiertas, vuelta de modalidad, bloqueo del cajero y caja abierta para la Fase 8).
+
+> ⚠️ **El cajero de prueba es permanente**: usuario `cajero_e2e` con el rol "Rol Permanente Cajero E2E"
+> (Ventas, Caja, Productos y Clientes) en Casa Central. Después de iniciar sesión o vender, la app no
+> deja eliminarlo (409: "tiene ventas, movimientos de caja o registros de auditoría asociados"), por
+> eso no se crea uno nuevo por corrida: en cada corrida se lo desbloquea y se le pone una contraseña
+> generada (no queda en el repo), y al terminar se lo bloquea. No cuenta contra el plan (sin tope de usuarios en el comercio E2E).
+
 ## Datos de prueba
 
 ```
@@ -52,8 +82,8 @@ Monto inicial de caja: $5000
 Gasto: "Gasto Test E2E" / $200
 ```
 
-> ⚠️ Al terminar esta fase la caja debe quedar **ABIERTA** porque la Fase 8 (Ventas) la necesita.
-> El test 7.12-7.14 se puede dividir: cerrar como último paso, o saltear para que Fase 8 pueda vender.
+> ⚠️ Al terminar esta fase la caja debe quedar **ABIERTA** (en la modalidad original del comercio) porque la Fase 8 (Ventas) la necesita.
+> El bloque "Caja por usuario" cierra esa caja para poder cambiar de modalidad, y el último test (7.30) la vuelve a abrir.
 
 ## Cómo ejecutar
 
@@ -67,10 +97,16 @@ pnpm test:e2e -- e2e/journey/06-caja.spec.ts --project=chromium
 
 ## Estado
 
-- **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 11 (cubren las 16 tareas; varias van juntas)
-- **Tests pasando:** 11 / 11 (Chromium)
+- **Implementación:** ✅ Completada (30/11/2026); bloque "Caja por usuario" (7.17 a 7.30) agregado el 11/12/2026 (SPEC-CAJA-002 T16)
+- **Tests escritos:** 25 (11 de la fase original + 14 del bloque "Caja por usuario"; varias tareas van juntas)
+- **Tests pasando:** 25 / 25 (Chromium, un worker, ~9,5 min). Después la Fase 8 pasa 7 / 7: la vuelta de modalidad deja la caja abierta.
 
 Notas: si "Ingreso manual de caja inicial" está desactivado, la apertura es
 con $0 (7.3/7.5 se adaptan). En el cierre, el efectivo contado es obligatorio
 (0 es válido): "Confirmar Cierre" queda deshabilitado con el campo vacío.
+
+Notas del bloque "Caja por usuario":
+
+- Con otra caja abierta en `POR_USUARIO`, quien no tiene la suya ve "Tu caja está cerrada" (no "La caja está cerrada"); los helpers de la fase aceptan las dos frases y los botones "Abrir Caja" / "Abrir mi caja".
+- Al elegir la sucursal en el alta de un empleado, hay que cerrar la lista con un clic afuera: **Escape deshace la selección** (queda sin sucursal y al iniciar sesión ve "No tienes sucursales").
+- En el consolidado, la tabla "por sucursal" lista también las sucursales desactivadas de corridas anteriores de la Fase 11 (con ceros); no afecta a los totales.

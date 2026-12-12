@@ -113,6 +113,66 @@ describe("CajaActual", () => {
     expect(screen.getByText(/Abrir Caja/i)).toBeInTheDocument();
   });
 
+  describe("POR_USUARIO", () => {
+    it("sin caja propia aunque otros tengan la suya: pide abrir 'mi caja' con el mensaje del catálogo", () => {
+      mockUseCaja({
+        cajaActual: null,
+        isCajaAbierta: false,
+        sesion: sesion({
+          modalidad: null,
+          modalidadCajasAbiertas: "POR_USUARIO",
+          responsable: null,
+          capacidades: capacidades({ operar: true }),
+        }),
+      });
+      renderWithQueryClient(<CajaActual />);
+      expect(screen.getByRole("button", { name: "Abrir mi caja" })).toBeInTheDocument();
+      expect(
+        screen.getByText("No tenés una caja abierta en esta sucursal. Abrí tu caja para operar."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("La caja está cerrada")).toBeNull();
+    });
+
+    it("sin ninguna caja abierta en la sucursal: sigue el texto de siempre", () => {
+      mockUseCaja({
+        cajaActual: null,
+        isCajaAbierta: false,
+        sesion: sesion({ modalidad: null, modalidadCajasAbiertas: null }),
+      });
+      renderWithQueryClient(<CajaActual />);
+      expect(screen.getByRole("button", { name: "Abrir Caja" })).toBeInTheDocument();
+      expect(screen.getByText("La caja está cerrada")).toBeInTheDocument();
+    });
+
+    it("al cerrar con pendientes porque quedan otras cajas: avisa con un toast de advertencia", async () => {
+      const user = userEvent.setup();
+      cerrarCaja.mockResolvedValue({ pendientesNoAsignados: 0, pendientesInformados: 2 });
+      mockUseCaja({
+        sesion: sesion({
+          modalidad: "POR_USUARIO",
+          esResponsable: true,
+          capacidades: capacidades({ operar: true, cerrarOrdinariamente: true }),
+        }),
+      });
+      renderWithQueryClient(<CajaActual />);
+
+      await user.click(botonCerrar()!);
+      await user.type(await screen.findByLabelText("Efectivo contado en la caja"), "6000");
+      await user.click(screen.getByRole("button", { name: /Confirmar Cierre/i }));
+
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: "Cobros pendientes en la sucursal",
+            color: "warning",
+            description: expect.stringContaining("2 cobro(s) pendiente(s)"),
+          }),
+        ),
+      );
+      expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Caja cerrada" }));
+    });
+  });
+
   describe("botones según las capacidades del backend", () => {
     it("responsable (cerrarOrdinariamente): ve 'Cerrar Caja' y no el cierre excepcional", () => {
       mockUseCaja({ sesion: sesionResponsable() });

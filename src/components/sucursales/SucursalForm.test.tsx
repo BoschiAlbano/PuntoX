@@ -140,6 +140,26 @@ describe("SucursalForm — modalidad de caja", () => {
     expect(cuerpoEnviado(fetchMock).modalidadCaja).toBe("TURNO_UNICO");
   });
 
+  it("ofrece Caja por usuario y la envía al elegirla", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({}),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { onSuccess } = montar(sucursalHereda);
+
+    elegirModalidad(/^Caja por usuario$/);
+    expect(screen.getByText("Hoy rige: Caja por usuario")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Cada cajero abre y cierra su propia caja/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar Cambios" }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(cuerpoEnviado(fetchMock).modalidadCaja).toBe("POR_USUARIO");
+  });
+
   it("si la modalidad no cambió no la manda al editar otros datos", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

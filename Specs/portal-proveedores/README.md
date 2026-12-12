@@ -6,7 +6,7 @@ Las specs 26 ([SPEC-CAJA-001 v2](caja-compartida/spec.md)) y 27 ([SPEC-CAJA-002]
 
 La ubicación de Caja se conserva por trazabilidad del roadmap: mover ahora rompería referencias existentes sin aportar al diseño transversal. Las rutas actuales se mantienen. Caja 26/27, Pago y Fiscalidad se diseñan e implementan en el núcleo común, independientes de `Tenant.Tipo` y Portal.
 
-El alcance funcional de CAJA-001/002 fue aprobado el 09/12/2026. Albano aprobó las specs el 10/12/2026 (CAJA-001 2.2.0, CAJA-002 1.4.0); el plan/task de CAJA-001 se aprobó el 10/12/2026 y **CAJA-001 quedó implementada en DEV el 10–11/12/2026** (migración aplicada en la base de prueba, concurrencia PostgreSQL y E2E completa en verde). CAJA-002 sigue sin plan/task ni código. CAJA-001 precede a CAJA-002; `POR_USUARIO` depende de CAJA-001 y no se habilita en producción sin el gate FISC-003, PostgreSQL/concurrencia y cierre íntegro. Unicidad de caja abierta: locks de Postgres (10/12/2026). PAGO-001, FISC-003/004/005 se registran como funcionalidad de núcleo consolidada, no como funciones del Portal. FISC-004/005 no son bloqueantes de Caja; FISC-003 sí es gate productivo para COMPARTIDA y POR_USUARIO.
+El alcance funcional de CAJA-001/002 fue aprobado el 09/12/2026. Albano aprobó las specs el 10/12/2026 (CAJA-001 2.2.0, CAJA-002 1.4.0); el plan/task de CAJA-001 se aprobó el 10/12/2026 y **CAJA-001 quedó implementada en DEV el 10–11/12/2026** (migración aplicada en la base de prueba, concurrencia PostgreSQL y E2E completa en verde). **CAJA-002 quedó implementada en DEV el 11/12/2026** (plan y tareas aprobados el 11/12/2026, sin migración, concurrencia PostgreSQL de 58 escenarios y fase 7 E2E en 25 tests). CAJA-001 precede a CAJA-002; `POR_USUARIO` depende de CAJA-001 y no se habilita en producción sin el gate FISC-003, PostgreSQL/concurrencia y cierre íntegro. Unicidad de caja abierta: locks de Postgres (10/12/2026). PAGO-001, FISC-003/004/005 se registran como funcionalidad de núcleo consolidada, no como funciones del Portal. FISC-004/005 no son bloqueantes de Caja; FISC-003 sí es gate productivo para COMPARTIDA y POR_USUARIO.
 
 ### Matriz de dependencias y clasificación
 
@@ -24,7 +24,7 @@ Estas specs pertenecen al núcleo general de PuntoX y se enlazan aquí sólo par
 | Spec núcleo | Estado documental | Dependencias / gate |
 |---|---|---|
 | [SPEC-CAJA-001 v2.2.1](caja-compartida/spec.md) · n.º 26 | ✅ Aprobada (10/12/2026) y 🟢 implementada en DEV (10–11/12/2026; T05C pasó a SPEC-PAGO-001); unicidad con locks de Postgres | Depende del contrato de operación de SPEC-VENT-001; precede a CAJA-002; FISC-003 gate productivo: `COMPARTIDA` sigue bloqueada en producción hasta completarlo (`TURNO_UNICO` es la predeterminada) |
-| [SPEC-CAJA-002 v1.4.0](caja-por-usuario/spec.md) · n.º 27 | ✅ Aprobada (10/12/2026); sin plan/task ni implementación | Depende de CAJA-001; gate FISC-003 para POR_USUARIO en producción |
+| [SPEC-CAJA-002 v1.4.2](caja-por-usuario/spec.md) · n.º 27 | ✅ Aprobada (10/12/2026) y 🟢 implementada en DEV (11/12/2026) | Depende de CAJA-001; gate FISC-003 (regla de proceso): `POR_USUARIO` no se usa con clientes hasta completarlo |
 | [SPEC-PAGO-001 v0.4.0](../gestion-medios-pago/spec.md) | ✅ Aprobada (10/12/2026); sin plan/task ni implementación | Integración con Caja, Venta/Compra, CTA, Fiscalidad y Analytics; SEC-TARJETA-01 es backlog de Seguridad independiente |
 | [SPEC-FISC-003 v1.3.0](../integridad-concurrencia-fiscal/spec.md) | ✅ Aprobada (10/12/2026); sin plan/task ni implementación | Depende de COR/VENT/COMP; es gate fiscal productivo para COMPARTIDA/POR_USUARIO |
 | [SPEC-FISC-004 v1.2.1](../gestion-general-comprobantes/spec.md) | ✅ Aprobada (10/12/2026); sin plan/task ni implementación | Depende de FISC-003; no bloquea Caja |
@@ -61,7 +61,7 @@ Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. C
 | **Etapa 0 — Preparación** | | | *Nada visible: el núcleo queda listo para el proveedor.* | | |
 | 1 | [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `SPEC-VENT-001` *(núcleo)* | `crearVenta()` y `crearCompra()` fuera de las rutas, con sucursal explícita y gancho `alConfirmar`. Sin cambios visibles, salvo la sucursal del header `x-sucursal-id`. Desde 1.2.0, la caja de la sucursal de la operación (`CAJA-3`) y `descuentaStock`. | — | 🟢 |
 | 26 | [caja-compartida](caja-compartida/spec.md) | `SPEC-CAJA-001` *(núcleo)* | **Núcleo de caja, `TURNO_UNICO` y `COMPARTIDA`**: modalidad tenant/sucursal; permisos, supervisión, resumen y cierre íntegro. | 1 | ✅ Aprobada (10/12/2026) · 🟢 Implementada en DEV (10–11/12/2026); `COMPARTIDA` bloqueada en producción hasta FISC-003 |
-| 27 | [caja-por-usuario](caja-por-usuario/spec.md) | `SPEC-CAJA-002` *(núcleo)* | `POR_USUARIO`, CAJA-4 (máximo una caja propia abierta por usuario en cada sucursal), monitor y consolidados de sucursal y tenant de sólo lectura. Depende de SPEC-CAJA-001 v2. | 26 | ✅ Aprobada (10/12/2026); sin plan/task ni implementación; gate FISC-003 en producción |
+| 27 | [caja-por-usuario](caja-por-usuario/spec.md) | `SPEC-CAJA-002` *(núcleo)* | `POR_USUARIO`, CAJA-4 (máximo una caja propia abierta por usuario en cada sucursal), monitor y consolidados de sucursal y tenant de sólo lectura. Depende de SPEC-CAJA-001 v2. | 26 | ✅ Aprobada (10/12/2026) y 🟢 implementada en DEV (11/12/2026); gate FISC-003 antes de usarla con clientes |
 | 2 | [tenant-proveedor](tenant-proveedor/spec.md) | `SPEC-PROV-002` | `Tenant.Tipo`, alta y superadmin, Plan Proveedor, módulos por tipo de comercio (menú, pantallas, API, roles y onboarding) y `PerfilProveedor` básico. | — | ✅ |
 | **Etapa 1 — La distribuidora con sus clientes** | | | *El proveedor invita a sus clientes, publica para ellos, recibe pedidos que reservan stock y los factura en un clic, con plazo de pago (las percepciones, pospuestas).* | | |
 | 3 | [plazo-pago-deuda-vencida](plazo-pago-deuda-vencida/spec.md) | `SPEC-CTA-001` *(núcleo)* | Plazo de pago por cliente, vencimiento en el comprobante, saldo único de la cuenta corriente y deuda vencida en cuentas corrientes, listado de clientes, POS y resumen diario; desde 1.2.0, cobro aplicado a una factura y estado de pago. Desde 1.3.0, imputación al comprobante de origen, vencimiento elegido por quien llama y cobros que esperan su factura. | 1 | ✅ |
@@ -105,9 +105,9 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | Paso | Spec | Qué deja listo | Espera a | Plan y tareas |
 |---|---|---|---|---|
 | **Etapa 0 — Preparación** | | | | |
-| 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, `buscarCajaAbierta()` y la caja de la sucursal (`CAJA-3`). Sin cambios visibles. | — | 🟢 [plan](orquestacion-venta-compra/plan.md) y [tareas](orquestacion-venta-compra/task.md) (09/12/2026) |
+| 1 | 1 · [orquestacion-venta-compra](orquestacion-venta-compra/spec.md) | `crearVenta()` y `crearCompra()` fuera de las rutas, la caja de la sucursal (`buscarCajaAbierta()`, hoy `exigirCajaParaEscritura()`) (`CAJA-3`). Sin cambios visibles. | — | 🟢 [plan](orquestacion-venta-compra/plan.md) y [tareas](orquestacion-venta-compra/task.md) (09/12/2026) |
 | 2 | 26 · [caja-compartida](caja-compartida/spec.md) | Modalidad tenant/sucursal, `TURNO_UNICO`/`COMPARTIDA`, supervisión y garantías de cierre. | Paso 1 | 🟢 en DEV (10–11/12/2026): [plan](caja-compartida/plan.md) y [tareas](caja-compartida/task.md) ejecutados; `COMPARTIDA` bloqueada en producción hasta FISC-003 |
-| 2a | 27 · [caja-por-usuario](caja-por-usuario/spec.md) | `POR_USUARIO`, monitor multicaja y consolidados de sucursal y tenant. No habilitar hasta cerrar y validar el paso 2 y el gate FISC-003. | Paso 2 | ⚪ sin plan ni tareas |
+| 2a | 27 · [caja-por-usuario](caja-por-usuario/spec.md) | `POR_USUARIO`, monitor multicaja y consolidados de sucursal y tenant. No habilitar hasta cerrar y validar el paso 2 y el gate FISC-003. | Paso 2 | 🟢 en DEV (11/12/2026): [plan](caja-por-usuario/plan.md) y [tareas](caja-por-usuario/task.md) ejecutados; sin migración; `POR_USUARIO` no se usa con clientes hasta completar el gate FISC-003 |
 | 3 | 2 · [tenant-proveedor](tenant-proveedor/spec.md) | El comercio proveedor: tipo, Plan Proveedor, módulos y `PerfilProveedor`. | — | ⚪ |
 | **Etapa 1 — La distribuidora con sus clientes** | | | | |
 | 4 | 3 · [plazo-pago-deuda-vencida](plazo-pago-deuda-vencida/spec.md) | Plazo de pago, saldo único, deuda vencida y cobros aplicados a una factura o que esperan su factura. | Paso 1 | ⚪ |
@@ -140,7 +140,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 En la última columna: ⚪ sin escribir · 🟡 plan o tareas para aprobar · 🔵 en implementación · 🟢 implementada.
 
 **Por qué este orden:**
-- **El núcleo primero** (pasos 1 y 2): todo lo demás vende, cobra o compra a través de `crearVenta()`, `crearCompra()` y `buscarCajaAbierta()`. Hacerlos antes evita tocar dos veces las mismas rutas.
+- **El núcleo primero** (pasos 1 y 2): todo lo demás vende, cobra o compra a través de `crearVenta()`, `crearCompra()` y `exigirCajaParaEscritura()` (antes `buscarCajaAbierta()`). Hacerlos antes evita tocar dos veces las mismas rutas.
 - **Una etapa usable por vez:** al final de la etapa 1 un proveedor ya trabaja con sus clientes, aunque falten el reparto y la calle.
 - **La calle al final:** es un módulo opcional y se apoya en la entrega (paso 11) y en los cobros a rendir (paso 20). La spec 19 se parte en dos porque su segunda parte necesita la 20.
 

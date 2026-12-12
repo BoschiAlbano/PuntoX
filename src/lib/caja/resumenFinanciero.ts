@@ -97,7 +97,7 @@ type UsuarioLeido = {
 } | null;
 
 /** Nombre para mostrar: "Nombre Apellido" de la persona, o el usuario de login. */
-function nombreDeUsuario(usuario: UsuarioLeido | undefined): string | null {
+export function nombreDeUsuario(usuario: UsuarioLeido | undefined): string | null {
   if (!usuario) return null;
   // Persona_Empleado es un objeto; se acepta también un arreglo (código viejo de /api/caja).
   const empleado = usuario.Persona_Empleado as unknown;
@@ -117,19 +117,54 @@ function direccionDeMovimiento(tipoMovimiento: number): DireccionFlujo | null {
   return null;
 }
 
+/** Qué cajas leer: una (`cajaId`) o varias en una sola consulta (`cajaIds`). */
+export type CajasALeer =
+  | { cajaId: Id; cajaIds?: undefined }
+  | { cajaIds: Id[]; cajaId?: undefined };
+
 /**
- * Trae TODAS las FormaPago no eliminadas de la caja, sin `take` ni paginación:
- * las de comprobantes con un Movimiento no eliminado en la caja y las de gastos
- * no eliminados de la caja. Por cada una trae todos sus contextos (también los
- * Movimientos del mismo comprobante en otras cajas), para detectar
- * asociaciones incompatibles. Una fila por (FormaPago, contexto).
+ * Rango opcional sobre `Movimiento.Fecha` / `Gasto.Fecha` (SPEC-CAJA-002 T08):
+ * `desde` inclusive, `hasta` EXCLUSIVO. Lo arma quien llama en hora Argentina
+ * (`rangoFechas.ts`). Sin rango se leen todos los flujos de las cajas.
+ */
+export interface RangoFlujos {
+  desde?: Date;
+  hasta?: Date;
+}
+
+/**
+ * Trae TODAS las FormaPago no eliminadas de la caja (o de varias cajas), sin
+ * `take` ni paginación: las de comprobantes con un Movimiento no eliminado en la
+ * caja y las de gastos no eliminados de la caja. Por cada una trae todos sus
+ * contextos (también los Movimientos del mismo comprobante en otras cajas), para
+ * detectar asociaciones incompatibles. Una fila por (FormaPago, contexto).
+ *
+ * Con `cajaIds` es UNA sola consulta para todas las cajas (monitor y consolidados,
+ * sin una consulta por caja): después se reparte con `repartirFilasPorCaja`. Con
+ * `desde`/`hasta` sólo entran los flujos cuyo `Movimiento.Fecha` / `Gasto.Fecha`
+ * cae en el rango; los contextos que se traen para detectar inconsistencias no se
+ * recortan por fecha.
  */
 export async function leerFilasMonetarias(
   db: Prisma.TransactionClient,
-  params: { tenantId: Id; cajaId: Id },
+  params: { tenantId: Id } & CajasALeer & RangoFlujos,
 ): Promise<FilaMonetariaLeida[]> {
   const tenantId = BigInt(params.tenantId);
-  const cajaId = BigInt(params.cajaId);
+  let filtroCaja: bigint | { in: bigint[] };
+  if (params.cajaIds !== undefined) {
+    if (params.cajaIds.length === 0) return [];
+    filtroCaja = { in: params.cajaIds.map((id) => BigInt(id)) };
+  } else {
+    filtroCaja = BigInt(params.cajaId);
+  }
+
+  const rango: { Fecha?: Prisma.DateTimeFilter } = {};
+  if (params.desde || params.hasta) {
+    rango.Fecha = {
+      ...(params.desde ? { gte: params.desde } : {}),
+      ...(params.hasta ? { lt: params.hasta } : {}),
+    };
+  }
 
   const formas = await db.formaPago.findMany({
     where: {
@@ -140,12 +175,12 @@ export async function leerFilasMonetarias(
           Comprobante: {
             TenantId: tenantId,
             Movimiento: {
-              some: { CajaId: cajaId, TenantId: tenantId, EstaEliminado: false },
+              some: { CajaId: filtroCaja, TenantId: tenantId, EstaEliminado: false, ...rango },
             },
           },
         },
         {
-          Gasto: { CajaId: cajaId, TenantId: tenantId, EstaEliminado: false },
+          Gasto: { CajaId: filtroCaja, TenantId: tenantId, EstaEliminado: false, ...rango },
         },
       ],
     },
@@ -232,6 +267,38 @@ export async function leerFilasMonetarias(
     }
   }
   return filas;
+}
+
+/**
+ * Reparte las filas de una lectura multi-caja (`cajaIds`) entre las cajas pedidas.
+ * Pura.
+ *
+ * Una FormaPago va a TODAS las cajas pedidas que aparecen entre sus contextos, con
+ * todos sus contextos: así `clasificarFilas` de cada caja ve la asociación completa
+ * y marca como inconsistencia a la FormaPago que toca dos cajas (en las dos), en vez
+ * de contarla en una sola o en ambas. Una FormaPago coherente queda en una sola caja.
+ * Toda caja pedida figura en el resultado, aunque no tenga filas.
+ */
+export function repartirFilasPorCaja(
+  filas: FilaMonetariaLeida[],
+  cajaIds: Id[],
+): Map<string, FilaMonetariaLeida[]> {
+  const porCaja = new Map<string, FilaMonetariaLeida[]>();
+  for (const id of cajaIds) porCaja.set(String(id), []);
+
+  const grupos = new Map<string, FilaMonetariaLeida[]>();
+  for (const fila of filas) {
+    const clave = `${fila.tenantId}:${fila.formaPagoId}`;
+    const grupo = grupos.get(clave);
+    if (grupo) grupo.push(fila);
+    else grupos.set(clave, [fila]);
+  }
+
+  for (const grupo of grupos.values()) {
+    const tocadas = new Set(grupo.map((f) => f.contexto.cajaId));
+    for (const cajaId of tocadas) porCaja.get(cajaId)?.push(...grupo);
+  }
+  return porCaja;
 }
 
 // ---------------------------------------------------------------------------

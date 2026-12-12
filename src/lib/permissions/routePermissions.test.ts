@@ -4,7 +4,9 @@
 import { describe, it, expect } from "vitest";
 import {
   getPermisoForRoute,
+  getPermisosForRoute,
   tienePermisoParaRuta,
+  filtrarRutasPorPermisos,
   PERMISO_KEY_TO_NAME,
   ROUTE_TO_PERMISO_KEY,
 } from "./routePermissions";
@@ -48,8 +50,74 @@ describe("tienePermisoParaRuta", () => {
 describe("PERMISO_KEY_TO_NAME", () => {
   it("tiene un nombre legible para cada permiso de página de ROUTE_TO_PERMISO_KEY", () => {
     expect(PERMISO_KEY_TO_NAME["ventas:page"]).toBe("Ventas");
-    for (const key of Object.values(ROUTE_TO_PERMISO_KEY)) {
+    for (const key of Object.values(ROUTE_TO_PERMISO_KEY).flat()) {
       expect(PERMISO_KEY_TO_NAME[key]).toBeTruthy();
     }
+  });
+});
+
+describe("caja y supervisión de caja (CAJA-002 T13)", () => {
+  const supervisor = ["caja_supervision:page"];
+  const cajero = ["caja:page"];
+
+  it("la ruta más específica gana: /caja/supervision no cae en /caja", () => {
+    expect(getPermisosForRoute("/caja/supervision")).toEqual(["caja_supervision:page"]);
+    expect(getPermisosForRoute("/caja/supervision/")).toEqual(["caja_supervision:page"]);
+    expect(getPermisosForRoute("/caja")).toEqual(["caja:page"]);
+    expect(getPermisosForRoute("/caja/cobros")).toEqual(["caja:page"]);
+    expect(getPermisosForRoute("/caja/gastos")).toEqual(["caja:page"]);
+    expect(getPermisoForRoute("/caja/supervision")).toBe("caja_supervision:page");
+  });
+
+  it("el historial y su detalle aceptan caja:page o caja_supervision:page", () => {
+    expect(getPermisosForRoute("/caja/historial")).toEqual([
+      "caja:page",
+      "caja_supervision:page",
+    ]);
+    expect(getPermisosForRoute("/caja/historial/5")).toEqual([
+      "caja:page",
+      "caja_supervision:page",
+    ]);
+  });
+
+  it("un supervisor solo con caja_supervision:page entra a la supervisión, al historial y al detalle", () => {
+    expect(tienePermisoParaRuta(supervisor, "/caja/supervision")).toBe(true);
+    expect(tienePermisoParaRuta(supervisor, "/caja/historial")).toBe(true);
+    expect(tienePermisoParaRuta(supervisor, "/caja/historial/5")).toBe(true);
+  });
+
+  it("un supervisor solo con caja_supervision:page no entra a la caja, cobros ni gastos", () => {
+    expect(tienePermisoParaRuta(supervisor, "/caja")).toBe(false);
+    expect(tienePermisoParaRuta(supervisor, "/caja/cobros")).toBe(false);
+    expect(tienePermisoParaRuta(supervisor, "/caja/gastos")).toBe(false);
+  });
+
+  it("un cajero con caja:page no entra a la supervisión pero sí a la caja y al historial", () => {
+    expect(tienePermisoParaRuta(cajero, "/caja/supervision")).toBe(false);
+    expect(tienePermisoParaRuta(cajero, "/caja")).toBe(true);
+    expect(tienePermisoParaRuta(cajero, "/caja/cobros")).toBe(true);
+    expect(tienePermisoParaRuta(cajero, "/caja/historial/5")).toBe(true);
+  });
+
+  it("caja_supervision:get o :set sin :page no abren ninguna ruta de caja", () => {
+    const sinPage = ["caja_supervision:get", "caja_supervision:set"];
+    expect(tienePermisoParaRuta(sinPage, "/caja/supervision")).toBe(false);
+    expect(tienePermisoParaRuta(sinPage, "/caja/historial")).toBe(false);
+  });
+
+  it("filtrarRutasPorPermisos respeta los permisos alternativos", () => {
+    const rutas = [
+      { href: "/caja" },
+      { href: "/caja/historial" },
+      { href: "/caja/supervision" },
+    ];
+    expect(filtrarRutasPorPermisos(rutas, supervisor).map((r) => r.href)).toEqual([
+      "/caja/historial",
+      "/caja/supervision",
+    ]);
+    expect(filtrarRutasPorPermisos(rutas, cajero).map((r) => r.href)).toEqual([
+      "/caja",
+      "/caja/historial",
+    ]);
   });
 });

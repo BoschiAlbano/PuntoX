@@ -1369,9 +1369,11 @@ describe("crearVenta — venta diferida con lock de sucursal (CAJA-001 T07)", ()
     expect(r.esDiferido).toBe(true);
     expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
     expect(resolverSesionCaja).toHaveBeenCalledTimes(1);
+    // D1 (CAJA-002): la pendiente toma `caja:` COMPARTIDO (modo "escritura")
     expect(vi.mocked(resolverSesionCaja).mock.calls[0]).toEqual([
       tx,
       { tenantId: TENANT_ID, usuarioId: USUARIO_ID, sucursalId: CENTRO },
+      "escritura",
     ]);
     expect(log).toEqual([
       "timeout",

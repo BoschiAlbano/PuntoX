@@ -25,7 +25,6 @@ import {
   modalidadCajaSchema,
   obtenerModalidadPredeterminada,
   resolverModalidadEfectiva,
-  modalidadDisponibleEtapa1,
   type ModalidadCaja,
 } from "@/lib/caja/configuracionModalidad";
 import {
@@ -162,13 +161,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const data = crearSucursalSchema.parse(body);
 
-    // Etapa 1: POR_USUARIO existe en el enum pero todavía no se puede elegir
+    // El schema ya valida la modalidad (TURNO_UNICO, COMPARTIDA o POR_USUARIO)
     const modalidadNueva = data.modalidadCaja ?? null;
-    if (modalidadNueva !== null && !modalidadDisponibleEtapa1(modalidadNueva)) {
-      throw createError.validation(
-        "La modalidad de caja por usuario todavía no está disponible: usá TURNO_UNICO o COMPARTIDA",
-      );
-    }
 
     // Verificar que no exista una sucursal con el mismo nombre
     const duplicado = await avisoNombreDuplicado(BigInt(tenantId), data.nombre);

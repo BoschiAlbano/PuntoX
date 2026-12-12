@@ -136,7 +136,7 @@ Detalle en [modules/permisos.md](modules/permisos.md).
 | `ventas/`, `compras/` | **Núcleo** de ventas y compras: `crearVenta()` y `crearCompra()` (SPEC-VENT-001), con sucursal explícita y el gancho `alConfirmar(tx, comprobante)`; las rutas son capas finas |
 | `comprobantes/` | Cálculo de la Nota de Crédito a partir de la factura |
 | `analiticas/` | Definición única de **ventas netas** (`ventas.ts`) y filtro por sucursal |
-| `caja/` | `buscarCajaAbierta()` (la caja de la sucursal de cada operación), ganancia de la caja y email de cierre |
+| `caja/` | Sesión y autorización de caja (`sesionCaja.ts`: `exigirCajaParaEscritura()` resuelve la caja de la sucursal, o la propia en `POR_USUARIO`, dentro de cada transacción), modalidades, arqueo y snapshot, resumen financiero por `FormaPago`, consolidados y monitor de supervisión (`consolidadoCaja.ts`), ganancia de la caja y email de cierre |
 | `planes/` | Límites del plan (`assertDentroDeLimite`) y avisos al alcanzarlos |
 | `suscripcion/` | Reglas de vencimiento, gracia, bloqueo y avisos |
 | `notificaciones/` | Notificaciones in-app (incluidas las de seguridad) |

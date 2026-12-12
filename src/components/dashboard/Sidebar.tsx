@@ -120,6 +120,26 @@ const menuSections: MenuSection[] = [
             <path
               strokeLinecap="round"
               strokeLinejoin="round"
+              d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"
+            />
+          </svg>
+        ),
+        label: "Supervisión de caja",
+        href: "/caja/supervision",
+      },
+      {
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
               d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
             />
           </svg>
@@ -619,12 +639,22 @@ const PERMISO_ALTERNATIVO_RUTA: Record<string, string> = {
   "/caja/historial": "caja_supervision:page",
 };
 
+/**
+ * Rutas que se ven SOLO con ese permiso de página (ADMINISTRADOR y SUPERADMIN
+ * siempre), aunque el usuario tenga `caja:page`: la supervisión de caja (CAJA-002 T13)
+ * no se concede con el permiso de la caja ordinaria.
+ */
+const PERMISO_EXCLUSIVO_RUTA: Record<string, string> = {
+  "/caja/supervision": "caja_supervision:page",
+};
+
 function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
 
   // Use global store
-  const { canAccessRoute, tenant, isSuperAdmin, permissions } = useUserStore();
+  const { canAccessRoute, tenant, isSuperAdmin, isAdministrador, permissions } =
+    useUserStore();
 
   // Leer configuración para saber si cobro diferido está habilitado
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
@@ -673,12 +703,21 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
       .map((section) => ({
         ...section,
         items: section.items
-          .filter(
-            (item) =>
+          .filter((item) => {
+            const exclusivo = PERMISO_EXCLUSIVO_RUTA[item.href];
+            if (exclusivo !== undefined) {
+              return (
+                isSuperAdmin ||
+                isAdministrador ||
+                !!permissions?.includes(exclusivo)
+              );
+            }
+            return (
               canAccessRoute(item.href) ||
               (PERMISO_ALTERNATIVO_RUTA[item.href] !== undefined &&
-                !!permissions?.includes(PERMISO_ALTERNATIVO_RUTA[item.href])),
-          )
+                !!permissions?.includes(PERMISO_ALTERNATIVO_RUTA[item.href]))
+            );
+          })
           .map((item) => {
             if (item.href === "/caja/cobros" && cobrosCount > 0) {
               return {
@@ -690,7 +729,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
           }),
       }))
       .filter((section) => section.items.length > 0);
-  }, [canAccessRoute, permissions, cobrosCount]);
+  }, [canAccessRoute, permissions, cobrosCount, isSuperAdmin, isAdministrador]);
 
   // Prefetch todas las rutas disponibles al montar el componente para navegación instantánea
   useEffect(() => {

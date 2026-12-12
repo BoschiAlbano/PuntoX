@@ -802,6 +802,14 @@ export default function CajaActual({
         color: "warning",
       });
     }
+    // POR_USUARIO: cerró con pendientes porque quedan otras cajas operativas.
+    if ((respuesta.pendientesInformados ?? 0) > 0) {
+      addToast({
+        title: "Cobros pendientes en la sucursal",
+        description: `Quedan ${respuesta.pendientesInformados} cobro(s) pendiente(s) en esta sucursal. No se tocaron: los cobra quien tenga una caja abierta.`,
+        color: "warning",
+      });
+    }
     if (respuesta.pendientesNoAsignados > 0) {
       addToast({
         title: "Cobros pendientes sin sucursal",
@@ -810,6 +818,12 @@ export default function CajaActual({
       });
     }
   };
+
+  // En POR_USUARIO otros cajeros pueden tener su caja abierta y el usuario no:
+  // se le pide abrir la suya (nunca se le muestra la ajena).
+  const sinCajaPropia =
+    sesion?.modalidadCajasAbiertas === "POR_USUARIO" &&
+    (!isCajaAbierta || !cajaActual);
 
   // Caja Cerrada State
   if (!isCajaAbierta || !cajaActual) {
@@ -820,10 +834,12 @@ export default function CajaActual({
         </div>
         <div className="text-center max-w-xs">
           <h2 className="text-lg sm:text-xl font-semibold text-gray-700">
-            La caja está cerrada
+            {sinCajaPropia ? "Tu caja está cerrada" : "La caja está cerrada"}
           </h2>
           <p className="text-sm mt-1">
-            Debés abrir la caja para comenzar a registrar operaciones.
+            {sinCajaPropia
+              ? "No tenés una caja abierta en esta sucursal. Abrí tu caja para operar."
+              : "Debés abrir la caja para comenzar a registrar operaciones."}
           </p>
         </div>
         <Button
@@ -831,7 +847,7 @@ export default function CajaActual({
           className="bg-[#0F2233] text-white font-semibold px-5 h-10 rounded-xl gap-2 hover:bg-[#0F2233]/80 transition-all shadow-sm text-sm"
           startContent={<Unlock size={15} strokeWidth={2.5} />}
         >
-          Abrir Caja
+          {sinCajaPropia ? "Abrir mi caja" : "Abrir Caja"}
         </Button>
 
         <ModalAbrirCaja open={isAbrirOpen} onClose={onAbrirChange} />

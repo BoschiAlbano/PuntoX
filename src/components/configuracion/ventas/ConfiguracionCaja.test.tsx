@@ -1,6 +1,6 @@
 /**
- * Tests de ConfiguracionCaja: selector de modalidad de caja, conflicto 409,
- * modalidad no disponible y copy de "Separar venta y cobro".
+ * Tests de ConfiguracionCaja: selector de modalidad de caja (tres opciones),
+ * conflicto 409 y copy de "Separar venta y cobro".
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -55,7 +55,6 @@ const configBase = {
   activarRetiroDeCaja: false,
   montoMaximoRetiroCaja: 0,
   modalidadCajaPredeterminada: "TURNO_UNICO",
-  modalidadCajaPredeterminadaDisponible: true,
 };
 
 function montar(
@@ -79,8 +78,13 @@ describe("ConfiguracionCaja", () => {
     estadoUsuario.permissions = [];
   });
 
-  it("muestra el selector con las dos modalidades, su explicación y el alcance", () => {
+  it("muestra el selector con las tres modalidades, su explicación y el alcance", () => {
     montar();
+    expect(screen.getByRole("radiogroup", { name: /Modalidad de caja del comercio/ })).toBeInTheDocument();
+    const porUsuario = screen.getByRole("radio", { name: /Caja por usuario/ });
+    expect(porUsuario).not.toBeChecked();
+    expect(porUsuario).toBeEnabled();
+    expect(screen.getByText(/Cada cajero abre y cierra su propia caja/)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Turno único/ })).toBeChecked();
     expect(screen.getByRole("radio", { name: /Caja compartida/ })).not.toBeChecked();
     expect(screen.getByText(/solamente quien la abrió/)).toBeInTheDocument();
@@ -111,8 +115,19 @@ describe("ConfiguracionCaja", () => {
     await waitFor(() => expect(saveConfiguracion).toHaveBeenCalledTimes(1));
     const enviado = saveConfiguracion.mock.calls[0][0];
     expect(enviado.modalidadCajaPredeterminada).toBe("COMPARTIDA");
-    // El flag de disponibilidad es de solo lectura: no viaja.
-    expect(enviado).not.toHaveProperty("modalidadCajaPredeterminadaDisponible");
+  });
+
+  it("permite elegir Caja por usuario y la guarda tras confirmar", async () => {
+    const { saveConfiguracion } = montar();
+    fireEvent.click(screen.getByRole("radio", { name: /Caja por usuario/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Guardar caja/ }));
+
+    expect(screen.getByTestId("modal")).toHaveTextContent("Caja por usuario");
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar cambio/ }));
+    await waitFor(() => expect(saveConfiguracion).toHaveBeenCalledTimes(1));
+    expect(saveConfiguracion.mock.calls[0][0].modalidadCajaPredeterminada).toBe(
+      "POR_USUARIO",
+    );
   });
 
   it("sin cambio de modalidad guarda sin confirmar y sin mandarla", async () => {
@@ -157,17 +172,12 @@ describe("ConfiguracionCaja", () => {
     expect(screen.queryByTestId("modal")).toBeNull();
   });
 
-  it("si la modalidad guardada no está disponible lo avisa", () => {
-    montar({
-      ...configBase,
-      modalidadCajaPredeterminada: "POR_USUARIO",
-      modalidadCajaPredeterminadaDisponible: false,
-    });
-    expect(screen.getByRole("status")).toHaveTextContent(
-      /POR_USUARIO\) todavía no está disponible/,
-    );
+  it("una modalidad guardada POR_USUARIO se ve elegida, sin avisos de no disponible", () => {
+    montar({ ...configBase, modalidadCajaPredeterminada: "POR_USUARIO" });
+    expect(screen.getByRole("radio", { name: /Caja por usuario/ })).toBeChecked();
     expect(screen.getByRole("radio", { name: /Turno único/ })).not.toBeChecked();
-    expect(screen.getByRole("radio", { name: /Caja compartida/ })).not.toBeChecked();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/no está disponible|etapa 1/i)).toBeNull();
   });
 
   it("el texto de PuestoCajaSeparado dice \"Separar venta y cobro\"", () => {
@@ -186,6 +196,7 @@ describe("ConfiguracionCaja", () => {
     montar();
     expect(screen.getByRole("radio", { name: /Turno único/ })).toBeDisabled();
     expect(screen.getByRole("radio", { name: /Caja compartida/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Caja por usuario/ })).toBeDisabled();
     expect(screen.getByText(/solo quien administra la/)).toBeInTheDocument();
   });
 });

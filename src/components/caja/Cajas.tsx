@@ -1,13 +1,20 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
-import { useCajasQuery, CajasFilters } from "@/hooks/useCajasQuery";
+import {
+  useCajasQuery,
+  CajasFilters,
+  CajaModalidadFiltro,
+  CajaTipoCierreFiltro,
+} from "@/hooks/useCajasQuery";
 import { Caja } from "@/hooks/useCaja";
 import { Chip, Select, SelectItem, Input, Button, Tooltip } from "@heroui/react";
-import { CalendarDays, X, Eye } from "lucide-react";
+import { CalendarDays, X, Eye, FilterX } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { textoDiferenciaCierre } from "@/lib/caja/presentacionCierre";
+import { staticDataQueryOptions } from "@/lib/react-query/queryDefaults";
 
 const columns: Column[] = [
   { uid: "status", name: "Estado", sortable: false, align: "center" },
@@ -45,6 +52,63 @@ const ESTADO_OPTIONS = [
   { key: "cerrada", label: "Cerradas" },
 ];
 
+const MODALIDAD_OPTIONS: { key: "todas" | CajaModalidadFiltro; label: string }[] = [
+  { key: "todas", label: "Todas las modalidades" },
+  { key: "TURNO_UNICO", label: "Turno único" },
+  { key: "COMPARTIDA", label: "Compartida" },
+  { key: "POR_USUARIO", label: "Caja por usuario" },
+];
+
+// Los cierres anteriores a CAJA-001 no tienen tipo: no entran en "Ordinario"
+// (decisión de Albano), solo aparecen sin filtro de tipo.
+const TIPO_CIERRE_OPTIONS: { key: "todos" | CajaTipoCierreFiltro; label: string }[] = [
+  { key: "todos", label: "Todos los cierres" },
+  { key: "ORDINARIO", label: "Ordinario" },
+  { key: "EXCEPCIONAL", label: "Excepcional" },
+];
+
+const TODOS_USUARIOS = "todos";
+
+interface UsuarioOpcion {
+  id: number;
+  nombre: string;
+}
+
+/**
+ * Usuarios del comercio para los filtros de responsable y usuario de cierre.
+ * Reutiliza `GET /api/empleados` (requiere `empleados:get`); si el usuario no
+ * lo tiene, el componente cae a los usuarios que aparecen en las cajas listadas.
+ */
+function useUsuariosFiltro() {
+  return useQuery({
+    queryKey: ["cajas-filtro-usuarios"],
+    queryFn: async (): Promise<UsuarioOpcion[]> => {
+      const res = await fetch("/api/empleados?limit=100", {
+        cache: "no-store",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("No se pudieron cargar los usuarios");
+      const json = await res.json();
+      const lista: {
+        usuarioId: number | null;
+        nombreCompleto?: string;
+        username?: string | null;
+      }[] = json?.data ?? json?.empleados ?? [];
+      // Los invitados todavía no tienen usuario: no pueden haber abierto una caja
+      return lista
+        .filter((e) => e.usuarioId != null)
+        .map((e) => ({
+          id: Number(e.usuarioId),
+          nombre: e.nombreCompleto || e.username || `Usuario ${e.usuarioId}`,
+        }))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+    },
+    ...staticDataQueryOptions,
+    // Un 403 (sin `empleados:get`) no se reintenta: se usa el plan B
+    retry: false,
+  });
+}
+
 export default function Cajas() {
   const [filters, setFilters] = useState<CajasFilters>({
     page: 1,
@@ -57,7 +121,61 @@ export default function Cajas() {
   const { data, isLoading, isError, refetch, isFetching } =
     useCajasQuery(filters);
 
+  const usuariosQuery = useUsuariosFiltro();
+  // Nombres de los usuarios elegidos: sostienen la opción si la lista no los trae
+  const [etiquetas, setEtiquetas] = useState<Record<string, string>>({});
+
   const hasDateFilter = !!(filters.fechaDesde || filters.fechaHasta);
+  const hasExtraFilters = !!(
+    filters.responsableId ||
+    filters.usuarioCierreId ||
+    filters.modalidad ||
+    filters.tipoCierre
+  );
+
+  const filas = data?.data;
+  const usuarioOpciones = useMemo<UsuarioOpcion[]>(() => {
+    const mapa = new Map<number, string>();
+    if (usuariosQuery.data) {
+      usuariosQuery.data.forEach((u) => mapa.set(u.id, u.nombre));
+    } else if (usuariosQuery.isError) {
+      // Sin acceso a empleados: los usuarios de las cajas que se ven
+      (filas ?? []).forEach((c) => {
+        for (const u of [c.UsuarioApertura, c.UsuarioCierre]) {
+          if (u?.Id != null) mapa.set(Number(u.Id), u.NombreCompleto || u.Nombre || `Usuario ${u.Id}`);
+        }
+      });
+    }
+    Object.entries(etiquetas).forEach(([id, nombre]) => {
+      if (!mapa.has(Number(id))) mapa.set(Number(id), nombre);
+    });
+    return Array.from(mapa, ([id, nombre]) => ({ id, nombre })).sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, "es"),
+    );
+  }, [usuariosQuery.data, usuariosQuery.isError, filas, etiquetas]);
+
+  const elegirUsuario = (
+    campo: "responsableId" | "usuarioCierreId",
+    keys: unknown,
+  ) => {
+    const val = String(Array.from(keys as Iterable<unknown>)[0] ?? TODOS_USUARIOS);
+    const id = val === TODOS_USUARIOS ? undefined : Number(val);
+    if (id !== undefined) {
+      const nombre = usuarioOpciones.find((u) => u.id === id)?.nombre;
+      if (nombre) setEtiquetas((prev) => ({ ...prev, [val]: nombre }));
+    }
+    setFilters((prev) => ({ ...prev, [campo]: id, page: 1 }));
+  };
+
+  const limpiarFiltros = () =>
+    setFilters((prev) => ({
+      ...prev,
+      responsableId: undefined,
+      usuarioCierreId: undefined,
+      modalidad: undefined,
+      tipoCierre: undefined,
+      page: 1,
+    }));
 
   const handleSearchChange = (val: string) => {
     setFilters((prev) => ({ ...prev, q: val, page: 1 }));
@@ -164,26 +282,131 @@ export default function Cajas() {
     }
   }, []);
 
+  const selectClassNames = {
+    trigger: "bg-white border border-slate-200 shadow-none h-9 min-h-9",
+    label: "text-[11px]",
+  };
+
   const filterControls = (
-    <div className="grid grid-cols-2 sm:flex sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+    <div className="grid grid-cols-2 sm:flex sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
       {/* Estado — fila completa en mobile */}
       <Select
         className="col-span-2 sm:w-[130px]"
+        aria-label="Estado de la caja"
         selectedKeys={[filters.estado || "todas"]}
+        disallowEmptySelection
         onSelectionChange={(keys) => {
           const val = Array.from(keys)[0] as string;
           setFilters((prev) => ({ ...prev, estado: val as any, page: 1 }));
         }}
-        classNames={{
-          trigger: "bg-white border border-slate-200 shadow-none h-9 min-h-9",
-          label: "text-[11px]",
-        }}
+        classNames={selectClassNames}
         size="sm"
       >
         {ESTADO_OPTIONS.map((opt) => (
           <SelectItem key={opt.key}>{opt.label}</SelectItem>
         ))}
       </Select>
+
+      {/* Modalidad */}
+      <Select
+        className="col-span-2 sm:w-[190px]"
+        aria-label="Modalidad de caja"
+        selectedKeys={[filters.modalidad || "todas"]}
+        disallowEmptySelection
+        onSelectionChange={(keys) => {
+          const val = Array.from(keys)[0] as string;
+          setFilters((prev) => ({
+            ...prev,
+            modalidad: val === "todas" ? undefined : (val as CajaModalidadFiltro),
+            page: 1,
+          }));
+        }}
+        classNames={selectClassNames}
+        size="sm"
+      >
+        {MODALIDAD_OPTIONS.map((opt) => (
+          <SelectItem key={opt.key}>{opt.label}</SelectItem>
+        ))}
+      </Select>
+
+      {/* Responsable: quien abrió la caja */}
+      <Select
+        className="col-span-2 sm:w-[190px]"
+        aria-label="Responsable (quien abrió la caja)"
+        placeholder="Todos los responsables"
+        selectedKeys={[
+          filters.responsableId ? String(filters.responsableId) : TODOS_USUARIOS,
+        ]}
+        disallowEmptySelection
+        isLoading={usuariosQuery.isLoading}
+        onSelectionChange={(keys) => elegirUsuario("responsableId", keys)}
+        classNames={selectClassNames}
+        size="sm"
+      >
+        {[
+          <SelectItem key={TODOS_USUARIOS}>Todos los responsables</SelectItem>,
+          ...usuarioOpciones.map((u) => (
+            <SelectItem key={String(u.id)}>{u.nombre}</SelectItem>
+          )),
+        ]}
+      </Select>
+
+      {/* Tipo de cierre */}
+      <Select
+        className="col-span-2 sm:w-[170px]"
+        aria-label="Tipo de cierre"
+        selectedKeys={[filters.tipoCierre || "todos"]}
+        disallowEmptySelection
+        onSelectionChange={(keys) => {
+          const val = Array.from(keys)[0] as string;
+          setFilters((prev) => ({
+            ...prev,
+            tipoCierre: val === "todos" ? undefined : (val as CajaTipoCierreFiltro),
+            page: 1,
+          }));
+        }}
+        classNames={selectClassNames}
+        size="sm"
+      >
+        {TIPO_CIERRE_OPTIONS.map((opt) => (
+          <SelectItem key={opt.key}>{opt.label}</SelectItem>
+        ))}
+      </Select>
+
+      {/* Usuario de cierre */}
+      <Select
+        className="col-span-2 sm:w-[190px]"
+        aria-label="Usuario de cierre (quien cerró la caja)"
+        placeholder="Todos los usuarios de cierre"
+        selectedKeys={[
+          filters.usuarioCierreId ? String(filters.usuarioCierreId) : TODOS_USUARIOS,
+        ]}
+        disallowEmptySelection
+        isLoading={usuariosQuery.isLoading}
+        onSelectionChange={(keys) => elegirUsuario("usuarioCierreId", keys)}
+        classNames={selectClassNames}
+        size="sm"
+      >
+        {[
+          <SelectItem key={TODOS_USUARIOS}>Todos los usuarios de cierre</SelectItem>,
+          ...usuarioOpciones.map((u) => (
+            <SelectItem key={String(u.id)}>{u.nombre}</SelectItem>
+          )),
+        ]}
+      </Select>
+
+      {hasExtraFilters && (
+        <Button
+          size="sm"
+          variant="flat"
+          startContent={<FilterX size={14} />}
+          onPress={limpiarFiltros}
+          className="col-span-2 h-9 text-slate-500 bg-white border border-slate-200"
+          aria-label="Limpiar filtros"
+        >
+          Limpiar filtros
+        </Button>
+      )}
 
       {/* Desde — mitad en mobile */}
       <Input

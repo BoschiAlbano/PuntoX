@@ -3,9 +3,18 @@ import { useUserStore } from "@/store/useUserStore";
 import { Caja, leerErrorCaja } from "./useCaja";
 import { dynamicDataQueryOptions } from "@/lib/react-query/queryDefaults";
 
+export type CajaModalidadFiltro = "TURNO_UNICO" | "COMPARTIDA" | "POR_USUARIO";
+export type CajaTipoCierreFiltro = "ORDINARIO" | "EXCEPCIONAL";
+
 export interface CajasFilters {
   q?: string;
   estado?: "todas" | "abierta" | "cerrada";
+  /** Usuario que abrió la caja (titular). */
+  responsableId?: number | string;
+  modalidad?: CajaModalidadFiltro;
+  tipoCierre?: CajaTipoCierreFiltro;
+  /** Usuario que cerró la caja. */
+  usuarioCierreId?: number | string;
   fechaDesde?: string;
   fechaHasta?: string;
   page?: number;
@@ -37,6 +46,12 @@ const fetchCajas = async (
   if (filters.q) params.set("q", filters.q);
   if (filters.estado && filters.estado !== "todas")
     params.set("estado", filters.estado);
+  if (filters.responsableId)
+    params.set("responsableId", String(filters.responsableId));
+  if (filters.modalidad) params.set("modalidad", filters.modalidad);
+  if (filters.tipoCierre) params.set("tipoCierre", filters.tipoCierre);
+  if (filters.usuarioCierreId)
+    params.set("usuarioCierreId", String(filters.usuarioCierreId));
   if (filters.fechaDesde) params.set("fechaDesde", filters.fechaDesde);
   if (filters.fechaHasta) params.set("fechaHasta", filters.fechaHasta);
   params.set("page", String(filters.page || 1));

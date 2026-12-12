@@ -20,7 +20,6 @@ import { createError } from "@/lib/errors/types";
 import { bloquearClave } from "@/lib/db/lock";
 import {
   modalidadCajaSchema,
-  modalidadDisponibleEtapa1,
   obtenerModalidadPredeterminada,
   resolverModalidadEfectiva,
   type ModalidadCaja,
@@ -187,17 +186,8 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       }
     }
 
-    // Etapa 1: POR_USUARIO existe en el enum pero todavía no se puede elegir
+    // El schema ya valida la modalidad (TURNO_UNICO, COMPARTIDA o POR_USUARIO)
     const modalidadNueva = data.modalidadCaja;
-    if (
-      modalidadNueva !== undefined &&
-      modalidadNueva !== null &&
-      !modalidadDisponibleEtapa1(modalidadNueva)
-    ) {
-      throw createError.validation(
-        "La modalidad de caja por usuario todavía no está disponible: usá TURNO_UNICO o COMPARTIDA",
-      );
-    }
 
     // Desactivar: las mismas protecciones que eliminar
     const desactivando =

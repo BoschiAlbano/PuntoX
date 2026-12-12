@@ -16,6 +16,7 @@ import {
   exigirIntegridadFinanciera,
   leerFilasMonetarias,
   leerSnapshot,
+  repartirFilasPorCaja,
   resumirCaja,
   totalizarCajas,
   type ContextoFlujo,
@@ -921,5 +922,103 @@ describe("leerFilasMonetarias y resumirCaja (con la base mockeada)", () => {
     });
     expect((r.resumenFinanciero as { acumuladoresLegacy: Record<string, string> }).acumuladoresLegacy)
       .toMatchObject({ TotalEntradaEfectivo: "500.00" });
+  });
+});
+
+describe("lectura multi-caja (SPEC-CAJA-002 T08)", () => {
+  const dbVacia = () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    return {
+      db: { formaPago: { findMany } } as unknown as Prisma.TransactionClient,
+      findMany,
+    };
+  };
+
+  it("cajaIds: UNA sola consulta para todas las cajas, con CajaId in", async () => {
+    const { db, findMany } = dbVacia();
+
+    await leerFilasMonetarias(db, { tenantId: 1, cajaIds: [7, 8n, "9"] });
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    const { where } = findMany.mock.calls[0][0];
+    expect(where.OR[0].Comprobante.Movimiento.some).toEqual({
+      CajaId: { in: [7n, 8n, 9n] },
+      TenantId: 1n,
+      EstaEliminado: false,
+    });
+    expect(where.OR[1].Gasto).toEqual({
+      CajaId: { in: [7n, 8n, 9n] },
+      TenantId: 1n,
+      EstaEliminado: false,
+    });
+  });
+
+  it("cajaIds vacío no consulta la base", async () => {
+    const { db, findMany } = dbVacia();
+
+    expect(await leerFilasMonetarias(db, { tenantId: 1, cajaIds: [] })).toEqual([]);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it("con rango, filtra Movimiento.Fecha y Gasto.Fecha (desde inclusive, hasta exclusivo)", async () => {
+    const { db, findMany } = dbVacia();
+    const desde = new Date("2026-12-10T03:00:00.000Z");
+    const hasta = new Date("2026-12-11T03:00:00.000Z");
+
+    await leerFilasMonetarias(db, { tenantId: 1, cajaIds: [7], desde, hasta });
+
+    const { where, select } = findMany.mock.calls[0][0];
+    const fecha = { Fecha: { gte: desde, lt: hasta } };
+    expect(where.OR[0].Comprobante.Movimiento.some).toMatchObject(fecha);
+    expect(where.OR[1].Gasto).toMatchObject(fecha);
+    // Los contextos que se traen para detectar inconsistencias no se recortan por fecha.
+    expect(select.Comprobante.select.Movimiento.where).toEqual({ EstaEliminado: false });
+  });
+
+  it("sólo desde, o sólo hasta, arma el límite que se pidió", async () => {
+    const { db, findMany } = dbVacia();
+    const hasta = new Date("2026-12-11T03:00:00.000Z");
+
+    await leerFilasMonetarias(db, { tenantId: 1, cajaId: 7, hasta });
+
+    expect(findMany.mock.calls[0][0].where.OR[1].Gasto.Fecha).toEqual({ lt: hasta });
+  });
+
+  it("repartirFilasPorCaja: cada FormaPago va a su caja y toda caja pedida figura", () => {
+    const enCaja = (id: number, cajaId: string) =>
+      fila(id, EFECTIVO, "10.00", { contexto: { cajaId } });
+    const filas = [enCaja(1, "7"), enCaja(2, "8"), enCaja(3, "7")];
+
+    const porCaja = repartirFilasPorCaja(filas, [7, 8, 9]);
+
+    expect(porCaja.get("7")?.map((f) => f.formaPagoId)).toEqual(["1", "3"]);
+    expect(porCaja.get("8")?.map((f) => f.formaPagoId)).toEqual(["2"]);
+    expect(porCaja.get("9")).toEqual([]);
+  });
+
+  it("repartirFilasPorCaja: una FormaPago que toca dos cajas llega a las dos con todos sus contextos", () => {
+    const filas = [
+      fila(1, EFECTIVO, "10.00", { contexto: { cajaId: "7" } }),
+      fila(1, EFECTIVO, "10.00", { contexto: { cajaId: "8" } }),
+    ];
+
+    const porCaja = repartirFilasPorCaja(filas, [7, 8]);
+
+    for (const cajaId of ["7", "8"]) {
+      const { lineas, inconsistencias } = clasificarFilas(porCaja.get(cajaId) ?? [], {
+        tenantId: 1,
+        cajaId,
+        sucursalId: 5,
+      });
+      expect(lineas).toHaveLength(0);
+      expect(inconsistencias[0].motivos).toContain("CAJA_DISTINTA");
+    }
+  });
+
+  it("repartirFilasPorCaja: las FormaPago de cajas no pedidas no se reparten", () => {
+    const porCaja = repartirFilasPorCaja([fila(1, EFECTIVO, "10.00", { contexto: { cajaId: "99" } })], [7]);
+
+    expect(porCaja.get("7")).toEqual([]);
+    expect(porCaja.has("99")).toBe(false);
   });
 });
