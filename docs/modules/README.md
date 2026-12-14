@@ -5,7 +5,7 @@ Un documento por módulo, con la misma estructura: reglas de negocio, datos (Pri
 | Módulo | Documento | Qué cubre | APIs principales |
 |---|---|---|---|
 | 🛒 Ventas y comprobantes | [ventas.md](ventas.md) | Punto de venta, formas de pago, Notas de Crédito y Débito | `/api/comprobantes`, `/api/ventas/*` |
-| ⚡ Facturación electrónica | [facturacion-afip.md](facturacion-afip.md) | CAE de ARCA, puntos de venta, reproceso | `/api/facturacion/electronica/*`, `/api/configuracion/fiscal/*` |
+| ⚡ Facturación electrónica | [facturacion-afip.md](facturacion-afip.md) | CAE de ARCA, puntos de venta, serie fiscal con lease y reserva, 8 estados visibles, verificar/recuperar/resolver, lotes y reproceso | `/api/facturacion/*`, `/api/configuracion/fiscal/*` |
 | 💰 Caja, gastos y cobros | [caja.md](caja.md) | Turnos, arqueo, gastos, facturas pendientes de cobro | `/api/caja`, `/api/cajas`, `/api/gastos`, `/api/cobros` |
 | 👥 Clientes | [clientes.md](clientes.md) | Clientes, DNI/CUIT, cuenta corriente | `/api/clientes`, `/api/CtaCteCliente` |
 | 🚚 Proveedores | [proveedores.md](proveedores.md) | Proveedores, CUIT, cuenta corriente | `/api/proveedores`, `/api/proveedores/cta-cte` |

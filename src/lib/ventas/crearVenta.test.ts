@@ -8,7 +8,7 @@
  * corrección E12 y multi-tenant (R4).
  * El comportamiento fino de la ruta ya lo fija `src/app/api/comprobantes/route.test.ts`.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { crearVenta } from "./crearVenta";
 import prisma from "@/DB/prisma";
 import {
@@ -39,6 +39,7 @@ vi.mock("@/DB/prisma", () => ({
     persona: { findFirst: vi.fn() },
     articulo: { findMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
+    facturaElectronica: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -922,60 +923,167 @@ describe("crearVenta — cuenta corriente de cliente (E12)", () => {
 // ---------------------------------------------------------------------------
 
 describe("crearVenta — resultado", () => {
-  it("con ARCA autorizado devuelve el comprobante, esDiferido=false y el resultado de ARCA", async () => {
-    const arca = { success: true, cae: "70123456789012", errores: [], observaciones: [] };
+  it("con ARCA autorizado devuelve el comprobante, el resultado de ARCA y el bloque fiscal `Sí`", async () => {
+    const arca = {
+      success: true,
+      cae: "70123456789012",
+      caeFchVto: "2026-12-21T00:00:00.000Z",
+      cbteNumero: 15,
+      estadoVisible: "Sí",
+      intentoId: 9n,
+    };
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(autorizarComprobante).mockResolvedValue(arca as never);
 
     const r = await crearVenta(parametros());
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: arca });
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.esDiferido).toBe(false);
+    expect(r.arcaResult).toEqual(arca);
+    expect(r.fiscal).toEqual({
+      estadoVisible: "Sí",
+      mensaje: "La venta quedó registrada y la factura fue autorizada por ARCA.",
+      cae: "70123456789012",
+      cbteNumero: 15,
+      intentoId: 9,
+    });
+    expect(r.arcaCompat).toMatchObject({ arcaStatus: "AUTORIZADO", cae: "70123456789012" });
     expect(isFacturacionElectronicaHabilitada).toHaveBeenCalledWith(TENANT_ID);
-    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, TENANT_ID, CENTRO);
+    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, TENANT_ID, CENTRO, {
+      procesoOrigen: "VENTA",
+      usuarioId: USUARIO_ID,
+    });
   });
 
   it("autoriza en ARCA después de confirmar la transacción", async () => {
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(autorizarComprobante).mockImplementation(async () => {
       expect(confirmado).toContain("createFacturaB");
-      return { success: true } as never;
+      return { success: true, estadoVisible: "Sí" } as never;
     });
     await crearVenta(parametros());
     expect(autorizarComprobante).toHaveBeenCalledTimes(1);
   });
 
-  it("con ARCA que rechaza devuelve igual la venta, con el resultado del rechazo", async () => {
+  it("con ARCA que rechaza (confirmado) devuelve igual la venta y el estado `Rechazada`", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const arca = { success: false, errores: ["CUIT inválido"], observaciones: [], resultado: "R" };
+    const arca = {
+      success: false,
+      errores: "CUIT inválido",
+      observaciones: "",
+      resultado: "R",
+      estadoVisible: "Rechazada",
+      motivo: "RECHAZO_ARCA",
+    };
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(autorizarComprobante).mockResolvedValue(arca as never);
 
     const r = await crearVenta(parametros());
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: arca });
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.arcaResult).toEqual(arca);
+    expect(r.fiscal.estadoVisible).toBe("Rechazada");
+    expect(r.fiscal.motivo).toBe("RECHAZO_ARCA");
+    expect(r.fiscal.mensaje).toContain("ARCA rechazó la factura: CUIT inválido");
+    expect(r.arcaCompat).toMatchObject({ arcaStatus: "RECHAZADO", arcaErrores: "CUIT inválido" });
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
 
-  it("con la facturación electrónica deshabilitada devuelve arcaResult null y no autoriza", async () => {
+  it("con un corte de red (resultado incierto) NO informa un rechazo: `Por verificar`", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: false,
+      errores: "timeout",
+      estadoVisible: "Por verificar",
+      motivo: "RESULTADO_INCIERTO",
+      intentoId: 4n,
+    } as never);
+
+    const r = await crearVenta(parametros());
+
+    expect(r.fiscal).toEqual({
+      estadoVisible: "Por verificar",
+      mensaje: expect.stringContaining("La venta quedó registrada; la factura quedó por verificar en ARCA"),
+      intentoId: 4,
+      motivo: "RESULTADO_INCIERTO",
+    });
+    expect(r.arcaCompat.arcaStatus).toBe("PENDIENTE");
+    warn.mockRestore();
+  });
+
+  it("con la facturación electrónica deshabilitada devuelve arcaResult null, `No aplica` y no autoriza", async () => {
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
     const r = await crearVenta(parametros());
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: null });
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.esDiferido).toBe(false);
+    expect(r.arcaResult).toBeNull();
+    expect(r.fiscal.estadoVisible).toBe("No aplica");
+    expect(r.arcaCompat.arcaStatus).toBeNull();
     expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
-  it("si ARCA lanza un error inesperado, la venta ya confirmada no rechaza (arcaResult null)", async () => {
+  describe("si ARCA lanza un error inesperado la venta ya confirmada no rechaza", () => {
+    let spyError: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      spyError = vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      vi.mocked(autorizarComprobante).mockRejectedValue(new Error("timeout ARCA"));
+    });
+    afterEach(() => spyError.mockRestore());
+
+    it("con la factura electrónica reservada o enviada: `Por verificar`", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue({
+        Estado: "PENDIENTE",
+        EstadoTecnico: "RESULTADO_INCIERTO",
+        CAE: null,
+        CAEFchVto: null,
+        CbteNumero: 31,
+        IntentoVigenteId: 8n,
+      } as never);
+
+      const r = await crearVenta(parametros());
+
+      expect(r.arcaResult).toBeNull();
+      expect(r.fiscal.estadoVisible).toBe("Por verificar");
+      expect(r.fiscal.intentoId).toBe(8);
+      expect(r.fiscal.cbteNumero).toBeUndefined();
+      expect(r.arcaCompat.arcaStatus).toBe("PENDIENTE");
+      expect(prisma.facturaElectronica.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { ComprobanteId: COMPROBANTE_ID, TenantId: TENANT_ID } }),
+      );
+    });
+
+    it("sin factura electrónica (nada reservado ni enviado): `No` con detalle", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+
+      const r = await crearVenta(parametros());
+
+      expect(r.fiscal.estadoVisible).toBe("No");
+      expect(r.fiscal.mensaje).toContain("antes de enviarla a ARCA");
+      expect(r.arcaCompat.arcaStatus).toBe("PENDIENTE");
+    });
+
+    it("si ni siquiera se puede leer la factura electrónica: `Por verificar`, nunca `Rechazada`", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockRejectedValue(new Error("base caída"));
+
+      const r = await crearVenta(parametros());
+
+      expect(r.comprobante).toEqual(comprobanteDevuelto);
+      expect(r.fiscal.estadoVisible).toBe("Por verificar");
+    });
+  });
+
+  it("si no se puede leer la configuración fiscal, la venta queda registrada y el estado es `No`", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
-    vi.mocked(autorizarComprobante).mockRejectedValue(new Error("timeout ARCA"));
+    vi.mocked(isFacturacionElectronicaHabilitada).mockRejectedValue(new Error("base caída"));
 
     const r = await crearVenta(parametros());
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: null });
-    expect(spy).toHaveBeenCalledWith(
-      "[ARCA] Error no manejado al autorizar comprobante:",
-      expect.any(Error),
-    );
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.fiscal.estadoVisible).toBe("No");
+    expect(autorizarComprobante).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 
@@ -983,16 +1091,18 @@ describe("crearVenta — resultado", () => {
     ["Presupuesto", T.PRESUPUESTO],
     ["Remito", T.REMITO],
     ["Cuenta corriente de cliente", T.CUENTA_CORRIENTE_CLIENTE],
-  ])("%s no requiere ARCA: no consulta si está habilitada y arcaResult es null", async (_n, tipo) => {
+  ])("%s no requiere ARCA: no consulta si está habilitada, arcaResult es null y es `No aplica`", async (_n, tipo) => {
     const r = await crearVenta(
       parametros({ datos: datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }) }),
     );
     expect(r.arcaResult).toBeNull();
+    expect(r.fiscal.estadoVisible).toBe("No aplica");
+    expect(r.arcaCompat.arcaStatus).toBeNull();
     expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
     expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
-  it("en modo diferido (PuestoCajaSeparado) devuelve esDiferido=true, sin caja, sin formas de pago y sin ARCA", async () => {
+  it("en modo diferido (PuestoCajaSeparado) devuelve esDiferido=true, sin caja, sin formas de pago y sin llamar a ARCA (`No`: se autoriza al cobrar)", async () => {
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
       configuracion({ PuestoCajaSeparado: true }) as never,
     );
@@ -1000,12 +1110,17 @@ describe("crearVenta — resultado", () => {
 
     const r = await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: true, arcaResult: null });
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.esDiferido).toBe(true);
+    expect(r.arcaResult).toBeNull();
+    expect(r.fiscal.estadoVisible).toBe("No");
+    expect(r.fiscal.mensaje).toBe(
+      "La venta quedó registrada; la factura se autorizará en ARCA cuando se cobre.",
+    );
     expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
     const a = args(createFacturaB);
     expect(a[11]).toBeUndefined(); // cajaId
     expect(a[12]).toBe(true); // esDiferido
-    expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
     expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
@@ -1101,7 +1216,7 @@ describe("crearVenta — multi-tenant (R4)", () => {
     await crearVenta(parametros({ tenantId: 5, datos: datosOk({ clienteId: null }) }));
     expect(ensureConsumerFinal).toHaveBeenCalledWith(tx, 5n);
     expect(isFacturacionElectronicaHabilitada).toHaveBeenCalledWith(5n);
-    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, 5n, CENTRO);
+    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, 5n, CENTRO, expect.any(Object));
   });
 
   it("el tenantId no se toma de datos: un tenantId dentro del body se ignora", async () => {
@@ -1732,7 +1847,10 @@ describe("crearVenta — ARCA fuera de la transacción (CAJA-001 T01)", () => {
 
     await crearVenta(parametros({ sucursalId: CENTRO }));
 
-    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, TENANT_ID, CENTRO);
+    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, TENANT_ID, CENTRO, {
+      procesoOrigen: "VENTA",
+      usuarioId: USUARIO_ID,
+    });
   });
 
   it("ARCA con timeout o resultado incierto: la venta y su cobro quedan, se llama una sola vez y no hay otra transacción (CAJA-001 T07)", async () => {
@@ -1799,8 +1917,9 @@ describe("crearVenta — ARCA fuera de la transacción (CAJA-001 T01)", () => {
 
     await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
 
+    // FISC-003 T11: se consulta si ARCA está habilitada sólo para informar el estado
+    // (`No`: se autoriza al cobrar); nunca se pide el CAE en el alta
     expect(autorizarComprobante).not.toHaveBeenCalled();
-    expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
   });
 });
 

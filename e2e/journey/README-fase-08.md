@@ -40,6 +40,7 @@ Realizar una venta completa desde la búsqueda del producto hasta la confirmaci�
 - [x] **8.13** Ingresar monto `$5000` (mayor al total para probar vuelto)
 - [x] **8.14** Confirmar venta → modal de éxito o redirección a comprobante
 - [x] **8.15** Verificar que se genera un comprobante (número, monto, cliente visible)
+- [x] **8.14b** (SPEC-FISC-003 T11/T12) La venta, la Nota de Crédito y la Nota de Débito responden con `fiscal.estadoVisible = "No aplica"` (el comercio E2E no usa ARCA), sin `arcaStatus`, con el toast de éxito de siempre y sin ningún aviso de ARCA (rechazada, por verificar, sin autorizar, etc.)
 
 ### Validaciones
 
@@ -79,8 +80,8 @@ pnpm test:e2e -- e2e/journey/07-ventas.spec.ts --project=chromium
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 5 (cubren las 16 tareas, más Nota de Débito y Nota de Crédito, las dos desde la factura)
-- **Tests pasando:** 5 / 5 (Chromium)
+- **Tests escritos:** 7 (cubren las 16 tareas, el compartir del comprobante, más Nota de Débito y Nota de Crédito, las dos desde la factura)
+- **Tests pasando:** 7 / 7 (Chromium, 14/12/2026, con SPEC-FISC-003 integrada)
 
 Notas: usa "Producto E2E" ($1500) y crea "Producto E2E Dos" ($500); suma 10
 de stock a cada uno. La venta exige pago exacto: 8.13 verifica que un pago

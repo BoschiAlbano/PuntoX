@@ -242,7 +242,8 @@ test.describe.serial("Fase 5 — Clientes", () => {
     e2ePage: page,
   }) => {
     await page.goto("/clientes");
-    await page.waitForLoadState("networkidle");
+    // Esperar la tabla con datos (networkidle puede no llegar nunca si la pantalla consulta en segundo plano)
+    await expect(page.getByRole("row").nth(1)).toBeVisible({ timeout: 30000 });
     const pagina2 = page.getByRole("button", { name: "pagination item 2" });
     test.skip(
       (await pagina2.count()) === 0,

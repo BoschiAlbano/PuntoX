@@ -1,6 +1,6 @@
 # 🗺️ Roadmap — PuntoX
 
-**Actualizado:** 11 de diciembre de 2026
+**Actualizado:** 14 de diciembre de 2026
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
@@ -14,7 +14,8 @@ Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md]
 - [ ] **Definir límites y precios de cada plan.** Hoy son de ejemplo: $25.000 / $40.000 / $60.000; el Intermedio tiene 1 sucursal a propósito. Ver [modules/saas-planes.md](modules/saas-planes.md).
 - [ ] **Probar en homologación de ARCA** lo que queda (el resto se probó el 03/12/2026, ver [CHANGELOG](CHANGELOG.md)):
   - una factura del modo "puesto de caja separado" cobrada **otro día** que el de emisión;
-  - una Nota de Crédito y una de Débito A sobre una factura autorizada ([archivo/nota-credito-afip.md](archivo/nota-credito-afip.md): falta confirmar el `Cuit` de `CbtesAsoc`).
+  - una Nota de Crédito y una de Débito A sobre una factura autorizada ([archivo/nota-credito-afip.md](archivo/nota-credito-afip.md): falta confirmar el `Cuit` de `CbtesAsoc`);
+  - **el cliente WSFEv1 propio de SPEC-FISC-003** (`wsfev1.client.ts`: último autorizado, solicitud de CAE y consulta con timeout de 25 s): todas sus pruebas usaron ARCA simulado, nunca ARCA real. Probar a mano en homologación una factura, `Verificar en ARCA` y `Recuperar` sobre un comprobante ya autorizado, y un timeout provocado (ver [modules/facturacion-afip.md](modules/facturacion-afip.md#59-limitaciones-conocidas)).
 - [ ] Agregar las redes reales (X, Instagram, LinkedIn) a la metadata y al JSON-LD de la landing cuando existan.
 
 ## 🔴 2. Seguridad — decisiones pendientes
@@ -37,19 +38,17 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 - [ ] **Límite de cuenta corriente (CTA-02):** el cobro diferido compara cada pago con `MontoMaximoCtaCte` sin restar la deuda actual, y la venta no controla el límite. Va con el saldo unificado de SPEC-CTA-001.
 - [ ] **Revocación de permisos y sesión (SEC-06/07/08):** un permiso quitado sigue valiendo hasta que se renueva el JWT; `checkActiveSession` no lo usa ninguna ruta (el cierre de sesión forzado no corta la API); las caches de auth son por instancia. Decisión de producto. *Las escrituras y consultas de Caja ya no dependen del JWT: releen permisos y sucursal de la base dentro de la transacción (SPEC-CAJA-001, 11/12/2026).*
 - [ ] **Dashboard sin permiso específico (SEC-16):** decidir qué roles ven datos financieros.
-- [ ] **Serialización de emisiones fiscales:** dos autorizaciones simultáneas del mismo comprobante. Necesita base aislada y ARCA simulado.
 - [ ] **CTA-PAY-01 (owner CTA/VENT):** `crearVenta` debe validar `ActivarCtaCte`; cobro diferido debe validar deuda previa antes de aceptar pago. Asignar a tareas concretas de SPEC-CTA-001/SPEC-VENT-001 coordinadas por su Líder SDD; mantener deuda, imputación y límites bajo CTA.
 - [ ] **ANL-PAY-01 (owner Analytics):** corregir Cuenta Corriente incluida como cobranza, deuda real cobrada, NC en períodos sin ventas, conteos de operaciones/líneas/importes, ganancia vs efectivo, fechas/sucursal y reporte por medio. Cerrar con consultas/DTO identificados y casos reconciliados por `FormaPago.Id`, sin doble conteo. No crear una spec integral ni bloquear el núcleo de Caja.
 - [ ] **Restos de SPEC-VENT-001:** el número del pago a proveedores se pide con sucursal `null` (la numeración sigue por comercio, igual que ventas y compras: pasarle la sucursal reiniciaba la serie).
 - [ ] **Rarezas de E9 (SPEC-VENT-001):** el cliente inexistente en `crearVenta()` se lanza como `Error` común (responde 500); `crearCompra()` lee la `Configuracion` y no la usa (`ActualizaCostoDesdeCompra`, `ModificaPrecioVentaDesdeCompra`; COM-01); el control "No tienes una caja abierta para realizar cobros en cuenta corriente" de la venta es inalcanzable.
-- [ ] **FE sintética del reproceso masivo (SPEC-FISC-003, owner fiscal):** retirar creación de `RECHAZADO` sintético `DocTipo=99` del reproceso masivo, revisar reprocess individual/`facturacion.service`/`arca.service`/CajaActual/ventas/cobros/NC/ND/FISC-004 y conservar evidencia histórica. Es gate productivo de COMPARTIDA/POR_USUARIO mientras una ruta insegura siga generando sintéticos.
 - [ ] **Sin verificar:** importes calculados en el navegador (DEC-02), alícuotas de IVA distintas de 21 y 10,5 (NC-03), flags de compra (COM-01), reversión de compras manuales (COM-02), borrado de comercio (ADM-01).
 
 ## 🟡 3. Funcionalidades nuevas
 
 - [ ] **Portal de Proveedores & Marketplace B2B** — 22 specs SDD aprobadas, sin código ([mapa en Specs/portal-proveedores/](../Specs/portal-proveedores/README.md)). El borrador de origen está en [archivo/](archivo/portal-proveedores-marketplace.md).
 - [ ] Notificaciones de pedidos B2B — después del Portal de Proveedores.
-- [ ] **Caja en producción — gate FISC-003:** SPEC-CAJA-001 (núcleo de caja, `TURNO_UNICO` y `COMPARTIDA`) y SPEC-CAJA-002 (`POR_USUARIO`, monitor y consolidados) están implementadas en DEV (11/12/2026, [CHANGELOG](CHANGELOG.md)) y la migración está aplicada solo en la base de prueba. Es una **regla de proceso**, sin flags en el código: `COMPARTIDA` y `POR_USUARIO` **no se usan con clientes reales** hasta completar y verificar [SPEC-FISC-003](../Specs/integridad-concurrencia-fiscal/spec.md) y cerrar los hallazgos críticos AUD-FISC-01. Antes de habilitarlas, medir la latencia real a la base: con ~125 ms por consulta una venta tardó ~6 s y una operación que espera un lock exclusivo puede vencer el `lock_timeout` de 5 s (409). El comercio que no cambie la modalidad sigue en `TURNO_UNICO`.
+- [ ] **Caja en producción — antes de usar `COMPARTIDA` y `POR_USUARIO` con clientes:** el **gate fiscal ([SPEC-FISC-003](../Specs/integridad-concurrencia-fiscal/spec.md)) está cumplido** (14/12/2026, regla de proceso sin flags en el código). SPEC-CAJA-001 y SPEC-CAJA-002 están implementadas en DEV (11/12/2026, [CHANGELOG](CHANGELOG.md)) y las migraciones están aplicadas solo en la base de prueba. Lo que falta antes de habilitarlas: medir la latencia real a la base (con ~125 ms por consulta una venta tardó ~6 s y una operación que espera un lock exclusivo puede vencer el `lock_timeout` de 5 s, 409) y la prueba en homologación del cliente WSFEv1 (sección 1). El comercio que no cambie la modalidad sigue en `TURNO_UNICO`.
 - [ ] **Retoques de SPEC-CAJA-001:** `e2e/global-setup.ts` encuentra dos inputs `placeholder="juan"` en `/signin` y no puede verificar el comercio (sin efecto en las fases); concurrencia real en PostgreSQL de compras, pagos a proveedor, cuenta corriente y NC/ND, y con un rol de supervisión que no sea ADMINISTRADOR.
 - [ ] **Retoques de SPEC-CAJA-002:**
   - **Usuarios para los filtros del historial:** `Cajas.tsx` los saca de `GET /api/empleados?limit=100` (pide `empleados:get`; sin él cae a los usuarios de la página actual). Falta un endpoint de usuarios con permiso de caja.
@@ -59,7 +58,19 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Limpieza manual:** borrar de la base de prueba el empleado y el rol de prueba sobrantes `caj_e2e_1797031565825` (el cajero permanente `cajero_e2e` se queda).
   - **Referencias viejas a versiones de otras specs:** [gestion-medios-pago](../Specs/gestion-medios-pago/spec.md) cita "SPEC-CAJA-001 v2.1.3" y "SPEC-CAJA-002 v1.3.0", y la propia spec de CAJA-002 (§10 y los criterios de aceptación) cita "SPEC-CAJA-001 v2.1.3"; hoy son v2.2.1 y v1.4.x.
 - [ ] **SPEC-PAGO-001 — Gestión de medios, plataformas y canales:** núcleo transversal; aprobada por Albano el 10/12/2026 (D01–D09/P01–P07, v0.4.x), sin plan/task ni implementación. Falta preparar el diseño técnico/plan antes de implementar. SEC-TARJETA-01 P0 es backlog separado de Seguridad.
-- [ ] **SPEC-FISC-003/004/005 — núcleo fiscal transversal:** aprobadas por Albano el 10/12/2026, sin planes/tareas/código. FISC-003 gate obligatorio antes de producción para modalidades de Caja; FISC-004/005 no son bloqueantes de Caja. `V1..V4` de FISC-005 siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
+- [ ] **SPEC-FISC-004/005 — núcleo fiscal transversal:** aprobadas por Albano el 10/12/2026, sin planes/tareas/código; no bloquean Caja. Dependen de FISC-003, ya implementada (14/12/2026). `V1..V4` de FISC-005 siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
+- [ ] **Lo que SPEC-FISC-003 dejó para SPEC-FISC-004** ([spec](../Specs/gestion-general-comprobantes/spec.md)):
+  - listado general `/comprobantes` con filtros y la vista "Actividad fiscal" (hoy el estado se ve en Caja actual y en el detalle);
+  - mostrar el **nombre** del usuario en el historial fiscal (hoy dice "Usuario #id");
+  - corregir fecha o tipo (`PATCH /api/comprobantes`) de un comprobante **sin** factura electrónica: hoy responde 400;
+  - que el tablero ARCA distinga un lease vencido: una solicitud `SOLICITANDO` con el lease vencido se cuenta como `Procesando` en vez de `Por verificar`.
+- [ ] **Limitaciones técnicas de SPEC-FISC-003** ([detalle](modules/facturacion-afip.md#59-limitaciones-conocidas)):
+  - el cliente WSFEv1 depende de clases internas de `@arcasdk/core` 1.3.1 (versión fija): revisarlo al actualizar el SDK;
+  - el SDK guarda el ticket de WSAA dentro de `node_modules` (sin `ticketStorage`): confirmar en el entorno de despliegue y, si es de solo lectura, pasar un almacenamiento propio;
+  - `verificarConexionArca` (Configuración › Fiscal) no tiene el timeout de 25 s;
+  - el matching de `Recuperar` se limita a lo que devuelve `FECompConsultar`: dos solicitudes que difieran solo en datos que ARCA no devuelve no se distinguen y terminan en supervisión;
+  - los contadores agregados del lote tienen una ventana de milisegundos entre lectura y escritura (el progreso se calcula desde los ítems y es exacto);
+  - un incierto frena la serie hasta verificarlo, y una automatización de verificaciones y reintentos seguros queda para una spec futura (CAEA y contingencia, `FIS-D07`, también).
 - [ ] Elegir la hora del resumen diario por comercio — **postergado hasta pasar a Vercel Pro** (cron cada hora). Idea: campo `HoraResumenDiario` en Configuración y un cron horario que procese los comercios cuya hora ya llegó (el resumen ya evita duplicados por fecha).
 
 ## 🟢 4. Calidad de código
@@ -92,6 +103,6 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 
 ## Decisiones vigentes
 
-- **Dashboard visible para todos los usuarios** (27/11/2026): `/api/dashboard/*` queda solo con sesión; cualquier empleado ve el resumen de su sucursal.
+- **Dashboard visible para todos los usuarios** (27/11/2026): `/api/dashboard/*` queda solo con sesión; cualquier empleado ve el resumen de su sucursal. Excepción desde el 14/12/2026 (SPEC-FISC-003): `/api/dashboard/arca` pide `facturacion:get` o `comprobantes:get`.
 - **Suscripción**: solo avisos hasta el vencimiento, 7 días de gracia y después bloqueo total. Los pagos se arreglan por fuera (sin pasarela) y el superadmin renueva.
 - **Portal de Proveedores**: no se empieza hasta que el resto esté terminado y probado (cumplido al 02/12/2026).

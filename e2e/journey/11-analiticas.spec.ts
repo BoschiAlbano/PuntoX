@@ -109,8 +109,19 @@ function esperarApi(
 
 async function json<T>(respuesta: Promise<Response>): Promise<T> {
   const r = await respuesta;
-  expect(r.status(), `${r.url()}: ${await r.text()}`).toBe(200);
-  return (await r.json()) as T;
+  if (r.status() !== 200) {
+    const cuerpo = await r.text().catch(() => "(sin cuerpo)");
+    expect(r.status(), `${r.url()}: ${cuerpo}`).toBe(200);
+  }
+  try {
+    return (await r.json()) as T;
+  } catch {
+    // El navegador puede descartar el cuerpo si la pantalla vuelve a pedir la misma ruta:
+    // se repite el GET con la misma sesión
+    const otra = await r.frame().page().request.get(r.url());
+    expect(otra.status(), `${r.url()}: ${await otra.text()}`).toBe(200);
+    return (await otra.json()) as T;
+  }
 }
 
 /** GET con la sesión de la página (mismas cookies que la pantalla). */
@@ -884,7 +895,35 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       diasParaVencer: number | null;
       pendientes: number | null;
       rechazadas: number | null;
+      porEstado: Record<string, number> | null;
+      dias: number;
     }>(arcaP);
+
+    // FISC-003 (T10): el administrador tiene permiso (200 en `json`); la respuesta trae el
+    // desglose por los 8 estados visibles solo si el comercio emite con ARCA
+    expect(arca.dias).toBe(5);
+    const ESTADOS = [
+      "Sí",
+      "No",
+      "Pendiente",
+      "Procesando",
+      "Rechazada",
+      "Por verificar",
+      "Inconsistente",
+      "No aplica",
+    ];
+    if (arca.estado === "activa" || arca.estado === "vence-pronto") {
+      expect(Object.keys(arca.porEstado ?? {}).sort()).toEqual([...ESTADOS].sort());
+      expect(arca.pendientes).toBe(
+        (arca.porEstado!["No"] ?? 0) + (arca.porEstado!["Pendiente"] ?? 0),
+      );
+      expect(arca.rechazadas).toBe(arca.porEstado!["Rechazada"]);
+    } else {
+      // El comercio E2E no usa ARCA: no hay nada que contar
+      expect(arca.porEstado).toBeNull();
+      expect(arca.pendientes).toBeNull();
+      expect(arca.rechazadas).toBeNull();
+    }
 
     const esperado = (n: number | null) => (n === null ? "—" : String(n));
     await expect(valorStat(page, "Pendientes")).toHaveText(esperado(arca.pendientes));

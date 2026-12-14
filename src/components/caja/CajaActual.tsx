@@ -40,11 +40,11 @@ import {
   Unlock,
   AlertTriangle,
   Printer,
-  FileCheck,
-  FileX,
-  Clock,
   Calendar,
   Send,
+  SearchCheck,
+  DatabaseBackup,
+  X,
 } from "lucide-react";
 import React, { useState, useCallback, useMemo, useEffect } from "react";
 import { LoadingComponent } from "../loading/loading";
@@ -62,6 +62,36 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { usePlanFeatures } from "@/hooks/usePlanFeatures";
+import { useUserStore } from "@/store/useUserStore";
+import { modalMotionProps } from "@/lib/motionConfig";
+import EstadoFiscalChip from "@/components/comprobantes/EstadoFiscalChip";
+import LoteFiscalProgreso, {
+  type LoteFiscalCreado,
+  type LoteFiscalRespuesta,
+} from "@/components/caja/LoteFiscalProgreso";
+import {
+  accionesFiscalesDe,
+  esSerieAguardandoVerificacion,
+  estadoVisibleDeMovimiento,
+  permisosFiscalesDe,
+  type AccionFiscalCaja,
+} from "@/lib/facturacion/accionesFiscales";
+import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
+
+/** Comprobantes que pasan por ARCA (facturas y notas). El resto es `No aplica`. */
+const TIPOS_AFIP: number[] = [
+  TIPO_COMPROBANTE_VENTA.FACTURA_A,
+  TIPO_COMPROBANTE_VENTA.FACTURA_B,
+  TIPO_COMPROBANTE_VENTA.FACTURA_C,
+  TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+  TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
+];
+
+/** Saca el mensaje de un error de la API (`{ error: "..." }` o `{ error: { message } }`). */
+function mensajeDeErrorApi(body: any, porDefecto: string): string {
+  const e = body?.error;
+  return (typeof e === "string" ? e : e?.message) || porDefecto;
+}
 
 const movimientosColumns: Column[] = [
   { uid: "fecha", name: "Fecha", sortable: false },
@@ -117,6 +147,8 @@ export default function CajaActual({
     enableFiscal: true,
   });
   const { tieneAFIP } = usePlanFeatures();
+  // El comercio emite con ARCA: plan que lo incluye y facturación electrónica habilitada
+  const emiteConArca = tieneAFIP && !!fiscal?.afipHabilitado;
 
   // Condiciones IVA para determinar tipos fiscales disponibles
   const { data: condicionesIva = [] } = useQuery({
@@ -182,6 +214,17 @@ export default function CajaActual({
   const [filtroPendientes, setFiltroPendientes] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [isReprocesando, setIsReprocesando] = useState(false);
+  // Lote de autorización en curso (el progreso se muestra en la pantalla, no en el modal)
+  const [lote, setLote] = useState<{ id: number; creado: LoteFiscalCreado } | null>(null);
+  // Acción fiscal individual en curso ("<comprobanteId>:<accion>"), para no duplicarla
+  const [accionEnCurso, setAccionEnCurso] = useState<string | null>(null);
+
+  // Permisos de comprobantes: ADMINISTRADOR y SUPERADMIN todo; el resto por permiso
+  const { isAdministrador, isSuperAdmin, permissions } = useUserStore();
+  const permisosFiscales = useMemo(
+    () => permisosFiscalesDe({ isAdministrador, isSuperAdmin, permissions }),
+    [isAdministrador, isSuperAdmin, permissions],
+  );
   const {
     isOpen: isFechaBulkOpen,
     onOpen: onFechaBulkOpen,
@@ -218,17 +261,15 @@ export default function CajaActual({
       result = result.filter((m: any) => {
         if (m._esGasto) return false;
         if (!m.ComprobanteId || !m.Comprobante) return false;
-        const tiposAfip = [
-          TIPO_COMPROBANTE_VENTA.FACTURA_A,
-          TIPO_COMPROBANTE_VENTA.FACTURA_B,
-          TIPO_COMPROBANTE_VENTA.FACTURA_C,
-          TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-          TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-        ];
-        if (!tiposAfip.includes(m.Comprobante.TipoComprobante)) return false;
+        if (!TIPOS_AFIP.includes(m.Comprobante.TipoComprobante)) return false;
 
-        if (!m.Comprobante.FacturaElectronica) return true;
-        return m.Comprobante.FacturaElectronica.Estado !== "AUTORIZADO";
+        // Todo lo que no está autorizado ("Sí") sigue necesitando atención
+        const estado = estadoVisibleDeMovimiento(
+          m.Comprobante.FacturaElectronica,
+          true,
+          emiteConArca,
+        );
+        return estado !== "Sí" && estado !== "No aplica";
       });
     }
 
@@ -240,7 +281,7 @@ export default function CajaActual({
         m._gasto?.ConceptoGastos?.Descripcion?.toLowerCase().includes(q) ||
         m.Comprobante?.Numero?.toString().includes(q),
     );
-  }, [movimientosConGastos, movSearch, filtroPendientes]);
+  }, [movimientosConGastos, movSearch, filtroPendientes, emiteConArca]);
 
   const paginatedMovimientos = useMemo(() => {
     const start = (movPage - 1) * MOV_LIMIT;
@@ -301,10 +342,158 @@ export default function CajaActual({
     router.push(`/comprobantes/${comprobanteId}?print=1`);
   };
 
-  const handleEmitirFaSingle = (mov: any) => {
-    setSelectedKeys(new Set([String(mov.Id)]));
-    onFechaBulkOpen();
+  /**
+   * Refresca todo lo que muestra el estado fiscal. Sin esto, /comprobantes/[id] (y su
+   * ticket) siguen mostrando la versión cacheada sin FA/QR si se abrió antes: invalida la
+   * cache de React Query y la Router Cache de Next (payload RSC de la página del
+   * comprobante), que solo se limpia con router.refresh().
+   */
+  const refrescarTrasAccionFiscal = useCallback(() => {
+    refetch();
+    queryClient.invalidateQueries({ queryKey: ["caja"] });
+    queryClient.invalidateQueries({ queryKey: ["comprobante"] });
+    router.refresh();
+  }, [refetch, queryClient, router]);
+
+  /** Toast del resultado de una acción individual, con el mensaje del servidor. */
+  const avisarResultadoAccion = (
+    accion: AccionFiscalCaja,
+    ok: boolean,
+    data: any,
+  ) => {
+    if (accion === "verificar") {
+      if (!ok) {
+        addToast({
+          title: "No se pudo verificar en ARCA",
+          description: mensajeDeErrorApi(data, "Error al verificar en ARCA"),
+          color: "danger",
+        });
+        return;
+      }
+      addToast({
+        title: "Verificación en ARCA",
+        description: data?.mensaje,
+        color:
+          data?.estadoObservado === "AUTORIZADO_EN_ARCA_COINCIDE"
+            ? "success"
+            : "warning",
+        timeout: 10000,
+      });
+      return;
+    }
+
+    if (accion === "recuperar") {
+      if (!ok) {
+        addToast({
+          title: "No se pudo recuperar la autorización",
+          description: mensajeDeErrorApi(data, "Error al recuperar la autorización"),
+          color: esSerieAguardandoVerificacion(mensajeDeErrorApi(data, "")) ? "warning" : "danger",
+        });
+        return;
+      }
+      const aviso = avisoFiscalDe({
+        estadoVisible: data?.estadoVisible,
+        mensaje: data?.mensaje,
+      });
+      addToast({
+        title: data?.success ? "Autorización recuperada" : "Recuperación en ARCA",
+        description: aviso?.mensaje ?? data?.mensaje,
+        color: data?.success ? "success" : (aviso?.tono ?? "warning"),
+        timeout: 10000,
+      });
+      return;
+    }
+
+    // Autorizar (reprocesar)
+    const aviso = avisoFiscalDe(data?.fiscal);
+    if (ok) {
+      addToast({
+        title: "Comprobante autorizado",
+        description: aviso?.mensaje ?? data?.message,
+        color: "success",
+      });
+      return;
+    }
+    const detalle = mensajeDeErrorApi(data, "Error al autorizar el comprobante");
+    const serieBloqueada = [detalle, aviso?.mensaje, data?.details].some((t) =>
+      esSerieAguardandoVerificacion(typeof t === "string" ? t : null),
+    );
+    addToast({
+      title: serieBloqueada
+        ? "Serie aguardando verificación"
+        : (aviso?.titulo ?? "No se pudo autorizar"),
+      description: serieBloqueada
+        ? "Hay un comprobante de esta serie por verificar en ARCA. Verificalo o recuperalo y después reintentá."
+        : (aviso?.mensaje ?? detalle),
+      color: aviso?.tono ?? "danger",
+      timeout: 12000,
+    });
   };
+
+  /** Autorizar, Verificar o Recuperar un comprobante: una llamada a su ruta individual. */
+  const ejecutarAccionFiscal = async (
+    comprobanteId: number,
+    accion: AccionFiscalCaja,
+  ) => {
+    if (accionEnCurso) return;
+    const ruta: Record<AccionFiscalCaja, string> = {
+      autorizar: "reprocesar",
+      verificar: "verificar",
+      recuperar: "recuperar",
+    };
+    setAccionEnCurso(`${comprobanteId}:${accion}`);
+    try {
+      const res = await fetch(
+        `/api/facturacion/electronica/${comprobanteId}/${ruta[accion]}`,
+        { method: "POST" },
+      );
+      const data = await res.json().catch(() => ({}));
+      avisarResultadoAccion(accion, res.ok, data);
+      refrescarTrasAccionFiscal();
+    } catch (err: any) {
+      addToast({
+        title: "Error",
+        description: err?.message ?? "No se pudo completar la acción",
+        color: "danger",
+      });
+    } finally {
+      setAccionEnCurso(null);
+    }
+  };
+
+  /**
+   * "Autorizar" de un comprobante. Con la fecha dentro del rango de ARCA se reprocesa
+   * directo; si está fuera hay que elegir una fecha nueva, así que se abre el modal del
+   * lote (de uno solo).
+   */
+  const handleAutorizar = (mov: any) => {
+    const fecha: string | undefined = mov.Comprobante?.Fecha;
+    if (fecha && !isDateInArcaRange(fecha)) {
+      setSelectedKeys(new Set([String(mov.Id)]));
+      onFechaBulkOpen();
+      return;
+    }
+    void ejecutarAccionFiscal(Number(mov.ComprobanteId), "autorizar");
+  };
+
+  /** El lote cerró (finalizado o cancelado): resumen y refresco de la caja. */
+  const handleLoteCerrado = useCallback(
+    (cerrado: LoteFiscalRespuesta) => {
+      const p = cerrado.progreso;
+      const conObservaciones = p.rechazados + p.porVerificar + p.omitidos > 0;
+      addToast({
+        title:
+          cerrado.lote.estadoGeneral === "CANCELADO"
+            ? "Lote cancelado"
+            : "Lote finalizado",
+        description: `Autorizados: ${p.autorizados} de ${p.elegibles}. Rechazados: ${p.rechazados}. Por verificar: ${p.porVerificar}. Omitidos: ${p.omitidos}.`,
+        color: conObservaciones ? "warning" : "success",
+        timeout: 10000,
+      });
+      refrescarTrasAccionFiscal();
+    },
+    [refrescarTrasAccionFiscal],
+  );
 
   // Validar si una fecha está dentro del rango permitido por ARCA (N±5 días)
   const isDateInArcaRange = (dateToCheck: string): boolean => {
@@ -407,25 +596,25 @@ export default function CajaActual({
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || "Error al procesar en lote");
+        throw new Error(mensajeDeErrorApi(data, "Error al crear el lote"));
       }
 
+      // 202: el lote se procesa en segundo plano; el progreso se ve en la pantalla
+      const creado = data as LoteFiscalCreado;
+      setLote({ id: creado.loteId, creado });
+      const { elegibles, excluidos, noEncontrados } = creado.resumen;
       addToast({
-        title: "Proceso completado",
-        description: `Se emitieron ${data.resumen.exitosos} de ${data.resumen.total}. Fallidos: ${data.resumen.fallidos}`,
-        color: data.resumen.fallidos > 0 ? "warning" : "success",
+        title: elegibles > 0 ? "Lote creado" : "Ningún comprobante es elegible",
+        description:
+          elegibles > 0
+            ? `Se procesan ${elegibles} comprobante(s) en segundo plano.${excluidos + noEncontrados > 0 ? ` Quedaron afuera ${excluidos + noEncontrados}: mirá el detalle.` : ""}`
+            : "Ninguno de los seleccionados se puede autorizar ahora. Mirá los motivos en el detalle del lote.",
+        color: elegibles > 0 && excluidos + noEncontrados === 0 ? "success" : "warning",
+        timeout: 8000,
       });
 
       setSelectedKeys(new Set());
-      refetch();
-      // Sin esto, /comprobantes/[id] (y su ticket) siguen mostrando la
-      // versión cacheada sin FA/QR si se abrió antes de emitir la factura:
-      // invalida la cache de React Query...
-      queryClient.invalidateQueries({ queryKey: ["comprobante"] });
-      // ...y la Router Cache de Next (el payload RSC de la página del
-      // comprobante), que sobrevive a la invalidación de arriba porque es
-      // una capa de cache distinta y solo se limpia con router.refresh().
-      router.refresh();
+      refrescarTrasAccionFiscal();
     } catch (err: any) {
       addToast({ title: "Error", description: err.message, color: "danger" });
     } finally {
@@ -473,7 +662,7 @@ export default function CajaActual({
             </span>
           );
         }
-        case "facturaElectronica":
+        case "facturaElectronica": {
           if (mov._esGasto) {
             return (
               <span className="text-[10px] text-gray-400 font-medium">
@@ -483,55 +672,27 @@ export default function CajaActual({
           }
           if (!mov.Comprobante) return <span className="text-gray-300">-</span>;
 
-          const tiposAfip = [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-            TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-          ];
-          const esTipoAfip = tiposAfip.includes(
+          const esTipoAfip = TIPOS_AFIP.includes(
             mov.Comprobante.TipoComprobante,
           );
+          const fe = mov.Comprobante.FacturaElectronica;
+          const estadoFiscal = estadoVisibleDeMovimiento(fe, esTipoAfip, emiteConArca);
+          const chip = <EstadoFiscalChip estado={estadoFiscal} />;
 
-          if (!esTipoAfip) {
-            return (
-              <span className="text-[10px] text-gray-400 font-medium">
-                No aplica
-              </span>
-            );
-          }
-
-          const estado = mov.Comprobante.FacturaElectronica?.Estado;
-          const fechaComprobanteEstaFueraDeRango =
-            mov.Comprobante.Fecha && !isDateInArcaRange(mov.Comprobante.Fecha);
-
-          if (estado === "AUTORIZADO") {
-            return (
-              <div
-                className="flex items-center justify-center gap-1"
-                title="Factura electrónica autorizada por ARCA"
-              >
-                <FileCheck size={14} className="text-green-500" />
-                <span className="text-[10px] font-bold text-green-600">OK</span>
-              </div>
-            );
-          }
-
-          if (estado === "RECHAZADO") {
-            const obs = mov.Comprobante.FacturaElectronica?.Observaciones;
-            const errorFiltrado = obs
-              ? parseArcaObservations(obs)
-              : "Sin detalle de error";
+          // Rechazada / No con detalle de ARCA: tooltip con el error
+          if (
+            (estadoFiscal === "Rechazada" || estadoFiscal === "No") &&
+            fe?.Observaciones
+          ) {
             return (
               <Tooltip
                 content={
                   <div className="max-w-xs p-2">
                     <p className="font-bold text-red-400 text-xs mb-1">
-                      Error ARCA:
+                      Detalle de ARCA:
                     </p>
                     <p className="text-xs text-white leading-relaxed overflow-hidden">
-                      {errorFiltrado}
+                      {parseArcaObservations(fe.Observaciones)}
                     </p>
                   </div>
                 }
@@ -540,32 +701,19 @@ export default function CajaActual({
                   content: "bg-slate-800 text-white border border-slate-600",
                 }}
               >
-                <div className="flex items-center justify-center gap-1 cursor-help">
-                  <FileX size={14} className="text-red-500" />
-                  <span className="text-[10px] font-bold text-red-600">
-                    Error
-                  </span>
+                <div className="flex items-center justify-center cursor-help">
+                  {chip}
                 </div>
               </Tooltip>
             );
           }
 
-          if (estado === "PENDIENTE") {
-            return (
-              <div
-                className="flex items-center justify-center gap-1"
-                title="Factura electrónica pendiente de envío"
-              >
-                <Clock size={14} className="text-yellow-500" />
-                <span className="text-[10px] font-bold text-yellow-600">
-                  Pend.
-                </span>
-              </div>
-            );
-          }
-
-          // Sin FE emitida — mostrar alerta si la fecha está fuera de rango
-          if (fechaComprobanteEstaFueraDeRango) {
+          // Sin autorizar y con la fecha fuera del rango de ARCA: avisar
+          if (
+            estadoFiscal === "No" &&
+            mov.Comprobante.Fecha &&
+            !isDateInArcaRange(mov.Comprobante.Fecha)
+          ) {
             const range = getArcaDateRange();
             return (
               <Tooltip
@@ -577,8 +725,7 @@ export default function CajaActual({
                     <p className="text-xs text-white leading-relaxed">
                       Este comprobante tiene fecha {mov.Comprobante.Fecha}. ARCA
                       solo permite facturas entre {range.min} y {range.max}.
-                      Deberás cambiar la fecha del comprobante antes de poder
-                      facturarlo electrónicamente.
+                      Al autorizarlo vas a poder elegir una fecha nueva.
                     </p>
                   </div>
                 }
@@ -588,25 +735,15 @@ export default function CajaActual({
                 }}
               >
                 <div className="flex items-center justify-center gap-1 cursor-help">
-                  <AlertTriangle size={14} className="text-orange-500" />
-                  <span className="text-[10px] font-bold text-orange-600">
-                    Fuera rango
-                  </span>
+                  {chip}
+                  <AlertTriangle size={14} className="text-[#FF6100]" />
                 </div>
               </Tooltip>
             );
           }
 
-          return (
-            <div
-              className="flex items-center justify-center"
-              title="Sin factura electrónica emitida"
-            >
-              <span className="text-[10px] text-gray-400 font-medium">
-                No emitida
-              </span>
-            </div>
-          );
+          return <div className="flex items-center justify-center">{chip}</div>;
+        }
         case "tipo":
           return (
             <Chip
@@ -649,22 +786,21 @@ export default function CajaActual({
             return <span className="text-gray-300">-</span>;
           }
 
-          const tiposAfipAcciones = [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-            TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-          ];
           const esTipoAfipAcciones =
-            mov.Comprobante &&
-            tiposAfipAcciones.includes(mov.Comprobante.TipoComprobante);
-          const estadoFa = mov.Comprobante?.FacturaElectronica?.Estado;
-          const puedeEmitirFa =
-            esTipoAfipAcciones &&
-            tieneAFIP &&
-            estadoFa !== "AUTORIZADO" &&
-            estadoFa !== "PENDIENTE";
+            !!mov.Comprobante &&
+            TIPOS_AFIP.includes(mov.Comprobante.TipoComprobante);
+          const estadoFa = estadoVisibleDeMovimiento(
+            mov.Comprobante?.FacturaElectronica,
+            esTipoAfipAcciones,
+            emiteConArca,
+          );
+          // Autorizar necesita que el comercio emita con ARCA; verificar y recuperar no
+          const accionesFa = accionesFiscalesDe(
+            estadoFa,
+            permisosFiscales,
+          ).filter((a) => a !== "autorizar" || emiteConArca);
+          const comprobanteId = Number(mov.ComprobanteId);
+          const enCurso = accionEnCurso !== null;
 
           return (
             <div className="flex items-center gap-1">
@@ -673,6 +809,7 @@ export default function CajaActual({
                   isIconOnly
                   size="sm"
                   variant="light"
+                  aria-label="Ver detalle"
                   onPress={() => handleViewTicket(mov.ComprobanteId)}
                 >
                   <Eye size={18} className="text-gray-500" />
@@ -683,15 +820,18 @@ export default function CajaActual({
                   isIconOnly
                   size="sm"
                   variant="light"
+                  aria-label="Reimprimir ticket"
                   onPress={() => handleReimprimirTicket(mov.ComprobanteId)}
                 >
                   <Printer size={18} className="text-gray-500" />
                 </Button>
               </Tooltip>
-              {puedeEmitirFa ? (
+              {accionesFa.includes("autorizar") ? (
                 <Tooltip
                   content={
-                    estadoFa === "RECHAZADO" ? "Reintentar FA" : "Emitir FA"
+                    estadoFa === "Rechazada"
+                      ? "Reintentar autorización en ARCA"
+                      : "Autorizar en ARCA"
                   }
                   placement="top"
                 >
@@ -699,9 +839,46 @@ export default function CajaActual({
                     isIconOnly
                     size="sm"
                     variant="light"
-                    onPress={() => handleEmitirFaSingle(mov)}
+                    aria-label="Autorizar"
+                    isLoading={accionEnCurso === `${comprobanteId}:autorizar`}
+                    isDisabled={enCurso}
+                    onPress={() => handleAutorizar(mov)}
                   >
-                    <Send size={18} className="text-blue-500" />
+                    <Send size={18} className="text-[#0066FF]" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {accionesFa.includes("verificar") ? (
+                <Tooltip content="Verificar en ARCA" placement="top">
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    aria-label="Verificar en ARCA"
+                    isLoading={accionEnCurso === `${comprobanteId}:verificar`}
+                    isDisabled={enCurso}
+                    onPress={() =>
+                      void ejecutarAccionFiscal(comprobanteId, "verificar")
+                    }
+                  >
+                    <SearchCheck size={18} className="text-[#6D28D9]" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {accionesFa.includes("recuperar") ? (
+                <Tooltip content="Recuperar autorización" placement="top">
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    aria-label="Recuperar"
+                    isLoading={accionEnCurso === `${comprobanteId}:recuperar`}
+                    isDisabled={enCurso}
+                    onPress={() =>
+                      void ejecutarAccionFiscal(comprobanteId, "recuperar")
+                    }
+                  >
+                    <DatabaseBackup size={18} className="text-[#FF6100]" />
                   </Button>
                 </Tooltip>
               ) : null}
@@ -715,8 +892,12 @@ export default function CajaActual({
       handleViewTicket,
       handleViewGasto,
       handleReimprimirTicket,
-      handleEmitirFaSingle,
+      handleAutorizar,
+      ejecutarAccionFiscal,
+      permisosFiscales,
+      accionEnCurso,
       tieneAFIP,
+      emiteConArca,
       autoresPorId,
     ],
   );
@@ -920,6 +1101,36 @@ export default function CajaActual({
           </h2>
         </div>
         <AvisoListaTruncada listaMovimientos={listaMovimientos} />
+        {lote && (
+          <Card
+            className="shadow-sm border border-slate-200 bg-white rounded-2xl"
+            data-testid="lote-fiscal-card"
+          >
+            <CardBody className="gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-800">
+                  Autorización de facturas en ARCA
+                </h3>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  aria-label="Ocultar progreso del lote"
+                  onPress={() => setLote(null)}
+                >
+                  <X size={16} className="text-slate-500" />
+                </Button>
+              </div>
+              <LoteFiscalProgreso
+                key={lote.id}
+                loteId={lote.id}
+                creado={lote.creado}
+                puedeCancelar={permisosFiscales.puedeEscribir}
+                onCerrado={handleLoteCerrado}
+              />
+            </CardBody>
+          </Card>
+        )}
         <Card className="shadow-sm border-none bg-white rounded-2xl">
           <CardBody className="p-0">
             <GenericTable
@@ -955,7 +1166,10 @@ export default function CajaActual({
               selectedCount={selectedKeys.size}
               onClearSelection={() => setSelectedKeys(new Set())}
               bulkActionsDropdown={
-                fiscal?.afipHabilitado && tieneAFIP && !isReprocesando
+                fiscal?.afipHabilitado &&
+                tieneAFIP &&
+                permisosFiscales.puedeEscribir &&
+                !isReprocesando
                   ? [
                       {
                         key: "emitir-arca",
@@ -1054,6 +1268,7 @@ export default function CajaActual({
         onOpenChange={onFechaBulkOpenChange}
         placement="center"
         backdrop="opaque"
+        motionProps={modalMotionProps}
       >
         <ModalContent>
           <ModalHeader className="flex items-center gap-2">
@@ -1070,11 +1285,11 @@ export default function CajaActual({
                 />
                 <div className="text-center">
                   <p className="text-sm font-semibold text-slate-700">
-                    Procesando comprobantes...
+                    Creando el lote...
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Enviando {selectedKeys.size} comprobante(s) a ARCA con fecha{" "}
-                    {fechaBulk}. Esto puede tomar unos segundos.
+                    Preparando {selectedKeys.size} comprobante(s) para ARCA con
+                    fecha {fechaBulk}. El envío sigue en segundo plano.
                   </p>
                 </div>
               </div>
@@ -1083,7 +1298,9 @@ export default function CajaActual({
                 <p className="text-sm text-slate-600">
                   Se aplicará esta fecha a los{" "}
                   <strong>{selectedKeys.size}</strong> comprobante(s)
-                  seleccionado(s) antes de enviarlos a ARCA.
+                  seleccionado(s) antes de enviarlos a ARCA. Se procesan en un
+                  lote, en segundo plano: podés seguir el progreso en esta
+                  pantalla.
                 </p>
 
                 {/* Rango permitido por ARCA */}
@@ -1219,7 +1436,7 @@ export default function CajaActual({
               className="modal-primary-action font-semibold disabled:opacity-50"
             >
               {isReprocesando
-                ? "Procesando..."
+                ? "Creando lote..."
                 : `Emitir ${selectedKeys.size} comprobante(s)`}
             </Button>
           </ModalFooter>

@@ -82,6 +82,11 @@ export type Movimiento = {
       Estado: string;
       CAE: string | null;
       Observaciones: string | null;
+      /** Subestado técnico (SPEC-FISC-003): con él se calcula el estado visible. */
+      EstadoTecnico?: string | null;
+      CbteNumero?: number | null;
+      /** Si el servidor ya calculó el estado visible, manda sobre el cálculo local. */
+      estadoVisible?: string | null;
     } | null;
   };
   Usuario?: {

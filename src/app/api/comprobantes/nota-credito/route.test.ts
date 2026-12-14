@@ -4,7 +4,7 @@
  * caja resuelta dentro de la transacción (timeout → auth/caja → FOR UPDATE →
  * contador → escrituras), sin `buscarCajaAbierta` previo.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
@@ -42,6 +42,7 @@ vi.mock("@/DB/prisma", () => ({
     comprobante: { findFirst: vi.fn() },
     caja: { findFirst: vi.fn() },
     configuracion: { findFirst: vi.fn() },
+    facturaElectronica: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -190,9 +191,36 @@ describe("POST /api/comprobantes/nota-credito", () => {
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
       factura({ FacturaElectronica: { Estado: "AUTORIZADO" } }) as any,
     );
-    vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1" });
-    await POST(pedido());
-    expect(autorizarComprobante).toHaveBeenCalledWith(9n, 1n, 4n);
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: true,
+      cae: "1",
+      cbteNumero: 7,
+      estadoVisible: "Sí",
+      intentoId: 21n,
+    });
+    const res = await POST(pedido());
+    expect(autorizarComprobante).toHaveBeenCalledWith(9n, 1n, 4n, {
+      procesoOrigen: "NOTA_CREDITO",
+      usuarioId: 2n,
+    });
+    const data = await res.json();
+    expect(data.comprobante).toMatchObject({ arcaStatus: "AUTORIZADO", cae: "1" });
+    expect(data.comprobante.fiscal).toEqual({
+      estadoVisible: "Sí",
+      mensaje: "La nota de crédito quedó registrada y la nota de crédito fue autorizada por ARCA.",
+      cae: "1",
+      cbteNumero: 7,
+      intentoId: 21,
+    });
+  });
+
+  it("sin ARCA habilitada la nota queda registrada y el estado fiscal es `No aplica`", async () => {
+    const res = await POST(pedido());
+    const data = await res.json();
+    expect(res.status).toBe(201);
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+    expect(data.comprobante.arcaStatus).toBeNull();
+    expect(data.comprobante.fiscal.estadoVisible).toBe("No aplica");
   });
 
   it("400 en cuenta corriente si el cliente no la tiene habilitada", async () => {
@@ -427,7 +455,7 @@ describe("POST /api/comprobantes/nota-credito: caja en la transacción (CAJA-001
     let abiertaAlLlamar: boolean | undefined;
     vi.mocked(autorizarComprobante).mockImplementation((async () => {
       abiertaAlLlamar = txAbierta;
-      return { success: true, cae: "1" };
+      return { success: true, cae: "1", estadoVisible: "Sí" };
     }) as any);
 
     const res = await POST(pedido());
@@ -438,19 +466,93 @@ describe("POST /api/comprobantes/nota-credito: caja en la transacción (CAJA-001
     expect(ordenDe(autorizarComprobante)).toBeGreaterThan(ordenDe(createNotaCredito));
   });
 
-  it("si ARCA falla, la nota queda registrada: 201 igual (se reprocesa desde Caja)", async () => {
+  describe("si ARCA lanza una excepción, la nota queda registrada: 201 igual con el estado real", () => {
+    let log: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+        factura({ FacturaElectronica: { Estado: "AUTORIZADO" } }) as any,
+      );
+      vi.mocked(autorizarComprobante).mockRejectedValue(new Error("ARCA caído"));
+      log = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => log.mockRestore());
+
+    it("sin factura electrónica (no se envió nada): `No` con detalle, ya no `null`", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+
+      const res = await POST(pedido());
+      const data = await res.json();
+
+      expect(res.status).toBe(201);
+      expect(data.comprobante.arcaStatus).toBe("PENDIENTE");
+      expect(data.comprobante.fiscal.estadoVisible).toBe("No");
+      expect(data.comprobante.fiscal.mensaje).toContain("antes de enviarla a ARCA");
+    });
+
+    it("con la factura electrónica ya reservada: `Por verificar`", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue({
+        Estado: "PENDIENTE",
+        EstadoTecnico: "RESULTADO_INCIERTO",
+        CAE: null,
+        CAEFchVto: null,
+        CbteNumero: 12,
+        IntentoVigenteId: 5n,
+      } as any);
+
+      const data = await (await POST(pedido())).json();
+
+      expect(data.comprobante.arcaStatus).toBe("PENDIENTE");
+      expect(data.comprobante.fiscal).toMatchObject({ estadoVisible: "Por verificar", intentoId: 5 });
+    });
+  });
+
+  it("un corte de red (resultado incierto) se informa `Por verificar`, no como un rechazo", async () => {
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
       factura({ FacturaElectronica: { Estado: "AUTORIZADO" } }) as any,
     );
-    vi.mocked(autorizarComprobante).mockRejectedValue(new Error("ARCA caído"));
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: false,
+      errores:
+        "Error de conexión con ARCA/AFIP: ETIMEDOUT. El comprobante quedó PENDIENTE de verificación en ARCA.",
+      facturaElectronicaId: 40n,
+      estadoVisible: "Por verificar",
+      motivo: "RESULTADO_INCIERTO",
+      intentoId: 6n,
+    } as any);
 
     const res = await POST(pedido());
+    const data = await res.json();
 
     expect(res.status).toBe(201);
-    expect((await res.json()).comprobante.arcaStatus).toBeNull();
-    log.mockRestore();
+    expect(data.comprobante.arcaStatus).toBe("PENDIENTE");
+    expect(data.comprobante.fiscal).toEqual({
+      estadoVisible: "Por verificar",
+      mensaje:
+        "La nota de crédito quedó registrada; la nota de crédito quedó por verificar en ARCA. No la vuelvas a emitir: verificala desde Caja.",
+      intentoId: 6,
+      motivo: "RESULTADO_INCIERTO",
+    });
+  });
+
+  it("un rechazo confirmado de ARCA se informa `Rechazada` con el detalle", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura({ FacturaElectronica: { Estado: "AUTORIZADO" } }) as any,
+    );
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: false,
+      errores: "10016: fecha anterior",
+      estadoVisible: "Rechazada",
+      motivo: "RECHAZO_ARCA",
+    } as any);
+
+    const data = await (await POST(pedido())).json();
+
+    expect(data.comprobante.arcaStatus).toBe("RECHAZADO");
+    expect(data.comprobante.arcaErrores).toBe("10016: fecha anterior");
+    expect(data.comprobante.fiscal.estadoVisible).toBe("Rechazada");
   });
 });
 

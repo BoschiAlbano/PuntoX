@@ -66,3 +66,38 @@ describe("RolForm — Supervisión de caja", () => {
     }
   });
 });
+
+describe("RolForm — módulos fiscales", () => {
+  const modulos = ["Comprobantes", "Facturación", "Supervisión fiscal"];
+
+  it("muestra los tres módulos con page, get y set apagados por defecto", () => {
+    montar(["caja:page"]);
+    for (const modulo of modulos) {
+      for (const nivel of ["Página", "Leer", "Escribir"]) {
+        expect(
+          screen.getByRole("button", { name: `${modulo}: ${nivel}` }),
+        ).toHaveAttribute("aria-pressed", "false");
+      }
+    }
+  });
+
+  it("explica que facturacion:set no resuelve inconsistencias y qué hace comprobantes:set", () => {
+    montar();
+    expect(screen.getByText(/reprocesar rechazados, autorizar pendientes y recuperar/)).toBeInTheDocument();
+    expect(screen.getByText(/No da resolución de inconsistencias/)).toBeInTheDocument();
+    expect(screen.getByText(/resolver inconsistencias fiscales con motivo obligatorio/)).toBeInTheDocument();
+  });
+
+  it("cada nivel se envía con su clave, sin mezclar módulos", () => {
+    const { onSubmit } = montar();
+    fireEvent.click(screen.getByRole("button", { name: "Comprobantes: Escribir" }));
+    fireEvent.click(screen.getByRole("button", { name: "Facturación: Leer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    const enviado = onSubmit.mock.calls[0][0];
+    expect(enviado.permisos).toEqual(
+      expect.arrayContaining(["comprobantes:set", "facturacion:get"]),
+    );
+    expect(enviado.permisos).not.toContain("facturacion:set");
+    expect(enviado.permisos).not.toContain("facturacion_supervision:set");
+  });
+});

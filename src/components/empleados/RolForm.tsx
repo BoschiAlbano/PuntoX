@@ -35,6 +35,12 @@ const AYUDA_MODULO: Partial<Record<PermissionModule, string>> = {
   caja: "Escribir: operar la caja. Ver y cerrar cajas de otras personas es el módulo Supervisión de caja.",
   caja_supervision:
     "Página: ver la sección · Leer: consultar las cajas de otras personas · Escribir: cierre excepcional de una caja ajena. No permite operar la caja.",
+  comprobantes:
+    "Leer: consultar comprobantes, historial fiscal y verificar en ARCA (solo lectura) · Escribir: reprocesar rechazados, autorizar pendientes y recuperar autorizaciones. No resuelve inconsistencias.",
+  facturacion:
+    "Leer: tablero y alertas de facturación · Escribir: elegir cuándo solicitar la autorización en ARCA en las operaciones elegibles. No da resolución de inconsistencias.",
+  facturacion_supervision:
+    "Leer: auditar series bloqueadas e inconsistencias · Escribir: resolver inconsistencias fiscales con motivo obligatorio. Pensado para quien supervisa, no para operadores.",
 };
 
 // ─── Tabla de permisos ─────────────────────────────────────────────────────────

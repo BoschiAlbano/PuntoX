@@ -15,10 +15,13 @@ import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
+import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
 import {
-  autorizarComprobante,
-  isFacturacionElectronicaHabilitada,
-} from "@/lib/services/facturacion.service";
+  respuestaFiscalSinEnvio,
+  type CompatArca,
+  type RespuestaFiscal,
+} from "@/lib/facturacion/respuestaFiscal";
 
 const formaPagoSchema = z.object({
   tipoPago: z.number().int().min(1).max(5),
@@ -430,10 +433,11 @@ export async function POST(
     // sin cobrar y recién se autoriza acá, al cobrarla (así no se pide CAE de
     // una venta que puede no cobrarse). Antes nunca se enviaba y quedaba sin
     // CAE. Igual que en una venta común: si ARCA falla, el cobro queda hecho
-    // y la factura se reprocesa desde Caja.
+    // y la factura se verifica o reprocesa desde Caja (según su estado real).
     const arca = await autorizarCobroEnArca({
       comprobanteId,
       tenantId: BigInt(tenantId),
+      usuarioId: BigInt(usuarioId),
       tipoComprobante: nuevoTipo ?? comprobante.TipoComprobante,
       sucursalId: comprobante.SucursalId ?? sucursalCobro,
     });
@@ -459,78 +463,90 @@ export async function POST(
   }
 }
 
-/** Lo que el ticket necesita de ARCA (todo vacío si no corresponde facturar). */
-type ArcaCobro = {
-  arcaStatus: "AUTORIZADO" | "RECHAZADO" | null;
-  cae?: string;
-  caeFchVto?: string;
-  cbteNumero?: number;
+/**
+ * Lo que el ticket y la pantalla necesitan de ARCA: los campos de siempre (`arcaStatus`,
+ * `cae`…, ver `CompatArca`) más el bloque `fiscal` con el estado real (SPEC-FISC-003 T11).
+ */
+type ArcaCobro = CompatArca & {
   puntoVenta?: number;
-  arcaErrores?: string;
+  fiscal: RespuestaFiscal;
 };
 
 /**
  * Autoriza en ARCA la factura recién cobrada, si es un comprobante fiscal y el
  * comercio tiene la facturación electrónica habilitada. Usa el punto de venta
  * de la sucursal donde se emitió la factura. Nunca lanza: un error de ARCA no
- * deshace el cobro.
+ * deshace el cobro, y el resultado dice el estado REAL (no "rechazada" ante un corte
+ * de red: ese caso es `Por verificar`).
  */
 async function autorizarCobroEnArca({
   comprobanteId,
   tenantId,
+  usuarioId,
   tipoComprobante,
   sucursalId,
 }: {
   comprobanteId: bigint;
   tenantId: bigint;
+  usuarioId: bigint;
   tipoComprobante: number;
   sucursalId: bigint | null;
 }): Promise<ArcaCobro> {
-  if (!requiereAutorizacionAfip(tipoComprobante)) return { arcaStatus: null };
-
-  try {
-    if (!(await isFacturacionElectronicaHabilitada(tenantId))) {
-      return { arcaStatus: null };
-    }
-    if (!sucursalId) {
-      return {
-        arcaStatus: "RECHAZADO",
-        arcaErrores:
-          "No se pudo determinar la sucursal de la factura para elegir el punto de venta de ARCA.",
-      };
-    }
-
-    const arca = await autorizarComprobante(comprobanteId, tenantId, sucursalId);
-    if (!arca.success) {
-      console.warn(
-        `[ARCA] Cobro diferido: comprobante ${comprobanteId} rechazado:`,
-        arca.errores,
-      );
-      return {
-        arcaStatus: "RECHAZADO",
-        arcaErrores:
-          [arca.errores, arca.observaciones].filter(Boolean).join(" | ") ||
-          undefined,
-      };
-    }
-
-    const fe = await prisma.facturaElectronica.findUnique({
-      where: { ComprobanteId: comprobanteId },
-      select: { PuntoVenta: true },
-    });
-    return {
-      arcaStatus: "AUTORIZADO",
-      cae: arca.cae,
-      caeFchVto: arca.caeFchVto,
-      cbteNumero: arca.cbteNumero,
-      puntoVenta: fe?.PuntoVenta,
-    };
-  } catch (err) {
-    console.error("[ARCA] Error no manejado al autorizar un cobro diferido:", err);
-    return {
-      arcaStatus: "RECHAZADO",
-      arcaErrores:
-        "No se pudo conectar con ARCA. La factura quedó cobrada: reintentala desde Caja.",
-    };
+  if (!requiereAutorizacionAfip(tipoComprobante)) {
+    return aArcaCobro(respuestaFiscalSinEnvio("cobro", "No aplica"));
   }
+
+  let habilitada = false;
+  try {
+    habilitada = await isFacturacionElectronicaHabilitada(tenantId);
+  } catch (err) {
+    console.error("[ARCA] No se pudo leer la configuración fiscal del cobro:", err);
+    return aArcaCobro(
+      respuestaFiscalSinEnvio("cobro", "No", {
+        detalle: "no se pudo leer la configuración fiscal del comercio",
+      }),
+    );
+  }
+  if (!habilitada) {
+    return aArcaCobro(
+      respuestaFiscalSinEnvio("cobro", "No aplica", {
+        mensaje: "El cobro quedó registrado. El comercio no tiene ARCA habilitada.",
+      }),
+    );
+  }
+  if (!sucursalId) {
+    return aArcaCobro(
+      respuestaFiscalSinEnvio("cobro", "No", {
+        detalle:
+          "no se pudo determinar la sucursal de la factura para elegir el punto de venta de ARCA",
+      }),
+    );
+  }
+
+  const { resultado, fiscal, compat } = await autorizarPostCommit({
+    comprobanteId,
+    tenantId,
+    sucursalId,
+    operacion: "cobro",
+    usuarioId,
+  });
+
+  // El punto de venta es sólo para el ticket: si no se puede leer, no cambia el estado fiscal
+  let puntoVenta: number | undefined;
+  if (resultado?.success) {
+    try {
+      const fe = await prisma.facturaElectronica.findUnique({
+        where: { ComprobanteId: comprobanteId },
+        select: { PuntoVenta: true },
+      });
+      puntoVenta = fe?.PuntoVenta;
+    } catch (err) {
+      console.error("[ARCA] No se pudo leer el punto de venta del cobro:", err);
+    }
+  }
+  return { ...compat, fiscal, puntoVenta };
+}
+
+function aArcaCobro(r: { fiscal: RespuestaFiscal; compat: CompatArca }): ArcaCobro {
+  return { ...r.compat, fiscal: r.fiscal };
 }

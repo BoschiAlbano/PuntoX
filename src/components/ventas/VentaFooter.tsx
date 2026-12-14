@@ -37,6 +37,7 @@ import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { useCaja } from "@/hooks/useCaja";
 import { useVentaStore } from "@/store/ventaStore";
 import { useUserStore } from "@/store/useUserStore";
+import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
 import { useReactToPrint } from "react-to-print";
 import { TicketImpresion } from "./TicketImpresion";
 import CompartirComprobante from "@/components/comprobantes/CompartirComprobante";
@@ -333,13 +334,25 @@ export default function VentaFooter({
           null,
       });
 
-      // Determinar tipo de error de ARCA para la notificación
+      // Aviso según el estado fiscal REAL (`fiscal.estadoVisible`): éxito solo en
+      // `Sí` y `No aplica`; advertencia en por verificar, no, inconsistente, pendiente
+      // y procesando; error en rechazada. Sin bloque `fiscal` (servidor viejo) se
+      // usan los campos de siempre.
+      const aviso = avisoFiscalDe(data.comprobante.fiscal);
       const arcaError = data.comprobante.arcaErrores;
       const esConexionFallida =
         arcaError?.includes("conexión") || arcaError?.includes("conectar");
       const esRechazado = data.comprobante.arcaStatus === "RECHAZADO";
 
-      if (esRechazado || esConexionFallida) {
+      if (aviso && !aviso.exitoso) {
+        // La venta ya está registrada: se imprime el ticket sin QR y se avisa el estado real
+        addToast({
+          title: `⚠️ ${aviso.titulo}`,
+          description: `${aviso.mensaje} El ticket se imprime sin QR.`,
+          color: aviso.tono,
+          timeout: 12000,
+        });
+      } else if (!aviso && (esRechazado || esConexionFallida)) {
         // ARCA falló o rechazó: imprimir ticket SIN QR pero notificar al usuario
         addToast({
           title: esRechazado

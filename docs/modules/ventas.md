@@ -61,7 +61,7 @@ La ruta es una capa fina: sesión, sucursal (header o predeterminada), validaci�
 5. **Pertenencia**: el cliente tiene que ser del comercio.
 6. **Factura A**: solo a clientes Responsables Inscriptos o monotributistas con **CUIT válido** en "DNI / CUIT"; si no, la venta no se guarda y el mensaje dice qué falta (`errorClienteFacturaA`). Las notas A heredan el cliente de la factura; si igual falta el CUIT, se guardan sin enviarse a ARCA y avisan.
 7. **Foto de los datos de impresión** ([SPEC-COMP-001](../../Specs/datos-impresion-comprobante/spec.md)): dentro de la misma transacción se guarda en `Comprobante.DatosImpresion` (JSON, versión 1) lo que se imprime y no está en los renglones: emisor (razón social, CUIT, domicilio…), sucursal, receptor (o `null` para el Consumidor Final sin documento), leyenda fiscal y pie (`tomarFotoComprobante` en `src/lib/comprobantes/datosImpresion.ts`). La toman todos los comprobantes de venta: facturas, presupuestos, remitos, notas de crédito y débito, y los movimientos de cuenta corriente. Si falla, la venta no se guarda. Al autorizarse en ARCA se vuelve a tomar una vez; con CAE ya no cambia. Los comprobantes anteriores, sin foto, se imprimen con los datos actuales.
-8. **Después de guardar**: notificaciones de stock bajo de los artículos vendidos y autorización en ARCA si corresponde.
+8. **Después de guardar**: notificaciones de stock bajo de los artículos vendidos y autorización en ARCA si corresponde. La venta ya está confirmada: si ARCA falla, no responde o queda por verificar, **nada se revierte** y la respuesta trae el bloque `fiscal` con el estado real (ver [facturacion-afip.md](facturacion-afip.md#5-integridad-y-concurrencia-fiscal-spec-fisc-003)).
 
 ## 4. Notas de Crédito y de Débito
 
@@ -101,7 +101,7 @@ ESTADO_FACTURA = { PENDIENTE: 1, CONFIRMADO: 2, ANULADO: 3 }
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` | Ver y emitir comprobantes (el POST y el `GET ?id=` devuelven `datosImpresion` con `origen` `EMISION` o `ACTUAL`); corregir un rechazado por ARCA |
+| `/api/comprobantes` | GET · POST · PATCH | `ventas:get` / `ventas:set` / `comprobantes:set` | Ver el detalle (`GET ?id=`, con acceso a la sucursal del comprobante) y emitir comprobantes (el POST y el `GET ?id=` devuelven `datosImpresion` con `origen` `EMISION` o `ACTUAL`; el POST y el GET suman el estado fiscal visible); corregir un rechazado por ARCA (PATCH, `comprobantes:set`) |
 | `/api/comprobantes/nota-credito` | POST | `ventas:set` | Nota de Crédito |
 | `/api/comprobantes/nota-debito` | POST | `ventas:set` | Nota de Débito |
 | `/api/comprobantes/enlace` | GET · POST · DELETE | `ventas:get` / `ventas:set` | Link para compartir: ver, crear o devolver el vigente, anular |

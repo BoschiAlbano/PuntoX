@@ -318,6 +318,8 @@ export async function GET(req: NextRequest) {
                   FacturaElectronica: {
                     select: {
                       Estado: true,
+                      EstadoTecnico: true,
+                      CbteNumero: true,
                       CAE: true,
                       Observaciones: true,
                     }
@@ -571,6 +573,8 @@ export async function GET(req: NextRequest) {
                       FacturaElectronica: {
                         select: {
                           Estado: true,
+                          EstadoTecnico: true,
+                          CbteNumero: true,
                           CAE: true,
                           Observaciones: true,
                         }

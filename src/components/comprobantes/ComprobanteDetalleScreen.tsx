@@ -29,6 +29,7 @@ import {
   Receipt,
   FilePlus2,
   FileMinus2,
+  ShieldAlert,
 } from "lucide-react";
 import { useReactToPrint } from "react-to-print";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
@@ -43,6 +44,13 @@ import { useConfiguracion } from "@/hooks/useConfiguracion";
 import NotaDebitoModal from "@/components/comprobantes/NotaDebitoModal";
 import NotaCreditoModal from "@/components/comprobantes/NotaCreditoModal";
 import CompartirComprobante from "@/components/comprobantes/CompartirComprobante";
+import EstadoFiscalChip from "@/components/comprobantes/EstadoFiscalChip";
+import HistorialFiscal from "@/components/comprobantes/HistorialFiscal";
+import ResolverInconsistenciaModal from "@/components/comprobantes/ResolverInconsistenciaModal";
+import {
+  estadoVisibleDe,
+  type EstadoVisibleFiscal,
+} from "@/lib/facturacion/estadoVisible";
 import { etiquetaComprobante } from "@/lib/utils/whatsapp";
 
 interface ComprobanteDetalleScreenProps {
@@ -215,11 +223,18 @@ export default function ComprobanteDetalleScreen({
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const { isAdministrador, isSuperAdmin, hasPermission } = useUserStore();
+  const { isAdministrador, isSuperAdmin, hasPermission, permissions } =
+    useUserStore();
   const [notaDebitoAbierta, setNotaDebitoAbierta] = useState(false);
+  const [resolverAbierto, setResolverAbierto] = useState(false);
   const [notaCreditoAbierta, setNotaCreditoAbierta] = useState(false);
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
   const isAdmin = isAdministrador || isSuperAdmin;
+  // Historial y verificación piden `comprobantes:get`; resolver, supervisión fiscal
+  const puedeVerHistorialFiscal =
+    isAdmin || !!permissions?.includes("comprobantes:get");
+  const puedeResolverInconsistencia =
+    isAdmin || !!permissions?.includes("facturacion_supervision:set");
 
   const {
     data: selectedTicket,
@@ -290,6 +305,12 @@ export default function ComprobanteDetalleScreen({
   );
   const feAutorizado = fe?.Estado === "AUTORIZADO";
   const tieneFe = !!fe;
+  // Estado fiscal de los 8 de SPEC-FISC-003: lo calcula la API; sin él, se deriva de la FE
+  const estadoFiscal: EstadoVisibleFiscal | null =
+    selectedTicket.estadoVisible ?? (fe ? estadoVisibleDe(fe) : null);
+  const mostrarEstadoFiscal =
+    tieneFe || (!!estadoFiscal && estadoFiscal !== "No aplica");
+  const feInconsistente = estadoFiscal === "Inconsistente";
 
   const totalCosto =
     selectedTicket.DetalleComprobante?.reduce(
@@ -718,14 +739,16 @@ export default function ComprobanteDetalleScreen({
           )}
 
           {/* ARCA / FE Status */}
-          {tieneFe && (
+          {mostrarEstadoFiscal && estadoFiscal && (
             <div
               className={`rounded-2xl border px-4 sm:px-6 py-4 sm:py-5 flex flex-col gap-4 shadow-sm transition-all duration-200 ${
                 feAutorizado
                   ? "bg-emerald-50/60 border-emerald-200"
                   : feRechazado
                     ? "bg-red-50/60 border-red-200"
-                    : "bg-slate-50 border-slate-200"
+                    : feInconsistente
+                      ? "bg-orange-50/60 border-orange-200"
+                      : "bg-slate-50 border-slate-200"
               }`}
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -762,23 +785,22 @@ export default function ComprobanteDetalleScreen({
                     Facturación Electrónica ARCA
                   </span>
                 </div>
-                <Chip
-                  size="sm"
-                  variant="flat"
-                  className="font-bold shadow-sm cursor-default shrink-0"
-                  color={
-                    feAutorizado
-                      ? "success"
-                      : feRechazado
-                        ? "danger"
-                        : "default"
-                  }
-                >
-                  {fe.Estado}
-                </Chip>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {feInconsistente && puedeResolverInconsistencia && (
+                    <Button
+                      size="sm"
+                      onPress={() => setResolverAbierto(true)}
+                      className="bg-[#FF6100] text-white font-bold rounded-xl shadow-sm cursor-pointer"
+                      startContent={<ShieldAlert size={14} />}
+                    >
+                      Resolver inconsistencia
+                    </Button>
+                  )}
+                  <EstadoFiscalChip estado={estadoFiscal} />
+                </div>
               </div>
 
-              {feAutorizado && fe.CAE && (
+              {fe && feAutorizado && fe.CAE && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 bg-white/70 p-3 sm:p-4 rounded-xl border border-emerald-100/60">
                   {[
                     { label: "Código CAE", value: fe.CAE, mono: true },
@@ -811,7 +833,7 @@ export default function ComprobanteDetalleScreen({
                 </div>
               )}
 
-              {feRechazado && fe.Observaciones && (
+              {fe && feRechazado && fe.Observaciones && (
                 <div className="p-3 rounded-lg bg-red-100/60 border border-red-200">
                   <p className="text-xs font-semibold text-red-700 mb-0.5">
                     Motivo del rechazo:
@@ -822,6 +844,14 @@ export default function ComprobanteDetalleScreen({
                 </div>
               )}
             </div>
+          )}
+
+          {/* Historial fiscal */}
+          {mostrarEstadoFiscal && puedeVerHistorialFiscal && (
+            <HistorialFiscal
+              comprobanteId={Number(selectedTicket.Id)}
+              puedeVerificar
+            />
           )}
 
           {/* Items */}
@@ -1110,6 +1140,15 @@ export default function ComprobanteDetalleScreen({
           cobradaEnCtaCte={(selectedTicket.FormaPago ?? []).some(
             (f: { TipoPago: number }) => f.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
           )}
+        />
+      )}
+
+      {feInconsistente && puedeResolverInconsistencia && (
+        <ResolverInconsistenciaModal
+          isOpen={resolverAbierto}
+          onClose={() => setResolverAbierto(false)}
+          comprobanteId={Number(selectedTicket.Id)}
+          etiqueta={`${tipoLabel} #${String(selectedTicket.Numero ?? "").padStart(8, "0")}`}
         />
       )}
 

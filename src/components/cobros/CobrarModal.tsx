@@ -33,6 +33,7 @@ import {
   TIPO_COMPROBANTE_VENTA_LABELS,
 } from "@/lib/constants/comprobantes";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
+import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
 import { useReactToPrint } from "react-to-print";
 import { TicketImpresion } from "@/components/ventas/TicketImpresion";
 
@@ -278,7 +279,18 @@ export function CobrarModal({
       queryClient.invalidateQueries({ queryKey: ["cobros-pendientes"] });
       queryClient.invalidateQueries({ queryKey: ["caja"] });
 
-      if (cobro.arcaStatus === "RECHAZADO") {
+      // Aviso según el estado fiscal REAL (`fiscal.estadoVisible`): éxito solo en `Sí` y
+      // `No aplica`; advertencia en por verificar, no, inconsistente, pendiente y
+      // procesando; error en rechazada. Sin bloque `fiscal` se usan los campos de siempre.
+      const aviso = avisoFiscalDe(cobro.fiscal);
+      if (aviso && !aviso.exitoso) {
+        addToast({
+          title: `⚠️ Cobro registrado: ${aviso.titulo}`,
+          description: `${aviso.mensaje} El ticket se imprime sin QR.`,
+          color: aviso.tono,
+          timeout: 12000,
+        });
+      } else if (!aviso && cobro.arcaStatus === "RECHAZADO") {
         addToast({
           title: "⚠️ Cobro registrado, pero ARCA no autorizó la factura",
           description: cobro.arcaErrores

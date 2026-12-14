@@ -59,6 +59,7 @@ spec [caja-por-usuario](../../Specs/portal-proveedores/caja-por-usuario/spec.md)
 - [x] **7.22** El cajero abre su caja en la misma sucursal; el modal avisa que otras personas ya tienen la suya _(esc. 3)_
 - [x] **7.23** Cada uno vende en efectivo en su caja (el administrador 1 unidad, el cajero 2) _(esc. 10)_
 - [x] **7.24** Cada venta impacta sólo en su caja (movimientos y efectivo esperado); el cajero recibe 403 en el monitor, no lee la caja ajena y no puede hacerle un cierre excepcional
+- [x] **7.24b** (SPEC-FISC-003 T12) Estado fiscal visible en la columna **FE** de Caja: la venta devuelve `fiscal.estadoVisible = "No aplica"`; la fila de cada venta muestra su chip (`data-testid="estado-fiscal-chip"`, `data-estado` = `No aplica`, igual que la respuesta); sin acciones Verificar/Recuperar/Autorizar para nadie, porque el comercio no emite con ARCA; la API de caja trae la factura sin FE
 - [x] **7.25** El administrador ve las dos cajas "Activa" en `/caja/supervision` (pestaña *Cajas abiertas*) y el consolidado con los tres bloques A, B y C; el efectivo esperado suma cada caja una sola vez _(esc. 27 a 29)_
 - [x] **7.26** El cajero cierra su caja (contando exacto) y la del administrador sigue abierta; el monitor ya no lo lista y el arqueo aparece en el bloque C _(esc. 30)_
 - [x] **7.27** El administrador cierra su caja; no queda ninguna `POR_USUARIO` abierta
@@ -98,8 +99,8 @@ pnpm test:e2e -- e2e/journey/06-caja.spec.ts --project=chromium
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026); bloque "Caja por usuario" (7.17 a 7.30) agregado el 11/12/2026 (SPEC-CAJA-002 T16)
-- **Tests escritos:** 25 (11 de la fase original + 14 del bloque "Caja por usuario"; varias tareas van juntas)
-- **Tests pasando:** 25 / 25 (Chromium, un worker, ~9,5 min). Después la Fase 8 pasa 7 / 7: la vuelta de modalidad deja la caja abierta.
+- **Tests escritos:** 26 (11 de la fase original + 15 del bloque "Caja por usuario", con el 7.24b de SPEC-FISC-003; varias tareas van juntas)
+- **Tests pasando:** 26 / 26 (Chromium, un worker, ~9,8 min, 14/12/2026, con SPEC-FISC-003 integrada). Después la Fase 8 pasa 7 / 7: la vuelta de modalidad deja la caja abierta.
 
 Notas: si "Ingreso manual de caja inicial" está desactivado, la apertura es
 con $0 (7.3/7.5 se adaptan). En el cierre, el efectivo contado es obligatorio
@@ -109,4 +110,5 @@ Notas del bloque "Caja por usuario":
 
 - Con otra caja abierta en `POR_USUARIO`, quien no tiene la suya ve "Tu caja está cerrada" (no "La caja está cerrada"); los helpers de la fase aceptan las dos frases y los botones "Abrir Caja" / "Abrir mi caja".
 - Al elegir la sucursal en el alta de un empleado, hay que cerrar la lista con un clic afuera: **Escape deshace la selección** (queda sin sucursal y al iniciar sesión ve "No tienes sucursales").
+- Observaciones de SPEC-FISC-003 (T15): la primera corrida mostró que la columna **FE** de Caja y el detalle decían `No` (y ofrecían "Autorizar" al administrador) mientras la venta respondía `No aplica`. Se corrigió el 14/12/2026: sin FE y con el comercio sin ARCA (plan o configuración), Caja y `GET /api/comprobantes` muestran `No aplica` y no ofrecen "Autorizar".
 - En el consolidado, la tabla "por sucursal" lista también las sucursales desactivadas de corridas anteriores de la Fase 11 (con ceros); no afecta a los totales.

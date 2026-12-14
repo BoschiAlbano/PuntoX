@@ -228,7 +228,8 @@ export async function armarRepresentacion(
   else if (tipoFactura && esNotaDebito) codigoArca = getCbteTipoNotaDebito(tipoFactura);
 
   const puntoVenta = tieneCae && fe ? fe.PuntoVenta : null;
-  const numero = tieneCae && fe ? fe.CbteNumero : comprobante.Numero;
+  // CbteNumero es opcional desde FISC-003; una FE con CAE siempre lo tiene.
+  const numero = (tieneCae && fe ? fe.CbteNumero : null) ?? comprobante.Numero;
 
   const datos = await datosImpresionDeComprobante(comprobanteId, tenantId);
 
@@ -329,7 +330,7 @@ export async function armarRepresentacion(
           urlQr: armarUrlQrArca({
             cuit: datos.emisor.cuit,
             puntoVenta: fe.PuntoVenta,
-            cbteNro: fe.CbteNumero,
+            cbteNro: numero,
             tipoCbte: fe.CbteTipo,
             importe: total,
             moneda: "PES",

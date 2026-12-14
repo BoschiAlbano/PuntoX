@@ -7,7 +7,7 @@ PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código)
 | Suite | Estado (03/12/2026) | Dónde |
 |---|---|---|
 | Vitest | 🟢 **1643/1643** en 213 archivos (~2 min) | `src/**/*.test.ts(x)` |
-| Playwright — fases 0 a 13 | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14): **168 tests** en total | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
+| Playwright — fases 0 a 13 | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14). **Última corrida completa (14/12/2026, cierre de SPEC-FISC-003): 183 pasaron, 1 salteado (40,2 min)**; la fase 7 tiene 26 tests y la fase 10, 12: **170 tests** en `e2e/journey/` | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
 | Concurrencia PostgreSQL (caja) | 🟢 **58 escenarios** (32 de SPEC-CAJA-001 y 26 de SPEC-CAJA-002); salteados sin `CAJA_DB_TESTS=1` | `src/lib/caja/caja.concurrent.test.ts` |
 
 ---

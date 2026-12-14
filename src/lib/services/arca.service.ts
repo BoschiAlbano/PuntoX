@@ -6,6 +6,16 @@
 import { decryptText } from "./crypto.service";
 import prisma from "@/DB/prisma";
 import {
+  ArcaPrevalidacionError,
+  ArcaRespuestaError,
+  ArcaTransporteError,
+  crearClienteWsfe,
+  type ArcaMensaje,
+  type ClasificacionArca,
+  type ConsultaComprobanteCruda,
+  type ResultGetCrudo,
+} from "./wsfev1.client";
+import {
   TIPO_COMPROBANTE_LOCAL_A_AFIP,
   CONCEPTO_AFIP,
   MONEDA_LOCAL_A_AFIP,
@@ -14,6 +24,15 @@ import {
   RESULTADO_AFIP,
   requiereAutorizacionAfip,
 } from "@/lib/constants/afip";
+
+export {
+  ArcaPrevalidacionError,
+  ArcaRespuestaError,
+  ArcaTransporteError,
+  type ClasificacionArca,
+  type ConsultaComprobanteCruda,
+  type ResultGetCrudo,
+};
 
 // Types for ARCA integration
 export interface ArcaConfig {
@@ -61,6 +80,17 @@ export interface VoucherData {
     Cuit: string;
     CbteFch?: string;
   }>;
+  // Tributos, opcionales, compradores y período asociado (WSFEv1 v4.8)
+  Tributos?: Array<{
+    Id: number;
+    Desc?: string;
+    BaseImp: number;
+    Alic: number;
+    Importe: number;
+  }>;
+  Opcionales?: Array<{ Id: string; Valor: string }>;
+  Compradores?: Array<{ DocTipo: number; DocNro: number; Porcentaje: number }>;
+  PeriodoAsoc?: { FchDesde: string; FchHasta: string };
 }
 
 export interface VoucherResult {
@@ -68,7 +98,19 @@ export interface VoucherResult {
   CAEFchVto: string;
   CbteDesde: number;
   CbteHasta: number;
-  Resultado: string; // 'A' | 'R' | 'P'
+  /**
+   * Compatibilidad: 'A' autorizado, 'R' rechazo confirmado por ARCA. Si el
+   * resultado es INCIERTO nunca es 'A' ni 'R': es 'P' (parcial) o '' (sin dato).
+   * Para decidir, usar `clasificacion`.
+   */
+  Resultado: string;
+  /** Clasificación estricta (FISC-003): solo `RECHAZO_CONFIRMADO` es un rechazo. */
+  clasificacion: ClasificacionArca;
+  /**
+   * `FeCabResp.FchProceso` tal cual lo informó ARCA (`yyyymmddHHMMSS`, hora Argentina).
+   * Se interpreta con `parsearFchProceso` (no con `new Date`).
+   */
+  FchProceso?: string;
   Observaciones?: string;
   Errores?: string;
 }
@@ -185,9 +227,54 @@ export async function getPuntoVentaSucursal(
   return sucursal?.PuntoVentaAfip ?? null;
 }
 
+/** Texto "[code] msg | [code] msg" a partir de los mensajes de ARCA. */
+function formatearMensajes(mensajes: ArcaMensaje[]): string | undefined {
+  if (mensajes.length === 0) return undefined;
+  return mensajes.map((m) => `[${m.Code}] ${m.Msg}`).join(" | ");
+}
+
 /**
- * Obtiene el último número de comprobante autorizado por AFIP para un PDV + tipo.
- * Usa la librería @arcasdk/core para consultar directamente a ARCA.
+ * Registra una falla de ARCA sin secretos (solo operación, código y mensaje) y
+ * devuelve el error a relanzar. Los errores tipados conservan su clase y su
+ * `code`; el mensaje se traduce con `interpretarErrorArca`.
+ */
+function registrarYTraducir(operacion: string, error: unknown): Error {
+  if (error instanceof ArcaTransporteError) {
+    const traducido = new ArcaTransporteError(
+      interpretarErrorArca(error.message),
+      {
+        code: error.code,
+        etapa: error.etapa,
+        operacion: error.operacion,
+        httpStatus: error.httpStatus,
+      },
+    );
+    console.error(
+      `[ARCA] ${operacion} falló (${traducido.etapa}/${traducido.code}):`,
+      traducido.message,
+    );
+    return traducido;
+  }
+  if (
+    error instanceof ArcaPrevalidacionError ||
+    error instanceof ArcaRespuestaError
+  ) {
+    console.error(`[ARCA] ${operacion} falló (${error.code}):`, error.message);
+    return error;
+  }
+  const mensaje = interpretarErrorArca(
+    (error as { message?: string } | null)?.message ||
+      "Error desconocido al comunicarse con ARCA",
+  );
+  console.error(`[ARCA] ${operacion} falló:`, mensaje);
+  return new Error(mensaje);
+}
+
+/**
+ * Obtiene el último número de comprobante autorizado por AFIP para un PDV + tipo
+ * (`FECompUltimoAutorizado`). Devuelve 0 solo si ARCA informa `CbteNro = 0`
+ * (serie vacía). Si la respuesta no trae el número lanza `ArcaRespuestaError`;
+ * si no se pudo consultar, `ArcaTransporteError`.
  */
 export async function getUltimoComprobanteAutorizado(
   arcaConfig: ArcaConfig,
@@ -195,146 +282,117 @@ export async function getUltimoComprobanteAutorizado(
   cbteTipo: number,
 ): Promise<number> {
   try {
-    // Dynamic import para evitar errores si el paquete no está instalado
-    const { Arca } = await import("@arcasdk/core");
-
-    const arca = new Arca({
-      cuit: arcaConfig.cuit,
-      cert: arcaConfig.cert,
-      key: arcaConfig.key,
-      production: arcaConfig.production,
-    });
-
-    const result = await arca.electronicBillingService.getLastVoucher(
+    return await crearClienteWsfe(arcaConfig).ultimoAutorizado(
       puntoVenta,
       cbteTipo,
     );
-    // El SDK retorna { cbteNro, cbteTipo, ptoVta }, no un número directo
-    return (result as any)?.cbteNro ?? 0;
-  } catch (error: any) {
-    console.error(
-      "[ARCA] Error al consultar último comprobante:",
-      error.message,
+  } catch (error) {
+    throw registrarYTraducir("Consulta del último comprobante", error);
+  }
+}
+
+/**
+ * Consulta un comprobante en ARCA (`FECompConsultar`) y devuelve la respuesta
+ * CRUDA completa: cabecera, `Iva`, `Tributos`, `CbtesAsoc`, `Opcionales`,
+ * `Compradores`, `PeriodoAsoc`, `Observaciones`, `Resultado`, `CodAutorizacion`,
+ * `EmisionTipo`, `FchVto`, `FchProceso` y `CbteDesde/Hasta`.
+ * `existe: false` solo si ARCA respondió el error 602; "no se pudo consultar"
+ * lanza (`ArcaTransporteError` / `ArcaRespuestaError`), no equivale a "no existe".
+ */
+export async function consultarComprobanteCrudo(
+  arcaConfig: ArcaConfig,
+  puntoVenta: number,
+  cbteTipo: number,
+  cbteNumero: number,
+): Promise<ConsultaComprobanteCruda> {
+  try {
+    return await crearClienteWsfe(arcaConfig).consultar(
+      puntoVenta,
+      cbteTipo,
+      cbteNumero,
     );
-    throw new Error(interpretarErrorArca(error.message));
+  } catch (error) {
+    throw registrarYTraducir("Consulta de comprobante", error);
   }
 }
 
 /**
  * Obtiene la información de un comprobante específico desde ARCA.
- * Devuelve `null` solo si el SDK dice que el comprobante no existe. Si la
- * consulta falla (red, timeout, auth) relanza el error: "no se pudo consultar"
+ * Devuelve `null` solo si ARCA dice que el comprobante no existe (error 602). Si
+ * la consulta falla (red, timeout, auth) relanza el error: "no se pudo consultar"
  * no es lo mismo que "no existe" (FIS-01b).
+ *
+ * Forma exacta que devuelve hoy: `{ ResultGet }`, donde `ResultGet` es el
+ * `FECompConsultarResult.ResultGet` crudo de ARCA, en PascalCase y sin recortes
+ * (`ImpTotal`, `DocTipo`, `DocNro`, `CodAutorizacion`, `FchVto`, `Resultado`,
+ * `CbteDesde`, `CbteHasta`, `Iva.AlicIva`, `Tributos.Tributo`,
+ * `CbtesAsoc.CbteAsoc`, ...). Es la forma que lee hoy `facturacion.service.ts`
+ * (`voucherInfo.ResultGet.*`). Para el resto de la respuesta (errores, eventos)
+ * usar `consultarComprobanteCrudo`.
  */
 export async function getVoucherInfo(
   arcaConfig: ArcaConfig,
   puntoVenta: number,
   cbteTipo: number,
   cbteNumero: number,
-): Promise<any | null> {
-  try {
-    const { Arca } = await import("@arcasdk/core");
-
-    const arca = new Arca({
-      cuit: arcaConfig.cuit,
-      cert: arcaConfig.cert,
-      key: arcaConfig.key,
-      production: arcaConfig.production,
-    });
-
-    const result = await arca.electronicBillingService.getVoucherInfo(
-      cbteNumero,
-      puntoVenta,
-      cbteTipo,
-    );
-    return result;
-  } catch (error: any) {
-    console.error(
-      "[ARCA] Error al consultar información de comprobante:",
-      error.message,
-    );
-    throw new Error(interpretarErrorArca(error.message));
-  }
+): Promise<{ ResultGet: ResultGetCrudo } | null> {
+  const consulta = await consultarComprobanteCrudo(
+    arcaConfig,
+    puntoVenta,
+    cbteTipo,
+    cbteNumero,
+  );
+  return consulta.existe && consulta.resultGet
+    ? { ResultGet: consulta.resultGet }
+    : null;
 }
 
 /**
- * Autoriza un comprobante contra ARCA (solicita CAE).
- * Las respuestas de ARCA sin CAE devuelven `Resultado: "R"`. Si el SDK lanza
- * una excepción (timeout, red) el resultado es incierto: se relanza para que
- * quien llama deje la factura PENDIENTE de verificación (FIS-01).
+ * Autoriza un comprobante contra ARCA (solicita CAE, `FECAESolicitar`).
+ *
+ * La respuesta se clasifica de forma estricta (`clasificacion`):
+ * - `AUTORIZADO`: `Resultado = "A"` con CAE.
+ * - `RECHAZO_CONFIRMADO`: `Resultado = "R"` explícito, con errores/observaciones.
+ * - `INCIERTO`: respuesta vacía, sin `Resultado`, `P` o desconocida. NO es un rechazo.
+ *
+ * Errores que lanza (quien llama debe distinguirlos):
+ * - `ArcaPrevalidacionError`: no pasó las validaciones locales; no se envió nada.
+ * - `ArcaTransporteError`: timeout (25 s), red, HTTP o login. En etapa `WSFE` el
+ *   resultado es incierto (ARCA pudo haber autorizado); en etapa `WSAA` no se envió.
  */
 export async function autorizarVoucher(
   arcaConfig: ArcaConfig,
   voucherData: VoucherData,
 ): Promise<VoucherResult> {
   try {
-    const { Arca } = await import("@arcasdk/core");
-
-    const arca = new Arca({
-      cuit: arcaConfig.cuit,
-      cert: arcaConfig.cert,
-      key: arcaConfig.key,
-      production: arcaConfig.production,
-    });
-
     // Sin volcar el comprobante ni la respuesta a los logs: llevan CUIT /
     // documento del cliente e importes.
-    const result =
-      await arca.electronicBillingService.createVoucher(voucherData);
+    const r = await crearClienteWsfe(arcaConfig).solicitarCae(voucherData);
 
-    // La respuesta del SDK tiene la estructura: result.response.FeDetResp.FECAEDetResponse[0]
-    const rawResult = result as any;
-    const detResp = rawResult?.response?.FeDetResp?.FECAEDetResponse?.[0];
-
-    // Observaciones AFIP (ej: código 10051 - error de alicuota)
-    const obsArray = detResp?.Observaciones?.Obs;
-    const observaciones = obsArray
-      ? (Array.isArray(obsArray) ? obsArray : [obsArray])
-          .map((o: any) => `[${o.Code}] ${o.Msg}`)
-          .join(" | ")
-      : undefined;
-
-    // Errores a nivel cabecera
-    const errArray = rawResult?.response?.Errors?.Err;
-    const errores = errArray
-      ? (Array.isArray(errArray) ? errArray : [errArray])
-          .map((e: any) => `[${e.Code}] ${e.Msg}`)
-          .join(" | ")
-      : undefined;
+    // Compatibilidad: nunca "A" sin CAE ni "R" sin que ARCA lo haya dicho
+    const resultado =
+      r.clasificacion === "AUTORIZADO"
+        ? RESULTADO_AFIP.APROBADO
+        : r.clasificacion === "RECHAZO_CONFIRMADO"
+          ? RESULTADO_AFIP.RECHAZADO
+          : r.resultado === RESULTADO_AFIP.PARCIAL
+            ? RESULTADO_AFIP.PARCIAL
+            : "";
 
     return {
-      CAE: result?.cae || "",
-      CAEFchVto: result?.caeFchVto || "",
+      CAE: r.cae,
+      CAEFchVto: r.caeFchVto,
       CbteDesde: voucherData.CbteDesde,
       CbteHasta: voucherData.CbteHasta,
-      Resultado: result?.cae
-        ? RESULTADO_AFIP.APROBADO
-        : RESULTADO_AFIP.RECHAZADO,
-      Observaciones: observaciones,
-      Errores: errores,
+      Resultado: resultado,
+      clasificacion: r.clasificacion,
+      FchProceso: r.fchProceso ?? undefined,
+      Observaciones: formatearMensajes(r.observaciones),
+      Errores: formatearMensajes(r.errores),
     };
-  } catch (error: any) {
-    // Loguear el error completo para diagnóstico
-    console.error(
-      "[ARCA] Error al autorizar comprobante - mensaje:",
-      error.message,
-    );
-    console.error(
-      "[ARCA] Error completo:",
-      JSON.stringify(error, Object.getOwnPropertyNames(error), 2),
-    );
-
-    // Intentar extraer detalle del error según distintos formatos del SDK
-    const errorDetail = interpretarErrorArca(
-      error.message ||
-        error.Msg ||
-        (error.Errors && JSON.stringify(error.Errors)) ||
-        (error.errors && JSON.stringify(error.errors)) ||
-        "Error desconocido al autorizar en ARCA",
-    );
-
+  } catch (error) {
     // No devolver "R": no sabemos si ARCA llegó a autorizar el comprobante
-    throw new Error(errorDetail);
+    throw registrarYTraducir("Autorización de comprobante", error);
   }
 }
 

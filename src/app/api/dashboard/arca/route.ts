@@ -1,9 +1,16 @@
 /**
  * Facturación electrónica en el Dashboard (sección "Comprobantes"):
  * - estado: sale de la configuración guardada (no consulta a ARCA).
- * - pendientes / rechazadas: facturas, NC y ND de la sucursal activa sin
- *   autorizar o con error, dentro de los últimos 5 días (el rango de fechas
- *   que ARCA todavía acepta). Se emiten o reintentan desde Caja actual.
+ * - porEstado: facturas, NC y ND de la sucursal activa de los últimos 5 días
+ *   (el rango de fechas que ARCA todavía acepta), contadas por estado visible
+ *   (los 8 de SPEC-FISC-003 §8.1). Los rechazos sintéticos históricos NO cuentan
+ *   como "Rechazada".
+ * - pendientes / rechazadas: se conservan por compatibilidad (`pendientes` =
+ *   "No" + "Pendiente"; `rechazadas` = "Rechazada"). Se emiten o reintentan desde
+ *   Caja actual.
+ *
+ * Permiso (SPEC-FISC-003 T10): `facturacion:get` o `comprobantes:get` sobre la
+ * sucursal activa, releídos de la base; ADMINISTRADOR y SUPERADMIN, todo.
  */
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
@@ -11,7 +18,15 @@ import { handleError } from "@/lib/errors/handler";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { planIncluyeAFIP } from "@/lib/planes/features";
 import { TIPOS_COMPROBANTE_FISCAL } from "@/lib/constants/afip";
+import { GET_PERMISSIONS } from "@/lib/constants/permissions";
+import { createError } from "@/lib/errors/types";
 import { rangoDiaArgentina } from "@/lib/utils/rangoFechas";
+import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
+import {
+  ESTADOS_VISIBLES_FISCALES,
+  estadoVisibleDe,
+  type EstadoVisibleFiscal,
+} from "@/lib/facturacion/estadoVisible";
 
 /** Días hacia atrás que ARCA acepta como fecha de un comprobante. */
 const DIAS_ARCA = 5;
@@ -28,7 +43,7 @@ export type EstadoArca =
 
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId, sucursalId } = await getAuthContext({ req });
+    const { tenantId, sucursalId, usuarioId } = await getAuthContext({ req });
     if (!sucursalId) {
       return NextResponse.json(
         { error: "Sucursal no especificada" },
@@ -36,6 +51,24 @@ export async function GET(req: NextRequest) {
       );
     }
     const tenantIdBigInt = BigInt(tenantId);
+
+    // Permisos y acceso a la sucursal releídos de la base (no alcanza con el JWT)
+    const autorizacion = await resolverAutorizacionFiscal(prisma, {
+      tenantId,
+      usuarioId,
+      sucursalId,
+    });
+    const puedeVer =
+      autorizacion.accesoSucursal &&
+      (autorizacion.esAdministrador ||
+        autorizacion.esSuperAdmin ||
+        autorizacion.permisos.includes(GET_PERMISSIONS.FACTURACION) ||
+        autorizacion.permisos.includes(GET_PERMISSIONS.COMPROBANTES));
+    if (!puedeVer) {
+      throw createError.forbidden(
+        "No tenés permiso para ver el estado de la facturación electrónica",
+      );
+    }
 
     const [incluyeAFIP, config] = await Promise.all([
       planIncluyeAFIP(Number(tenantId)),
@@ -73,6 +106,7 @@ export async function GET(req: NextRequest) {
     const emite = estado === "activa" || estado === "vence-pronto";
     let pendientes: number | null = null;
     let rechazadas: number | null = null;
+    let porEstado: Record<EstadoVisibleFiscal, number> | null = null;
     if (emite) {
       const base = {
         TenantId: tenantIdBigInt,
@@ -81,23 +115,23 @@ export async function GET(req: NextRequest) {
         TipoComprobante: { in: [...TIPOS_COMPROBANTE_FISCAL] },
         Fecha: { gte: rangoDiaArgentina(new Date(), -DIAS_ARCA).desde },
       };
-      [pendientes, rechazadas] = await Promise.all([
-        prisma.comprobante.count({
-          where: {
-            ...base,
-            OR: [
-              { FacturaElectronica: { is: null } },
-              { FacturaElectronica: { is: { Estado: "PENDIENTE" } } },
-            ],
+      const comprobantes = await prisma.comprobante.findMany({
+        where: base,
+        select: {
+          FacturaElectronica: {
+            select: { Estado: true, EstadoTecnico: true, CAE: true, CbteNumero: true },
           },
-        }),
-        prisma.comprobante.count({
-          where: {
-            ...base,
-            FacturaElectronica: { is: { Estado: "RECHAZADO" } },
-          },
-        }),
-      ]);
+        },
+      });
+      porEstado = Object.fromEntries(
+        ESTADOS_VISIBLES_FISCALES.map((e) => [e, 0]),
+      ) as Record<EstadoVisibleFiscal, number>;
+      for (const c of comprobantes) {
+        // SOLICITANDO se cuenta como "Procesando": acá no se consulta el lease de la serie
+        porEstado[estadoVisibleDe(c.FacturaElectronica)] += 1;
+      }
+      pendientes = porEstado["No"] + porEstado["Pendiente"];
+      rechazadas = porEstado["Rechazada"];
     }
 
     return NextResponse.json({
@@ -106,6 +140,7 @@ export async function GET(req: NextRequest) {
       diasParaVencer: estado === "vence-pronto" ? diasParaVencer : null,
       pendientes,
       rechazadas,
+      porEstado,
       dias: DIAS_ARCA,
     });
   } catch (error) {

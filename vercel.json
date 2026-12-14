@@ -11,6 +11,10 @@
     {
       "path": "/api/cron/suscripciones",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/cron/lotes-fiscales",
+      "schedule": "30 4 * * *"
     }
   ]
 }

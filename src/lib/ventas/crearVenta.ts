@@ -26,8 +26,14 @@ import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import {
   isFacturacionElectronicaHabilitada,
-  autorizarComprobante,
+  type AutorizacionFiscalResultado,
 } from "@/lib/services/facturacion.service";
+import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
+import {
+  respuestaFiscalSinEnvio,
+  type CompatArca,
+  type RespuestaFiscal,
+} from "@/lib/facturacion/respuestaFiscal";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import {
   comprobanteDescuentaStock,
@@ -105,8 +111,9 @@ async function autorizarEscrituraVenta(
  * Registra una venta: valida receptor, artículos, stock y formas de pago; crea el
  * comprobante según su tipo en una sola transacción; después avisa stock bajo y
  * pide el CAE a ARCA si corresponde. Los errores de negocio se lanzan con
- * `createError.*`. Devuelve el comprobante, si es diferido y el resultado de ARCA
- * (null si no se autorizó).
+ * `createError.*`. Devuelve el comprobante, si es diferido, el resultado crudo de ARCA
+ * (`arcaResult`, null si no se llamó o falló con una excepción) y el bloque `fiscal` con
+ * el estado real (`Sí`, `Por verificar`, `No aplica`…), más `arcaCompat` con los campos de siempre.
  *
  * Caja (SPEC-CAJA-001 T07): la sesión de caja, el modo, los permisos y el lock de
  * la sucursal se resuelven DENTRO de la transacción, antes del contador. Ninguna
@@ -548,29 +555,57 @@ export async function crearVenta({
     }
   }
 
-  // Integración con ARCA (Facturación Electrónica)
-  let arcaResult = null;
-  if (
-    !esDiferido &&
-    requiereAutorizacionAfip(data.tipoComprobante)
-  ) {
+  // Integración con ARCA (Facturación Electrónica). Post-commit y sin locks: ninguna
+  // falla fiscal deshace la venta; el estado real va en el bloque `fiscal`.
+  let arcaResult: AutorizacionFiscalResultado | null = null;
+  let respuesta: { fiscal: RespuestaFiscal; compat: CompatArca };
+  if (!requiereAutorizacionAfip(data.tipoComprobante)) {
+    respuesta = respuestaFiscalSinEnvio("venta", "No aplica");
+  } else {
+    let arcaHabilitada = false;
+    let errorConfiguracion = false;
     try {
-      const arcaHabilitada = await isFacturacionElectronicaHabilitada(tenantIdBigInt);
-      if (arcaHabilitada) {
-        arcaResult = await autorizarComprobante(resultado.Id, tenantIdBigInt, sucursalId);
-        if (!arcaResult.success) {
-          console.warn(
-            `[ARCA] Comprobante ${resultado.Id} rechazado:`,
-            `\n  Errores: ${arcaResult.errores}`,
-            `\n  Observaciones: ${arcaResult.observaciones}`,
-            `\n  Resultado: ${arcaResult.resultado}`,
-          );
-        }
-      }
+      arcaHabilitada = await isFacturacionElectronicaHabilitada(tenantIdBigInt);
     } catch (err) {
-      console.error("[ARCA] Error no manejado al autorizar comprobante:", err);
+      console.error("[ARCA] No se pudo leer la configuración fiscal:", err);
+      errorConfiguracion = true;
+    }
+
+    if (errorConfiguracion) {
+      respuesta = respuestaFiscalSinEnvio("venta", "No", {
+        detalle: "no se pudo leer la configuración fiscal del comercio",
+      });
+    } else if (!arcaHabilitada) {
+      respuesta = respuestaFiscalSinEnvio("venta", "No aplica", {
+        mensaje: "La venta quedó registrada. El comercio no tiene ARCA habilitada.",
+      });
+    } else if (esDiferido) {
+      // La factura se autoriza recién al cobrarla (así no se pide CAE de una venta que puede no cobrarse)
+      respuesta = respuestaFiscalSinEnvio("venta", "No", {
+        mensaje:
+          "La venta quedó registrada; la factura se autorizará en ARCA cuando se cobre.",
+      });
+    } else {
+      const post = await autorizarPostCommit({
+        comprobanteId: resultado.Id,
+        tenantId: tenantIdBigInt,
+        sucursalId,
+        operacion: "venta",
+        usuarioId,
+      });
+      arcaResult = post.resultado;
+      respuesta = post;
     }
   }
 
-  return { comprobante: resultado, esDiferido, arcaResult };
+  return {
+    comprobante: resultado,
+    esDiferido,
+    /** Resultado crudo de ARCA (compatibilidad). `null` si no se llamó o si lanzó una excepción. */
+    arcaResult,
+    /** Estado fiscal real y uniforme (SPEC-FISC-003). */
+    fiscal: respuesta.fiscal,
+    /** Campos de siempre (`arcaStatus`, `arcaErrores`…) calculados desde el estado real. */
+    arcaCompat: respuesta.compat,
+  };
 }

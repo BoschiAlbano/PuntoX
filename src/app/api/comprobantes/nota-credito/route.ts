@@ -14,10 +14,9 @@ import { createNotaCredito } from "@/lib/services/comprobantes";
 import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
-import {
-  autorizarComprobante,
-  isFacturacionElectronicaHabilitada,
-} from "@/lib/services/facturacion.service";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
+import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
+import { respuestaFiscalSinEnvio } from "@/lib/facturacion/respuestaFiscal";
 import { calcularNotaCredito } from "@/lib/comprobantes/notaCredito";
 import {
   SELECT_ACREDITADO,
@@ -196,15 +195,19 @@ export async function POST(req: NextRequest) {
       { timeout: 30000 },
     );
 
-    // ARCA: si falla, la nota queda registrada y se puede reprocesar desde Caja
-    let arca = null;
-    if (arcaHabilitada) {
-      try {
-        arca = await autorizarComprobante(nota.Id, tenantId, sucursalId);
-      } catch (err) {
-        console.error("[ARCA] Error no manejado al autorizar la Nota de Crédito:", err);
-      }
-    }
+    // ARCA va después del commit y sin locks: si falla, la nota queda registrada y el
+    // bloque `fiscal` dice el estado real (verificar o reprocesar desde Caja, según el caso)
+    const { fiscal, compat } = arcaHabilitada
+      ? await autorizarPostCommit({
+          comprobanteId: nota.Id,
+          tenantId,
+          sucursalId,
+          operacion: "nota-credito",
+          usuarioId: usuario.Id,
+        })
+      : respuestaFiscalSinEnvio("nota-credito", "No aplica", {
+          mensaje: "La nota de crédito quedó registrada. El comercio no tiene ARCA habilitada.",
+        });
 
     return NextResponse.json(
       {
@@ -213,12 +216,10 @@ export async function POST(req: NextRequest) {
           numero: nota.Numero,
           total: Number(nota.Total),
           fecha: nota.Fecha.toISOString(),
-          arcaStatus: arca ? (arca.success ? "AUTORIZADO" : "RECHAZADO") : null,
-          cae: arca?.cae,
-          arcaErrores:
-            arca?.success === false
-              ? [arca.errores, arca.observaciones].filter(Boolean).join(" | ")
-              : undefined,
+          // Campos de siempre, calculados desde el estado real
+          ...compat,
+          // Estado fiscal uniforme (SPEC-FISC-003)
+          fiscal,
         },
       },
       { status: 201 },

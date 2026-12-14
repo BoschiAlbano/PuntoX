@@ -4,7 +4,7 @@
 |---|---|
 | **Identificador** | `SPEC-FISC-003` *(núcleo)* |
 | **Versión** | `1.3.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (1.3.0); sin `plan.md` ni `task.md`; no implementada |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (1.3.0); [plan](plan.md) aprobado el 11/12/2026 (D1 opción A, D2); [tareas](task.md) aprobadas el 11/12/2026; 🟢 implementada y ✅ **cerrada el 14/12/2026** (E2E completa en verde; gate para `COMPARTIDA` y `POR_USUARIO` cumplido) |
 | **Fecha de actualización** | 2026-12-10 |
 | **Clasificación** | Núcleo fiscal transversal de PuntoX; aplicable a todo tenant (comercios, proveedores y futuros módulos) sin depender de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Módulos relacionados** | Facturación Electrónica (ARCA WSFEv1), Ventas/POS, Cobros diferidos, Notas de Crédito y Débito, Comprobantes, Caja, Configuración fiscal, Roles y permisos |

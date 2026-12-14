@@ -22,6 +22,7 @@ Gestionar roles con permisos, crear empleados/usuarios, asignarles roles y verif
 - [x] **10.4** Verificar que el rol `"Rol Test E2E"` aparece en la tabla
 - [x] **10.5** Editar el rol → agregar permiso adicional → guardar → verificar
 - [x] **10.6** Intentar crear rol sin nombre → validación visible
+- [x] **10.17** (SPEC-FISC-003 T02) El formulario de rol ofrece los módulos **Comprobantes**, **Facturación** y **Supervisión fiscal**, cada uno con su ayuda y los niveles Página / Leer / Escribir; marcar la fila "Comprobantes" activa sus tres niveles sin tocar "Supervisión fiscal". No guarda el rol
 
 ### Usuarios/Empleados (`/empleados` → tab "Usuarios")
 
@@ -66,8 +67,8 @@ pnpm test:e2e -- e2e/journey/09-empleados-roles.spec.ts --project=chromium
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 11 (cubren las 16 tareas, más una limpieza)
-- **Tests pasando:** 11 / 11 (Chromium)
+- **Tests escritos:** 12 (cubren las 16 tareas, más una limpieza y el 10.17 de SPEC-FISC-003)
+- **Tests pasando:** 12 / 12 (Chromium, 14/12/2026)
 
 Notas: rol y empleado llevan un sufijo único por corrida y se eliminan al
 final; el empleado se crea con contraseña (no invitación, para no enviar

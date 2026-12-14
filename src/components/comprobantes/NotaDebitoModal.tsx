@@ -19,6 +19,8 @@ import {
 } from "@heroui/react";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
+import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
+import type { RespuestaFiscal } from "@/lib/facturacion/respuestaFiscal";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { ALICUOTAS_NOTA_DEBITO } from "@/lib/validations/notaDebito.schema";
 
@@ -97,14 +99,27 @@ export default function NotaDebitoModal({
       return data.comprobante as {
         id: number;
         numero: number;
-        arcaStatus: "AUTORIZADO" | "RECHAZADO" | null;
+        arcaStatus: "AUTORIZADO" | "RECHAZADO" | "PENDIENTE" | null;
         cae?: string;
         arcaErrores?: string;
+        /** Estado fiscal real (SPEC-FISC-003); puede faltar en un servidor viejo. */
+        fiscal?: RespuestaFiscal;
       };
     },
     onSuccess: (nota) => {
       const numero = String(nota.numero).padStart(8, "0");
-      if (nota.arcaStatus === "RECHAZADO") {
+      // Éxito solo en `Sí` y `No aplica`; advertencia en por verificar, no, inconsistente,
+      // pendiente y procesando; error en rechazada. Sin bloque `fiscal` (servidor viejo)
+      // se usan los campos de siempre.
+      const aviso = avisoFiscalDe(nota.fiscal);
+      if (aviso && !aviso.exitoso) {
+        addToast({
+          title: `Nota de Débito registrada: ${aviso.titulo}`,
+          description: aviso.mensaje,
+          color: aviso.tono,
+          timeout: 12000,
+        });
+      } else if (!aviso && nota.arcaStatus === "RECHAZADO") {
         addToast({
           title: "Nota de Débito registrada, pero ARCA la rechazó",
           description: `${nota.arcaErrores ?? "Sin detalle"}. Podés reprocesarla desde Caja.`,

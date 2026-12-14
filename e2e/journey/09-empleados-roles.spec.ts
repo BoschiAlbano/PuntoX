@@ -106,6 +106,53 @@ test.describe.serial("Fase 10 — Empleados y Roles", () => {
     await expect(page.getByRole("button", { name: "Crear rol" })).toBeDisabled();
   });
 
+  test("10.17 el formulario de roles ofrece los permisos fiscales nuevos (FISC-003 T02)", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/empleados/roles/nuevo");
+    await expect(page.getByPlaceholder("Ej: Supervisor de turno")).toBeVisible({
+      timeout: 30000,
+    });
+    const modulos = [
+      {
+        nombre: "Comprobantes",
+        ayuda: /reprocesar rechazados, autorizar pendientes y recuperar autorizaciones/,
+      },
+      {
+        nombre: "Facturación",
+        ayuda: /elegir cuándo solicitar la autorización en ARCA/,
+      },
+      {
+        nombre: "Supervisión fiscal",
+        ayuda: /resolver inconsistencias fiscales con motivo obligatorio/,
+      },
+    ];
+    for (const { nombre, ayuda } of modulos) {
+      // Fila del módulo: casilla de la fila, ayuda y los tres niveles (Página, Leer, Escribir)
+      await expect(
+        page.getByRole("checkbox", { name: nombre, exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(ayuda)).toBeVisible();
+      for (const nivel of ["Página", "Leer", "Escribir"]) {
+        const celda = page.getByRole("button", { name: `${nombre}: ${nivel}`, exact: true });
+        await expect(celda).toBeVisible();
+        await expect(celda).toHaveAttribute("aria-pressed", "false");
+      }
+    }
+
+    // Marcar la fila de "Comprobantes" activa sus tres niveles; no toca los otros módulos fiscales
+    await page.getByRole("checkbox", { name: "Comprobantes", exact: true }).check();
+    for (const nivel of ["Página", "Leer", "Escribir"]) {
+      await expect(
+        page.getByRole("button", { name: `Comprobantes: ${nivel}`, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        page.getByRole("button", { name: `Supervisión fiscal: ${nivel}`, exact: true }),
+      ).toHaveAttribute("aria-pressed", "false");
+    }
+    // Sin guardar: el rol no se crea (la limpieza no tiene nada que borrar)
+  });
+
   test("10.3 y 10.4 crear un rol con permisos → aparece en la tabla", async ({
     e2ePage: page,
   }) => {

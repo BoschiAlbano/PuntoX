@@ -20,7 +20,10 @@ Definidos en **un solo lugar**: `PERMISSION_DEFINITIONS` en `src/lib/constants/p
 | Módulo | page | get | set |
 |---|---|---|---|
 | `ventas`, `caja`, `productos`, `proveedores`, `compras`, `empleados`, `clientes`, `configuracion`, `sucursales` | ✅ | ✅ | ✅ |
+| `comprobantes`, `facturacion`, `facturacion_supervision` (SPEC-FISC-003) | ✅ | ✅ | ✅ |
 | `reportes`, `auditoria`, `analiticas` | ✅ | ✅ | — (solo lectura) |
+
+**Módulos fiscales** (detalle y aviso para roles existentes en [facturacion-afip.md](facturacion-afip.md#6-permisos)): `comprobantes:get` consulta comprobantes, historial fiscal y verifica en ARCA (solo lectura); `comprobantes:set` reprocesa, autoriza pendientes, recupera, corrige un comprobante rechazado y lanza el reproceso masivo; `facturacion:get` abre el tablero ARCA y `facturacion:set` elige la oportunidad de autorización; `facturacion_supervision:set` resuelve inconsistencias con motivo. Las rutas validan además el acceso a la sucursal **del comprobante**. Ningún rol existente recibe estos permisos solo.
 
 ### Roles (`Perfiles.Tipo`)
 | Tipo | Permisos |

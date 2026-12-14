@@ -63,6 +63,8 @@ import {
   TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
 import { createError } from "@/lib/errors/types";
+import { SimuladorArca } from "@/lib/facturacion/fiscal.testutils";
+import type { ArcaCredenciales } from "@/lib/services/wsfev1.client";
 
 const ACTIVO = process.env.CAJA_DB_TESTS === "1";
 const TIMEOUT = 600_000;
@@ -82,7 +84,11 @@ const ctrl = vi.hoisted(() => {
     const sep = process.env.DATABASE_URL.includes("?") ? "&" : "?";
     process.env.DATABASE_URL += `${sep}connection_limit=20&pool_timeout=60`;
   }
-  return { arcaHabilitada: false };
+  return {
+    arcaHabilitada: false,
+    /** WSFEv1 simulado (sin red): lo crea el `beforeAll` y el test decide cómo responde. */
+    sim: null as unknown as import("@/lib/facturacion/fiscal.testutils").SimuladorArca,
+  };
 });
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
@@ -106,9 +112,12 @@ vi.mock("@/lib/services/arca.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/arca.service")>()),
   getArcaConfig: vi.fn(),
   getPuntoVentaSucursal: vi.fn(),
-  getUltimoComprobanteAutorizado: vi.fn(),
-  autorizarVoucher: vi.fn(),
-  getVoucherInfo: vi.fn(),
+}));
+// WSFEv1 simulado (FISC-003): sólo se reemplaza la fábrica del cliente; el clasificador, las
+// validaciones y los errores tipados son los reales. Nada sale a la red.
+vi.mock("@/lib/services/wsfev1.client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/services/wsfev1.client")>()),
+  crearClienteWsfe: vi.fn((cred: ArcaCredenciales) => ctrl.sim.clientePara(cred)),
 }));
 
 // ---------------------------------------------------------------------------
@@ -129,6 +138,7 @@ const M = {} as {
   servicios: typeof import("@/lib/services/comprobantes");
   handler: typeof import("@/lib/errors/handler");
   facturacion: typeof import("@/lib/services/facturacion.service");
+  recuperacion: typeof import("@/lib/facturacion/recuperacion");
   arca: typeof import("@/lib/services/arca.service");
   auth: typeof import("@/lib/auth/getAuthUser");
 };
@@ -138,6 +148,10 @@ const M = {} as {
 // ---------------------------------------------------------------------------
 
 const NOMBRE_TENANT = "CAJA-001 concurrencia";
+/** CUIT ficticio de la sección 10 (ARCA simulado): distinto del de los otros archivos de concurrencia. */
+const CUIT_ARCA = "20300040049";
+/** Factura B según ARCA (el tipo local 2). */
+const CBTE_TIPO_FACTURA_B = 6;
 
 interface U {
   key: string;
@@ -729,6 +743,14 @@ async function verificarSinCierreParcial(cajaId: bigint) {
 
 async function purgarTransaccional(tenantId: bigint) {
   const t = tenantId;
+  // Fiscal (FISC-003): eventos, reserva de la serie y intentos antes de la factura y del comprobante.
+  await prisma.eventoIntentoFiscal.deleteMany({ where: { TenantId: t } });
+  await prisma.$executeRaw`
+    UPDATE "SerieFiscal" SET "ReservaActivaIntentoId" = NULL
+    WHERE "CuitEmisor" = ${CUIT_ARCA}
+       OR "Id" IN (SELECT "SerieFiscalId" FROM "IntentoFacturaElectronica" WHERE "TenantId" = ${t} AND "SerieFiscalId" IS NOT NULL)`;
+  await prisma.intentoFacturaElectronica.deleteMany({ where: { TenantId: t } });
+  await prisma.serieFiscal.deleteMany({ where: { CuitEmisor: CUIT_ARCA } });
   await prisma.formaPago_CtaCte.deleteMany({ where: { FormaPago: { TenantId: t } } });
   await prisma.formaPago_Tarjeta.deleteMany({ where: { FormaPago: { TenantId: t } } });
   await prisma.formaPago_Cheque.deleteMany({ where: { FormaPago: { TenantId: t } } });
@@ -1004,9 +1026,7 @@ async function resetear() {
   ctrl.arcaHabilitada = false;
   vi.mocked(M.arca.getArcaConfig).mockReset();
   vi.mocked(M.arca.getPuntoVentaSucursal).mockReset();
-  vi.mocked(M.arca.getUltimoComprobanteAutorizado).mockReset();
-  vi.mocked(M.arca.autorizarVoucher).mockReset();
-  vi.mocked(M.arca.getVoucherInfo).mockReset();
+  ctrl.sim.reiniciar();
 
   await Promise.all([
     prisma.caja.updateMany({
@@ -1070,6 +1090,7 @@ describe.skipIf(!ACTIVO)(
           "DATABASE_URL es el valor por defecto de los tests: cargá el .env de DEV antes de correr CAJA_DB_TESTS=1",
         );
       }
+      ctrl.sim = new SimuladorArca();
       ({ default: prisma } = await import("@/DB/prisma"));
       M.caja = await import("@/app/api/caja/route");
       M.comprobantes = await import("@/app/api/comprobantes/route");
@@ -1082,6 +1103,7 @@ describe.skipIf(!ACTIVO)(
       M.servicios = await import("@/lib/services/comprobantes");
       M.handler = await import("@/lib/errors/handler");
       M.facturacion = await import("@/lib/services/facturacion.service");
+      M.recuperacion = await import("@/lib/facturacion/recuperacion");
       M.arca = await import("@/lib/services/arca.service");
       M.auth = await import("@/lib/auth/getAuthUser");
 
@@ -2173,24 +2195,25 @@ describe.skipIf(!ACTIVO)(
     });
 
     // -----------------------------------------------------------------------
-    describe("10. Regresión fiscal con mocks (nunca ARCA real)", () => {
-      it("ARCA se autoriza después del commit y sin locks; si falla queda PENDIENTE, no se reemite y el cierre no depende de ARCA", async () => {
+    describe("10. Regresión fiscal con ARCA simulado (nunca ARCA real)", () => {
+      it("ARCA se autoriza después del commit y sin locks; si no responde queda Por verificar, no se reemite y el cierre no depende de ARCA", async () => {
         ctrl.arcaHabilitada = true;
         const arca = M.arca;
         vi.mocked(arca.getArcaConfig).mockResolvedValue({
-          cuit: 20111111112,
+          cuit: Number(CUIT_ARCA),
           cert: "cert-mock",
           key: "key-mock",
           production: false,
         });
         vi.mocked(arca.getPuntoVentaSucursal).mockResolvedValue(9);
-        let ultimoAutorizado = 100;
-        vi.mocked(arca.getUltimoComprobanteAutorizado).mockImplementation(async () => ultimoAutorizado);
+        const serie = { cuit: CUIT_ARCA, produccion: false, pv: 9, tipo: CBTE_TIPO_FACTURA_B };
+        // ARCA ya tiene autorizado hasta el 100: el próximo número es el 101
+        ctrl.sim.sembrar(serie, 100);
 
         const observado = { llamadas: 0, lockLibre: false, comprobantes: 0, pagos: 0, movimientos: 0 };
         // Las filas se cuentan como diferencia contra el estado previo (otros escenarios dejan filas en el comercio).
         const base = await contarFilas();
-        vi.mocked(arca.autorizarVoucher).mockImplementation(async () => {
+        ctrl.sim.alSolicitar(async () => {
           observado.llamadas += 1;
           // Desde otra conexión: la venta ya está confirmada y su lock de sucursal liberado.
           observado.lockLibre = await lockLibre(claveCajaSucursal(F.tenantId, F.suc.D));
@@ -2198,8 +2221,8 @@ describe.skipIf(!ACTIVO)(
           observado.comprobantes = f.comprobantes - base.comprobantes;
           observado.pagos = f.formasPago - base.formasPago;
           observado.movimientos = f.movimientos - base.movimientos;
-          // Resultado incierto: el SDK corta por timeout.
-          throw new Error("ETIMEDOUT simulado: ARCA no respondió");
+          // Resultado incierto: el cliente corta por timeout aunque ARCA sí lo procesó.
+          return { tipo: "timeout" as const, procesa: true };
         });
 
         const apertura = await abrir(F.u.c1, F.suc.D, 500);
@@ -2207,11 +2230,14 @@ describe.skipIf(!ACTIVO)(
         const cajaId = BigInt(apertura.body.caja.Id);
 
         const venta = await vender(F.u.c1, F.suc.D, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 1000 }]);
-        anotar(`10 venta con ARCA caído: ${venta.status} (${venta.ms} ms) arcaStatus=${venta.body?.comprobante?.arcaStatus}`);
+        anotar(`10 venta con ARCA caído: ${venta.status} (${venta.ms} ms) estadoVisible=${venta.body?.comprobante?.fiscal?.estadoVisible}`);
         // La venta sigue siendo válida aunque ARCA no conteste.
         expect(venta.status).toBe(201);
-        expect(venta.body.comprobante.arcaStatus).toBe("RECHAZADO");
-        expect(String(venta.body.comprobante.arcaErrores)).toMatch(/PENDIENTE/);
+        expect(venta.body.comprobante.fiscal.estadoVisible).toBe("Por verificar");
+        // Compatibilidad: sin CAE nunca es AUTORIZADO ni RECHAZADO (un timeout no es un rechazo de ARCA)
+        expect(venta.body.comprobante.arcaStatus).toBe("PENDIENTE");
+        expect(venta.body.comprobante.fiscal.cae).toBeUndefined();
+        expect(String(venta.body.comprobante.arcaErrores)).toMatch(/verificar/i);
         expect(observado.llamadas).toBe(1);
         // Post-commit: sin lock de sucursal y con la venta, su pago y su movimiento ya confirmados.
         expect(observado.lockLibre).toBe(true);
@@ -2222,6 +2248,7 @@ describe.skipIf(!ACTIVO)(
         const comprobanteId = BigInt(venta.body.comprobante.id);
         const fe = await prisma.facturaElectronica.findUniqueOrThrow({ where: { ComprobanteId: comprobanteId } });
         expect(fe.Estado).toBe("PENDIENTE");
+        expect(fe.EstadoTecnico).toBe("RESULTADO_INCIERTO");
         expect(fe.CbteNumero).toBe(101);
         const factura = await prisma.comprobante_Factura.findUniqueOrThrow({ where: { Id: comprobanteId } });
         expect(factura.Estado).toBe(ESTADO_FACTURA.CONFIRMADO); // el cobro no depende de ARCA
@@ -2235,39 +2262,32 @@ describe.skipIf(!ACTIVO)(
         const fotoCaja = JSON.stringify(cajaCerrada);
         const fotoFilas = await contarFilas();
 
-        // Recuperación 1: ARCA ya procesó el número pero la consulta falla -> sigue PENDIENTE, sin reemitir.
-        ultimoAutorizado = 101;
-        vi.mocked(arca.getVoucherInfo).mockRejectedValue(new Error("consulta caída"));
-        const r1 = await M.facturacion.autorizarComprobante(comprobanteId, F.tenantId, F.suc.D);
-        expect(r1.success).toBe(false);
-        expect(r1.errores).toMatch(/No se pudo verificar/);
+        // Recuperación 1: la consulta a ARCA falla -> sigue Por verificar, con el número reservado y sin reemitir.
+        ctrl.sim.alSolicitar(undefined);
+        ctrl.sim.alConsultar(() => ({ tipo: "error", error: new Error("consulta caída") }));
+        const r1 = await M.recuperacion.recuperarAutorizacion(comprobanteId, F.tenantId, F.u.admin.id);
+        expect(r1).toMatchObject({ success: false, accion: "ERROR_CONSULTA", estadoVisible: "Por verificar" });
         const fe1 = await prisma.facturaElectronica.findUniqueOrThrow({ where: { ComprobanteId: comprobanteId } });
         expect(fe1.Id).toBe(fe.Id);
         expect(fe1.Estado).toBe("PENDIENTE");
         expect(fe1.CbteNumero).toBe(101);
-        expect(arca.autorizarVoucher).toHaveBeenCalledTimes(1);
+        expect(ctrl.sim.solicitudesDe(serie)).toHaveLength(1);
 
         // Recuperación 2: la consulta confirma que es nuestro comprobante -> se recupera el CAE sin reemitir.
-        vi.mocked(arca.getVoucherInfo).mockResolvedValue({
-          ResultGet: {
-            ImpTotal: 1000,
-            DocTipo: fe.DocTipo,
-            DocNro: Number(fe.DocNro),
-            CodAutorizacion: "70123456789012",
-            FchVto: "20261231",
-          },
-        });
-        const r2 = await M.facturacion.autorizarComprobante(comprobanteId, F.tenantId, F.suc.D);
-        expect(r2.success).toBe(true);
-        expect(r2.cae).toBe("70123456789012");
-        expect(arca.autorizarVoucher).toHaveBeenCalledTimes(1);
+        ctrl.sim.alConsultar(undefined);
+        const caeArca = ctrl.sim.emisionesDe(serie)[0].cae;
+        const r2 = await M.recuperacion.recuperarAutorizacion(comprobanteId, F.tenantId, F.u.admin.id);
+        expect(r2).toMatchObject({ success: true, accion: "CONSOLIDADO", cae: caeArca });
+        expect(ctrl.sim.solicitudesDe(serie)).toHaveLength(1);
         const fe2 = await prisma.facturaElectronica.findUniqueOrThrow({ where: { ComprobanteId: comprobanteId } });
         expect(fe2.Estado).toBe("AUTORIZADO");
+        expect(fe2.CbteNumero).toBe(101);
 
         // Ya autorizada: otra llamada devuelve el CAE guardado y tampoco reemite.
         const r3 = await M.facturacion.autorizarComprobante(comprobanteId, F.tenantId, F.suc.D);
         expect(r3.success).toBe(true);
-        expect(arca.autorizarVoucher).toHaveBeenCalledTimes(1);
+        expect(r3.cae).toBe(caeArca);
+        expect(ctrl.sim.solicitudesDe(serie)).toHaveLength(1);
 
         // La recuperación fiscal no cambió la caja cerrada, ni sus pagos, ni sus movimientos.
         const cajaDespues = await prisma.caja.findUniqueOrThrow({ where: { Id: cajaId } });

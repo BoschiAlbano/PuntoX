@@ -34,6 +34,7 @@ Las personas que usan el sistema en un comercio: su ficha, su usuario de acceso,
 
 - Un rol (`Perfiles`) tiene nombre, descripción, **tipo** (`ADMINISTRADOR` o `EMPLEADO`) y una lista de permisos (`PerfilPermiso`).
 - `ADMINISTRADOR` tiene todos los permisos; `EMPLEADO`, los que se le marquen.
+- **Permisos fiscales** (SPEC-FISC-003): el formulario del rol suma `comprobantes`, `facturacion` y `facturacion_supervision`, con su ayuda. **Los roles existentes no los reciben solos:** reprocesar, autorizar pendientes, recuperar, corregir un comprobante rechazado y el reproceso masivo piden ahora `comprobantes:set` (antes `ventas:set`), así que hay que marcarlo en el rol de quien lo necesite. Ver [facturacion-afip.md](facturacion-afip.md#6-permisos).
 - Un administrador de comercio **no puede** crear ni cambiar un rol a tipo `SUPERADMIN`.
 - No se puede eliminar un rol con usuarios asignados ni un rol del sistema.
 - Al cambiar los permisos de un rol, los usuarios los reciben en su JWT (`POST /api/auth/sync-permissions` o el recálculo de `getAuthContext`).

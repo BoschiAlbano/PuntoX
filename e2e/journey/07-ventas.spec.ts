@@ -93,6 +93,8 @@ async function cobrarEnEfectivo(page: Page, importe: string) {
   const creada = await respuesta;
   expect(creada.status()).toBe(201);
   const { comprobante } = await creada.json();
+  // SPEC-FISC-003: la respuesta trae el estado fiscal real. El comercio E2E no usa ARCA.
+  expect(comprobante.fiscal?.estadoVisible).toBe("No aplica");
   return comprobante as {
     id: number;
     numero: number;
@@ -101,6 +103,12 @@ async function cobrarEnEfectivo(page: Page, importe: string) {
     letra: string | null;
   };
 }
+
+/** Avisos fiscales de advertencia o error: con ARCA sin usar no deben aparecer nunca. */
+const avisoFiscalAdverso = (page: Page) =>
+  page.getByText(
+    /ARCA rechazó|por verificar en ARCA|sin autorizar en ARCA|inconsistente con ARCA|pendiente en ARCA|en proceso en ARCA/i,
+  );
 
 test.describe.serial("Fase 8 — Ventas", () => {
   test("preparación: segundo producto y stock para vender", async ({
@@ -200,7 +208,11 @@ test.describe.serial("Fase 8 — Ventas", () => {
     const { comprobante } = await creada.json();
     factura = { id: comprobante.id, numero: comprobante.numero };
     expect(comprobante.total).toBe(2700);
+    // SPEC-FISC-003 (T11/T12): estado fiscal real en la respuesta y toast de éxito, sin avisos de ARCA
+    expect(comprobante.fiscal?.estadoVisible).toBe("No aplica");
+    expect(comprobante.arcaStatus ?? null).toBeNull();
     await expect(page.getByText(/Venta registrada/).first()).toBeVisible();
+    await expect(avisoFiscalAdverso(page)).toHaveCount(0);
 
     // 8.15 el comprobante
     await page.goto(`/comprobantes/${factura.id}`);
@@ -301,6 +313,8 @@ test.describe.serial("Fase 8 — Ventas", () => {
   });
 
   test("Nota de Débito sobre la factura", async ({ e2ePage: page }) => {
+    // Cuatro cargas del detalle más la emisión: con la base remota pasa de 30 s
+    test.setTimeout(90_000);
     test.skip(!factura, "Necesita la factura del test anterior");
     await page.goto(`/comprobantes/${factura!.id}`);
     await page
@@ -310,7 +324,19 @@ test.describe.serial("Fase 8 — Ventas", () => {
     await modal.getByLabel("Concepto").fill("Recargo E2E");
     await modal.getByLabel(/^Importe/).fill("121");
     await modal.getByRole("radio", { name: "Efectivo" }).check({ force: true });
+    const respuestaNota = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/comprobantes/nota-debito") &&
+        r.request().method() === "POST",
+      { timeout: 30000 },
+    );
     await modal.getByRole("button", { name: /^Emitir/ }).click();
+    // SPEC-FISC-003 (T11): la nota devuelve el estado fiscal real; sin ARCA, `No aplica`
+    const notaDebito = await respuestaNota;
+    expect(notaDebito.status(), await notaDebito.text()).toBe(201);
+    expect(
+      (await notaDebito.json()).comprobante.fiscal?.estadoVisible,
+    ).toBe("No aplica");
 
     await page.waitForURL(
       (u) =>
@@ -323,6 +349,7 @@ test.describe.serial("Fase 8 — Ventas", () => {
     });
     await expect(page.getByText(/Corrige a/).first()).toBeVisible();
     await expect(page.getByText(/121,00/).first()).toBeVisible();
+    await expect(avisoFiscalAdverso(page)).toHaveCount(0);
 
     // La factura la muestra en su lista
     await page.goto(`/comprobantes/${factura!.id}`);
@@ -364,7 +391,19 @@ test.describe("Fase 8 — Nota de Crédito", () => {
     await expect(emitir).toBeDisabled(); // más de lo facturado
     await cantidad.fill("1");
     await expect(emitir).toContainText("1.500,00");
+    const respuestaNota = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/comprobantes/nota-credito") &&
+        r.request().method() === "POST",
+      { timeout: 30000 },
+    );
     await emitir.click();
+    // SPEC-FISC-003 (T11): la nota devuelve el estado fiscal real; sin ARCA, `No aplica`
+    const notaCredito = await respuestaNota;
+    expect(notaCredito.status(), await notaCredito.text()).toBe(201);
+    expect(
+      (await notaCredito.json()).comprobante.fiscal?.estadoVisible,
+    ).toBe("No aplica");
 
     // Va a la nota emitida, con la letra y la factura que corrige
     await page.waitForURL(

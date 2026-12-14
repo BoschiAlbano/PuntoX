@@ -6,7 +6,7 @@ El turno de caja de cada sucursal: apertura con fondo inicial, todo el dinero qu
 
 Es **núcleo general de PuntoX** ([SPEC-CAJA-001](../../Specs/portal-proveedores/caja-compartida/spec.md) y [SPEC-CAJA-002](../../Specs/portal-proveedores/caja-por-usuario/spec.md), implementadas en DEV el 10–11/12/2026): lo usa todo comercio, sin mirar `Tenant.Tipo` ni si tiene el Portal de Proveedores. Cada sucursal tiene una modalidad de caja y toda operación de plata pasa por el mismo resolver de sesión.
 
-> **Gate fiscal (regla de proceso):** `TURNO_UNICO` es la modalidad predeterminada y la única que conserva el comportamiento de siempre. **`COMPARTIDA` y `POR_USUARIO` no se usan con clientes reales hasta implementar y verificar [SPEC-FISC-003](../../Specs/integridad-concurrencia-fiscal/spec.md).** Es una regla de proceso: no hay interruptor ni flag en el código (descartado en SPEC-CAJA-002, D2); hoy todo es desarrollo y las tres modalidades se pueden elegir. La migración está aplicada solo en la base de prueba; SPEC-CAJA-002 no tiene migración propia.
+> **Gate fiscal (regla de proceso):** `TURNO_UNICO` es la modalidad predeterminada y la única que conserva el comportamiento de siempre. **El gate fiscal [SPEC-FISC-003](../../Specs/integridad-concurrencia-fiscal/spec.md) está cumplido (14/12/2026): `COMPARTIDA` y `POR_USUARIO` pueden usarse con clientes**, conviene medir antes la latencia real a la base (ver [ROADMAP](../ROADMAP.md)). Varias cajas de una misma sucursal comparten el punto de venta de ARCA y se serializan en la serie fiscal (ver [facturacion-afip.md](facturacion-afip.md#5-integridad-y-concurrencia-fiscal-spec-fisc-003)). Es una regla de proceso: no hay interruptor ni flag en el código (descartado en SPEC-CAJA-002, D2); hoy todo es desarrollo y las tres modalidades se pueden elegir. La migración está aplicada solo en la base de prueba; SPEC-CAJA-002 no tiene migración propia.
 
 ---
 
@@ -101,7 +101,7 @@ Contrato completo (permisos por capacidades, códigos y cuerpos) en [docs/API.md
 | `/api/gastos` | GET · POST · PUT · DELETE | `caja:get` / `caja:set` | Gastos de la caja de la sucursal, con autor |
 | `/api/conceptos-gastos` | GET · POST | `caja:get` / `caja:set` | Conceptos de gasto |
 | `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro de la sucursal activa (puesto de caja separado) |
-| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente (y autorizarla en ARCA) |
+| `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente (y autorizarla en ARCA, con el estado fiscal real en el bloque `fiscal`) |
 | `/api/tarjetas` | GET | `caja:get` | Tarjetas para los pagos |
 | `/api/configuracion` · `/api/sucursales*` | GET · PUT / PATCH | permisos de configuración y sucursales | Modalidad predeterminada y propia/heredada/efectiva |
 

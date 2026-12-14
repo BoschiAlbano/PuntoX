@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PermisoError } from "@/lib/requirePermiso";
+import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
 import {
   ALL_PERMISSIONS,
   GET_PERMISSIONS,
@@ -17,9 +18,15 @@ import * as certificados from "./configuracion/fiscal/certificados/route";
 import * as puntosVenta from "./configuracion/fiscal/puntos-venta/route";
 import * as arcaVerificar from "./configuracion/fiscal/arca/verificar/route";
 import * as comprobantes from "./comprobantes/route";
+import * as dashboardArca from "./dashboard/arca/route";
 import * as enlaceComprobante from "./comprobantes/enlace/route";
 import * as reprocesar from "./facturacion/electronica/[id]/reprocesar/route";
+import * as verificarFiscal from "./facturacion/electronica/[id]/verificar/route";
+import * as recuperarFiscal from "./facturacion/electronica/[id]/recuperar/route";
+import * as resolverFiscal from "./facturacion/electronica/[id]/resolver/route";
+import * as intentosFiscal from "./facturacion/electronica/[id]/intentos/route";
 import * as bulkReprocesar from "./facturacion/electronica/bulk-reprocesar/route";
+import * as lotesFiscales from "./facturacion/lotes/[id]/route";
 import * as onboarding from "./onboarding/complete/route";
 import * as tenant from "./tenant/route";
 import * as roles from "./roles/route";
@@ -29,6 +36,11 @@ import * as cajasConsolidado from "./cajas/consolidado/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
+// FISC-003 T10: el tablero ARCA releería permisos y sucursal de la base; acá se mockea el resolver
+vi.mock("@/lib/facturacion/autorizacionFiscal", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/facturacion/autorizacionFiscal")>()),
+  resolverAutorizacionFiscal: vi.fn(),
+}));
 
 const req = (method: string) =>
   new NextRequest("http://localhost/api/x", { method, body: method === "GET" || method === "DELETE" ? undefined : "{}" });
@@ -41,17 +53,62 @@ const casos: [string, Handler, string, string][] = [
   ["GET puntos de venta", puntosVenta.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   ["PUT puntos de venta", puntosVenta.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
   ["GET verificar ARCA", arcaVerificar.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
-  ["PATCH comprobante rechazado", comprobantes.PATCH, "PATCH", SET_PERMISSIONS.VENTAS],
+  // FISC-003 T10: corregir fecha/tipo pasa de ventas:set a comprobantes:set (además se valida la sucursal del comprobante)
+  ["PATCH comprobante rechazado", comprobantes.PATCH, "PATCH", SET_PERMISSIONS.COMPROBANTES],
+  // El detalle sigue con ventas:get (FIS-D09); el acceso a la sucursal del comprobante se relee en la ruta
+  ["GET detalle del comprobante", comprobantes.GET, "GET", GET_PERMISSIONS.VENTAS],
   ["GET link del comprobante", enlaceComprobante.GET, "GET", GET_PERMISSIONS.VENTAS],
   ["POST link del comprobante", enlaceComprobante.POST, "POST", SET_PERMISSIONS.VENTAS],
   ["DELETE link del comprobante", enlaceComprobante.DELETE, "DELETE", SET_PERMISSIONS.VENTAS],
+  // FISC-003 T08: las rutas individuales de facturación electrónica; además del permiso de sesión,
+  // cada una relee capacidades y acceso a la sucursal DEL comprobante (ver sus tests)
   [
     "POST reprocesar factura",
     (r) => (reprocesar.POST as Handler)(r, { params: Promise.resolve({ id: "1" }) }),
     "POST",
-    SET_PERMISSIONS.VENTAS,
+    SET_PERMISSIONS.COMPROBANTES,
   ],
-  ["POST reprocesar en lote", bulkReprocesar.POST, "POST", SET_PERMISSIONS.VENTAS],
+  [
+    "POST verificar en ARCA",
+    (r) => (verificarFiscal.POST as Handler)(r, { params: Promise.resolve({ id: "1" }) }),
+    "POST",
+    GET_PERMISSIONS.COMPROBANTES,
+  ],
+  [
+    "POST recuperar autorización",
+    (r) => (recuperarFiscal.POST as Handler)(r, { params: Promise.resolve({ id: "1" }) }),
+    "POST",
+    SET_PERMISSIONS.COMPROBANTES,
+  ],
+  [
+    "POST resolver inconsistencia",
+    (r) => (resolverFiscal.POST as Handler)(r, { params: Promise.resolve({ id: "1" }) }),
+    "POST",
+    SET_PERMISSIONS.FACTURACION_SUPERVISION,
+  ],
+  [
+    "GET historial fiscal (intentos)",
+    (r) => (intentosFiscal.GET as Handler)(r, { params: Promise.resolve({ id: "1" }) }),
+    "GET",
+    GET_PERMISSIONS.COMPROBANTES,
+  ],
+  // FISC-003 T09: el masivo crea un lote (comprobantes:set, ya no ventas:set); su progreso y su
+  // cancelación tienen permiso propio. `POST /api/facturacion/lotes/[id]/continuar` y
+  // `GET /api/cron/lotes-fiscales` NO están acá a propósito: no usan sesión, se firman con
+  // CRON_SECRET (ver sus tests: 401 sin firma).
+  ["POST reprocesar en lote (crea un lote)", bulkReprocesar.POST, "POST", SET_PERMISSIONS.COMPROBANTES],
+  [
+    "GET progreso del lote",
+    (r) => (lotesFiscales.GET as Handler)(r, { params: Promise.resolve({ id: "1" }) }),
+    "GET",
+    GET_PERMISSIONS.COMPROBANTES,
+  ],
+  [
+    "PATCH cancelar lote",
+    (r) => (lotesFiscales.PATCH as Handler)(r, { params: Promise.resolve({ id: "1" }) }),
+    "PATCH",
+    SET_PERMISSIONS.COMPROBANTES,
+  ],
   ["POST completar onboarding", onboarding.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
   ["PUT nombre del comercio", tenant.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
   // CAJA-001 T04: el cambio de permisos y la baja de un rol toman el lock auth-rol
@@ -86,6 +143,36 @@ describe("permisos de rutas corregidas en la revisión", () => {
   });
 });
 
+// El tablero ARCA no fija un permiso en getAuthContext (es "facturacion:get" O "comprobantes:get"):
+// lo decide la ruta con los permisos releídos de la base. Por eso no entra en `casos`.
+describe("GET tablero ARCA (FISC-003 T10)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, sucursalId: 4, usuarioId: 8 } as any);
+  });
+
+  it.each([
+    ["sin facturacion:get ni comprobantes:get", { permisos: ["ventas:get", "comprobantes:set"], accesoSucursal: true }],
+    ["con el permiso pero sin acceso a la sucursal activa", { permisos: ["facturacion:get"], accesoSucursal: false }],
+  ])("%s responde 403", async (_nombre, autorizacion) => {
+    vi.mocked(resolverAutorizacionFiscal).mockResolvedValue({
+      esAdministrador: false,
+      esSuperAdmin: false,
+      ...autorizacion,
+    } as any);
+
+    const res = await dashboardArca.GET(req("GET"));
+
+    expect(res.status).toBe(403);
+    expect(vi.mocked(getAuthContext).mock.calls[0][0]).not.toHaveProperty("permission");
+    expect(resolverAutorizacionFiscal).toHaveBeenCalledWith(expect.anything(), {
+      tenantId: 1,
+      usuarioId: 8,
+      sucursalId: 4,
+    });
+  });
+});
+
 describe("módulo caja_supervision (CAJA-001 T04)", () => {
   it("está en el catálogo con sus tres niveles", () => {
     expect(PAGE_PERMISSIONS.CAJA_SUPERVISION).toBe("caja_supervision:page");
@@ -103,5 +190,32 @@ describe("módulo caja_supervision (CAJA-001 T04)", () => {
   it("es independiente de caja: no comparte claves con el módulo Caja", () => {
     expect(GET_PERMISSIONS.CAJA_SUPERVISION).not.toBe(GET_PERMISSIONS.CAJA);
     expect(SET_PERMISSIONS.CAJA_SUPERVISION).not.toBe(SET_PERMISSIONS.CAJA);
+  });
+});
+
+describe("módulos fiscales (FISC-003 T02)", () => {
+  const modulos = ["comprobantes", "facturacion", "facturacion_supervision"] as const;
+
+  it("están en el catálogo con page, get y set", () => {
+    expect(PAGE_PERMISSIONS.COMPROBANTES).toBe("comprobantes:page");
+    expect(GET_PERMISSIONS.FACTURACION).toBe("facturacion:get");
+    expect(SET_PERMISSIONS.FACTURACION_SUPERVISION).toBe("facturacion_supervision:set");
+    for (const modulo of modulos) {
+      expect(ALL_PERMISSIONS).toEqual(
+        expect.arrayContaining([`${modulo}:page`, `${modulo}:get`, `${modulo}:set`]),
+      );
+    }
+  });
+
+  it("son independientes entre sí y de ventas/caja/configuración", () => {
+    const sets = [
+      SET_PERMISSIONS.COMPROBANTES,
+      SET_PERMISSIONS.FACTURACION,
+      SET_PERMISSIONS.FACTURACION_SUPERVISION,
+      SET_PERMISSIONS.VENTAS,
+      SET_PERMISSIONS.CAJA,
+      SET_PERMISSIONS.CONFIGURACION,
+    ];
+    expect(new Set(sets).size).toBe(sets.length);
   });
 });

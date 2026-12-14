@@ -32,6 +32,42 @@ export const PERMISSION_DEFINITIONS = {
     get: "caja_supervision:get",
     set: "caja_supervision:set",
   },
+  /**
+   * Comprobantes (SPEC-FISC-003). page: navegación; get: consultar comprobantes,
+   * historial de intentos fiscales y verificar en ARCA (solo lectura); set:
+   * reprocesar, autorizar pendientes y recuperar autorizaciones. No resuelve
+   * inconsistencias fiscales (eso es `facturacion_supervision`).
+   */
+  COMPROBANTES: {
+    module: "comprobantes",
+    label: "Comprobantes",
+    page: "comprobantes:page",
+    get: "comprobantes:get",
+    set: "comprobantes:set",
+  },
+  /**
+   * Facturación electrónica (SPEC-FISC-003). get: tablero y alertas fiscales;
+   * set: elegir la oportunidad de autorización ("Solicitar autorización en ARCA")
+   * en operaciones elegibles. No da resolución de inconsistencias.
+   */
+  FACTURACION: {
+    module: "facturacion",
+    label: "Facturación",
+    page: "facturacion:page",
+    get: "facturacion:get",
+    set: "facturacion:set",
+  },
+  /**
+   * Supervisión fiscal (SPEC-FISC-003). get: auditar series bloqueadas e
+   * inconsistencias; set: resolver inconsistencias con motivo obligatorio.
+   */
+  FACTURACION_SUPERVISION: {
+    module: "facturacion_supervision",
+    label: "Supervisión fiscal",
+    page: "facturacion_supervision:page",
+    get: "facturacion_supervision:get",
+    set: "facturacion_supervision:set",
+  },
   PRODUCTOS: {
     module: "productos",
     label: "Productos",
@@ -207,7 +243,27 @@ export function getModuleLabel(module: PermissionModule): string {
   return PERMISSION_MODULE_LABELS[module] ?? module;
 }
 
+/** Descripciones específicas (las claves fiscales necesitan más que "Acceso a Modificar"). */
+const DESCRIPCIONES_ESPECIFICAS: Record<string, string> = {
+  "comprobantes:page": "Ver la pantalla de comprobantes",
+  "comprobantes:get":
+    "Consultar comprobantes, su historial de intentos fiscales y verificar en ARCA (solo lectura)",
+  "comprobantes:set":
+    "Reprocesar comprobantes rechazados, autorizar pendientes y recuperar autorizaciones en ARCA",
+  "facturacion:page": "Ver la sección de facturación electrónica",
+  "facturacion:get": "Consultar el tablero y las alertas de facturación electrónica",
+  "facturacion:set":
+    "Elegir cuándo solicitar la autorización en ARCA en las operaciones elegibles (no resuelve inconsistencias)",
+  "facturacion_supervision:page": "Ver la sección de supervisión fiscal",
+  "facturacion_supervision:get":
+    "Auditar series fiscales bloqueadas e inconsistencias con ARCA",
+  "facturacion_supervision:set":
+    "Resolver inconsistencias fiscales con motivo obligatorio",
+};
+
 export function getPermissionDescription(permission: string): string {
+  const especifica = DESCRIPCIONES_ESPECIFICAS[permission];
+  if (especifica) return especifica;
   const [module, level] = permission.split(":");
   const label = PERMISSION_MODULE_LABELS[module as PermissionModule] ?? module;
 

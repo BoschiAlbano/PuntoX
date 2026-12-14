@@ -29,7 +29,7 @@ Datos **del día y de la sucursal activa**; se refrescan cada 2 minutos (`src/ho
 | Medios de pago | `/api/dashboard/payment-methods` | Cobranza del día por medio de pago (incluye ND, descuenta NC) |
 | Más vendidos | `/api/dashboard/top-products` | Top del día |
 | Alertas | `/api/dashboard/low-stock` | La tarjeta abre la lista de inventario crítico (stock ≤ mínimo) |
-| Comprobantes ARCA | `/api/dashboard/arca` | Pendientes y rechazados de la sucursal en los últimos 5 días (llevan a Caja) y estado de la configuración |
+| Comprobantes ARCA | `/api/dashboard/arca` | Comprobantes de la sucursal de los últimos 5 días contados por estado visible (`Sí`, `No`, `Pendiente`, `Procesando`, `Rechazada`, `Por verificar`, `Inconsistente`, `No aplica`; los pendientes y rechazados llevan a Caja) y estado de la configuración. Pide `facturacion:get` o `comprobantes:get` (ADMINISTRADOR y SUPERADMIN, siempre) |
 
 Las rutas de `/api/dashboard/*` piden solo sesión: cualquier empleado ve el resumen de su sucursal (decisión del 27/11/2026).
 

@@ -97,8 +97,8 @@ const bloque = {
   sucursalId: 0,
   cajaAdmin: null as { id: number; fondo: number } | null,
   cajaCajero: null as { id: number; fondo: number } | null,
-  ventaAdmin: null as { id: number; total: number } | null,
-  ventaCajero: null as { id: number; total: number } | null,
+  ventaAdmin: null as { id: number; numero: number; total: number } | null,
+  ventaCajero: null as { id: number; numero: number; total: number } | null,
   cajero: null as { page: Page; cerrar: () => Promise<void> } | null,
 };
 
@@ -433,7 +433,9 @@ async function vender(page: Page, unidades: number) {
   expect(creada.status(), await creada.text()).toBe(201);
   const { comprobante } = await creada.json();
   expect(comprobante.total).toBe(total);
-  return { id: Number(comprobante.id), total };
+  // SPEC-FISC-003: la venta devuelve el estado fiscal real; el comercio E2E no usa ARCA
+  expect(comprobante.fiscal?.estadoVisible).toBe("No aplica");
+  return { id: Number(comprobante.id), numero: Number(comprobante.numero), total };
 }
 
 /**
@@ -830,6 +832,56 @@ test.describe.serial("Fase 7 — Caja", () => {
     // La caja del administrador sigue abierta y con su efectivo
     const despues = (await monitor(page)).find((x) => x.id === bloque.cajaAdmin!.id);
     expect(despues?.efectivoEsperado).toBe(a.efectivoEsperado);
+  });
+
+  test("7.24b POR_USUARIO — el estado fiscal de cada venta se ve en la columna FE y las acciones fiscales dependen del permiso (FISC-003 T12)", async ({
+    e2ePage: page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const cajero = await paginaCajero(browser, baseURL);
+    await page.goto("/caja");
+    await irACaja(page);
+    await irACaja(cajero);
+
+    // El comercio E2E no emite con ARCA: la fila de Caja dice `No aplica`, igual que la
+    // respuesta de la venta, y nadie (ni el administrador) ve "Autorizar".
+    const SIN_ACTIVIDAD_FISCAL = "No aplica";
+    const filaDeVenta = (pagina: Page, numero: number) =>
+      pagina
+        .getByRole("row")
+        .filter({ visible: true })
+        .filter({ hasText: `#${String(numero).padStart(8, "0")}` })
+        .first();
+
+    for (const [pagina, venta] of [
+      [page, bloque.ventaAdmin!],
+      [cajero, bloque.ventaCajero!],
+    ] as const) {
+      await expect(
+        pagina.getByRole("columnheader", { name: "FE" }).filter({ visible: true }).first(),
+      ).toBeVisible({ timeout: 30000 });
+      const fila = filaDeVenta(pagina, venta.numero);
+      await expect(fila).toBeVisible({ timeout: 30000 });
+      await expect(fila.getByTestId("estado-fiscal-chip")).toHaveAttribute(
+        "data-estado",
+        SIN_ACTIVIDAD_FISCAL,
+      );
+      // Verificar y Recuperar solo existen para `Por verificar` / `Inconsistente`
+      await expect(fila.getByRole("button", { name: "Verificar en ARCA" })).toHaveCount(0);
+      await expect(fila.getByRole("button", { name: "Recuperar" })).toHaveCount(0);
+      // Sin ARCA no se ofrece Autorizar a nadie (el administrador tampoco)
+      await expect(fila.getByRole("button", { name: "Autorizar" })).toHaveCount(0);
+    }
+
+    // El estado fiscal llega en la API de la caja: la FE no existe y el comprobante es fiscal
+    const deAdmin = await miCaja(page);
+    const movimiento = (deAdmin.caja?.Movimiento ?? []).find(
+      (m) => Number(m.ComprobanteId) === bloque.ventaAdmin!.id,
+    ) as { Comprobante?: { FacturaElectronica?: unknown } } | undefined;
+    expect(movimiento).toBeTruthy();
+    expect(movimiento!.Comprobante?.FacturaElectronica ?? null).toBeNull();
   });
 
   test("7.25 POR_USUARIO — el administrador ve las dos cajas en el monitor y el consolidado (escenarios 27 a 29)", async ({
