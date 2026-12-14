@@ -30,8 +30,13 @@ const textosLimites = (l: PlanLimites) => [
   l.incluyeAFIP ? "ARCA" : "Sin ARCA",
 ];
 
+/** Texto del campo "Para": null = el plan sirve para los dos tipos. */
+const textoPara = (tipo: Plan["TipoComercio"]) =>
+  tipo === "TIENDA" ? "Tiendas" : tipo === "PROVEEDOR" ? "Proveedores" : "Ambos";
+
 const columns: Column[] = [
   { uid: "Nombre", name: "Nombre", sortable: true },
+  { uid: "TipoComercio", name: "Para", sortable: false },
   { uid: "Limites", name: "Límites", sortable: false },
   { uid: "CostoMensual", name: "Costo Mensual", sortable: true },
   { uid: "CantidadTenants", name: "Tiendas", sortable: true },
@@ -48,6 +53,17 @@ function renderCell(item: Plan, columnKey: Key, actions: CrudActions<Plan>) {
           </div>
           <span className="font-semibold text-slate-800">{item.Nombre}</span>
         </div>
+      );
+
+    case "TipoComercio":
+      return (
+        <Chip
+          size="sm"
+          variant="flat"
+          color={item.TipoComercio === "PROVEEDOR" ? "secondary" : "default"}
+        >
+          {textoPara(item.TipoComercio)}
+        </Chip>
       );
 
     case "Limites":
@@ -149,6 +165,7 @@ export default function PlanesPage() {
           columns: [
             { key: "Nombre", header: "Nombre" },
             { key: "Descripcion", header: "Descripción" },
+            { key: "TipoComercio", header: "Para" },
             { key: "Limites", header: "Límites" },
             { key: "CostoMensual", header: "Costo Mensual" },
             { key: "CantidadTenants", header: "Tiendas Asignadas" },
@@ -156,6 +173,7 @@ export default function PlanesPage() {
           mapItem: (item) => ({
             Nombre: item.Nombre,
             Descripcion: item.Descripcion,
+            TipoComercio: textoPara(item.TipoComercio),
             Limites: textosLimites(item.Limites).join(" · "),
             CostoMensual: item.CostoMensual,
             CantidadTenants: item.CantidadTenants,

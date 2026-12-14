@@ -21,8 +21,31 @@ vi.mock("@/lib/auditoria/registrarAuditoria", () => ({
 vi.mock("@/lib/auth/updateUserPermissions", () => ({
   actualizarPermisosUsuariosDelRol: vi.fn().mockResolvedValue(undefined),
 }));
+// Suma un módulo ficticio solo para proveedores al catálogo real de permisos.
+vi.mock("@/lib/constants/permissions", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/constants/permissions")>();
+  const definiciones = {
+    ...real.PERMISSION_DEFINITIONS,
+    FICTICIO: {
+      module: "ficticio",
+      label: "Módulo ficticio",
+      page: "ficticio:page",
+      get: "ficticio:get",
+      set: "ficticio:set",
+      tipos: ["PROVEEDOR"],
+    },
+  };
+  return {
+    ...real,
+    PERMISSION_DEFINITIONS: definiciones,
+    ALL_PERMISSIONS: [...real.ALL_PERMISSIONS, "ficticio:page", "ficticio:get", "ficticio:set"],
+    moduloDeClave: (clave: string, d: never = definiciones as never) =>
+      real.moduloDeClave(clave, d),
+  };
+});
 vi.mock("@/DB/prisma", () => ({
   default: {
+    tenant: { findUnique: vi.fn() },
     perfiles: {
       findMany: vi.fn(),
       count: vi.fn(), // GET paginado
@@ -724,5 +747,147 @@ describe("POST /api/roles - supervisión de caja", () => {
     const res = await crear({ nombre: "Plataforma", tipo: "SUPERADMIN", permisos: [] });
     expect(res.status).toBe(403);
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PROV-002 T06 (R5): un rol solo guarda permisos de módulos de su tipo de comercio.
+// ---------------------------------------------------------------------------
+
+describe("POST/PATCH /api/roles - permisos por tipo de comercio", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const comoComercio = (extra: object = {}) =>
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 2,
+      usuarioId: 5,
+      user: {} as any,
+      sucursalId: 0,
+      isSuperAdmin: false,
+      isAdministrador: true,
+      permissions: [],
+      ...extra,
+    } as any);
+
+  function armarTx() {
+    const tx = {
+      $executeRaw: vi.fn(async () => 1),
+      perfiles: {
+        create: vi.fn(async () => ({ Id: 11n, Descripcion: "Rol", Tipo: "EMPLEADO" })),
+        update: vi.fn(async () => ({})),
+        findFirst: vi.fn(async () => ({
+          Id: 7n,
+          Descripcion: "Rol",
+          Tipo: "EMPLEADO",
+          PerfilUsuario: [],
+          PerfilPermiso: [],
+        })),
+      },
+      permiso: { upsert: vi.fn(async ({ where }: any) => ({ Id: 1n, Clave: where.Clave })) },
+      perfilPermiso: {
+        createMany: vi.fn(async () => ({ count: 1 })),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+      },
+    };
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => fn(tx));
+    return tx;
+  }
+
+  const crear = (permisos: string[]) =>
+    POST(
+      new NextRequest("http://localhost:3000/api/roles", {
+        method: "POST",
+        body: JSON.stringify({ nombre: "Rol", tipo: "EMPLEADO", permisos }),
+      }),
+    );
+  const editar = (permisos: string[]) =>
+    PATCH(
+      new NextRequest("http://localhost:3000/api/roles", {
+        method: "PATCH",
+        body: JSON.stringify({ Id: 7, nombre: "Rol", tipo: "EMPLEADO", permisos }),
+      }),
+    );
+  const rolExistente = () =>
+    vi.mocked(prisma.perfiles.findFirst).mockResolvedValueOnce({
+      Id: 7n,
+      Descripcion: "Rol",
+      Tipo: "EMPLEADO",
+      PerfilPermiso: [],
+    } as any);
+
+  it("una tienda (tipo del contexto) no puede crear un rol con un módulo de proveedor: 400 sin escribir", async () => {
+    comoComercio({ tipoComercio: "TIENDA" });
+    const tx = armarTx();
+    vi.mocked(prisma.perfiles.findFirst).mockResolvedValue(null);
+    const res = await crear(["caja:get", "ficticio:get"]);
+    const data = await res.json();
+    expect(res.status).toBe(400);
+    expect(data.error).toBe(
+      "El permiso ficticio:get no está disponible para este tipo de comercio",
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.perfiles.create).not.toHaveBeenCalled();
+    expect(tx.permiso.upsert).not.toHaveBeenCalled();
+    expect(registrarAuditoria).not.toHaveBeenCalled();
+  });
+
+  it("una tienda no puede editar un rol con un módulo de proveedor: 400 y el rol no cambia", async () => {
+    comoComercio({ tipoComercio: "TIENDA" });
+    const tx = armarTx();
+    rolExistente();
+    const res = await editar(["ficticio:set"]);
+    expect(res.status).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.perfilPermiso.deleteMany).not.toHaveBeenCalled();
+    expect(tx.permiso.upsert).not.toHaveBeenCalled();
+    expect(registrarAuditoria).not.toHaveBeenCalled();
+    expect(actualizarPermisosUsuariosDelRol).not.toHaveBeenCalled();
+  });
+
+  it("un proveedor guarda el módulo restringido al crear y al editar", async () => {
+    comoComercio({ tipoComercio: "PROVEEDOR" });
+    const tx = armarTx();
+    vi.mocked(prisma.perfiles.findFirst).mockResolvedValueOnce(null);
+    expect((await crear(["ficticio:page", "ficticio:get"])).status).toBe(201);
+    expect(tx.permiso.upsert.mock.calls.map(([a]: any[]) => a.where.Clave)).toEqual([
+      "ficticio:page",
+      "ficticio:get",
+    ]);
+
+    tx.permiso.upsert.mockClear();
+    rolExistente();
+    expect((await editar(["ficticio:set", "caja:get"])).status).toBe(200);
+    expect(tx.permiso.upsert.mock.calls.map(([a]: any[]) => a.where.Clave)).toEqual([
+      "ficticio:set",
+      "caja:get",
+    ]);
+  });
+
+  it("sin tipoComercio en el contexto se trata como tienda (R8) y no consulta la base", async () => {
+    comoComercio();
+    armarTx();
+    vi.mocked(prisma.perfiles.findFirst).mockResolvedValue(null);
+    const res = await crear(["ficticio:get"]);
+    expect(res.status).toBe(400);
+    expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("las claves inexistentes se descartan en silencio y no se consulta el tipo si no hace falta", async () => {
+    comoComercio();
+    const tx = armarTx();
+    rolExistente();
+    const res = await editar(["inventada:set", "caja:get"]);
+    expect(res.status).toBe(200);
+    expect(tx.permiso.upsert.mock.calls.map(([a]: any[]) => a.where.Clave)).toEqual(["caja:get"]);
+    expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("una tienda sigue guardando todas las claves de hoy", async () => {
+    comoComercio({ tipoComercio: "TIENDA" });
+    const tx = armarTx();
+    rolExistente();
+    const res = await editar(["caja:page", "caja_supervision:get", "comprobantes:set"]);
+    expect(res.status).toBe(200);
+    expect(tx.permiso.upsert).toHaveBeenCalledTimes(3);
   });
 });

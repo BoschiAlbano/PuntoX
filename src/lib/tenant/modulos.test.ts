@@ -1,0 +1,184 @@
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ALL_PERMISSIONS,
+  PERMISSION_MODULES,
+  type DefinicionPermiso,
+} from "@/lib/constants/permissions";
+import {
+  PREFIJOS_EXCLUSIVOS,
+  clavesDeTipo,
+  modulosDePermisos,
+  pasosOnboarding,
+  rutaPermitida,
+  tipoComercioDe,
+} from "./modulos";
+
+/** Rutas de pantalla que existen hoy en el dashboard (carpetas con `page.tsx`). */
+function rutasDelDashboard(): string[] {
+  const raiz = join(process.cwd(), "src", "app", "(dashboard)");
+  const rutas: string[] = [];
+  const recorrer = (dir: string, ruta: string) => {
+    for (const nombre of readdirSync(dir)) {
+      const completo = join(dir, nombre);
+      if (!statSync(completo).isDirectory()) {
+        if (nombre === "page.tsx") rutas.push(ruta || "/");
+        continue;
+      }
+      // Los grupos `(x)` no suman segmento a la URL.
+      const segmento = /^\(.*\)$/.test(nombre) ? "" : `/${nombre}`;
+      recorrer(completo, ruta + segmento);
+    }
+  };
+  recorrer(raiz, "");
+  return rutas;
+}
+
+describe("tipoComercioDe", () => {
+  it("normaliza vacío, desconocido y tipos inválidos a TIENDA (R8)", () => {
+    for (const valor of [undefined, null, "", "tienda", "proveedor", "OTRO", 0, {}, []]) {
+      expect(tipoComercioDe(valor)).toBe("TIENDA");
+    }
+    expect(tipoComercioDe("TIENDA")).toBe("TIENDA");
+    expect(tipoComercioDe("PROVEEDOR")).toBe("PROVEEDOR");
+  });
+});
+
+describe("rutaPermitida", () => {
+  /** Tipo exclusivo de una ruta del dashboard, o null si es de los dos. */
+  const exclusivaDe = (ruta: string) =>
+    PREFIJOS_EXCLUSIVOS.find(
+      ({ prefijo }) => ruta === prefijo || ruta.startsWith(`${prefijo}/`),
+    )?.tipo ?? null;
+
+  it("R8: la tienda puede usar todas las rutas de hoy (y ninguna exclusiva del proveedor)", () => {
+    const rutas = rutasDelDashboard();
+    expect(rutas.length).toBeGreaterThan(5);
+    const comunes = rutas.filter((r) => exclusivaDe(r) !== "PROVEEDOR");
+    for (const ruta of [...comunes, "/dashboard", "/ventas", "/compras", "/api/roles"]) {
+      expect(rutaPermitida("TIENDA", ruta), ruta).toBe(true);
+    }
+    for (const ruta of rutas.filter((r) => exclusivaDe(r) === "PROVEEDOR")) {
+      expect(rutaPermitida("TIENDA", ruta), ruta).toBe(false);
+    }
+  });
+
+  it("el proveedor puede usar todo lo de la tienda más /portal-proveedor", () => {
+    for (const ruta of rutasDelDashboard().filter((r) => exclusivaDe(r) !== "TIENDA")) {
+      expect(rutaPermitida("PROVEEDOR", ruta), ruta).toBe(true);
+    }
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor")).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/perfil")).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/compras")).toBe(true);
+  });
+
+  it("/portal-proveedor es solo del proveedor y /compras/marketplace solo de la tienda", () => {
+    expect(rutaPermitida("TIENDA", "/portal-proveedor")).toBe(false);
+    expect(rutaPermitida("TIENDA", "/portal-proveedor/perfil")).toBe(false);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplace")).toBe(false);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplace/invitaciones")).toBe(false);
+    expect(rutaPermitida("TIENDA", "/compras/marketplace")).toBe(true);
+    expect(rutaPermitida("TIENDA", "/compras/marketplace/invitaciones")).toBe(true);
+  });
+
+  it("compara por segmento, no por substring", () => {
+    expect(rutaPermitida("TIENDA", "/portal-proveedores-x")).toBe(true);
+    expect(rutaPermitida("TIENDA", "/portal-proveedor-x/algo")).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplace-viejo")).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplaces")).toBe(true);
+    expect(rutaPermitida("TIENDA", "/x/portal-proveedor")).toBe(true);
+  });
+
+  it("ignora query, hash y barra final", () => {
+    expect(rutaPermitida("TIENDA", "/portal-proveedor/")).toBe(false);
+    expect(rutaPermitida("TIENDA", "/portal-proveedor?x=1")).toBe(false);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplace#a")).toBe(false);
+  });
+
+  it("un tipo inválido se comporta como TIENDA", () => {
+    for (const tipo of [undefined, null, "", "xyz"]) {
+      expect(rutaPermitida(tipo, "/portal-proveedor")).toBe(false);
+      expect(rutaPermitida(tipo, "/compras/marketplace")).toBe(true);
+    }
+  });
+
+  it("exporta los prefijos exclusivos para la guardia del servidor", () => {
+    expect(PREFIJOS_EXCLUSIVOS).toEqual([
+      { prefijo: "/portal-proveedor", tipo: "PROVEEDOR" },
+      { prefijo: "/compras/marketplace", tipo: "TIENDA" },
+    ]);
+  });
+});
+
+describe("pasosOnboarding", () => {
+  it("R8: la tienda conserva los 5 pasos de hoy", () => {
+    expect(pasosOnboarding("TIENDA")).toEqual([
+      "perfil",
+      "fiscal",
+      "ventas",
+      "seguridad",
+      "notificaciones",
+    ]);
+  });
+
+  it("el proveedor suma perfil-comercial después de perfil", () => {
+    expect(pasosOnboarding("PROVEEDOR")).toEqual([
+      "perfil",
+      "perfil-comercial",
+      "fiscal",
+      "ventas",
+      "seguridad",
+      "notificaciones",
+    ]);
+  });
+
+  it("un tipo inválido da los pasos de la tienda y no comparte el arreglo", () => {
+    expect(pasosOnboarding("???")).toEqual(pasosOnboarding("TIENDA"));
+    pasosOnboarding("TIENDA").push("perfil-comercial");
+    expect(pasosOnboarding("TIENDA")).toHaveLength(5);
+  });
+});
+
+describe("módulos de permisos por tipo", () => {
+  it("R8: la tienda obtiene exactamente los 16 módulos y las 45 claves de hoy", () => {
+    expect(modulosDePermisos("TIENDA").map((m) => m.module)).toEqual(PERMISSION_MODULES);
+    expect(modulosDePermisos("TIENDA")).toHaveLength(16);
+    expect(clavesDeTipo("TIENDA")).toEqual(ALL_PERMISSIONS);
+    expect(clavesDeTipo("TIENDA")).toHaveLength(45);
+  });
+
+  it("un tipo inválido obtiene lo de la tienda", () => {
+    expect(clavesDeTipo(undefined)).toEqual(clavesDeTipo("TIENDA"));
+    expect(modulosDePermisos("raro")).toEqual(modulosDePermisos("TIENDA"));
+  });
+
+  it("un módulo ficticio solo de proveedor aparece solo para proveedor", () => {
+    const definiciones: Record<string, DefinicionPermiso> = {
+      BASE: { module: "base", label: "Base", page: "base:page", get: "base:get" },
+      PUBLICACIONES: {
+        module: "publicaciones",
+        label: "Publicaciones",
+        page: "publicaciones:page",
+        get: "publicaciones:get",
+        set: "publicaciones:set",
+        tipos: ["PROVEEDOR"],
+      },
+    };
+    expect(modulosDePermisos("PROVEEDOR", definiciones).map((m) => m.module)).toEqual([
+      "base",
+      "publicaciones",
+    ]);
+    expect(modulosDePermisos("TIENDA", definiciones).map((m) => m.module)).toEqual(["base"]);
+    expect(clavesDeTipo("PROVEEDOR", definiciones)).toEqual([
+      "base:page",
+      "base:get",
+      "publicaciones:page",
+      "publicaciones:get",
+      "publicaciones:set",
+    ]);
+    expect(clavesDeTipo("TIENDA", definiciones)).toEqual(["base:page", "base:get"]);
+    // Un tipo desconocido no ve lo exclusivo del proveedor.
+    expect(clavesDeTipo("desconocido", definiciones)).toEqual(["base:page", "base:get"]);
+  });
+});

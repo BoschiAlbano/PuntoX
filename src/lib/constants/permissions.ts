@@ -5,6 +5,22 @@
  * labels, claves, descripciones y catalogos para UI/scripts.
  */
 
+/**
+ * Tipo de comercio para el cliente (espejo de `TipoTenant` de Prisma, sin importarlo).
+ * Vive acá para que las definiciones puedan declarar `tipos` sin ciclos con `modulos.ts`.
+ */
+export type TipoComercio = "TIENDA" | "PROVEEDOR";
+
+/** Forma mínima de una definición de módulo. `tipos` ausente = sirve a los dos tipos. */
+export interface DefinicionPermiso {
+  module: string;
+  label: string;
+  page: string;
+  get: string;
+  set?: string;
+  tipos?: readonly TipoComercio[];
+}
+
 export const PERMISSION_DEFINITIONS = {
   VENTAS: {
     module: "ventas",
@@ -135,7 +151,7 @@ export const PERMISSION_DEFINITIONS = {
     page: "analiticas:page",
     get: "analiticas:get",
   },
-} as const;
+} as const satisfies Record<string, DefinicionPermiso>;
 
 type PermissionDefinitions = typeof PERMISSION_DEFINITIONS;
 type PermissionDefinitionKey = keyof PermissionDefinitions;
@@ -238,6 +254,44 @@ export function getModulePermissions(module: PermissionModule): Permission[] {
 export const ALL_PERMISSIONS = PERMISSION_MODULES.flatMap((module) =>
   getModulePermissions(module),
 ) as Permission[];
+
+/**
+ * Definiciones visibles para un tipo de comercio, en el orden de siempre.
+ * Un módulo sin `tipos` sirve a los dos. `definiciones` se inyecta solo en tests.
+ */
+export function modulosDePermisos(
+  tipo: TipoComercio,
+  definiciones: Readonly<Record<string, DefinicionPermiso>> = PERMISSION_DEFINITIONS,
+): DefinicionPermiso[] {
+  return Object.values(definiciones).filter(
+    (definicion) => !definicion.tipos || definicion.tipos.includes(tipo),
+  );
+}
+
+/** Claves `page/get/set` permitidas para un tipo de comercio. */
+export function clavesDeTipo(
+  tipo: TipoComercio,
+  definiciones: Readonly<Record<string, DefinicionPermiso>> = PERMISSION_DEFINITIONS,
+): string[] {
+  return modulosDePermisos(tipo, definiciones).flatMap((definicion) => {
+    const claves = [definicion.page, definicion.get];
+    if (definicion.set) claves.push(definicion.set);
+    return claves;
+  });
+}
+
+/** Definición del módulo al que pertenece una clave (`undefined` si no existe). */
+export function moduloDeClave(
+  clave: string,
+  definiciones: Readonly<Record<string, DefinicionPermiso>> = PERMISSION_DEFINITIONS,
+): DefinicionPermiso | undefined {
+  return Object.values(definiciones).find(
+    (definicion) =>
+      definicion.page === clave ||
+      definicion.get === clave ||
+      definicion.set === clave,
+  );
+}
 
 export function getModuleLabel(module: PermissionModule): string {
   return PERMISSION_MODULE_LABELS[module] ?? module;

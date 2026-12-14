@@ -86,6 +86,34 @@ export async function assertReferenciasDelTenant(
   await Promise.all(checks);
 }
 
+/** Cliente de Prisma o de una transacción: solo lo que usa el helper de sucursal. */
+type DbSucursal = Pick<Prisma.TransactionClient, "sucursal">;
+
+/**
+ * Verifica que la sucursal exista, sea del comercio, no esté eliminada y esté
+ * activa (por ejemplo, para el depósito de pedidos del proveedor). Lanza 400
+ * si no cumple. `db` acepta un cliente de transacción.
+ */
+export async function assertSucursalActivaDelTenant(
+  tenantId: Id,
+  sucursalId: Id,
+  db: DbSucursal = prisma,
+): Promise<void> {
+  const cantidad = await db.sucursal.count({
+    where: {
+      Id: BigInt(sucursalId),
+      TenantId: BigInt(tenantId),
+      EstaEliminado: false,
+      EstaActiva: true,
+    },
+  });
+  if (cantidad !== 1) {
+    throw createError.validation(
+      "La sucursal elegida no existe o no está activa en este comercio",
+    );
+  }
+}
+
 /** Ids financieros que llegan en las formas de pago de un comprobante. */
 export interface ReferenciasFinancieras {
   tarjetaIds?: (Id | null | undefined)[];

@@ -1,6 +1,6 @@
 # 📦 Módulos de negocio — PuntoX
 
-Un documento por módulo, con la misma estructura: reglas de negocio, datos (Prisma), API, pantallas y componentes, y tests. Revisados contra el código el 02/12/2026; productos, sucursales, notificaciones y planes se sumaron el 05/12/2026 al reordenar `docs/`.
+Un documento por módulo, con la misma estructura: reglas de negocio, datos (Prisma), API, pantallas y componentes, y tests. Revisados contra el código el 02/12/2026; productos, sucursales, notificaciones y planes se sumaron el 05/12/2026 al reordenar `docs/`; el proveedor como tipo de comercio, el 14/12/2026.
 
 | Módulo | Documento | Qué cubre | APIs principales |
 |---|---|---|---|
@@ -18,7 +18,8 @@ Un documento por módulo, con la misma estructura: reglas de negocio, datos (Pri
 | ⚙️ Configuración | [configuracion.md](configuracion.md) | Perfil, ventas, fiscal, seguridad, notificaciones | `/api/configuracion/*`, `/api/tenant` |
 | 📊 Dashboard y analíticas | [analiticas.md](analiticas.md) | Ventas netas, KPIs, gráficos, filtro por sucursal | `/api/dashboard/*`, `/api/analiticas/*` |
 | 🔔 Notificaciones | [notificaciones.md](notificaciones.md) | Alertas in-app (stock crítico, límite de cuenta corriente, descuadre de caja) y emails | `/api/notificaciones` |
-| 💎 Planes y suscripción | [saas.md](saas.md) | Planes y límites ([saas-planes.md](saas-planes.md)), avisos, gracia y bloqueo ([saas-avisos-vencimiento.md](saas-avisos-vencimiento.md)), panel del superadmin | `/api/admin/*` |
+| 🏭 Proveedor como tipo de comercio | [portal-proveedor.md](portal-proveedor.md) | Tienda o proveedor (`Tenant.Tipo`), Plan Proveedor, un solo lugar para pantallas, permisos y onboarding por tipo, perfil comercial y depósito de pedidos | `/api/portal-proveedor/perfil`, `/api/admin/{tenants,planes}` |
+| 💎 Planes y suscripción | [saas.md](saas.md) | Planes y límites por tipo de comercio ([saas-planes.md](saas-planes.md)), avisos, gracia y bloqueo ([saas-avisos-vencimiento.md](saas-avisos-vencimiento.md)), panel del superadmin | `/api/admin/*` |
 
 El permiso de cada ruta está en [API.md](../API.md). Plantillas de email de Supabase Auth: [email-templates/](../email-templates/README.md). Patrones transversales (CRUD, tablas, rendimiento): [guias/](../guias/README.md).
 

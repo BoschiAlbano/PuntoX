@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-002` |
-| **Versión** | `1.1.4` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.1.7` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados el 14/12/2026. 🟢 **Implementada y ✅ cerrada el 14/12/2026** (migración aplicada solo en la base de prueba; E2E completa en verde; pendiente de commit). Documentada en [docs/modules/portal-proveedor.md](../../../docs/modules/portal-proveedor.md) |
+| **Fecha de actualización** | 2026-12-14 |
 | **Módulos relacionados** | SaaS (tenants y planes), Superadmin, Permisos y roles, Menú, Onboarding, Configuración |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 2, etapa 0 |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §1.4, §1.5, §2.3–2.5, §2.6.2, §7.1, §8.1, §8.2 (`PerfilProveedor`), §10.1 · `PROV-D1`, `PROV-D2`, `PROV-D9`, `PROV-D20` (solo el plan) |
@@ -15,6 +15,9 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.1.7 | 2026-12-14 | **Cierre de la spec, sin cambiar decisiones.** Queda 🟢 implementada. Correcciones de hecho a la estructura (§9): `routePermissions.ts` no se tocó (no hacía falta); la pantalla del perfil, que no tiene permiso de módulo, usa `src/components/portal-proveedor/rutasSoloAdministrador.ts` en el menú y en `ProtectRoute`. Desvíos aceptados de §5.2 y R6: el `GET` del perfil devuelve además `depositoPedidosNombre` (muestra el depósito aunque después se desactive); el `PATCH` acepta `descripcion: null` para borrarla; el mensaje de R6 es genérico ("La sucursal elegida no existe o no está activa en este comercio") para no revelar si el id existe en otro comercio; el botón Guardar es azul, como el de Configuración (el naranja queda para cierres de transacción). Pendientes menores (banner "Guardar cambios" del onboarding, bug del filtro `plan` del listado y nombres de plan escritos en el código) en el [ROADMAP](../../../docs/ROADMAP.md). |
+| 1.1.6 | 2026-12-14 | **Decisión de Albano (14/12/2026):** R4 se extiende a la edición del plan: marcar un plan solo para un tipo mientras lo usan comercios del otro tipo responde 409 "Este plan lo usan tiendas: no se puede marcar solo para proveedores" (o "…lo usan proveedores…para tiendas"). Pasar a "para los dos" siempre se permite. |
+| 1.1.5 | 2026-12-14 | Correcciones de hecho del relevamiento del 14/12/2026, aprobadas con el [plan](plan.md); **sin cambiar decisiones**: los planes vigentes son los de `docs/modules/saas-planes.md` (E2); hay 16 módulos de permisos (E3); `getAuthContext` tiene además `permitirSuscripcionBloqueada` (E5); el cambio de plan es `PATCH /api/admin/tenants` con `action: "changePlan"` y `/api/admin/tenants/[id]` solo tiene `GET` (§5.2); el validador de sucursal activa de R6 lo agrega esta spec en `pertenencia.ts`. |
 | 1.1.4 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-03 | Borrador: relevamiento del código, decisiones D1 a D10 propuestas y preguntas abiertas Q1 a Q4. |
@@ -51,8 +54,8 @@ Relevado el 03/12/2026:
 | # | Qué hay hoy | Dónde |
 |---|---|---|
 | E1 | `Tenant` no tiene tipo. El comercio **solo lo da de alta el superadmin**, con la acción `registerTenant` desde `/admin/tenants/new`: crea el tenant, la sucursal "Casa Central", la configuración, los roles y el usuario dueño. **No hay registro público.** | `prisma/schema.prisma` (`model Tenant`), `src/app/actions/register-tenant.ts` |
-| E2 | `PlanSaaS` tiene nombre, descripción, costo y `Caracteristicas` (JSON con `maxSucursales`, `maxUsuarios`, `maxArticulos` e `incluyeAFIP`). Hay tres planes: Básico, Pro e Ilimitado. Un plan no sabe para qué tipo de comercio es. El superadmin cambia el plan desde la ficha del tenant. | `src/lib/planes/features.ts`, `docs/saas/planes-saas.md`, `admin/tenants/[id]/page.tsx` |
-| E3 | Hay 12 módulos de permisos en `PERMISSION_DEFINITIONS`. El editor de roles **muestra todos** y la API de roles **acepta todos**. El catálogo `Permiso` se carga en el seed y se completa al guardar un rol. | `src/lib/constants/permissions.ts`, `RolForm.tsx:97`, `api/roles/route.ts:15,203,449`, `prisma/seed.ts:427` |
+| E2 | `PlanSaaS` tiene nombre, descripción, costo y `Caracteristicas` (JSON con `maxSucursales`, `maxUsuarios`, `maxArticulos` e `incluyeAFIP`). Los planes vigentes son Básico, Intermedio, Pro e Ilimitado ([saas-planes.md](../../../docs/modules/saas-planes.md); el seed crea Básico, Premium —hoy Pro— e Ilimitado; corregido en 1.1.5). Un plan no sabe para qué tipo de comercio es. El superadmin cambia el plan desde la ficha del tenant. | `src/lib/planes/features.ts`, `docs/modules/saas-planes.md`, `admin/tenants/[id]/page.tsx` |
+| E3 | Hay 16 módulos de permisos en `PERMISSION_DEFINITIONS` (12 al relevar; CAJA-002 y FISC-003 sumaron 4). El editor de roles **muestra todos** y la API de roles **acepta todos**. El catálogo `Permiso` se carga en el seed y se completa al guardar un rol. | `src/lib/constants/permissions.ts`, `RolForm.tsx:97`, `api/roles/route.ts:15,203,449`, `prisma/seed.ts:427` |
 | E4 | El menú es una lista fija de secciones filtrada por `canAccessRoute(href)`. La protección de pantallas mapea cada ruta (por prefijo) a su permiso `modulo:page`, y `ProtectRoute` redirige. | `Sidebar.tsx:23-610, 661-679`, `src/lib/permissions/routePermissions.ts` |
 | E5 | `getAuthContext` ya lee el tenant, con una caché de 30 segundos, para el bloqueo de la suscripción. El contexto que devuelve no tiene el tipo. | `src/lib/auth/getAuthUser.ts:66-74, 393-402` |
 | E6 | `GET /api/auth/me` devuelve el tenant completo con su plan, y el frontend lo guarda en `useUserStore.tenant`. | `src/app/api/auth/me/route.ts`, `src/store/useUserStore.ts:52` |
@@ -144,8 +147,9 @@ Migración: `Tenant.Tipo` arranca en `TIENDA` para todos los comercios existente
 |---|---|---|---|
 | `/api/portal-proveedor/perfil` | GET · PATCH | Administrador, comercio `PROVEEDOR` | `GET`: el perfil más los datos de `Configuracion` que muestra la pantalla. `PATCH { descripcion?, depositoPedidosId? }`. |
 | `/api/admin/tenants` (existente) | GET · POST | Superadmin | Suma `tipo` al listado y el filtro `?tipo=`. |
-| `/api/admin/tenants/[id]` (existente) | GET · PATCH | Superadmin | `GET` devuelve el tipo. `PATCH` no lo cambia y rechaza un plan de otro tipo. |
-| `/api/admin/planes` (existente) | GET · POST · PATCH | Superadmin | Suma `tipoComercio`. |
+| `/api/admin/tenants/[id]` (existente) | GET | Superadmin | `GET` devuelve el tipo. |
+| `/api/admin/tenants` `PATCH` (existente, `action: "changePlan"`) | PATCH | Superadmin | No cambia el tipo y rechaza un plan de otro tipo. |
+| `/api/admin/planes` (existente) | GET · POST · PATCH | Superadmin | Suma `tipoComercio` (el campo de la API se llama `TipoComercio`); `GET ?tipo=` filtra por tipo o sin tipo; `PATCH` responde 409 si el plan queda solo para un tipo y lo usan comercios del otro (R4, 1.1.6). |
 | `registerTenant` (acción existente) | — | Superadmin | Recibe `tipo` y valida que el plan sea de ese tipo o sin tipo. |
 | `/api/auth/me` (existente) | GET | Sesión | Sin cambios de código: ya devuelve el tenant completo, que ahora incluye `Tipo`. |
 
@@ -154,7 +158,7 @@ Migración: `Tenant.Tipo` arranca en `TIENDA` para todos los comercios existente
 1. **R1 — Tipo inmutable:** ningún endpoint, acción ni pantalla cambia `Tenant.Tipo` después del alta.
 2. **R2 — Un solo lugar:** fuera de `src/lib/tenant/modulos.ts` y de `getAuthContext`, el código no pregunta por el tipo de comercio. Las pantallas y servicios del núcleo no tienen `if (tipo === "PROVEEDOR")` (regla 1 de §2.5 del borrador).
 3. **R3 — La seguridad está en la API:** el menú y `ProtectRoute` solo ocultan; quien decide es `getAuthContext` con `tipoComercio`.
-4. **R4 — Plan coherente:** un comercio solo puede tener un plan de su tipo o sin tipo, en el alta y en cada cambio de plan. Si el plan es de otro tipo, responde 400 "Ese plan es para proveedores" (o "…para tiendas").
+4. **R4 — Plan coherente:** un comercio solo puede tener un plan de su tipo o sin tipo, en el alta y en cada cambio de plan. Si el plan es de otro tipo, responde 400 "Ese plan es para proveedores" (o "…para tiendas"). Tampoco se puede marcar un plan solo para un tipo mientras lo usan comercios del otro: responde 409 "Este plan lo usan tiendas: no se puede marcar solo para proveedores" (o "Este plan lo usan proveedores: no se puede marcar solo para tiendas"); pasarlo a "para los dos" siempre se puede (1.1.6).
 5. **R5 — Permisos coherentes:** el rol de un comercio solo puede tener claves de los módulos de su tipo. Un administrador de tienda no puede guardar un rol con `publicaciones:set`.
 6. **R6 — Depósito de pedidos:** tiene que ser una sucursal **activa** del mismo comercio, validada con `src/lib/tenant/pertenencia.ts`. Cuando existan pedidos (spec 8), el depósito **no se puede cambiar ni desactivar** mientras tenga pedidos sin facturar o sin entregar, o cargas de preventista abiertas ([`STOCK-12`](../flujo-y-reglas.md#52-stock)): esa validación la suma la spec 8 en esta misma pantalla y en la de sucursales.
 7. **R7 — Multi-tenant:** el perfil se lee y se guarda con el `tenantId` de la sesión, nunca del body.
@@ -306,7 +310,8 @@ pnpm prisma:migrate        # Tenant.Tipo, PlanSaaS.TipoComercio y PerfilProveedo
 | `src/app/api/portal-proveedor/perfil/route.ts` (nuevo) | GET y PATCH. |
 | `src/app/(dashboard)/portal-proveedor/perfil/page.tsx` (nuevo) | La pantalla. |
 | `src/app/actions/register-tenant.ts`, `admin/tenants/new`, `admin/tenants/[id]`, `admin/tenants` (página y API), `admin/planes` (página y API) | Tipo en el alta, el listado y la ficha; planes por tipo. |
-| `Sidebar.tsx`, `ProtectRoute.tsx`, `routePermissions.ts`, `onboarding/page.tsx`, `RolForm.tsx`, `api/roles/route.ts` | Consultan `modulos.ts`. |
+| `Sidebar.tsx`, `ProtectRoute.tsx`, `onboarding/page.tsx`, `RolForm.tsx`, `api/roles/route.ts` | Consultan `modulos.ts` (en `api/roles/route.ts`, el tipo sale de `getAuthContext`). `routePermissions.ts` no se tocó. |
+| `src/components/portal-proveedor/` (`PerfilComercialForm.tsx`, `usePerfilProveedor.ts`, `rutasSoloAdministrador.ts`) | Formulario del perfil (lo usan la pantalla y el onboarding), su hook y la lista de pantallas que ve solo el administrador (1.1.7). |
 
 ---
 

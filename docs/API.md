@@ -1,6 +1,6 @@
 # 🔌 Inventario de la API — PuntoX
 
-**Actualizado:** 14 de diciembre de 2026 (facturación electrónica, por SPEC-FISC-003; Caja y Configuración, por SPEC-CAJA-001 y SPEC-CAJA-002) · **108 rutas, 178 operaciones** (`src/app/api/**/route.ts`)
+**Actualizado:** 14 de diciembre de 2026 (facturación electrónica, por SPEC-FISC-003; Caja y Configuración, por SPEC-CAJA-001 y SPEC-CAJA-002; perfil del proveedor, por SPEC-PROV-002) · **109 rutas, 180 operaciones** (`src/app/api/**/route.ts`)
 
 Todas las rutas de la API, agrupadas por módulo, con el permiso que exige cada una. Sirve para ubicar un endpoint y para revisar la seguridad: si una ruta nueva no aparece acá, falta documentarla.
 
@@ -211,7 +211,7 @@ Sólo `GET`, de lectura: no toman locks, no escriben y no operan (la supervisió
 | `/api/empleados` | GET · POST · PUT · PATCH · DELETE | `empleados:get` / `empleados:set` | CRUD de empleados y su usuario (alta con contraseña o invitación). Bloquear, dar de baja, cambiar el rol o las sucursales de un usuario toma el lock de autorización `auth-usuario` (exclusivo): espera a las escrituras de caja en curso y frena a las nuevas |
 | `/api/empleados/cambiar-password` | PUT | `empleados:set` | Cambiar la contraseña de otro empleado (no la del dueño) |
 | `/api/empleados/reenviar-invitacion` | POST | `empleados:set` | Reenviar la invitación por email |
-| `/api/roles` | GET · POST · PATCH · DELETE | `empleados:get` / `empleados:set` | Roles y sus permisos (no se puede crear tipo SUPERADMIN). Editar o borrar un rol toma el lock `auth-rol` (exclusivo), igual que las revocaciones de empleados. El módulo `caja_supervision` (Supervisión de caja) se asigna acá |
+| `/api/roles` | GET · POST · PATCH · DELETE | `empleados:get` / `empleados:set` | Roles y sus permisos (no se puede crear tipo SUPERADMIN). Editar o borrar un rol toma el lock `auth-rol` (exclusivo), igual que las revocaciones de empleados. El módulo `caja_supervision` (Supervisión de caja) se asigna acá. `POST` y `PATCH` responden 400 si una clave es de un módulo de otro tipo de comercio (tienda/proveedor; hoy ningún módulo está restringido) y no escriben nada ([SPEC-PROV-002](../Specs/portal-proveedores/tenant-proveedor/spec.md)) |
 | `/api/permisos` | GET | Sesión | Permisos del usuario actual |
 | `/api/auditoria-empleados` | GET | `auditoria:get` | Bitácora de acciones sobre empleados |
 
@@ -273,6 +273,14 @@ Sólo `GET`, de lectura: no toman locks, no escriben y no operan (la supervisió
 | `/c/[token]` (página) | — | Pública, mismo límite por IP que el PDF | Resumen del comprobante compartido y botón "Descargar PDF". `noindex`; cada apertura suma un acceso. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
 | `/api/publico/comprobantes/[token]/pdf` | GET | Pública, límite por IP (30 por minuto) | PDF A4 de un comprobante a partir de su link para compartir. El comercio sale del link; si no existe, está anulado o el comprobante está dado de baja responde 404 con el mismo mensaje. Ver [SPEC-COMP-002](../Specs/link-compartir-comprobante/spec.md) |
 
+## Portal del proveedor (`/api/portal-proveedor/*`)
+
+Solo para comercios de tipo **proveedor**: `getAuthContext({ req, tipoComercio: "PROVEEDOR" })` responde 403 "Esta función es solo para proveedores" a una tienda (también al superadmin). La guardia `src/app/api/tipo-comercio-rutas.test.ts` exige el tipo en cada ruta de esta carpeta.
+
+| Ruta | Métodos | Acceso | Para qué |
+|---|---|---|---|
+| `/api/portal-proveedor/perfil` | GET · PATCH | Comercio `PROVEEDOR`; solo ADMINISTRADOR o SUPERADMIN (sin permiso de módulo, el empleado recibe 403) | `GET`: `{ perfil: { descripcion, depositoPedidosId, depositoPedidosNombre, fechaActualizacion }, comercio: { razonSocial, nombreFantasia, cuit, logo, direccion, telefono, celular, email }, sucursales: [{ id, nombre }] }` (los datos de `comercio` salen de `Configuracion`; `sucursales` son las activas, para el selector). `PATCH { descripcion?, depositoPedidosId? }` (estricto, al menos un campo; descripción hasta 1.000 caracteres, vacía = sin descripción): responde `{ perfil }`. El depósito tiene que ser una sucursal activa del comercio, si no 400 y no cambia nada. Un proveedor sin perfil lo recibe al guardar. El comercio sale de la sesión |
+
 ## Panel del superadmin (`/api/admin/*`)
 
 Todas exigen **Superadmin**.
@@ -280,11 +288,11 @@ Todas exigen **Superadmin**.
 | Ruta | Métodos | Para qué |
 |---|---|---|
 | `/api/admin/dashboard` | GET | Resumen de la plataforma |
-| `/api/admin/tenants` | GET · PATCH · DELETE | Comercios: listar, editar (plan, vencimiento, renovar, activar) y eliminar |
-| `/api/admin/tenants/[id]` | GET | Detalle de un comercio |
+| `/api/admin/tenants` | GET · PATCH · DELETE | Comercios: listar (devuelve `tipo`; filtro `?tipo=TIENDA\|PROVEEDOR`, otro valor da 400), editar (plan, vencimiento, renovar, activar) y eliminar. `changePlan` rechaza con 400 un plan de otro tipo ("Ese plan es para proveedores" / "…para tiendas"); ninguna acción cambia el tipo |
+| `/api/admin/tenants/[id]` | GET | Detalle de un comercio (incluye `tipo`) |
 | `/api/admin/tenants/[id]/usuarios` | GET · PATCH | Usuarios del comercio: contraseña, bloqueo, transferir propiedad |
 | `/api/admin/tenants/[id]/reset` | GET · POST | Simular / ejecutar el reset de tienda |
-| `/api/admin/planes` | GET · POST · PATCH · DELETE | Planes y sus límites |
+| `/api/admin/planes` | GET · POST · PATCH · DELETE | Planes, sus límites y `TipoComercio` (`TIENDA`, `PROVEEDOR` o vacío = para los dos). `GET ?tipo=` devuelve los del tipo o sin tipo (otro valor da 400). `PATCH` responde 409 si se marca un plan solo para un tipo mientras lo usan comercios del otro ("Este plan lo usan tiendas: no se puede marcar solo para proveedores" / "…lo usan proveedores…para tiendas") y no escribe; pasarlo a vacío (para los dos) siempre se puede. Ver [SPEC-PROV-002](../Specs/portal-proveedores/tenant-proveedor/spec.md) |
 | `/api/admin/auditoria` | GET | Auditoría de la plataforma |
 | `/api/admin/check-subscriptions` | GET | Revisión manual de suscripciones |
 | `/api/admin/configuracion/perfil` | GET · PUT | Perfil de la plataforma |

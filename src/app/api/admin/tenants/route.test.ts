@@ -173,6 +173,140 @@ describe("PATCH /api/admin/tenants", () => {
   });
 });
 
+describe("GET /api/admin/tenants - tipo de comercio", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, isSuperAdmin: true } as any);
+    vi.mocked(prisma.tenant.count).mockResolvedValue(1);
+    vi.mocked(prisma.perfiles.findMany).mockResolvedValue([]);
+  });
+
+  const fila = (Tipo: string) => ({
+    Id: 1n,
+    Nombre: "T",
+    Dominio: null,
+    EstaActivo: true,
+    OnboardingCompleto: true,
+    Tipo,
+    PlanId: 1n,
+    FechaVencimiento: null,
+    Plan: { Nombre: "Base" },
+    Configuraciones: [],
+    Usuarios: [],
+    _count: { Usuarios: 0 },
+  });
+
+  it("devuelve el tipo de cada comercio y lo pide en el select", async () => {
+    vi.mocked(prisma.tenant.findMany).mockResolvedValue([fila("PROVEEDOR")] as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/admin/tenants"));
+    const data = await res.json();
+    expect(data.tenants[0].tipo).toBe("PROVEEDOR");
+    expect(vi.mocked(prisma.tenant.findMany).mock.calls[0][0]?.select).toMatchObject({ Tipo: true });
+  });
+
+  it("?tipo=PROVEEDOR filtra en el where, tanto el listado como el total", async () => {
+    vi.mocked(prisma.tenant.findMany).mockResolvedValue([fila("PROVEEDOR")] as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/admin/tenants?tipo=PROVEEDOR"));
+    expect(res.status).toBe(200);
+    expect(vi.mocked(prisma.tenant.count).mock.calls[0][0]).toEqual({ where: { Tipo: "PROVEEDOR" } });
+    expect(vi.mocked(prisma.tenant.findMany).mock.calls[0][0]?.where).toEqual({ Tipo: "PROVEEDOR" });
+  });
+
+  it("sin ?tipo= no filtra por tipo", async () => {
+    vi.mocked(prisma.tenant.findMany).mockResolvedValue([] as any);
+    await GET(new NextRequest("http://localhost:3000/api/admin/tenants"));
+    expect(vi.mocked(prisma.tenant.count).mock.calls[0][0]).toEqual({ where: {} });
+  });
+
+  it("un tipo inválido responde 400 sin consultar", async () => {
+    const res = await GET(new NextRequest("http://localhost:3000/api/admin/tenants?tipo=OTRO"));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Tipo de comercio inválido");
+    expect(prisma.tenant.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/admin/tenants - changePlan por tipo", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, isSuperAdmin: true } as any);
+    vi.mocked(prisma.tenant.update).mockResolvedValue({ Id: 1n, Nombre: "T", EstaActivo: true } as any);
+  });
+
+  const cambiar = (tipoTenant: string, tipoPlan: string | null, extra: object = {}) => {
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({
+      FechaVencimiento: null,
+      PlanId: 1n,
+      Tipo: tipoTenant,
+      Plan: { Nombre: "Base" },
+    } as any);
+    vi.mocked(prisma.planSaaS.findUnique).mockResolvedValue({
+      Id: 5n,
+      Nombre: "Plan X",
+      TipoComercio: tipoPlan,
+    } as any);
+    return PATCH(
+      new NextRequest("http://localhost:3000/api/admin/tenants", {
+        method: "PATCH",
+        body: JSON.stringify({ tenantId: 1, action: "changePlan", planId: 5, ...extra }),
+      }),
+    );
+  };
+
+  it("rechaza el Plan Proveedor para una tienda y el plan no cambia", async () => {
+    const res = await cambiar("TIENDA", "PROVEEDOR");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Ese plan es para proveedores");
+    expect(prisma.tenant.update).not.toHaveBeenCalled();
+  });
+
+  it("rechaza un plan de tiendas para un proveedor", async () => {
+    const res = await cambiar("PROVEEDOR", "TIENDA");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Ese plan es para tiendas");
+    expect(prisma.tenant.update).not.toHaveBeenCalled();
+  });
+
+  it("un plan sin tipo sirve para un proveedor", async () => {
+    const res = await cambiar("PROVEEDOR", null);
+    expect(res.status).toBe(200);
+    expect(vi.mocked(prisma.tenant.update).mock.calls[0][0].data).toMatchObject({ PlanId: 5n });
+  });
+
+  it("un plan del mismo tipo se guarda", async () => {
+    const res = await cambiar("PROVEEDOR", "PROVEEDOR");
+    expect(res.status).toBe(200);
+  });
+
+  it("R1: aunque el body traiga un tipo, nunca se modifica el Tipo", async () => {
+    await cambiar("TIENDA", null, { tipo: "PROVEEDOR", Tipo: "PROVEEDOR" });
+    const data = vi.mocked(prisma.tenant.update).mock.calls[0][0].data as Record<string, unknown>;
+    expect(data).not.toHaveProperty("Tipo");
+    expect(data).not.toHaveProperty("tipo");
+  });
+
+  it.each(["activate", "deactivate", "completeOnboarding", "renovar"])(
+    "R1: la acción %s tampoco toca el Tipo aunque el body lo traiga",
+    async (action) => {
+      vi.mocked(prisma.tenant.findUnique).mockResolvedValue({
+        FechaVencimiento: null,
+        PlanId: 1n,
+        Tipo: "TIENDA",
+        Plan: { Nombre: "Base" },
+      } as any);
+      await PATCH(
+        new NextRequest("http://localhost:3000/api/admin/tenants", {
+          method: "PATCH",
+          body: JSON.stringify({ tenantId: 1, action, tipo: "PROVEEDOR", Tipo: "PROVEEDOR" }),
+        }),
+      );
+      const data = vi.mocked(prisma.tenant.update).mock.calls[0][0].data as Record<string, unknown>;
+      expect(data).not.toHaveProperty("Tipo");
+      expect(data).not.toHaveProperty("tipo");
+    },
+  );
+});
+
 describe("PATCH /api/admin/tenants - renovar", () => {
   const DIA = 24 * 60 * 60 * 1000;
   beforeEach(() => {

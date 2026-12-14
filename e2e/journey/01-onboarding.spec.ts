@@ -14,6 +14,7 @@ import { test } from "../fixtures/auth";
 //      → prisma.tenant.update({ OnboardingCompleto: true })
 //   B) Luego probar las rutas /configuracion/* (tests 2.10 – 2.15)
 //      → ahora accesibles sin redirect.
+//   C) Una tienda no ve lo del proveedor (tests 2.16 – 2.17, SPEC-PROV-002).
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe.serial("Fase 2 — Onboarding y Configuracion de la Tienda", () => {
@@ -51,6 +52,10 @@ test.describe.serial("Fase 2 — Onboarding y Configuracion de la Tienda", () =>
     await expect(page.getByText(/Facturaci.n \(AFIP\)/i).first()).toBeVisible({
       timeout: 5000,
     });
+    // SPEC-PROV-002: el paso "Perfil comercial" es solo de proveedores; la
+    // tienda sigue viendo exactamente estos 5 pasos (el 2.8 llega al último
+    // con 4 clics en "Siguiente Paso")
+    await expect(page.getByText("Perfil comercial")).toHaveCount(0);
   });
 
   test("2.3 paso 1 tiene los campos de perfil del negocio visibles", async ({
@@ -317,5 +322,34 @@ test.describe.serial("Fase 2 — Onboarding y Configuracion de la Tienda", () =>
     await expect(
       page.getByText(/resumen diario|stock bajo/i).first(),
     ).toBeVisible({ timeout: 8000 });
+  });
+
+  // ── C) El comercio E2E es una tienda (SPEC-PROV-002) ─────────────────────
+
+  test("2.16 el menú de una tienda no muestra la sección Proveedor ni Perfil comercial", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/dashboard");
+    const menu = page.locator("nav#Scroll");
+    // El menú ya cargó: la sección de la tienda "Proveedores" (plural) está
+    await expect(
+      menu.getByRole("button", { name: "Proveedores", exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    // La sección "Proveedor" (singular) y su ítem son solo del tipo proveedor
+    await expect(
+      menu.getByRole("button", { name: "Proveedor", exact: true }),
+    ).toHaveCount(0);
+    await expect(menu.getByText("Perfil comercial")).toHaveCount(0);
+    await expect(menu.locator('a[href="/portal-proveedor/perfil"]')).toHaveCount(0);
+  });
+
+  test("2.17 /portal-proveedor/perfil devuelve a una tienda al /dashboard", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/portal-proveedor/perfil");
+    // Lo hace ProtectRoute en el cliente: puede tardar en cargar la sesión
+    await expect(page).toHaveURL(/\/dashboard(\?.*)?$/, { timeout: 30000 });
+    // Nunca se llegó a mostrar la pantalla del perfil
+    await expect(page.getByText("Perfil comercial")).toHaveCount(0);
   });
 });

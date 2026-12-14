@@ -30,7 +30,14 @@ vi.mock("@/components/sucursal", () => ({
 }));
 // Permisos de página del usuario simulado; `null` = acceso a todas las rutas.
 const { estado } = vi.hoisted(() => ({
-  estado: { permisos: null as string[] | null },
+  estado: {
+    permisos: null as string[] | null,
+    // Tipo del comercio (`undefined` = comercio sin tipo, como las tiendas de antes)
+    tipo: undefined as string | undefined,
+    // Fuerza el rol de administrador; `null` = lo deduce de `permisos`
+    admin: null as boolean | null,
+    superAdmin: false,
+  },
 }));
 vi.mock("@/store/useUserStore", () => ({
   useUserStore: () => ({
@@ -43,10 +50,10 @@ vi.mock("@/store/useUserStore", () => ({
       (ruta.startsWith("/caja")
         ? estado.permisos.includes("caja:page")
         : estado.permisos.includes("ventas:page")),
-    tenant: { OnboardingCompleto: true }, // sin esto los links apuntan a "#"
-    isSuperAdmin: false,
+    tenant: { OnboardingCompleto: true, Tipo: estado.tipo }, // sin esto los links apuntan a "#"
+    isSuperAdmin: estado.superAdmin,
     // `permisos = null` simula un ADMINISTRADOR (acceso a todo)
-    isAdministrador: estado.permisos === null,
+    isAdministrador: estado.admin ?? estado.permisos === null,
   }),
 }));
 vi.mock("@/hooks/useTheme", () => ({
@@ -60,6 +67,9 @@ describe("Sidebar", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     estado.permisos = null;
+    estado.tipo = undefined;
+    estado.admin = null;
+    estado.superAdmin = false;
   });
 
   it("renderiza sin crash y muestra enlace Ventas", () => {
@@ -133,6 +143,83 @@ describe("Sidebar", () => {
       abrirVentas();
       expect(screen.queryByRole("link", { name: /historial de cajas/i })).toBeNull();
       expect(screen.queryByRole("link", { name: /supervisión de caja/i })).toBeNull();
+    });
+  });
+  describe("tipo de comercio (SPEC-PROV-002)", () => {
+    const seccionProveedor = () =>
+      screen.queryByRole("button", { name: /^proveedor$/i });
+
+    it("una tienda no ve la sección Proveedor ni 'Perfil comercial' (R8)", () => {
+      estado.tipo = "TIENDA";
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(seccionProveedor()).toBeNull();
+      expect(screen.queryByText(/perfil comercial/i)).toBeNull();
+    });
+
+    it("un comercio sin tipo se comporta como tienda (R8)", () => {
+      estado.tipo = undefined;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(seccionProveedor()).toBeNull();
+    });
+
+    it("una tienda conserva las secciones de siempre, en el mismo orden", () => {
+      estado.tipo = "TIENDA";
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      const secciones = screen
+        .getAllByRole("button")
+        .map((b) => b.textContent?.trim())
+        .filter((t) =>
+          [
+            "Principal",
+            "Ventas",
+            "Artículos",
+            "Clientes",
+            "Proveedores",
+            "Analíticas",
+            "Gestión",
+            "Sistema",
+          ].includes(t ?? ""),
+        );
+      expect(secciones).toEqual([
+        "Principal",
+        "Ventas",
+        "Artículos",
+        "Clientes",
+        "Proveedores",
+        "Analíticas",
+        "Gestión",
+        "Sistema",
+      ]);
+    });
+
+    it("el administrador de un proveedor ve 'Perfil comercial' y el menú de una tienda", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      expect(
+        await screen.findByRole("link", { name: /perfil comercial/i }),
+      ).toHaveAttribute("href", "/portal-proveedor/perfil");
+      // El resto del menú de una tienda sigue
+      expect(screen.getByRole("button", { name: /^clientes$/i })).toBeInTheDocument();
+    });
+
+    it("el superadmin de un proveedor también lo ve", () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = ["ventas:page"];
+      estado.admin = false;
+      estado.superAdmin = true;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(seccionProveedor()).not.toBeNull();
+    });
+
+    it("un empleado de un proveedor no ve la sección Proveedor", () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = ["ventas:page"];
+      estado.admin = false;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(seccionProveedor()).toBeNull();
+      expect(screen.queryByText(/perfil comercial/i)).toBeNull();
     });
   });
 });

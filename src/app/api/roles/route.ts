@@ -12,6 +12,8 @@ import {
   GET_PERMISSIONS,
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
+import { moduloDeClave } from "@/lib/constants/permissions";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
 
 // Conjunto de todas las claves válidas del sistema de permisos
 const CLAVES_VALIDAS = new Set<string>(ALL_PERMISSIONS);
@@ -31,6 +33,32 @@ export const rolSchema = z.object({
 function mapRolTipo(tipo?: string | null): RolTipo {
   if (tipo === "SUPERADMIN" || tipo === "ADMINISTRADOR" || tipo === "EMPLEADO") return tipo;
   return "EMPLEADO";
+}
+
+/**
+ * R5: un rol solo guarda permisos de módulos del tipo de comercio de la sesión.
+ * Devuelve el 400 si alguna clave existente es de un módulo de otro tipo, o `null`.
+ * Las claves inexistentes no se evalúan acá (se descartan como siempre). El tipo
+ * se consulta solo si hace falta, es decir, si alguna clave es de un módulo restringido.
+ */
+function rechazarClavesDeOtroTipo(
+  claves: string[],
+  tipoDelContexto: unknown,
+): NextResponse | null {
+  const restringidas = claves.filter((clave) => moduloDeClave(clave)?.tipos);
+  if (restringidas.length === 0) return null;
+
+  // El tipo del comercio de la sesión lo da getAuthContext (SPEC-PROV-002 D6)
+  const tipo = tipoComercioDe(tipoDelContexto);
+
+  const ajena = restringidas.find(
+    (clave) => !moduloDeClave(clave)?.tipos?.includes(tipo),
+  );
+  if (!ajena) return null;
+  return NextResponse.json(
+    { error: `El permiso ${ajena} no está disponible para este tipo de comercio` },
+    { status: 400 },
+  );
 }
 
 export async function GET(req: NextRequest) {
@@ -118,10 +146,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await getAuthContext({
-      req,
-      permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
-    });
+    const { tenantId, usuarioId, isAdministrador, isSuperAdmin, tipoComercio } =
+      await getAuthContext({
+        req,
+        permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
+      });
     const json = await req.json().catch(() => null);
     const parsed = rolSchema.safeParse(json);
     if (!parsed.success) {
@@ -156,6 +185,13 @@ export async function POST(req: NextRequest) {
     );
 
     const tenantIdBigInt = BigInt(tenantId);
+
+    // R5: antes de escribir nada, ninguna clave puede ser de otro tipo de comercio.
+    const ajenas = rechazarClavesDeOtroTipo(
+      permisosSolicitados.map((p) => p.trim()),
+      tipoComercio,
+    );
+    if (ajenas) return ajenas;
 
     const existing = await prisma.perfiles.findFirst({
       where: {
@@ -262,10 +298,11 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await getAuthContext({
-      req,
-      permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
-    });
+    const { tenantId, usuarioId, isAdministrador, isSuperAdmin, tipoComercio } =
+      await getAuthContext({
+        req,
+        permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
+      });
     const tenantIdBigInt = BigInt(tenantId);
 
     // Leer Id del body (convención GenericCrud) o del query param ?Id= / ?id= como fallback
@@ -412,6 +449,13 @@ export async function PATCH(req: NextRequest) {
         permisosSolicitados.map((p) => p.trim()).filter((p) => p.length > 0),
       ),
     );
+
+    // R5: antes de escribir nada, ninguna clave puede ser de otro tipo de comercio.
+    const ajenas = rechazarClavesDeOtroTipo(
+      permisosUnicos,
+      tipoComercio,
+    );
+    if (ajenas) return ajenas;
 
     const updated = await prisma.$transaction(async (tx) => {
       // Lock exclusivo de autorización del rol: espera a las escrituras de caja en

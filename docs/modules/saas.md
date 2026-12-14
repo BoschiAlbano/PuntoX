@@ -1,6 +1,6 @@
 # 💎 Modelo SaaS y Planes de Suscripción — PuntoX
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 14 de diciembre de 2026 (tipo de comercio y planes por tipo, SPEC-PROV-002)
 
 Planes de suscripción, límites de uso, vencimiento de la suscripción y panel del superadmin.
 
@@ -26,6 +26,8 @@ Planes de suscripción, límites de uso, vencimiento de la suscripción y panel 
 | Plan Ilimitado | $0 | Sin límite | Sin límite | Sin límite | ✅ | Uso interno (administración) |
 
 Precios de ejemplo (vigente desde 27/11/2026). Los usuarios incluyen al dueño o administrador.
+
+Desde el 14/12/2026 cada plan tiene un **tipo de comercio** opcional (tiendas, proveedores o los dos); los cuatro de arriba quedaron sin tipo. El Plan Proveedor lo carga el superadmin como un plan más ([saas-planes.md](saas-planes.md#8-planes-por-tipo-de-comercio-spec-prov-002)).
 
 ---
 
@@ -62,10 +64,10 @@ Detalle en [avisos-vencimiento.md](saas-avisos-vencimiento.md).
 | Pantalla | Qué hace |
 |---|---|
 | `/admin/dashboard` | Resumen de la plataforma |
-| `/admin/tenants` | Comercios: plan, vencimiento, renovar, activar/desactivar, eliminar |
-| `/admin/tenants/new` | Alta de comercio (por invitación al dueño, por defecto) — server action `src/app/actions/register-tenant.ts` |
-| `/admin/tenants/[id]` | Detalle: usuarios (contraseña, bloqueo, "Hacer dueño"), renovación y **reset de tienda** (zona de peligro) |
-| `/admin/planes` | Planes y límites con campos validados |
+| `/admin/tenants` | Comercios: columna y filtro de **tipo** (tienda o proveedor), plan, vencimiento, renovar, activar/desactivar, eliminar |
+| `/admin/tenants/new` | Alta de comercio (por invitación al dueño, por defecto) — server action `src/app/actions/register-tenant.ts`. Elige el **tipo de comercio** (Tienda por defecto o Proveedor) antes del plan, que se filtra por tipo; ver [portal-proveedor.md](portal-proveedor.md#2-cómo-se-da-de-alta-un-proveedor) |
+| `/admin/tenants/[id]` | Detalle: tipo de comercio (solo lectura: no se cambia), usuarios (contraseña, bloqueo, "Hacer dueño"), renovación, cambio de plan (solo los del tipo o sin tipo) y **reset de tienda** (zona de peligro) |
+| `/admin/planes` | Planes, límites con campos validados y para qué tipo de comercio es cada uno (**Para**: Tiendas / Proveedores / Ambos; ver [saas-planes.md](saas-planes.md#8-planes-por-tipo-de-comercio-spec-prov-002)) |
 | `/admin/auditoria` | Auditoría de la plataforma |
 | `/admin/imagenes-cache` | Cache compartido de fotos por código de barras |
 | `/admin/configuracion` | Perfil y preferencias de venta de la plataforma |

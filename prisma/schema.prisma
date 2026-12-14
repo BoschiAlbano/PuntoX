@@ -9,6 +9,24 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+/// Tipo de comercio del SaaS (SPEC-PROV-002).
+enum TipoTenant {
+  TIENDA
+  PROVEEDOR
+}
+
+/// Perfil comercial del proveedor (SPEC-PROV-002). Razón social, CUIT, logo,
+/// dirección y contacto están en Configuracion: no se repiten acá.
+model PerfilProveedor {
+  TenantId           BigInt   @id
+  Descripcion        String?  @db.VarChar(1000)
+  /// Sucursal desde la que se reservan y facturan los pedidos B2B
+  DepositoPedidosId  BigInt
+  FechaActualizacion DateTime @updatedAt
+  Tenant             Tenant   @relation(fields: [TenantId], references: [Id])
+  DepositoPedidos    Sucursal @relation(fields: [DepositoPedidosId], references: [Id])
+}
+
 /// Representa un comercio/cliente del SaaS.
 /// Todo lo que tiene TenantId pertenece a este Tenant.
 model Tenant {
@@ -74,6 +92,9 @@ model Tenant {
   PromocionesCantidad   PromocionCantidad[]
   ArticulosComboItems   ArticuloComboItem[]
   EnlacesComprobante    EnlaceComprobante[]
+  /// Se elige al alta y no cambia (SPEC-PROV-002 D1)
+  Tipo                  TipoTenant                  @default(TIENDA)
+  PerfilProveedor       PerfilProveedor?
 
   @@index([PlanId])
 }
@@ -82,42 +103,43 @@ model Tenant {
 /// Cada tenant puede tener mÃºltiples sucursales.
 /// Una sucursal debe ser marcada como "Principal" (EsPrincipal=true).
 model Sucursal {
-  Id                   BigInt               @id @default(autoincrement())
-  TenantId             BigInt
+  Id                        BigInt               @id @default(autoincrement())
+  TenantId                  BigInt
   /// Nombre identificador de la sucursal (ej: "Casa Central", "Sucursal Norte")
-  Nombre               String               @db.VarChar(250)
+  Nombre                    String               @db.VarChar(250)
   /// DirecciÃ³n fÃ­sica de la sucursal (opcional)
-  Direccion            String?              @db.VarChar(400)
+  Direccion                 String?              @db.VarChar(400)
   /// TelÃ©fono de contacto de la sucursal
-  Telefono             String?              @db.VarChar(25)
+  Telefono                  String?              @db.VarChar(25)
   /// Indica si es la sucursal principal/casa central del tenant
   /// Solo una sucursal por tenant puede tener EsPrincipal=true
-  EsPrincipal          Boolean              @default(false)
+  EsPrincipal               Boolean              @default(false)
   /// Indica si la sucursal estÃ¡ activa para operaciones
-  EstaActiva           Boolean              @default(true)
-  EstaEliminado        Boolean              @default(false)
-  FechaCreacion        DateTime             @default(now())
-  FechaActualizacion   DateTime             @updatedAt
+  EstaActiva                Boolean              @default(true)
+  EstaEliminado             Boolean              @default(false)
+  FechaCreacion             DateTime             @default(now())
+  FechaActualizacion        DateTime             @updatedAt
   // Relaciones
-  Tenant               Tenant               @relation(fields: [TenantId], references: [Id])
-  ArticulosStock       ArticuloStock[]
-  AuditoriaEmpleados   AuditoriaEmpleado[]
-  BajaArticulos        BajaArticulo[]
-  Cajas                Caja[]
-  Cheques              Cheque[]
-  Comprobantes         Comprobante[]
-  Contadores           Contador[]
-  DepositosCheques     DepositoCheques[]
-  Gastos               Gasto[]
-  Movimientos          Movimiento[]
-  UsuariosSucursales   UsuarioSucursal[]
+  Tenant                    Tenant               @relation(fields: [TenantId], references: [Id])
+  ArticulosStock            ArticuloStock[]
+  AuditoriaEmpleados        AuditoriaEmpleado[]
+  BajaArticulos             BajaArticulo[]
+  Cajas                     Caja[]
+  Cheques                   Cheque[]
+  Comprobantes              Comprobante[]
+  Contadores                Contador[]
+  DepositosCheques          DepositoCheques[]
+  Gastos                    Gasto[]
+  Movimientos               Movimiento[]
+  UsuariosSucursales        UsuarioSucursal[]
   /// Número de Punto de Venta AFIP asignado a esta sucursal (1-9998)
-  PuntoVentaAfip       Int?
+  PuntoVentaAfip            Int?
   /// Domicilio fiscal registrado en AFIP para este punto de venta
-  DomicilioFiscal      String?              @db.VarChar(400)
-  FacturasElectronicas FacturaElectronica[]
+  DomicilioFiscal           String?              @db.VarChar(400)
+  FacturasElectronicas      FacturaElectronica[]
   /// Modalidad de caja propia de la sucursal. NULL hereda Configuracion.ModalidadCajaPredeterminada.
-  ModalidadCaja        ModalidadCaja?
+  ModalidadCaja             ModalidadCaja?
+  PerfilesProveedorDeposito PerfilProveedor[]
 
   // Ã ndices y constraints
   @@unique([TenantId, Nombre]) // No puede haber dos sucursales con el mismo nombre en un tenant
@@ -172,12 +194,14 @@ model ArticuloStock {
 
 /// Planes de suscripciÃ³n SaaS disponibles (global)
 model PlanSaaS {
-  Id              BigInt   @id @default(autoincrement())
-  Nombre          String   @unique @db.VarChar(200)
-  Descripcion     String?  @db.VarChar(800)
-  CostoMensual    Decimal  @db.Decimal(18, 2)
+  Id              BigInt      @id @default(autoincrement())
+  Nombre          String      @unique @db.VarChar(200)
+  Descripcion     String?     @db.VarChar(800)
+  CostoMensual    Decimal     @db.Decimal(18, 2)
   /// CaracterÃ­sticas adicionales (texto/JSON serializado)
-  Caracteristicas String?  @db.VarChar(4000)
+  Caracteristicas String?     @db.VarChar(4000)
+  /// Para qué tipo de comercio es el plan. Vacío: para los dos (SPEC-PROV-002 D3)
+  TipoComercio    TipoTenant?
   Tenants         Tenant[]
 }
 

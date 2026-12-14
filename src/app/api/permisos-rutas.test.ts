@@ -33,6 +33,7 @@ import * as roles from "./roles/route";
 import * as empleados from "./empleados/route";
 import * as cajasAbiertas from "./cajas/abiertas/route";
 import * as cajasConsolidado from "./cajas/consolidado/route";
+import * as perfilProveedor from "./portal-proveedor/perfil/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -170,6 +171,35 @@ describe("GET tablero ARCA (FISC-003 T10)", () => {
       usuarioId: 8,
       sucursalId: 4,
     });
+  });
+});
+
+// El perfil del proveedor es "solo administrador" (SPEC-PROV-002 PD2): no usa un permiso
+// de módulo, así que no entra en `casos`. Pide el tipo PROVEEDOR a getAuthContext y la
+// ruta rechaza a quien no es administrador ni superadmin.
+describe("perfil del proveedor (PROV-002 T05): solo administrador de un proveedor", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 8,
+      sucursalId: 0,
+      isAdministrador: false,
+      isSuperAdmin: false,
+      tipoComercio: "PROVEEDOR",
+    } as any);
+  });
+
+  it.each([
+    ["GET", perfilProveedor.GET],
+    ["PATCH", perfilProveedor.PATCH],
+  ] as [string, Handler][])("%s: un empleado recibe 403 y se pide el tipo PROVEEDOR sin permiso de módulo", async (method, handler) => {
+    const res = await handler(req(method));
+
+    expect(res.status).toBe(403);
+    const opciones = vi.mocked(getAuthContext).mock.calls[0][0];
+    expect(opciones).toMatchObject({ tipoComercio: "PROVEEDOR" });
+    expect(opciones).not.toHaveProperty("permission");
   });
 });
 

@@ -11,6 +11,8 @@ import {
   Input,
   Textarea,
   Switch,
+  Radio,
+  RadioGroup,
 } from "@heroui/react";
 import { modalMotionProps } from "@/lib/motionConfig";
 import type { GenericFormProps } from "@/components/shared/GenericCrud";
@@ -22,12 +24,20 @@ export type PlanLimites = {
   incluyeAFIP: boolean;
 };
 
+/** Para qué tipo de comercio es un plan; null = para los dos. */
+export type TipoComercioPlan = "TIENDA" | "PROVEEDOR" | null;
+
+/** Valor del campo "Para" (el RadioGroup no admite null como valor). */
+type ParaQuien = "TIENDA" | "PROVEEDOR" | "AMBOS";
+
 export type Plan = {
   Id: number;
   Nombre: string;
   Descripcion: string;
   CostoMensual: number;
   Limites: PlanLimites;
+  /** Para qué tipo de comercio es; null o ausente = para los dos. */
+  TipoComercio?: TipoComercioPlan;
   CantidadTenants: number;
 };
 
@@ -79,6 +89,7 @@ export default function PlanForm({
     maxArticulos: aEstado(LIMITES_NUEVO.maxArticulos),
   });
   const [incluyeAFIP, setIncluyeAFIP] = useState(true);
+  const [para, setPara] = useState<ParaQuien>("AMBOS");
 
   useEffect(() => {
     const base = initialData?.Limites ?? LIMITES_NUEVO;
@@ -91,6 +102,7 @@ export default function PlanForm({
       maxArticulos: aEstado(base.maxArticulos),
     });
     setIncluyeAFIP(base.incluyeAFIP);
+    setPara(initialData?.TipoComercio ?? "AMBOS");
   }, [initialData, isOpen]);
 
   const cambiarLimite = (clave: ClaveLimite, cambio: Partial<EstadoLimite>) =>
@@ -111,6 +123,7 @@ export default function PlanForm({
       Nombre: nombre.trim(),
       Descripcion: descripcion.trim(),
       CostoMensual: costo,
+      TipoComercio: para === "AMBOS" ? null : para,
       Limites: {
         maxSucursales: valor("maxSucursales"),
         maxUsuarios: valor("maxUsuarios"),
@@ -174,6 +187,19 @@ export default function PlanForm({
             startContent={<span className="text-slate-400 text-sm">$</span>}
             classNames={{ inputWrapper: "bg-white border-slate-200" }}
           />
+
+          <RadioGroup
+            label="Para"
+            orientation="horizontal"
+            value={para}
+            onValueChange={(v) => setPara(v as ParaQuien)}
+            description="Un plan sin tipo (Ambos) se puede asignar a tiendas y a proveedores."
+            classNames={{ label: "text-sm font-medium text-slate-700" }}
+          >
+            <Radio value="TIENDA">Tiendas</Radio>
+            <Radio value="PROVEEDOR">Proveedores</Radio>
+            <Radio value="AMBOS">Ambos</Radio>
+          </RadioGroup>
 
           <section aria-labelledby="limites-plan" className="space-y-3 pt-1">
             <div>

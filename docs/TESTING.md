@@ -1,13 +1,13 @@
 # 🧪 Testing — PuntoX
 
-**Actualizado:** 11 de diciembre de 2026
+**Actualizado:** 14 de diciembre de 2026
 
 PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código) y **Playwright** (E2E del viaje completo del usuario).
 
-| Suite | Estado (03/12/2026) | Dónde |
+| Suite | Estado | Dónde |
 |---|---|---|
-| Vitest | 🟢 **1643/1643** en 213 archivos (~2 min) | `src/**/*.test.ts(x)` |
-| Playwright — fases 0 a 13 | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14). **Última corrida completa (14/12/2026, cierre de SPEC-FISC-003): 183 pasaron, 1 salteado (40,2 min)**; la fase 7 tiene 26 tests y la fase 10, 12: **170 tests** en `e2e/journey/` | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
+| Vitest | 🟢 **5186 verdes** (14/12/2026, cierre de SPEC-PROV-002), más los salteados que solo corren contra PostgreSQL | `src/**/*.test.ts(x)` |
+| Playwright — fases 0 a 13 | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14). **Última corrida completa (14/12/2026, cierre de SPEC-PROV-002): 187 pasaron, 1 salteado (41,6 min)**; la anterior, del cierre de SPEC-FISC-003 (14/12/2026), fue de 183 pasaron, 1 salteado (40,2 min). La fase 2 tiene 17 tests (+2: 2.16 y 2.17), la fase 7, 26 y la fase 10, 13 (+1: 10.18): **173 tests** en `e2e/journey/` (incluye `auth/login-completo.spec.ts`) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
 | Concurrencia PostgreSQL (caja) | 🟢 **58 escenarios** (32 de SPEC-CAJA-001 y 26 de SPEC-CAJA-002); salteados sin `CAJA_DB_TESTS=1` | `src/lib/caja/caja.concurrent.test.ts` |
 
 ---
@@ -58,15 +58,15 @@ Los E2E corren contra la base de Supabase, sobre el comercio de prueba **"Tienda
 |---|---|---|
 | 0 Setup superadmin | `global-setup.ts` | smoke |
 | 1 Autenticación | `auth/login-completo.spec.ts` | 10 |
-| 2 Configuración de la tienda | `01-onboarding.spec.ts` | 15 |
+| 2 Configuración de la tienda (incluye 2.16 y 2.17: la tienda no ve lo del proveedor) | `01-onboarding.spec.ts` | 17 |
 | 3 Datos maestros | `02-maestros.spec.ts` | 18 |
 | 4 Productos | `03-productos.spec.ts` | 13 |
 | 5 Clientes | `04-clientes.spec.ts` | 14 |
 | 6 Proveedores | `05-proveedores.spec.ts` | 10 |
-| 7 Caja (incluye el bloque "Caja por usuario", 7.17–7.30) | `06-caja.spec.ts` | 25 |
+| 7 Caja (incluye el bloque "Caja por usuario", 7.17–7.30) | `06-caja.spec.ts` | 26 |
 | 8 Ventas (con NC y ND) | `07-ventas.spec.ts` | 7 |
 | 9 Compras | `08-compras.spec.ts` | 2 |
-| 10 Empleados y roles | `09-empleados-roles.spec.ts` | 11 |
+| 10 Empleados y roles (incluye 10.17, permisos fiscales, y 10.18, sin módulos de proveedor en una tienda) | `09-empleados-roles.spec.ts` | 13 |
 | 11 Sucursales | `10-sucursales.spec.ts` | 11 |
 | 12 Dashboard y analíticas | `11-analiticas.spec.ts` | 14 |
 | 13 Viaje completo | `12-viaje-completo.spec.ts` | 18 |
@@ -84,3 +84,4 @@ Los specs sueltos fuera de `e2e/journey/` son smoke tests anteriores a las fases
 3. **Validaciones**: cada schema Zod importante tiene su test de fronteras en `src/test/validation/` (montos máximos, negativos, vacíos, cadenas largas).
 4. **E2E**: solo sobre el comercio de prueba; limpiar lo que se crea; los datos que usa otra fase se marcan con ⚠️ en su README.
 5. **Un error encontrado por un test** se anota en `testing/INFORME-FALLOS.md` (o en el README de la fase E2E) antes de corregirlo.
+6. **Rutas del portal y del Marketplace**: toda ruta nueva de `src/app/api/portal-proveedor` debe llamar a `getAuthContext` con `tipoComercio: "PROVEEDOR"` y toda de `src/app/api/marketplace`, con `"TIENDA"`; la guardia `src/app/api/tipo-comercio-rutas.test.ts` lo controla por archivos (SPEC-PROV-002). Una pieza compartida que se toque suma un test de que una tienda se comporta como antes.

@@ -8,7 +8,7 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | ------------------------------- | -------------------------------------- | ----------------------------- | ------- | --------------------- |
 | **0** — Setup SuperAdmin        | [README-fase-00.md](README-fase-00.md) | `global-setup.ts`             | 6 smoke | ✅ Completada         |
 | **1** — Autenticación           | [README-fase-01.md](README-fase-01.md) | `auth/login-completo.spec.ts` | 10      | ✅ Completada (10/10) |
-| **2** — Configuración de tienda | [README-fase-02.md](README-fase-02.md) | `01-onboarding.spec.ts`       | 15      | ✅ Completada (15/15) |
+| **2** — Configuración de tienda | [README-fase-02.md](README-fase-02.md) | `01-onboarding.spec.ts`       | 17      | ✅ Completada (17/17; el 2.16 y el 2.17 son de SPEC-PROV-002) |
 | **3** — Datos maestros          | [README-fase-03.md](README-fase-03.md) | `02-maestros.spec.ts`         | 18      | ✅ Completada (18/18) |
 | **4** — Productos               | [README-fase-04.md](README-fase-04.md) | `03-productos.spec.ts`        | 13      | ✅ Completada (13/13) |
 | **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 14      | ✅ Completada (13 + 1 salteado) |
@@ -16,12 +16,14 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 26      | ✅ Completada (26/26; 11 + 15 de "Caja por usuario": SPEC-CAJA-002 y el 7.24b de SPEC-FISC-003) |
 | **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 7       | ✅ Completada (7/7)   |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 2       | ✅ Completada (2/2)   |
-| **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 12      | ✅ Completada (12/12; el 10.17 es de SPEC-FISC-003) |
+| **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 13      | ✅ Completada (13/13; el 10.17 es de SPEC-FISC-003 y el 10.18, de SPEC-PROV-002) |
 | **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ✅ Completada (11/11) |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 
-**Total: 170 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`). La Fase 7 pasó de 11 a 26 tests con el bloque "Caja por usuario" (SPEC-CAJA-002, 11/12/2026, y el 7.24b de SPEC-FISC-003, 14/12/2026); la Fase 10 suma el 10.17 (permisos fiscales en roles).
+**Total: 173 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`). La Fase 7 pasó de 11 a 26 tests con el bloque "Caja por usuario" (SPEC-CAJA-002, 11/12/2026, y el 7.24b de SPEC-FISC-003, 14/12/2026); la Fase 10 suma el 10.17 (permisos fiscales en roles) y el 10.18 (una tienda no ve módulos de proveedor, SPEC-PROV-002); la Fase 2 suma el 2.16 y el 2.17 (una tienda no ve la sección "Proveedor" ni entra a `/portal-proveedor/perfil`).
+
+**Corrida de cierre de SPEC-PROV-002** (14/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas): **187 pasaron, 1 salteado (5.10), 0 fallaron** en 41,6 min. Antes se corrieron las fases afectadas (2 y 10): 30 / 30.
 
 **Corrida de cierre de SPEC-FISC-003** (14/12/2026, Chromium, un worker, comando `npx playwright test --project=chromium --workers=1`, `pnpm dev` con las rutas precompiladas): **184 pasaron, 1 salteado (5.10), 0 fallaron** en 40,6 min (185 tests: setup, fases 1–13 y los smoke sueltos de `e2e/`). Antes se corrieron las fases afectadas (7, 8, 10 y 12): 59 / 59 en 17,6 min.
 

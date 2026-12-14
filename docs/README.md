@@ -1,6 +1,6 @@
 # 📚 Documentación — PuntoX
 
-**Actualizado:** 5 de diciembre de 2026
+**Actualizado:** 14 de diciembre de 2026
 
 Punto de entrada a toda la documentación. Si es la primera vez: leer **Estado actual → Arquitectura → AGENTS.md**, y después el módulo en el que vayas a trabajar.
 
@@ -59,6 +59,7 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 | ⚙️ Configuración del comercio | [modules/configuracion.md](modules/configuracion.md) |
 | 📊 Dashboard y analíticas | [modules/analiticas.md](modules/analiticas.md) |
 | 🔔 Notificaciones in-app y emails | [modules/notificaciones.md](modules/notificaciones.md) |
+| 🏭 Proveedor como tipo de comercio (perfil comercial, planes y permisos por tipo) | [modules/portal-proveedor.md](modules/portal-proveedor.md) |
 | 💎 Planes, suscripción y superadmin | [modules/saas.md](modules/saas.md) · planes y límites: [modules/saas-planes.md](modules/saas-planes.md) · avisos y bloqueo: [modules/saas-avisos-vencimiento.md](modules/saas-avisos-vencimiento.md) |
 
 ## 2. 🛠️ Guías ([índice](guias/README.md))
@@ -83,7 +84,7 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 | [instalar-app-pwa](../Specs/instalar-app-pwa/spec.md) | 🟢 Implementada (05/12/2026) — cartel para instalar la app (PWA) en el login y el dashboard |
 | [correcciones-auditoria](../Specs/correcciones-auditoria/spec.md) | 🟢 Implementada (09/12/2026) — correcciones confirmadas de la [auditoría correctiva](Propuestas-Bugs/AUDITORIA-CORRECTIVA-PUNTOX.md): ARCA, pertenencia multi-tenant, caja, cobros, gastos, stock y precios |
 | Núcleo transversal de cajas, pagos y fiscalidad | [SPEC-CAJA-001](../Specs/portal-proveedores/caja-compartida/spec.md), [SPEC-CAJA-002](../Specs/portal-proveedores/caja-por-usuario/spec.md), [SPEC-PAGO-001](../Specs/gestion-medios-pago/spec.md), [SPEC-FISC-003](../Specs/integridad-concurrencia-fiscal/spec.md), [SPEC-FISC-004](../Specs/gestion-general-comprobantes/spec.md), [SPEC-FISC-005](../Specs/politicas-autorizacion-fiscal/spec.md) — ver estado y dependencias en el [índice maestro de Specs](../Specs/README.md) |
-| [portal-proveedores/](../Specs/portal-proveedores/README.md) | ✅ 26 specs aprobadas (la 23 descartada; la 4 y la 5 pospuestas) — **en implementación**: 🟢 la spec 1 (`SPEC-VENT-001`, núcleo de ventas y compras con la caja de la sucursal) el 09/12/2026. El proveedor como tenant que funciona igual que una tienda, Marketplace, pedidos que reservan stock, carga y entrega, comunicados y promociones, y preventa en la calle (cartera, rutas, pedidos, cobros a rendir, sin señal) |
+| [portal-proveedores/](../Specs/portal-proveedores/README.md) | ✅ 26 specs aprobadas (la 23 descartada; la 4 y la 5 pospuestas) — **en implementación**: 🟢 la spec 1 (`SPEC-VENT-001`, núcleo de ventas y compras con la caja de la sucursal) el 09/12/2026 y 🟢 la spec 2 (`SPEC-PROV-002`, el proveedor como tipo de comercio; [módulo](modules/portal-proveedor.md)) el 14/12/2026. El proveedor como tenant que funciona igual que una tienda, Marketplace, pedidos que reservan stock, carga y entrega, comunicados y promociones, y preventa en la calle (cartera, rutas, pedidos, cobros a rendir, sin señal) |
 
 ## 4. 🧭 Negocio
 

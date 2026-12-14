@@ -97,6 +97,17 @@ async function globalSetup() {
     // Wait for the plan select to be ready (plans load async via React Query)
     await page.waitForTimeout(2000);
 
+    // ── Paso 3b: Tipo de comercio = Tienda (SPEC-PROV-002) ───────────────────
+    // El comercio E2E es siempre una tienda. "Tienda" ya viene marcada por
+    // defecto; se asegura explícitamente por si el default cambiara. Es un
+    // RadioGroup (no un desplegable): el primer [aria-haspopup="listbox"] de la
+    // página sigue siendo el plan.
+    const radioTienda = page.locator('input[type="radio"][name="tipo"][value="TIENDA"]');
+    if (!(await radioTienda.isChecked().catch(() => false))) {
+      await page.locator('label:has(input[name="tipo"][value="TIENDA"])').click();
+      await page.waitForTimeout(800); // se vuelven a pedir los planes del tipo
+    }
+
     // ── Paso 4: Elegir plan (HeroUI Select usa un portal para las opciones) ──
     const planTrigger = page.locator('[aria-haspopup="listbox"]').first();
     await planTrigger.click({ force: true });
@@ -141,6 +152,11 @@ async function globalSetup() {
     await page
       .locator('input[placeholder="jperez"]')
       .fill(E2E_TENANT.adminUsername);
+    // El formulario invita por email por defecto: se elige definir la contraseña
+    // ahora para que aparezca el campo de contraseña inicial.
+    await page
+      .locator('label:has(input[name="modoAcceso"][value="password"])')
+      .click();
     await page
       .locator('input[placeholder="Mínimo 6 caracteres"]')
       .fill(credenciales.e2eAdminPassword);

@@ -153,6 +153,47 @@ test.describe.serial("Fase 10 — Empleados y Roles", () => {
     // Sin guardar: el rol no se crea (la limpieza no tiene nada que borrar)
   });
 
+  test("10.18 el editor de roles de una tienda no ofrece módulos de proveedor (SPEC-PROV-002)", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/empleados/roles/nuevo");
+    await expect(page.getByPlaceholder("Ej: Supervisor de turno")).toBeVisible({
+      timeout: 30000,
+    });
+    // Los mismos 16 módulos de siempre, en la fila de cada uno
+    const modulos = [
+      "Ventas",
+      "Caja",
+      "Supervisión de caja",
+      "Comprobantes",
+      "Facturación",
+      "Supervisión fiscal",
+      "Productos",
+      "Proveedores",
+      "Compras",
+      "Empleados",
+      "Clientes",
+      "Reportes",
+      "Configuracion",
+      "Sucursales",
+      "Auditoria",
+      "Analiticas",
+    ];
+    for (const nombre of modulos) {
+      await expect(
+        page.getByRole("checkbox", { name: nombre, exact: true }),
+      ).toBeVisible();
+    }
+    await expect(page.locator("tbody input[type='checkbox']")).toHaveCount(
+      modulos.length,
+    );
+    // Nada de proveedor (el módulo "Proveedores" es el de la tienda)
+    await expect(
+      page.getByRole("checkbox", { name: "Proveedor", exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/perfil comercial|portal de proveedor/i)).toHaveCount(0);
+  });
+
   test("10.3 y 10.4 crear un rol con permisos → aparece en la tabla", async ({
     e2ePage: page,
   }) => {

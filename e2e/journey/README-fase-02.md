@@ -1,6 +1,6 @@
 # FASE 2 — Configuración de la Tienda (Onboarding + Configuración)
 
-## Estado: ✅ Completada — 15/15 tests passing
+## Estado: ✅ Completada — 17/17 tests passing (14/12/2026; los 2.16 y 2.17 son de SPEC-PROV-002)
 
 ## Descubrimientos clave
 
@@ -21,7 +21,7 @@
 ## Tareas completadas
 
 - [x] **2.1** `/onboarding` es accesible y muestra el wizard de bienvenida
-- [x] **2.2** Stepper muestra los 5 pasos correctos (Perfil, Facturación AFIP, Preferencias, Seguridad, Notificaciones)
+- [x] **2.2** Stepper muestra los 5 pasos correctos (Perfil, Facturación AFIP, Preferencias, Seguridad, Notificaciones) y no muestra "Perfil comercial" (paso solo de proveedores, SPEC-PROV-002)
 - [x] **2.3** Paso 1 tiene los campos de perfil del negocio visibles
 - [x] **2.4** Campos razón social y dirección son editables; save responde
 - [x] **2.5** "Siguiente Paso" avanza del paso 1 al paso 2 (muestra campo CUIT)
@@ -35,6 +35,8 @@
 - [x] **2.13** `/configuracion/ventas` carga "Preferencias de Venta" con opciones de caja
 - [x] **2.14** `/configuracion/seguridad` carga "Seguridad y Acceso"
 - [x] **2.15** `/configuracion/notificaciones` carga "Notificaciones del Sistema"
+- [x] **2.16** (SPEC-PROV-002 T08) El menú de la tienda E2E no muestra la sección "Proveedor" (singular; "Proveedores" sí) ni "Perfil comercial"
+- [x] **2.17** (SPEC-PROV-002 T08) `/portal-proveedor/perfil` devuelve a la tienda a `/dashboard` (lo hace `ProtectRoute` en el cliente)
 
 ## Datos de prueba
 

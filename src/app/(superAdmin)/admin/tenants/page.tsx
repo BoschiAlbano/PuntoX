@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useCallback, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button, Chip, Tooltip } from "@heroui/react";
+import { Button, Chip, Select, SelectItem, Tooltip } from "@heroui/react";
 import {
   CheckCircle2,
   Clock,
@@ -19,6 +19,8 @@ type TenantSummary = {
   email: string;
   razonSocial: string;
   dominio: string;
+  /** Tipo de comercio (solo lectura: se elige al alta). */
+  tipo: "TIENDA" | "PROVEEDOR";
   plan: string;
   status: "activo" | "pendiente" | "cancelado";
   stores: number;
@@ -45,6 +47,13 @@ const planColors: Record<string, "primary" | "secondary" | "default"> = {
   "Plan Pro": "primary",
 };
 
+type FiltroTipo = "todos" | "TIENDA" | "PROVEEDOR";
+
+const tipoConfig: Record<string, { text: string; color: "default" | "secondary" }> = {
+  TIENDA: { text: "Tienda", color: "default" },
+  PROVEEDOR: { text: "Proveedor", color: "secondary" },
+};
+
 // Dummy form, no se usa para crear o editar desde aquí por ahora (se usa la vista de detalles / nueva tienda).
 // Pero GenericCrud lo requiere.
 function TenantForm(props: GenericFormProps<TenantSummary>) {
@@ -58,8 +67,16 @@ function TenantForm(props: GenericFormProps<TenantSummary>) {
 function AdminTenantsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("todos");
+  // El filtro viaja a la API (?tipo=), que lo aplica antes de paginar
+  const getApiExtraParams = useCallback(
+    (): Record<string, string> =>
+      filtroTipo === "todos" ? {} : { tipo: filtroTipo },
+    [filtroTipo],
+  );
   const columns = [
     { uid: "name", name: "Comercio", sortable: true },
+    { uid: "tipo", name: "Tipo", sortable: true },
     { uid: "status", name: "Estado", sortable: true },
     { uid: "plan", name: "Plan", sortable: true },
     { uid: "suscripcion", name: "Suscripción", sortable: true },
@@ -83,6 +100,16 @@ function AdminTenantsContent() {
               </p>
             )}
           </div>
+        );
+      case "tipo":
+        return (
+          <Chip
+            color={tipoConfig[tenant.tipo]?.color || "default"}
+            variant="flat"
+            size="sm"
+          >
+            {tipoConfig[tenant.tipo]?.text || tenant.tipo}
+          </Chip>
         );
       case "status":
         return (
@@ -274,6 +301,25 @@ function AdminTenantsContent() {
             FormComponent={TenantForm}
             searchPlaceholder="Buscar tienda..."
             showEditInPreview={false}
+            getApiExtraParams={getApiExtraParams}
+            toolbarExtraContent={
+              <Select
+                aria-label="Filtrar por tipo de comercio"
+                size="sm"
+                variant="bordered"
+                className="w-44"
+                disallowEmptySelection
+                selectedKeys={new Set([filtroTipo])}
+                onSelectionChange={(keys) => {
+                  const value = Array.from(keys)[0];
+                  setFiltroTipo((value ? String(value) : "todos") as FiltroTipo);
+                }}
+              >
+                <SelectItem key="todos">Todos los tipos</SelectItem>
+                <SelectItem key="TIENDA">Tiendas</SelectItem>
+                <SelectItem key="PROVEEDOR">Proveedores</SelectItem>
+              </Select>
+            }
             transformer={(data) => data.map((t: any) => ({ ...t, Id: t.id }))}
             onRowClick={(item) => router.push(`/admin/tenants/${item.id}`)}
             bulkActionsDropdown={[

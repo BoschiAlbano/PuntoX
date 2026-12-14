@@ -3,9 +3,43 @@
  * con sus tres niveles diferenciados.
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import RolForm from "./RolForm";
+import { PERMISSION_DEFINITIONS as DEFINICIONES_REALES } from "@/lib/constants/permissions";
+
+// Estado del comercio de la sesión que lee RolForm del store.
+const sesion = vi.hoisted(() => ({ tenant: null as { Tipo?: string } | null }));
+vi.mock("@/store/useUserStore", () => ({
+  useUserStore: (selector: (s: unknown) => unknown) =>
+    selector({ tenant: sesion.tenant }),
+}));
+
+// Suma un módulo ficticio solo para proveedores a las definiciones reales.
+vi.mock("@/lib/constants/permissions", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/constants/permissions")>();
+  const definiciones = {
+    ...real.PERMISSION_DEFINITIONS,
+    FICTICIO: {
+      module: "ficticio",
+      label: "Módulo ficticio",
+      page: "ficticio:page",
+      get: "ficticio:get",
+      set: "ficticio:set",
+      tipos: ["PROVEEDOR"],
+    },
+  };
+  return {
+    ...real,
+    PERMISSION_DEFINITIONS: definiciones,
+    modulosDePermisos: (tipo: never, d: never = definiciones as never) =>
+      real.modulosDePermisos(tipo, d),
+    clavesDeTipo: (tipo: never, d: never = definiciones as never) =>
+      real.clavesDeTipo(tipo, d),
+    moduloDeClave: (clave: string, d: never = definiciones as never) =>
+      real.moduloDeClave(clave, d),
+  };
+});
 
 function montar(permisos: string[] = []) {
   const onSubmit = vi.fn();
@@ -99,5 +133,48 @@ describe("RolForm — módulos fiscales", () => {
     );
     expect(enviado.permisos).not.toContain("facturacion:set");
     expect(enviado.permisos).not.toContain("facturacion_supervision:set");
+  });
+});
+
+describe("RolForm — módulos por tipo de comercio (R5)", () => {
+  afterEach(() => {
+    sesion.tenant = null;
+  });
+
+  /** Etiquetas de módulo en el orden en que aparecen en la matriz. */
+  const modulosMostrados = () =>
+    screen
+      .getAllByRole("checkbox")
+      .map((c) => c.closest("label")?.textContent ?? "");
+
+  it("una tienda ve exactamente los módulos de hoy, en el mismo orden, sin el ficticio", () => {
+    sesion.tenant = { Tipo: "TIENDA" };
+    montar();
+    const esperados = Object.values(DEFINICIONES_REALES)
+      .filter((d) => d.module !== "ficticio")
+      .map((d) => d.label);
+    expect(modulosMostrados()).toEqual(esperados);
+    expect(esperados).toHaveLength(16);
+    expect(screen.queryByText("Módulo ficticio")).not.toBeInTheDocument();
+  });
+
+  it("sin tipo en la sesión (o desconocido) se comporta como una tienda", () => {
+    sesion.tenant = null;
+    montar();
+    expect(screen.queryByText("Módulo ficticio")).not.toBeInTheDocument();
+    cleanup();
+    sesion.tenant = { Tipo: "RARO" };
+    montar();
+    expect(screen.queryByText("Módulo ficticio")).not.toBeInTheDocument();
+  });
+
+  it("un proveedor ve los módulos comunes y además el ficticio, que se guarda con sus claves", () => {
+    sesion.tenant = { Tipo: "PROVEEDOR" };
+    const { onSubmit } = montar();
+    expect(screen.getByText("Módulo ficticio")).toBeInTheDocument();
+    expect(screen.getByText("Supervisión de caja")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Módulo ficticio: Escribir" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
+    expect(onSubmit.mock.calls[0][0].permisos).toContain("ficticio:set");
   });
 });
