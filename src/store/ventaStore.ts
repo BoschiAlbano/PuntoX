@@ -20,6 +20,8 @@ const CLIENTE_CONSUMIDOR_FINAL = {
     TieneLimiteCompra: false,
     MontoMaximoCtaCte: 0,
     SaldoActual: 0,
+    Vencido: 0,
+    DiasAtraso: 0,
     MargenDisponible: 0,
   },
 } as Partial<Cliente>;

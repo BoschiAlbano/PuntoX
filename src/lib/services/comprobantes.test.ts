@@ -189,6 +189,7 @@ function createMockTx() {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     formaPago_CtaCte: { create: vi.fn().mockResolvedValue({}) },
+    persona_Cliente: { findFirst: vi.fn().mockResolvedValue({ DiasPlazoPago: null }) },
   } as unknown as TransactionClient;
 }
 
@@ -536,6 +537,135 @@ describe("createNotaDebito", () => {
     expect(mtx.caja.updateMany).toHaveBeenCalledWith({
       where: { Id: 10n, TenantId: 1n, SucursalId: 4n, FechaCierre: null },
       data: { TotalEntradaEfectivo: { increment: 1210 } },
+    });
+  });
+});
+
+describe("vencimiento de pago (SPEC-CTA-001 D2, R5, R8)", () => {
+  const params = {
+    tenantId: 1n,
+    usuarioId: 2n,
+    empleadoId: 3n,
+    sucursalId: 4n,
+    cajaId: 10n,
+    numero: 7,
+    clienteId: 55,
+    facturaAsociadaId: 99n,
+    concepto: "Intereses por mora",
+    importe: 1210,
+    alicuotaIva: 21,
+    tipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
+  };
+  const dia = (aaaammdd: string) => new Date(`${aaaammdd}T00:00:00.000Z`);
+  const datosCreados = (tx: TransactionClient) =>
+    (tx as any).comprobante.create.mock.calls[0][0].data as Record<string, unknown>;
+
+  /** Corre `fn` con el reloj en `iso` (solo Date). */
+  async function conReloj<T>(iso: string, fn: () => Promise<T>) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(iso));
+      return await fn();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  describe("Nota de Débito", () => {
+    it("a cuenta corriente con plazo: vence el día de la nota + el plazo del cliente", async () => {
+      const tx = createMockTx();
+      (tx as any).persona_Cliente.findFirst.mockResolvedValue({ DiasPlazoPago: 30 });
+      await conReloj("2026-12-10T15:00:00.000Z", () => createNotaDebito(tx, params));
+      expect(datosCreados(tx).FechaVencimientoPago).toEqual(dia("2027-01-09"));
+      expect((tx as any).persona_Cliente.findFirst).toHaveBeenCalledWith({
+        where: { Id: 55n, Persona: { TenantId: 1n } },
+        select: { DiasPlazoPago: true },
+      });
+    });
+
+    it("el día de la nota es el de Argentina: a las 22:30 (01:30 UTC del día siguiente)", async () => {
+      const tx = createMockTx();
+      (tx as any).persona_Cliente.findFirst.mockResolvedValue({ DiasPlazoPago: 15 });
+      await conReloj("2026-12-15T01:30:00.000Z", () => createNotaDebito(tx, params));
+      expect(datosCreados(tx).FechaVencimientoPago).toEqual(dia("2026-12-29"));
+    });
+
+    it("plazo 0: vence el mismo día", async () => {
+      const tx = createMockTx();
+      (tx as any).persona_Cliente.findFirst.mockResolvedValue({ DiasPlazoPago: 0 });
+      await conReloj("2026-12-10T15:00:00.000Z", () => createNotaDebito(tx, params));
+      expect(datosCreados(tx).FechaVencimientoPago).toEqual(dia("2026-12-10"));
+    });
+
+    it("a cuenta corriente con el cliente sin plazo: sin vencimiento", async () => {
+      const tx = createMockTx();
+      await createNotaDebito(tx, params);
+      expect(datosCreados(tx)).not.toHaveProperty("FechaVencimientoPago");
+    });
+
+    it("sin ficha de cliente: sin vencimiento", async () => {
+      const tx = createMockTx();
+      (tx as any).persona_Cliente.findFirst.mockResolvedValue(null);
+      await createNotaDebito(tx, params);
+      expect(datosCreados(tx)).not.toHaveProperty("FechaVencimientoPago");
+    });
+
+    it("R5: cobrada en efectivo no guarda vencimiento y no lee el cliente", async () => {
+      const tx = createMockTx();
+      (tx as any).persona_Cliente.findFirst.mockResolvedValue({ DiasPlazoPago: 30 });
+      await createNotaDebito(tx, { ...params, tipoPago: TIPO_PAGO.EFECTIVO });
+      expect(datosCreados(tx)).not.toHaveProperty("FechaVencimientoPago");
+      expect((tx as any).persona_Cliente.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("comprobantes de venta (createBaseComprobante)", () => {
+    const conFormas = (formasPago: CreateComprobanteData["formasPago"]) => ({
+      ...baseData(TIPO_COMPROBANTE_VENTA.FACTURA_B),
+      formasPago,
+    });
+
+    it("con parte en cuenta corriente guarda el vencimiento que recibe", async () => {
+      const tx = createMockTx();
+      await createFacturaB(
+        tx,
+        conFormas([{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 }]),
+        1n, 2n, 3n, 7, 55, 0, 0, false, 4n, 10n, false, dia("2027-01-09"),
+      );
+      expect(datosCreados(tx).FechaVencimientoPago).toEqual(dia("2027-01-09"));
+    });
+
+    it("R5: sin parte en cuenta corriente descarta el vencimiento", async () => {
+      const tx = createMockTx();
+      await createFacturaB(
+        tx,
+        conFormas([{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }]),
+        1n, 2n, 3n, 7, 55, 0, 0, false, 4n, 10n, false, dia("2027-01-09"),
+      );
+      expect(datosCreados(tx)).not.toHaveProperty("FechaVencimientoPago");
+    });
+
+    it("sin vencimiento (null o sin pasar): no escribe la columna", async () => {
+      const tx = createMockTx();
+      await createFacturaB(
+        tx,
+        conFormas([{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 }]),
+        1n, 2n, 3n, 7, 55, 0, 0, false, 4n, 10n, false, null,
+      );
+      expect(datosCreados(tx)).not.toHaveProperty("FechaVencimientoPago");
+    });
+
+    it("el presupuesto a cuenta corriente también lo guarda", async () => {
+      const tx = createMockTx();
+      await createPresupuesto(
+        tx,
+        {
+          ...baseData(TIPO_COMPROBANTE_VENTA.PRESUPUESTO),
+          formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 }],
+        },
+        1n, 2n, 3n, 7, 55, false, 4n, 10n, dia("2026-12-20"),
+      );
+      expect(datosCreados(tx).FechaVencimientoPago).toEqual(dia("2026-12-20"));
     });
   });
 });
@@ -1700,6 +1830,62 @@ describe("matriz transversal de caja por creador (CAJA-001 T07/T10)", () => {
 
       expect((error as AppErrorClass).statusCode).toBe(409);
       expect(escrituras(tx)).toEqual(["caja.updateMany"]);
+    });
+
+    describe("SPEC-CTA-001: factura elegida (D8) y cobro que espera (D10)", () => {
+      const pagarCon = (tx: any, opciones?: { facturaImputadaId?: bigint; esperaFactura?: boolean }) =>
+        registrarPagoCuentaCorriente(tx, TENANT, ACTOR, EMPLEADO, SUCURSAL, CAJA, CLIENTE, 100, efectivo100, 7, opciones);
+
+      it("sin opciones el vínculo queda como siempre: sin factura y sin espera", async () => {
+        const tx = createMockTx() as any;
+
+        await pagarCon(tx);
+
+        const { data } = tx.comprobante_CuentaCorriente.create.mock.calls[0][0];
+        expect(data).not.toHaveProperty("FacturaImputadaId");
+        expect(data).not.toHaveProperty("EsperaFactura");
+      });
+
+      it("guarda la factura elegida", async () => {
+        const tx = createMockTx() as any;
+
+        await pagarCon(tx, { facturaImputadaId: 55n });
+
+        expect(tx.comprobante_CuentaCorriente.create.mock.calls[0][0].data).toMatchObject({
+          ClienteId: BigInt(CLIENTE),
+          FacturaImputadaId: 55n,
+        });
+        expect(tx.comprobante_CuentaCorriente.create.mock.calls[0][0].data).not.toHaveProperty("EsperaFactura");
+      });
+
+      it("guarda que el cobro espera la factura de un pedido", async () => {
+        const tx = createMockTx() as any;
+
+        await pagarCon(tx, { esperaFactura: true });
+
+        const { data } = tx.comprobante_CuentaCorriente.create.mock.calls[0][0];
+        expect(data.EsperaFactura).toBe(true);
+        expect(data).not.toHaveProperty("FacturaImputadaId");
+      });
+
+      it("factura y espera juntas: 400 sin ninguna escritura ni reclamo de caja", async () => {
+        const tx = createMockTx() as any;
+
+        const error = await pagarCon(tx, { facturaImputadaId: 55n, esperaFactura: true }).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(AppErrorClass);
+        expect((error as AppErrorClass).statusCode).toBe(400);
+        expect(escrituras(tx)).toEqual([]);
+        expect(tx.caja.updateMany).not.toHaveBeenCalled();
+      });
+
+      it("esperaFactura en false con factura elegida no es un conflicto", async () => {
+        const tx = createMockTx() as any;
+
+        await pagarCon(tx, { facturaImputadaId: 55n, esperaFactura: false });
+
+        expect(tx.comprobante_CuentaCorriente.create.mock.calls[0][0].data.FacturaImputadaId).toBe(55n);
+      });
     });
   });
 });

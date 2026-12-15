@@ -57,6 +57,54 @@ interface UltimaVenta {
   comercio: string | null;
 }
 
+/** Monto del aviso: sin decimales si es entero ("$85.000"), con dos si no. */
+function montoAviso(valor: number): string {
+  const entero = Number.isInteger(valor);
+  return `$${valor.toLocaleString("es-AR", {
+    minimumFractionDigits: entero ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/**
+ * Saldo del cliente y, si tiene deuda vencida, el aviso "Tiene $85.000 vencidos
+ * hace 12 días". Es informativo: no bloquea la venta (SPEC-CTA-001, R6). Se ve
+ * con o sin la cuenta corriente activa (D11).
+ */
+function AvisoDeudaCliente({ cliente }: { cliente: any }) {
+  const datos = cliente?.Persona_Cliente;
+  if (!cliente?.Id || !datos) return null;
+  const saldo = Number(datos.SaldoActual ?? 0);
+  const vencido = Number(datos.Vencido ?? 0);
+  const dias = Number(datos.DiasAtraso ?? 0);
+  if (saldo === 0 && vencido <= 0) return null;
+
+  return (
+    <div
+      className="px-4 py-2 border-b border-[#E2E8F0] bg-white flex flex-col gap-0.5 shrink-0"
+      data-testid="aviso-deuda-cliente"
+    >
+      <p className="text-xs text-slate-500">
+        Saldo en cuenta corriente:{" "}
+        <b className={saldo > 0 ? "text-slate-800" : "text-emerald-600"}>
+          {saldo < 0 ? "−" : ""}
+          {montoAviso(Math.abs(saldo))}
+        </b>
+        {saldo < 0 && " (a favor)"}
+      </p>
+      {vencido > 0 && (
+        <p
+          className="text-xs font-semibold text-red-600"
+          data-testid="aviso-vencido"
+        >
+          Tiene {montoAviso(vencido)} vencidos hace {dias}{" "}
+          {dias === 1 ? "día" : "días"}
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface VentaFooterProps {
   subtotal: number;
   descuento: number;
@@ -528,6 +576,7 @@ export default function VentaFooter({
             Formas de pago
           </h3>
         </div>
+        <AvisoDeudaCliente cliente={cliente} />
         {modoDiferido ? (
           /* Banner modo diferido */
           <div className="flex flex-col items-center justify-center gap-3 flex-1 p-5 text-center">

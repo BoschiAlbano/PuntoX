@@ -6,8 +6,8 @@ PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código)
 
 | Suite | Estado | Dónde |
 |---|---|---|
-| Vitest | 🟢 **5186 verdes** (14/12/2026, cierre de SPEC-PROV-002), más los salteados que solo corren contra PostgreSQL | `src/**/*.test.ts(x)` |
-| Playwright — fases 0 a 13 | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14). **Última corrida completa (14/12/2026, cierre de SPEC-PROV-002): 187 pasaron, 1 salteado (41,6 min)**; la anterior, del cierre de SPEC-FISC-003 (14/12/2026), fue de 183 pasaron, 1 salteado (40,2 min). La fase 2 tiene 17 tests (+2: 2.16 y 2.17), la fase 7, 26 y la fase 10, 13 (+1: 10.18): **173 tests** en `e2e/journey/` (incluye `auth/login-completo.spec.ts`) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
+| Vitest | 🟢 **5497 verdes** (14/12/2026, cierre de SPEC-CTA-001; 5186 al cierre de SPEC-PROV-002), más 98 salteados | `src/**/*.test.ts(x)` |
+| Playwright — fases 0 a 13 | 🟡 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14). **Última corrida completa (14/12/2026, cierre de SPEC-CTA-001): 173 pasaron, 1 salteado y 2 fallaron por tiempo de carga** (7.12 `/caja` tardó más de 30 s y el "Corrige a" de la ND más de 5 s), **18 no corrieron** por la serie de la fase 7; repetidas las fases 7 y 8 completas: 36/36 (la fase 5 y la 8 en la corrida focal: 26 pasaron). La anterior, del cierre de SPEC-PROV-002, fue de 187 pasaron, 1 salteado (41,6 min), y la de SPEC-FISC-003, de 183 pasaron, 1 salteado (40,2 min). La fase 2 tiene 17 tests (+2: 2.16 y 2.17), la fase 5, 17 (+3: 5.12 a 5.14), la fase 7, 26, la fase 8, 10 (+3: 8.21 a 8.23) y la fase 10, 13 (+1: 10.18): **179 tests** en `e2e/journey/` (incluye `auth/login-completo.spec.ts`) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
 | Concurrencia PostgreSQL (caja) | 🟢 **58 escenarios** (32 de SPEC-CAJA-001 y 26 de SPEC-CAJA-002); salteados sin `CAJA_DB_TESTS=1` | `src/lib/caja/caja.concurrent.test.ts` |
 
 ---
@@ -61,10 +61,10 @@ Los E2E corren contra la base de Supabase, sobre el comercio de prueba **"Tienda
 | 2 Configuración de la tienda (incluye 2.16 y 2.17: la tienda no ve lo del proveedor) | `01-onboarding.spec.ts` | 17 |
 | 3 Datos maestros | `02-maestros.spec.ts` | 18 |
 | 4 Productos | `03-productos.spec.ts` | 13 |
-| 5 Clientes | `04-clientes.spec.ts` | 14 |
+| 5 Clientes (incluye 5.12 a 5.14: plazo de pago y cuentas corrientes) | `04-clientes.spec.ts` | 17 |
 | 6 Proveedores | `05-proveedores.spec.ts` | 10 |
 | 7 Caja (incluye el bloque "Caja por usuario", 7.17–7.30) | `06-caja.spec.ts` | 26 |
-| 8 Ventas (con NC y ND) | `07-ventas.spec.ts` | 7 |
+| 8 Ventas (con NC y ND; 8.21 a 8.23: venta a cuenta corriente con plazo y cobro aplicado a la factura) | `07-ventas.spec.ts` | 10 |
 | 9 Compras | `08-compras.spec.ts` | 2 |
 | 10 Empleados y roles (incluye 10.17, permisos fiscales, y 10.18, sin módulos de proveedor en una tienda) | `09-empleados-roles.spec.ts` | 13 |
 | 11 Sucursales | `10-sucursales.spec.ts` | 11 |
@@ -85,3 +85,4 @@ Los specs sueltos fuera de `e2e/journey/` son smoke tests anteriores a las fases
 4. **E2E**: solo sobre el comercio de prueba; limpiar lo que se crea; los datos que usa otra fase se marcan con ⚠️ en su README.
 5. **Un error encontrado por un test** se anota en `testing/INFORME-FALLOS.md` (o en el README de la fase E2E) antes de corregirlo.
 6. **Rutas del portal y del Marketplace**: toda ruta nueva de `src/app/api/portal-proveedor` debe llamar a `getAuthContext` con `tipoComercio: "PROVEEDOR"` y toda de `src/app/api/marketplace`, con `"TIENDA"`; la guardia `src/app/api/tipo-comercio-rutas.test.ts` lo controla por archivos (SPEC-PROV-002). Una pieza compartida que se toque suma un test de que una tienda se comporta como antes.
+7. **Cuenta corriente de clientes**: todo saldo, vencido y días de atraso sale de `src/lib/cuentaCorriente/` (`estadoDeClientes()` o `leerMovimientosCtaCte()` con `estadoCuentaCorriente()`); ninguna ruta ni pantalla suma `FormaPago` de cuenta corriente por su cuenta. Una pantalla nueva que muestre saldo suma su lectura a `src/lib/resumen/r1.pantallas.test.ts`, que comprueba que todas dan el mismo número (SPEC-CTA-001). Las fechas `@db.Date` (vencimientos) se leen con `fechaDbAString()`, nunca con `fechaArgentina()`.

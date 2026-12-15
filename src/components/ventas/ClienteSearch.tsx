@@ -35,6 +35,9 @@ export default function ClienteSearch({
         TieneLimiteCompra: client.tieneLimiteCompra,
         MontoMaximoCtaCte: client.montoMaximoCtaCte,
         SaldoActual: client.saldoActual,
+        // Deuda vencida y días del atraso más viejo: aviso informativo del pie (SPEC-CTA-001)
+        Vencido: client.vencido ?? 0,
+        DiasAtraso: client.diasAtraso ?? 0,
         MargenDisponible: client.margenDisponible,
       },
     };
@@ -58,6 +61,8 @@ export default function ClienteSearch({
         TieneLimiteCompra: false,
         MontoMaximoCtaCte: 0,
         SaldoActual: 0,
+        Vencido: 0,
+        DiasAtraso: 0,
         MargenDisponible: 0,
       },
     });

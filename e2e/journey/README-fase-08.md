@@ -53,10 +53,21 @@ Realizar una venta completa desde la búsqueda del producto hasta la confirmaci�
 - [x] **8.19** "Descargar PDF" → descarga un `.pdf`; la ruta del PDF responde `application/pdf` con `noindex`
 - [x] **8.20** Un código inventado → 404 "Este link no está disponible"
 
+### Venta a cuenta corriente con plazo ([SPEC-CTA-001](../../Specs/portal-proveedores/plazo-pago-deuda-vencida/spec.md), T09)
+
+Grupo serial aparte, al final de `07-ventas.spec.ts`, con "Cliente CtaCte E2E" (Fase 5, 5.12: cuenta corriente activa y plazo de 15 días) y "Producto E2E" ($1500).
+
+- [x] **8.21** Desde el POS: producto, cliente "Cliente CtaCte E2E", método "Cta. Corriente" por $1500 → "Confirmar venta" responde 201 con el estado fiscal "No aplica"
+- [x] **8.22** En `/clientes/cuentas-corrientes`: la venta muestra en "Vence" la fecha de hoy + 15 días en hora Argentina (`dd/mm/aaaa`, calculada con `Intl` en `America/Argentina/Buenos_Aires`) y Estado "Pendiente" (sin "Vencida"); la API devuelve el mismo vencimiento (`AAAA-MM-DD`), `PENDIENTE`, pendiente $1500 y la factura en `facturasPendientes`
+- [x] **8.23** "Nuevo Pago" por $1500 con "Aplicar a la factura" = esa factura (por su número) → el POST manda `facturaImputadaId`, la factura queda "Pagada", sale de `facturasPendientes` y el saldo baja $1500 (se compara contra el saldo de antes de la corrida, no contra un monto absoluto)
+
+El aviso del POS "Tiene $X vencidos hace N días" no tiene test E2E: necesita deuda vencida real y la venta de esta fase vence en 15 días (lo cubren los tests de componente de `VentaFooter`).
+
 ## Datos de prueba
 
 - Producto: `"Producto Test E2E"` a $1500 (creado en Fase 4)
 - Cliente: `"Cliente Test E2E"` (creado en Fase 5)
+- Cliente a cuenta corriente: `"Cliente CtaCte E2E"` (creado en Fase 5, 5.12, con plazo de 15 días)
 - Pago efectivo: $5000
 
 ## Prerrequisitos críticos
@@ -75,13 +86,15 @@ pnpm test:e2e -- e2e/journey/07-ventas.spec.ts --project=chromium
 - Fase 0 (tenant E2E)
 - Fase 3 (maestros) → Fase 4 (producto "Producto Test E2E" existe)
 - Fase 5 (cliente "Cliente Test E2E" existe)
+- ⚠️ Fase 5, test 5.12 (cliente "Cliente CtaCte E2E" con cuenta corriente y plazo de 15 días): sin él, 8.21 a 8.23 fallan. "Cliente Test E2E" no tiene cuenta corriente
 - Fase 7 (caja abierta)
 
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 7 (cubren las 16 tareas, el compartir del comprobante, más Nota de Débito y Nota de Crédito, las dos desde la factura)
-- **Tests pasando:** 7 / 7 (Chromium, 14/12/2026, con SPEC-FISC-003 integrada)
+- **Tests escritos:** 10 (cubren las 16 tareas, el compartir del comprobante, más Nota de Débito y Nota de Crédito, las dos desde la factura, y 8.21 a 8.23 de SPEC-CTA-001)
+- **Tests pasando:** 10 / 10 (Chromium, 14/12/2026, con SPEC-FISC-003 y SPEC-CTA-001 integradas). 8.21 a 8.23 corren después de 5.12 y con la caja abierta. En la suite completa del cierre de SPEC-CTA-001 falló por tiempo de carga el "Corrige a" de la ND (más de 5 s, ninguna pantalla de esta spec) y, repetida la fase completa junto con la 7, pasó 36 / 36.
+- 🐞 **Bug real encontrado por 8.22 y 8.23:** el selector "Aplicar a la factura" mostraba la fecha de la factura en UTC (una venta de las 22 h figuraba al día siguiente). Corregido con `formatDiaComprobante` (hora Argentina) y su test.
 
 Notas: usa "Producto E2E" ($1500) y crea "Producto E2E Dos" ($500); suma 10
 de stock a cada uno. La venta exige pago exacto: 8.13 verifica que un pago

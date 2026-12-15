@@ -1,12 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
-import { PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import { GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
-import {
-  TIPO_COMPROBANTE_VENTA,
-  TIPO_PAGO,
-} from "@/lib/constants/comprobantes";
+import { estadoDeClientes, hoyArgentina } from "@/lib/cuentaCorriente";
 
 export async function GET(req: NextRequest) {
   try {
@@ -63,141 +60,19 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    // Solo calcular saldos para clientes con cuenta corriente activa
-    const ctaCteClientes = clientes.filter(
-      (c) => c.Persona_Cliente?.ActivarCtaCte,
+    // Saldo, vencido y días de atraso con el cálculo único (SPEC-CTA-001, R1).
+    // Es de cualquier cliente identificado, tenga o no la cuenta corriente activa
+    // (R14, E8): la marca solo decide si el POS le ofrece vender a plazo.
+    const estados = await estadoDeClientes(
+      prisma,
+      tenantIdBigInt,
+      clientes.map((c) => c.Id),
+      hoyArgentina(),
     );
-    const ctaCteClientIds = ctaCteClientes.map((c) => c.Id);
-
-    // Traemos movimientos solo si hay clientes con CtaCte activa (optimización)
-    const [ventasCtaCte, pagosCtaCte, notasCreditoCtaCte] =
-      ctaCteClientIds.length > 0
-        ? await Promise.all([
-            // 1. Débitos (Ventas en Cta Cte)
-            prisma.formaPago.findMany({
-              where: {
-                TenantId: tenantIdBigInt,
-                TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
-                OR: [
-                  { FormaPago_CtaCte: { ClienteId: { in: ctaCteClientIds } } },
-                  {
-                    Comprobante: {
-                      Comprobante_Factura: { ClienteId: { in: ctaCteClientIds } },
-                    },
-                  },
-                  {
-                    Comprobante: {
-                      Comprobante_Presupuesto: { ClienteId: { in: ctaCteClientIds } },
-                    },
-                  },
-                  {
-                    Comprobante: {
-                      Comprobante_Remito: { ClienteId: { in: ctaCteClientIds } },
-                    },
-                  },
-                ],
-                Comprobante: {
-                  TipoComprobante: {
-                    in: [
-                      TIPO_COMPROBANTE_VENTA.FACTURA_A,
-                      TIPO_COMPROBANTE_VENTA.FACTURA_B,
-                      TIPO_COMPROBANTE_VENTA.FACTURA_C,
-                      TIPO_COMPROBANTE_VENTA.REMITO,
-                      TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-                    ],
-                  },
-                  EstaEliminado: false,
-                },
-                EstaEliminado: false,
-              },
-              select: {
-                Monto: true,
-                FormaPago_CtaCte: { select: { ClienteId: true } },
-                Comprobante: {
-                  select: {
-                    Comprobante_Factura: { select: { ClienteId: true } },
-                    Comprobante_Presupuesto: { select: { ClienteId: true } },
-                    Comprobante_Remito: { select: { ClienteId: true } },
-                  },
-                },
-              },
-            }),
-
-            // 2. Créditos (Pagos/Cobranzas)
-            prisma.comprobante.findMany({
-              where: {
-                TenantId: tenantIdBigInt,
-                TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
-                Comprobante_CuentaCorriente: {
-                  ClienteId: { in: ctaCteClientIds },
-                },
-                EstaEliminado: false,
-              },
-              select: {
-                Total: true,
-                Comprobante_CuentaCorriente: { select: { ClienteId: true } },
-              },
-            }),
-
-            // 3. Créditos (Notas de Crédito a Cta Cte)
-            prisma.formaPago.findMany({
-              where: {
-                TenantId: tenantIdBigInt,
-                TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
-                FormaPago_CtaCte: { ClienteId: { in: ctaCteClientIds } },
-                Comprobante: {
-                  TipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-                  EstaEliminado: false,
-                },
-                EstaEliminado: false,
-              },
-              select: {
-                Monto: true,
-                FormaPago_CtaCte: { select: { ClienteId: true } },
-              },
-            }),
-          ])
-        : [[], [], []];
-    // Procesar datos en memoria
-    const saldosMap = new Map<string, number>();
-
-    // Sumar Ventas (Deuda)
-    ventasCtaCte.forEach((v) => {
-      let cId = v.FormaPago_CtaCte?.ClienteId?.toString();
-
-      // Fallback strategies for Client ID
-      if (!cId) cId = v.Comprobante?.Comprobante_Factura?.ClienteId?.toString();
-      if (!cId)
-        cId = v.Comprobante?.Comprobante_Presupuesto?.ClienteId?.toString();
-      if (!cId) cId = v.Comprobante?.Comprobante_Remito?.ClienteId?.toString();
-
-      if (cId) {
-        const current = saldosMap.get(cId) || 0;
-        saldosMap.set(cId, current + Number(v.Monto));
-      }
-    });
-
-    // Restar Pagos
-    pagosCtaCte.forEach((p) => {
-      const cId = p.Comprobante_CuentaCorriente?.ClienteId?.toString();
-      if (cId) {
-        const current = saldosMap.get(cId) || 0;
-        saldosMap.set(cId, current - Number(p.Total));
-      }
-    });
-
-    // Restar Notas de Crédito
-    notasCreditoCtaCte.forEach((nc) => {
-      const cId = nc.FormaPago_CtaCte?.ClienteId?.toString();
-      if (cId) {
-        const current = saldosMap.get(cId) || 0;
-        saldosMap.set(cId, current - Number(nc.Monto));
-      }
-    });
 
     const response = clientes.map((c) => {
-      const cIdStr = c.Id.toString();
-      const saldo = saldosMap.get(cIdStr) || 0;
+      const estado = estados.get(c.Id.toString());
+      const saldo = estado?.saldo ?? 0;
       const montoMaximo = c.Persona_Cliente?.MontoMaximoCtaCte
         ? Number(c.Persona_Cliente.MontoMaximoCtaCte)
         : 0;
@@ -221,6 +96,9 @@ export async function GET(req: NextRequest) {
           ? Number(c.Persona_Cliente.CondicionIvaId)
           : null,
         saldoActual: Number(saldo.toFixed(2)),
+        // Deuda vencida y días del atraso más viejo (aviso informativo del POS, R6)
+        vencido: Number((estado?.vencido ?? 0).toFixed(2)),
+        diasAtraso: estado?.diasAtraso ?? 0,
         margenDisponible: tieneLimite
           ? Number((montoMaximo - saldo).toFixed(2))
           : null,

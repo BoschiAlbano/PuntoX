@@ -1,6 +1,6 @@
 # Módulo: Ventas (punto de venta) y comprobantes
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 14 de diciembre de 2026 (cuenta corriente con plazo y deuda vencida, por SPEC-CTA-001)
 
 La pantalla de venta (POS), la emisión de comprobantes y las notas que los corrigen. La autorización en ARCA está en [facturacion-afip.md](facturacion-afip.md).
 
@@ -43,12 +43,13 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas que los corr
 | 1 | Efectivo | Suma al efectivo de la caja |
 | 2 | Tarjeta | Tarjeta, cuotas y cupón |
 | 3 | Cheque | |
-| 4 | Cuenta corriente | Solo clientes con cuenta corriente activada (`ActivarCtaCte`); nunca Consumidor Final |
+| 4 | Cuenta corriente | Solo clientes con cuenta corriente activada (`ActivarCtaCte`); nunca Consumidor Final. Lo controla también el servidor: `crearVenta()` responde 400 "El cliente no tiene habilitada la cuenta corriente" sin escribir nada. Guarda el vencimiento si el cliente tiene plazo |
 | 5 | Transferencia | |
 
 - La suma de los pagos tiene que coincidir con el total (salvo en el modo "puesto de caja separado").
 - Al quitar el único pago, el selector vuelve al método de ese pago (antes saltaba a Tarjeta).
 - El límite de crédito del cliente (`MontoMaximoCtaCte`) **no bloquea** la venta: el resumen diario lista a los clientes que lo superan.
+- **Plazo y deuda vencida** ([SPEC-CTA-001](../../Specs/portal-proveedores/plazo-pago-deuda-vencida/spec.md), detalle en [clientes.md](clientes.md#2-plazo-de-pago-y-deuda-vencida-spec-cta-001)): si la venta tiene una parte en cuenta corriente y el cliente tiene plazo, el comprobante guarda su vencimiento (día de la venta en hora Argentina + plazo; una venta toda de contado no guarda nada). Al elegir un cliente con saldo, el pie del POS muestra "Saldo en cuenta corriente: $X" y, si tiene deuda vencida, "Tiene $X vencidos hace N días". **Solo avisa: no bloquea la venta.** El cobro de una venta diferida a cuenta corriente (`POST /api/cobros/[id]`) guarda el vencimiento contado desde el día del cobro, y la Nota de Débito a cuenta corriente, desde el día de la nota.
 
 ## 3. Reglas al emitir (`POST /api/comprobantes`)
 
@@ -58,7 +59,7 @@ La ruta es una capa fina: sesión, sucursal (header o predeterminada), validaci�
 2. **Caja abierta del usuario en la sucursal de la venta** obligatoria (ver [caja.md](caja.md); con la caja en otra sucursal, 400 "Tu caja está abierta en {sucursal}: cambiá a esa sucursal"), salvo las facturas del modo "puesto de caja separado", que quedan **pendientes** y se cobran en Caja › Cobros.
 3. **Stock por sucursal** (`ArticuloStock`): las tres facturas siguen `Configuracion.FacturaDescuentaStock`; presupuestos y remitos, `PresupuestoDescuentaStock` y `RemitoDescuentaStock` (`comprobanteDescuentaStock` en `src/lib/comprobantes/reglasVenta.ts`), además de `Articulo.DescuentaStock`. Si el comprobante descuenta y `Articulo.PermiteStockNegativo` es falso, se valida antes que alcance; si no descuenta, no se valida.
 4. **Numeración** por tipo de comprobante y sucursal (`Contador`, único por `(TenantId, SucursalId, TipoComprobante)`; `src/lib/services/contadores.ts`).
-5. **Pertenencia**: el cliente tiene que ser del comercio.
+5. **Pertenencia**: el cliente tiene que ser del comercio. Si una forma de pago es cuenta corriente, además tiene que tener la cuenta corriente activa y no ser el Consumidor Final (400).
 6. **Factura A**: solo a clientes Responsables Inscriptos o monotributistas con **CUIT válido** en "DNI / CUIT"; si no, la venta no se guarda y el mensaje dice qué falta (`errorClienteFacturaA`). Las notas A heredan el cliente de la factura; si igual falta el CUIT, se guardan sin enviarse a ARCA y avisan.
 7. **Foto de los datos de impresión** ([SPEC-COMP-001](../../Specs/datos-impresion-comprobante/spec.md)): dentro de la misma transacción se guarda en `Comprobante.DatosImpresion` (JSON, versión 1) lo que se imprime y no está en los renglones: emisor (razón social, CUIT, domicilio…), sucursal, receptor (o `null` para el Consumidor Final sin documento), leyenda fiscal y pie (`tomarFotoComprobante` en `src/lib/comprobantes/datosImpresion.ts`). La toman todos los comprobantes de venta: facturas, presupuestos, remitos, notas de crédito y débito, y los movimientos de cuenta corriente. Si falla, la venta no se guarda. Al autorizarse en ARCA se vuelve a tomar una vez; con CAE ya no cambia. Los comprobantes anteriores, sin foto, se imprimen con los datos actuales.
 8. **Después de guardar**: notificaciones de stock bajo de los artículos vendidos y autorización en ARCA si corresponde. La venta ya está confirmada: si ARCA falla, no responde o queda por verificar, **nada se revierte** y la respuesta trae el bloque `fiscal` con el estado real (ver [facturacion-afip.md](facturacion-afip.md#5-integridad-y-concurrencia-fiscal-spec-fisc-003)).
@@ -114,4 +115,4 @@ ESTADO_FACTURA = { PENDIENTE: 1, CONFIRMADO: 2, ANULADO: 3 }
 ## 8. Tests
 
 - **Unitarios**: `src/components/ventas/*.test.tsx` (pantalla, búsqueda, grilla, footer, pagos, ticket, clientes), `src/lib/ventas/calculos.test.ts`, `src/lib/comprobantes/{notaCredito,datosImpresion,reglasVenta}.test.ts`, `src/lib/services/comprobantes.test.ts` (foto al crear cada tipo), `src/components/comprobantes/{ComprobanteDetalleScreen,CompartirComprobante}.test.tsx` (reimpresión y compartir), `src/lib/comprobantes/{enlaces,compartible,representacion,qrArca,fechaComprobante}.test.ts`, `src/lib/comprobantes/pdf/FacturaA4{,.contenido}.test.tsx`, `src/lib/utils/whatsapp.test.ts`, `src/app/c/[token]/page.test.tsx`, `src/app/api/comprobantes/**/route.test.ts`, `src/app/api/ventas/{productos,clientes}/route.test.ts`, `src/store/renglonesRepetidos.test.ts`, `src/test/validation/comprobantes-validation.test.ts`.
-- **E2E**: Fase 8 — `e2e/journey/07-ventas.spec.ts` (venta, compartir la factura y abrir el link sin sesión, ND y NC); Fase 13 — `12-viaje-completo.spec.ts` (venta del día completo).
+- **E2E**: Fase 8 — `e2e/journey/07-ventas.spec.ts` (venta, compartir la factura y abrir el link sin sesión, ND y NC; 8.21 a 8.23: venta a cuenta corriente con vencimiento y cobro aplicado a la factura); Fase 13 — `12-viaje-completo.spec.ts` (venta del día completo).

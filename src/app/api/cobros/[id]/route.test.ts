@@ -58,7 +58,7 @@ vi.mock("@/DB/prisma", () => {
       update: vi.fn(),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
-    comprobante: { update: vi.fn() },
+    comprobante: { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
     formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
     formaPago_CtaCte: { create: vi.fn() },
     movimiento: { create: vi.fn() },
@@ -142,7 +142,7 @@ function cobrar(body: unknown = { formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, m
 function armarTx(count = 1) {
   return {
     comprobante_Factura: { update: vi.fn(), updateMany: vi.fn(async () => ({ count })) },
-    comprobante: { update: vi.fn() },
+    comprobante: { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
     formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
     formaPago_CtaCte: { create: vi.fn() },
     movimiento: { create: vi.fn() },
@@ -162,6 +162,7 @@ function otrasEscrituras(tx: TxCobro) {
     tx.caja.count,
     tx.comprobante_Factura.update,
     tx.comprobante.update,
+    tx.comprobante.updateMany,
     tx.formaPago.create,
     tx.formaPago_CtaCte.create,
     tx.movimiento.create,
@@ -1309,6 +1310,138 @@ describe("POST /api/cobros/[id]: estado comercial vs fiscal, cuenta corriente, s
         data: { Id: BigInt(900), ClienteId: BigInt(1) },
       });
       expect(tx.comprobante_Factura.update).not.toHaveBeenCalled();
+    });
+
+    describe("vencimiento de pago (SPEC-CTA-001 PQ1, R13, R8)", () => {
+      const aCuentaCorriente = { formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 1000 }] };
+
+      /** Factura con cuenta corriente activa, el plazo dado y, si se pide, un vencimiento ya puesto. */
+      function conPlazo(dias: number | null, vencimiento: Date | null = null) {
+        const f = facturaConCtaCte() as any;
+        f.Comprobante_Factura.Persona_Cliente.DiasPlazoPago = dias;
+        f.FechaVencimientoPago = vencimiento;
+        vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(f);
+      }
+
+      async function cobrarEn(iso: string, body: unknown) {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          vi.setSystemTime(new Date(iso));
+          return await cobrar(body);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
+
+      it("con plazo: vence el día del cobro + el plazo, en la misma transacción y filtrando por comercio", async () => {
+        conPlazo(30);
+        const tx = armarTx();
+        usarTx(tx);
+
+        const res = await cobrarEn("2026-12-10T15:00:00.000Z", aCuentaCorriente);
+
+        expect(res.status).toBe(200);
+        expect(tx.comprobante.updateMany).toHaveBeenCalledTimes(1);
+        expect(tx.comprobante.updateMany).toHaveBeenCalledWith({
+          where: { Id: BigInt(55), TenantId: BigInt(1), FechaVencimientoPago: null },
+          data: { FechaVencimientoPago: new Date("2027-01-09T00:00:00.000Z") },
+        });
+        // Dentro de la transacción: después del reclamo de la factura
+        expect(tx.comprobante_Factura.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+          tx.comprobante.updateMany.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("cuenta el día del cobro en hora Argentina: a las 22:30 (01:30 UTC del día siguiente)", async () => {
+        conPlazo(15);
+        const tx = armarTx();
+        usarTx(tx);
+
+        await cobrarEn("2026-12-15T01:30:00.000Z", aCuentaCorriente);
+
+        expect((tx.comprobante.updateMany.mock.calls[0][0] as any).data).toEqual({
+          FechaVencimientoPago: new Date("2026-12-29T00:00:00.000Z"),
+        });
+      });
+
+      it("plazo 0: vence el mismo día del cobro", async () => {
+        conPlazo(0);
+        const tx = armarTx();
+        usarTx(tx);
+
+        await cobrarEn("2026-12-10T15:00:00.000Z", aCuentaCorriente);
+
+        expect((tx.comprobante.updateMany.mock.calls[0][0] as any).data).toEqual({
+          FechaVencimientoPago: new Date("2026-12-10T00:00:00.000Z"),
+        });
+      });
+
+      it("pago mixto con una parte en cuenta corriente también lleva vencimiento", async () => {
+        conPlazo(10);
+        const tx = armarTx();
+        usarTx(tx);
+
+        await cobrarEn("2026-12-10T15:00:00.000Z", {
+          formasPago: [
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
+            { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 600 },
+          ],
+        });
+
+        expect(tx.comprobante.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it("cliente sin plazo: no se guarda vencimiento", async () => {
+        conPlazo(null);
+        const tx = armarTx();
+        usarTx(tx);
+
+        const res = await cobrar(aCuentaCorriente);
+
+        expect(res.status).toBe(200);
+        expect(tx.comprobante.updateMany).not.toHaveBeenCalled();
+      });
+
+      it("R13: si el comprobante ya tiene vencimiento, no se toca", async () => {
+        conPlazo(30, new Date("2026-12-05T00:00:00.000Z"));
+        const tx = armarTx();
+        usarTx(tx);
+
+        const res = await cobrar(aCuentaCorriente);
+
+        expect(res.status).toBe(200);
+        expect(tx.comprobante.updateMany).not.toHaveBeenCalled();
+      });
+
+      it("R5: cobrado todo en efectivo no guarda vencimiento aunque el cliente tenga plazo", async () => {
+        conPlazo(30);
+        const tx = armarTx();
+        usarTx(tx);
+
+        await cobrar();
+
+        expect(tx.comprobante.updateMany).not.toHaveBeenCalled();
+      });
+
+      it("cambia el cliente desde Consumidor Final: usa el plazo del cliente nuevo", async () => {
+        vi.mocked(prisma.persona_Cliente.findFirst).mockResolvedValue({
+          ActivarCtaCte: true,
+          DiasPlazoPago: 20,
+          TieneLimiteCompra: false,
+          MontoMaximoCtaCte: 0,
+        } as any);
+        const tx = armarTx();
+        usarTx(tx);
+
+        await cobrarEn("2026-12-10T15:00:00.000Z", { ...aCuentaCorriente, clienteId: 9 });
+
+        expect(vi.mocked(prisma.persona_Cliente.findFirst).mock.calls[0][0]).toMatchObject({
+          select: expect.objectContaining({ DiasPlazoPago: true }),
+        });
+        expect((tx.comprobante.updateMany.mock.calls[0][0] as any).data).toEqual({
+          FechaVencimientoPago: new Date("2026-12-30T00:00:00.000Z"),
+        });
+      });
     });
 
     it("el cliente nuevo se busca por Id y comercio de la sesión; si no existe: 404 'Cliente no encontrado' sin escribir", async () => {

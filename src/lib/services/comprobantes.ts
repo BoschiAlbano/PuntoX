@@ -8,6 +8,15 @@ import {
 import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
 import { assertReferenciasFinancieras } from "@/lib/tenant/pertenencia";
 import { createError } from "@/lib/errors/types";
+import {
+  CONSUMIDOR_FINAL_APELLIDO,
+  CONSUMIDOR_FINAL_NOMBRE,
+} from "@/lib/clientes/consumidorFinal";
+import {
+  fechaArgentina,
+  fechaStringADb,
+  sumarDias,
+} from "@/lib/utils/rangoFechas";
 
 // Types
 export type TransactionClient = Omit<
@@ -76,6 +85,68 @@ type DatosComprobanteBase = Omit<CreateComprobanteData, "detalles"> & {
   detalles: DetalleBase[];
 };
 
+/**
+ * Vencimiento que elige quien llama a `crearVenta()` (SPEC-CTA-001 D9).
+ * - `PLAZO_CLIENTE` (por defecto): día del comprobante + plazo del cliente.
+ * - `SIN_VENCIMIENTO`: la parte en cuenta corriente no vence hasta que se fije.
+ * - `FECHA`: ese día "AAAA-MM-DD", que puede ser anterior al de la venta.
+ */
+export type VencimientoPagoOpcion =
+  | { tipo: "PLAZO_CLIENTE" }
+  | { tipo: "SIN_VENCIMIENTO" }
+  | { tipo: "FECHA"; fecha: string };
+
+/** Verdadero si alguna forma de pago es cuenta corriente. */
+export function tieneParteCuentaCorriente(
+  formasPago: ReadonlyArray<{ tipoPago: number }>,
+): boolean {
+  return formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE);
+}
+
+/**
+ * Valida la opción de vencimiento antes de escribir nada: una `FECHA` tiene que
+ * ser un "AAAA-MM-DD" real. Lanza 400 si no.
+ */
+export function assertVencimientoPagoValido(opcion?: VencimientoPagoOpcion): void {
+  if (!opcion || opcion.tipo === "PLAZO_CLIENTE" || opcion.tipo === "SIN_VENCIMIENTO") {
+    return;
+  }
+  if (opcion.tipo !== "FECHA") {
+    throw createError.validation("El tipo de vencimiento de pago no es válido");
+  }
+  try {
+    fechaStringADb(opcion.fecha);
+  } catch {
+    throw createError.validation(
+      "La fecha de vencimiento de pago no es válida: usá el formato AAAA-MM-DD",
+    );
+  }
+}
+
+/**
+ * Vencimiento de pago para guardar en `Comprobante.FechaVencimientoPago`
+ * (SPEC-CTA-001 D2 y D9). `null` si el comprobante no tiene parte en cuenta
+ * corriente (R5), si se pidió `SIN_VENCIMIENTO` o si el cliente no tiene plazo.
+ * El día del comprobante se cuenta en hora Argentina (R8); plazo 0 = el mismo día.
+ */
+export function calcularVencimientoPago(args: {
+  formasPago: ReadonlyArray<{ tipoPago: number }>;
+  /** Momento del comprobante: de ahí sale el día en hora Argentina. */
+  fechaComprobante: Date;
+  diasPlazoPago: number | null | undefined;
+  opcion?: VencimientoPagoOpcion;
+}): Date | null {
+  if (!tieneParteCuentaCorriente(args.formasPago)) return null;
+  const opcion = args.opcion ?? { tipo: "PLAZO_CLIENTE" as const };
+  assertVencimientoPagoValido(opcion);
+  if (opcion.tipo === "SIN_VENCIMIENTO") return null;
+  if (opcion.tipo === "FECHA") return fechaStringADb(opcion.fecha);
+  if (args.diasPlazoPago === null || args.diasPlazoPago === undefined) return null;
+  return fechaStringADb(
+    sumarDias(fechaArgentina(args.fechaComprobante), args.diasPlazoPago),
+  );
+}
+
 export async function ensureConsumerFinal(
   tx: TransactionClient,
   tenantId: bigint,
@@ -103,8 +174,8 @@ export async function ensureConsumerFinal(
     where: {
       Persona: {
         TenantId: tenantId,
-        Nombre: "Consumidor",
-        Apellido: "Final",
+        Nombre: CONSUMIDOR_FINAL_NOMBRE,
+        Apellido: CONSUMIDOR_FINAL_APELLIDO,
         EstaEliminado: false,
       },
     },
@@ -127,8 +198,8 @@ export async function ensureConsumerFinal(
     const persona = await tx.persona.create({
       data: {
         TenantId: tenantId,
-        Nombre: "Consumidor",
-        Apellido: "Final",
+        Nombre: CONSUMIDOR_FINAL_NOMBRE,
+        Apellido: CONSUMIDOR_FINAL_APELLIDO,
         Direccion: "Sin dirección",
         Mail: "consumidorfinal@example.com",
         LocalidadId: BigInt(LOCALIDAD_DUMMY_ID),
@@ -246,6 +317,8 @@ async function createBaseComprobante(
   sucursalId: bigint,
   clienteId: number, // Added param
   cajaId?: bigint,
+  /** Vencimiento ya calculado (D2/D9). Solo se guarda con parte en cuenta corriente (R5). */
+  fechaVencimientoPago?: Date | null,
 ) {
   // Validaciones previas a cualquier escritura (R1, R2)
   assertTiposPagoValidos(data.formasPago);
@@ -312,9 +385,14 @@ async function createBaseComprobante(
 
   const total = subtotalConDescuento;
   const fecha = data.fecha ? new Date(data.fecha) : new Date();
+  const vencimientoPago =
+    fechaVencimientoPago && tieneParteCuentaCorriente(data.formasPago)
+      ? fechaVencimientoPago
+      : null;
 
   const comprobante = await tx.comprobante.create({
     data: {
+      ...(vencimientoPago ? { FechaVencimientoPago: vencimientoPago } : {}),
       TenantId: tenantId,
       EmpleadoId: empleadoId,
       UsuarioId: usuarioId,
@@ -625,6 +703,8 @@ export async function createFacturaA(
   sucursalId: bigint,
   cajaId?: bigint,
   esDiferido?: boolean,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -637,6 +717,7 @@ export async function createFacturaA(
     sucursalId,
     clienteId, // passed
     esDiferido ? undefined : cajaId,
+    fechaVencimientoPago,
   );
   // Update IVA
   await tx.comprobante.update({
@@ -670,6 +751,8 @@ export async function createFacturaB(
   sucursalId: bigint,
   cajaId?: bigint,
   esDiferido?: boolean,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -682,6 +765,7 @@ export async function createFacturaB(
     sucursalId,
     clienteId, // passed
     esDiferido ? undefined : cajaId,
+    fechaVencimientoPago,
   );
   await tx.comprobante.update({
     where: { Id: comprobante.Id },
@@ -712,6 +796,8 @@ export async function createFacturaC(
   sucursalId: bigint,
   cajaId?: bigint,
   esDiferido?: boolean,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   // Factura C has NO IVA discriminator usually, but the table has fields.
   const { comprobante } = await createBaseComprobante(
@@ -725,6 +811,7 @@ export async function createFacturaC(
     sucursalId,
     clienteId, // passed
     esDiferido ? undefined : cajaId,
+    fechaVencimientoPago,
   );
 
   await tx.comprobante_Factura.create({
@@ -750,6 +837,8 @@ export async function createPresupuesto(
   descuentaStock: boolean,
   sucursalId: bigint,
   cajaId?: bigint,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -762,6 +851,7 @@ export async function createPresupuesto(
     sucursalId,
     clienteId, // passed
     cajaId,
+    fechaVencimientoPago,
   );
   await tx.comprobante_Presupuesto.create({
     data: {
@@ -784,6 +874,8 @@ export async function createRemito(
   descuentaStock: boolean,
   sucursalId: bigint,
   cajaId?: bigint,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -796,6 +888,7 @@ export async function createRemito(
     sucursalId,
     clienteId, // passed
     cajaId,
+    fechaVencimientoPago,
   );
   await tx.comprobante_Remito.create({
     data: {
@@ -901,6 +994,21 @@ export async function createNotaDebito(
     ],
   };
 
+  // D2: la ND a cuenta corriente vence el día de la nota + el plazo del cliente.
+  // Sin parte en cuenta corriente no se lee nada (R5).
+  let fechaVencimientoPago: Date | null = null;
+  if (tieneParteCuentaCorriente(data.formasPago)) {
+    const cliente = await tx.persona_Cliente.findFirst({
+      where: { Id: BigInt(clienteId), Persona: { TenantId: params.tenantId } },
+      select: { DiasPlazoPago: true },
+    });
+    fechaVencimientoPago = calcularVencimientoPago({
+      formasPago: data.formasPago,
+      fechaComprobante: new Date(),
+      diasPlazoPago: cliente?.DiasPlazoPago,
+    });
+  }
+
   const { comprobante } = await createBaseComprobante(
     tx,
     data,
@@ -912,6 +1020,7 @@ export async function createNotaDebito(
     params.sucursalId,
     clienteId,
     params.cajaId,
+    fechaVencimientoPago,
   );
 
   const ivaContenido = (importe * alicuotaIva) / (100 + alicuotaIva);
@@ -990,6 +1099,10 @@ export async function createCuentaCorrienteCliente(
  * cobrar deuda con medio 4 se rechaza (400) antes de escribir. Cada línea de pago es
  * una FormaPago y suma una sola vez al acumulador de su medio, aunque haya varias
  * del mismo medio. Si la caja se cerró, 409 sin cambios parciales.
+ *
+ * `opciones` (SPEC-CTA-001): `facturaImputadaId` aplica el cobro a esa factura (D8, la
+ * ruta ya la validó) y `esperaFactura` marca un cobro que espera la factura de un pedido
+ * (D10, solo flujos del portal). Las dos juntas se rechazan (400).
  */
 export async function registrarPagoCuentaCorriente(
   tx: TransactionClient,
@@ -1002,8 +1115,15 @@ export async function registrarPagoCuentaCorriente(
   monto: number,
   formasPago: z.infer<typeof formaPagoSchema>[],
   numero: number,
+  opciones?: { facturaImputadaId?: bigint; esperaFactura?: boolean },
 ) {
   // 0. Validaciones previas a cualquier escritura (R1, R2, CTA-PAY-02)
+  // Un cobro se aplica a una factura (D8) o espera la factura de un pedido (D10), no las dos
+  if (opciones?.facturaImputadaId !== undefined && opciones.esperaFactura) {
+    throw createError.validation(
+      "Un cobro no puede aplicarse a una factura y esperar la factura de un pedido a la vez",
+    );
+  }
   assertTiposPagoValidos(formasPago);
   if (formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)) {
     throw createError.validation(
@@ -1144,6 +1264,11 @@ export async function registrarPagoCuentaCorriente(
       Id: comprobante.Id,
       ClienteId: BigInt(clienteId),
       MovimientoCuentaCorrienteId: movCtaCte.Id,
+      // Solo si vienen: la columna tiene su default (sin factura, sin espera)
+      ...(opciones?.facturaImputadaId !== undefined && {
+        FacturaImputadaId: opciones.facturaImputadaId,
+      }),
+      ...(opciones?.esperaFactura && { EsperaFactura: true }),
     },
   });
 

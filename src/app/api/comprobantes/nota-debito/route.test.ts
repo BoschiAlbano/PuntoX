@@ -29,6 +29,7 @@ const tx = vi.hoisted(() => ({
   detalleComprobante: { create: vi.fn() },
   formaPago: { create: vi.fn() },
   formaPago_CtaCte: { create: vi.fn() },
+  persona_Cliente: { findFirst: vi.fn() },
   movimiento: { create: vi.fn() },
   detalleCaja: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   comprobante_NotaDebito: { create: vi.fn() },
@@ -537,6 +538,7 @@ describe("POST /api/comprobantes/nota-debito: forma de pago y flujo (CAJA-001 T1
     tx.detalleComprobante.create.mockResolvedValue({});
     tx.formaPago.create.mockResolvedValue({ Id: 1n });
     tx.formaPago_CtaCte.create.mockResolvedValue({});
+    tx.persona_Cliente.findFirst.mockResolvedValue({ DiasPlazoPago: null });
     tx.movimiento.create.mockResolvedValue({ Id: 1n });
     tx.detalleCaja.findFirst.mockResolvedValue(null);
     tx.detalleCaja.create.mockResolvedValue({});
@@ -604,6 +606,7 @@ describe("POST /api/comprobantes/nota-debito: matriz transversal de caja (CAJA-0
     tx.detalleComprobante.create.mockResolvedValue({});
     tx.formaPago.create.mockResolvedValue({ Id: 1n });
     tx.formaPago_CtaCte.create.mockResolvedValue({});
+    tx.persona_Cliente.findFirst.mockResolvedValue({ DiasPlazoPago: null });
     tx.movimiento.create.mockResolvedValue({ Id: 1n });
     tx.detalleCaja.findFirst.mockResolvedValue(null);
     tx.detalleCaja.create.mockResolvedValue({});

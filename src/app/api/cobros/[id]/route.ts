@@ -17,6 +17,9 @@ import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
+import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
+import { fechaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
+import { fijarVencimientoPago } from "@/lib/cuentaCorriente";
 import {
   respuestaFiscalSinEnvio,
   type CompatArca,
@@ -172,15 +175,14 @@ export async function POST(
     // crédito, se rechaza (hallazgo 12).
     const clienteActual = factura.Persona_Cliente;
     const personaActual = clienteActual?.Persona;
-    const esConsumidorFinal =
-      personaActual?.Nombre === "Consumidor" && personaActual?.Apellido === "Final";
+    const clienteEsConsumidorFinal = esConsumidorFinal(personaActual);
     const hayCredito = formasPago.some(
       (fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
     );
     const pideOtroCliente =
       nuevoClienteId !== undefined && BigInt(nuevoClienteId) !== factura.ClienteId;
 
-    if (pideOtroCliente && !esConsumidorFinal && hayCredito) {
+    if (pideOtroCliente && !clienteEsConsumidorFinal && hayCredito) {
       return NextResponse.json(
         {
           error:
@@ -191,7 +193,7 @@ export async function POST(
     }
 
     // Si se cambia de cliente, validar contra el nuevo cliente
-    const cambiaCliente = pideOtroCliente && esConsumidorFinal;
+    const cambiaCliente = pideOtroCliente && clienteEsConsumidorFinal;
     let clienteParaValidar = clienteActual;
     if (cambiaCliente) {
       // El cliente nuevo tiene que ser de este comercio (antes no se
@@ -201,6 +203,7 @@ export async function POST(
         where: { Id: BigInt(nuevoClienteId!), Persona: { TenantId: BigInt(tenantId) } },
         select: {
           ActivarCtaCte: true,
+          DiasPlazoPago: true,
           TieneLimiteCompra: true,
           MontoMaximoCtaCte: true,
         },
@@ -212,6 +215,9 @@ export async function POST(
     }
 
     const clienteIdFinal = cambiaCliente ? BigInt(nuevoClienteId!) : factura.ClienteId;
+    // Plazo del cliente que recibe el crédito (PQ1); el cliente de la factura ya
+    // viene completo y el nuevo se pidió con `DiasPlazoPago`.
+    const diasPlazoPago = clienteParaValidar?.DiasPlazoPago;
 
     for (const fp of formasPago) {
       if (fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
@@ -340,6 +346,22 @@ export async function POST(
             },
           });
         }
+      }
+
+      // 4b. PQ1: la parte en cuenta corriente vence el día del cobro (hora
+      // Argentina) + el plazo del cliente, que es cuando el comercio da el
+      // crédito. Solo completa el que falta (R13), filtrando por comercio.
+      if (
+        hayCredito &&
+        comprobante.FechaVencimientoPago == null &&
+        diasPlazoPago !== null &&
+        diasPlazoPago !== undefined
+      ) {
+        await fijarVencimientoPago(tx, {
+          tenantId: tenant,
+          comprobanteId,
+          fecha: sumarDias(fechaArgentina(new Date()), diasPlazoPago),
+        });
       }
 
       // 5. Movimiento: evento de caja con la sucursal y el operador efectivo

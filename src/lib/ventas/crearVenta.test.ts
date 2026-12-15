@@ -184,6 +184,10 @@ function crearTx() {
     persona: {
       findFirst: vi.fn(async () => ({ Id: BigInt(CLIENTE_ID), TenantId: TENANT_ID })),
     },
+    // Cuenta corriente y plazo del cliente (SPEC-CTA-001): por defecto activa y sin plazo
+    persona_Cliente: {
+      findFirst: vi.fn(async (): Promise<unknown> => ({ ActivarCtaCte: true, DiasPlazoPago: null })),
+    },
     // Tabla propia del "flujo que llama" (la usa el gancho en los tests)
     pedidoPropio: {
       create: vi.fn(async () => {
@@ -1453,7 +1457,10 @@ describe("crearVenta — TipoPago solo 1..5 (CAJA-001 T07)", () => {
   );
 
   it.each([1, 2, 3, 4, 5])("tipoPago %s es válido", async (tipoPago) => {
-    await crearVenta(parametros({ datos: conTipoPago(tipoPago) }));
+    // El medio 4 (cuenta corriente) exige un cliente identificado con la cuenta activa (PQ2)
+    await crearVenta(
+      parametros({ datos: { ...conTipoPago(tipoPago), clienteId: CLIENTE_ID } }),
+    );
     expect(createFacturaB).toHaveBeenCalledTimes(1);
   });
 
@@ -1707,14 +1714,16 @@ describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
     expect((args(createFacturaB)[1] as { formasPago: unknown[] }).formasPago).toEqual(repetidas);
   });
 
-  // Caracterización CAJA-001 T01: comportamiento actual
+  // Caracterización CAJA-001 T01, ajustada por SPEC-CTA-001 PQ2: el cliente tiene que tener la cuenta corriente activa
   it("una línea de cuenta corriente dentro de un pago mixto de una factura pasa igual: crearVenta no la distingue del dinero", async () => {
     const conCtaCte = [
       { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
       { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 },
     ];
 
-    await crearVenta(parametros({ datos: datosOk({ formasPago: conCtaCte }) }));
+    await crearVenta(
+      parametros({ datos: datosOk({ clienteId: CLIENTE_ID, formasPago: conCtaCte }) }),
+    );
 
     expect((args(createFacturaB)[1] as { formasPago: unknown[] }).formasPago).toEqual(conCtaCte);
   });
@@ -2117,5 +2126,318 @@ describe("crearVenta — cuenta corriente no es dinero (CAJA-001 T07, CTA-PAY-02
 
     expect((e as AppErrorClass).statusCode).toBe(400);
     expect(createCuentaCorrienteCliente).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CTA-001 T04: vencimiento de pago (D2, D9, R5, R8) y control de la cuenta
+// corriente activa (PQ2)
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — vencimiento de pago y cuenta corriente activa (SPEC-CTA-001)", () => {
+  const MSG_SIN_CTA_CTE = "El cliente no tiene habilitada la cuenta corriente";
+  /** Factura B posición del vencimiento: (tx, data, tenant, usuario, empleado, numero, cliente, iva21, iva105, stock, sucursal, caja, esDiferido, vencimiento) */
+  const IDX_VENC_FACTURA = 13;
+  /** Presupuesto: (tx, data, tenant, usuario, empleado, numero, cliente, stock, sucursal, caja, vencimiento) */
+  const IDX_VENC_PRESUPUESTO = 10;
+  /** Venta del 10/12/2026 a las 12:00 en Argentina. */
+  const FECHA_VENTA = "2026-12-10T15:00:00.000Z";
+
+  const diaDb = (aaaammdd: string) => new Date(`${aaaammdd}T00:00:00.000Z`);
+
+  /** Venta total a cuenta corriente del cliente 5. */
+  function ventaCtaCte(overrides: Record<string, unknown> = {}) {
+    return datosOk({
+      clienteId: CLIENTE_ID,
+      fecha: FECHA_VENTA,
+      formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 200 }],
+      ...overrides,
+    });
+  }
+
+  function clienteConPlazo(dias: number | null, activarCtaCte = true) {
+    tx.persona_Cliente.findFirst.mockResolvedValue({
+      ActivarCtaCte: activarCtaCte,
+      DiasPlazoPago: dias,
+    });
+  }
+
+  const vencimientoGuardado = () => args(createFacturaB)[IDX_VENC_FACTURA];
+
+  describe("D2: plazo del cliente", () => {
+    it("guarda el día de la venta + el plazo del cliente, como fecha sin hora", async () => {
+      clienteConPlazo(30);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2027-01-09"));
+    });
+
+    it("lee el plazo del cliente del comercio de la sesión", async () => {
+      clienteConPlazo(30);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(tx.persona_Cliente.findFirst).toHaveBeenCalledWith({
+        where: { Id: BigInt(CLIENTE_ID), Persona: { TenantId: TENANT_ID } },
+        select: { ActivarCtaCte: true, DiasPlazoPago: true },
+      });
+    });
+
+    it("plazo 0: vence el mismo día de la venta", async () => {
+      clienteConPlazo(0);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-10"));
+    });
+
+    it("cliente sin plazo: sin vencimiento", async () => {
+      clienteConPlazo(null);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(vencimientoGuardado()).toBeNull();
+    });
+
+    it("pago mixto (efectivo + cuenta corriente): lleva vencimiento", async () => {
+      clienteConPlazo(15);
+      const datos = ventaCtaCte({
+        formasPago: [
+          { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+          { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 },
+        ],
+      });
+      await crearVenta(parametros({ datos }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-25"));
+    });
+
+    it("R5: toda de contado no guarda vencimiento aunque el cliente tenga plazo, ni lee el cliente", async () => {
+      clienteConPlazo(15);
+      const datos = datosOk({ clienteId: CLIENTE_ID, fecha: FECHA_VENTA });
+      await crearVenta(parametros({ datos }));
+      expect(vencimientoGuardado()).toBeNull();
+      expect(tx.persona_Cliente.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("R5: el Consumidor Final de contado sigue vendiendo sin vencimiento", async () => {
+      await crearVenta(parametros({ datos: datosOk({ clienteId: null }) }));
+      expect(vencimientoGuardado()).toBeNull();
+      expect(tx.persona_Cliente.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("también lo pasa el presupuesto a cuenta corriente", async () => {
+      clienteConPlazo(7);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte({ tipoComprobante: T.PRESUPUESTO }),
+        }),
+      );
+      expect(args(createPresupuesto)[IDX_VENC_PRESUPUESTO]).toEqual(diaDb("2026-12-17"));
+    });
+  });
+
+  describe("R8: el día de la venta es el de Argentina", () => {
+    it("venta a las 22:30 de Argentina (01:30 UTC del día siguiente) con plazo 15: vence el día argentino + 15", async () => {
+      clienteConPlazo(15);
+      // 14/12 22:30 en Argentina = 15/12 01:30 UTC
+      await crearVenta(parametros({ datos: ventaCtaCte({ fecha: "2026-12-15T01:30:00.000Z" }) }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-29"));
+    });
+
+    it("sin fecha en el body usa el momento actual en hora Argentina", async () => {
+      clienteConPlazo(15);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-12-15T01:30:00.000Z"));
+        const datos = ventaCtaCte();
+        delete (datos as { fecha?: string }).fecha;
+        await crearVenta(parametros({ datos }));
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-29"));
+    });
+
+    it("cruza el fin de año", async () => {
+      clienteConPlazo(10);
+      await crearVenta(parametros({ datos: ventaCtaCte({ fecha: "2026-12-28T15:00:00.000Z" }) }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2027-01-07"));
+    });
+  });
+
+  describe("D9: opciones.vencimientoPago", () => {
+    it("PLAZO_CLIENTE explícito: igual que sin la opción", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "PLAZO_CLIENTE" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2027-01-09"));
+    });
+
+    it("SIN_VENCIMIENTO: la parte en cuenta corriente no vence, aunque el cliente tenga plazo", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "SIN_VENCIMIENTO" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toBeNull();
+    });
+
+    it("FECHA: ese día, sin mirar el plazo del cliente", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-20"));
+    });
+
+    it("FECHA con el cliente sin plazo: también se guarda", async () => {
+      clienteConPlazo(null);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-20"));
+    });
+
+    it("FECHA anterior a la venta: se guarda tal cual (pedido entregado antes de facturarse)", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-11-30" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-11-30"));
+    });
+
+    it("R5: con una FECHA pero toda de contado, no guarda nada", async () => {
+      await crearVenta(
+        parametros({
+          datos: datosOk({ clienteId: CLIENTE_ID, fecha: FECHA_VENTA }),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toBeNull();
+    });
+
+    it.each(["20/12/2026", "2026-02-30", "2026-13-01", "", "2026-12-20T10:00:00Z"])(
+      "FECHA inválida %j: 400 antes de leer o escribir nada",
+      async (fecha) => {
+        const alConfirmar = vi.fn(async () => {});
+        const e = await rechazo(
+          parametros({
+            datos: ventaCtaCte(),
+            opciones: { vencimientoPago: { tipo: "FECHA", fecha } },
+            alConfirmar,
+          }),
+        );
+        expect(e).toBeInstanceOf(AppErrorClass);
+        expect(e).toMatchObject({ statusCode: 400, code: ErrorCode.VALIDATION_ERROR });
+        expectSinEfectos(alConfirmar);
+        expect(createFacturaB).not.toHaveBeenCalled();
+      },
+    );
+
+    it("el formato de la FECHA se valida aunque la venta sea de contado", async () => {
+      const e = await rechazo(
+        parametros({
+          datos: datosOk({ clienteId: CLIENTE_ID }),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "mañana" } },
+        }),
+      );
+      expect(e).toMatchObject({ statusCode: 400 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("convive con la opción descuentaStock", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { descuentaStock: false, vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-20"));
+    });
+  });
+
+  describe("PQ2: cuenta corriente activa", () => {
+    it("cliente sin la marca de cuenta corriente: 400 y no se escribe nada", async () => {
+      clienteConPlazo(30, false);
+      const alConfirmar = vi.fn(async () => {});
+      const e = await rechazo(parametros({ datos: ventaCtaCte(), alConfirmar }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(createFacturaB).not.toHaveBeenCalled();
+      expect(alConfirmar).not.toHaveBeenCalled();
+      expect(confirmado).toEqual([]);
+      expect(triggerStockBajoNotifications).not.toHaveBeenCalled();
+    });
+
+    it("cliente sin ficha de cliente: 400", async () => {
+      tx.persona_Cliente.findFirst.mockResolvedValue(null);
+      const e = await rechazo(parametros({ datos: ventaCtaCte() }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(createFacturaB).not.toHaveBeenCalled();
+    });
+
+    it("Consumidor Final sin cliente (null): 400 antes de abrir la transacción ni crearlo", async () => {
+      const e = await rechazo(parametros({ datos: ventaCtaCte({ clienteId: null }) }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(ensureConsumerFinal).not.toHaveBeenCalled();
+      expect(createFacturaB).not.toHaveBeenCalled();
+    });
+
+    it("clienteId 0: también es el Consumidor Final", async () => {
+      const e = await rechazo(parametros({ datos: ventaCtaCte({ clienteId: 0 }) }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("Consumidor Final elegido por su id: 400 aunque tuviera la marca", async () => {
+      tx.persona.findFirst.mockResolvedValue({
+        Id: BigInt(CLIENTE_FINAL_ID),
+        TenantId: TENANT_ID,
+        Nombre: "Consumidor",
+        Apellido: "Final",
+      } as never);
+      clienteConPlazo(30, true);
+      const e = await rechazo(
+        parametros({ datos: ventaCtaCte({ clienteId: CLIENTE_FINAL_ID }) }),
+      );
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(createFacturaB).not.toHaveBeenCalled();
+      expect(confirmado).toEqual([]);
+    });
+
+    it("pago mixto a un cliente sin la marca: 400", async () => {
+      clienteConPlazo(null, false);
+      const datos = ventaCtaCte({
+        formasPago: [
+          { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+          { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 },
+        ],
+      });
+      const e = await rechazo(parametros({ datos }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+    });
+
+    it("cliente con la marca: vende", async () => {
+      clienteConPlazo(null, true);
+      const r = await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(r.comprobante).toBe(comprobanteDevuelto);
+      expect(createFacturaB).toHaveBeenCalledTimes(1);
+    });
+
+    it("una venta sin cuenta corriente no mira la marca: el cliente sin cuenta corriente compra de contado", async () => {
+      clienteConPlazo(null, false);
+      await crearVenta(parametros({ datos: datosOk({ clienteId: CLIENTE_ID }) }));
+      expect(createFacturaB).toHaveBeenCalledTimes(1);
+      expect(tx.persona_Cliente.findFirst).not.toHaveBeenCalled();
+    });
   });
 });

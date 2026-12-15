@@ -20,8 +20,13 @@ import {
   createCuentaCorrienteCliente,
   ensureConsumerFinal,
   assertTiposPagoValidos,
+  assertVencimientoPagoValido,
+  calcularVencimientoPago,
+  tieneParteCuentaCorriente,
   type CreateComprobanteData,
+  type VencimientoPagoOpcion,
 } from "@/lib/services/comprobantes";
+import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import {
@@ -56,8 +61,12 @@ export interface CrearVentaParams {
    * Opciones del flujo que llama. `descuentaStock`, si viene, reemplaza a la
    * regla de la Configuración del comercio (control de stock, creador y aviso
    * de stock bajo). Sin la opción, manda la Configuración.
+   *
+   * `vencimientoPago` (SPEC-CTA-001 D9) elige el vencimiento de la parte en cuenta
+   * corriente: sin la opción, el plazo del cliente (D2). Sin parte en cuenta
+   * corriente no se guarda nada (R5).
    */
-  opciones?: { descuentaStock?: boolean };
+  opciones?: { descuentaStock?: boolean; vencimientoPago?: VencimientoPagoOpcion };
   /**
    * Gancho opcional: corre dentro de la transacción, después de crear el
    * comprobante y antes de confirmarla. Si lanza un error, no queda nada
@@ -159,6 +168,14 @@ export async function crearVenta({
 
   // Prepare client ID (will be resolved in transaction if 0)
   let clienteIdFinal = data.clienteId || 0;
+
+  // Vencimiento de pago (SPEC-CTA-001): formato de la fecha pedida y cuenta
+  // corriente del Consumidor Final, antes de leer o escribir nada.
+  assertVencimientoPagoValido(opciones?.vencimientoPago);
+  const tieneCuentaCorriente = tieneParteCuentaCorriente(data.formasPago);
+  if (tieneCuentaCorriente && clienteIdFinal === 0) {
+    throw createError.validation("El cliente no tiene habilitada la cuenta corriente");
+  }
 
   // Factura A: el cliente tiene que ser RI o monotributista y tener CUIT.
   // Si no, ARCA la rechaza y la venta quedaba guardada sin CAE.
@@ -381,6 +398,30 @@ export async function crearVenta({
         }
       }
 
+      // PQ2 y D2: vender a cuenta corriente exige un cliente con la cuenta
+      // corriente activa (nunca el Consumidor Final); de ahí sale el plazo.
+      let fechaVencimientoPago: Date | null = null;
+      if (tieneCuentaCorriente) {
+        const clienteCtaCte = esConsumidorFinal(cliente)
+          ? null
+          : await tx.persona_Cliente.findFirst({
+              where: {
+                Id: BigInt(clienteIdFinal),
+                Persona: { TenantId: tenantIdBigInt },
+              },
+              select: { ActivarCtaCte: true, DiasPlazoPago: true },
+            });
+        if (!clienteCtaCte?.ActivarCtaCte) {
+          throw createError.validation("El cliente no tiene habilitada la cuenta corriente");
+        }
+        fechaVencimientoPago = calcularVencimientoPago({
+          formasPago: data.formasPago,
+          fechaComprobante: data.fecha ? new Date(data.fecha) : new Date(),
+          diasPlazoPago: clienteCtaCte.DiasPlazoPago,
+          opcion: opciones?.vencimientoPago,
+        });
+      }
+
       switch (data.tipoComprobante) {
         case TIPO_COMPROBANTE_VENTA.FACTURA_A: {
           // Obtener próximo número dentro de la transacción
@@ -404,6 +445,7 @@ export async function crearVenta({
             sucursalId,
             cajaId,
             esDiferido,
+            fechaVencimientoPago,
           );
           await alConfirmar?.(tx, comprobante);
           return comprobante;
@@ -429,6 +471,7 @@ export async function crearVenta({
             sucursalId,
             cajaId,
             esDiferido,
+            fechaVencimientoPago,
           );
           await alConfirmar?.(tx, comprobante);
           return comprobante;
@@ -452,6 +495,7 @@ export async function crearVenta({
             sucursalId,
             cajaId,
             esDiferido,
+            fechaVencimientoPago,
           );
           await alConfirmar?.(tx, comprobante);
           return comprobante;
@@ -474,6 +518,7 @@ export async function crearVenta({
             !!descuentaStock,
             sucursalId,
             cajaId,
+            fechaVencimientoPago,
           );
           await alConfirmar?.(tx, comprobante);
           return comprobante;
@@ -496,6 +541,7 @@ export async function crearVenta({
             !!descuentaStock,
             sucursalId,
             cajaId,
+            fechaVencimientoPago,
           );
           await alConfirmar?.(tx, comprobante);
           return comprobante;

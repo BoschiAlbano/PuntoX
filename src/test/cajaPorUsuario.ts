@@ -218,6 +218,10 @@ function modelosEscritura(): Record<string, any> {
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
     formaPago_CtaCte: { create: simple() },
+    // Plazo del cliente (SPEC-CTA-001): sin plazo, la ND/venta a cuenta corriente no vence
+    persona_Cliente: {
+      findFirst: vi.fn(async (): Promise<any> => ({ ActivarCtaCte: true, DiasPlazoPago: null })),
+    },
     movimiento: { create: crear() },
     movimiento_CuentaCorrienteProveedor: { create: simple() },
     movimiento_CuentaCorriente: { create: crear() },

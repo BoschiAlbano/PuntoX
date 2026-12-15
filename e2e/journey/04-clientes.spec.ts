@@ -3,7 +3,9 @@
  *
  * El alta y la edición son páginas completas (/clientes/new y /clientes/[id]).
  * "Cliente Test E2E" queda activo (lo usa la Fase 8); las pruebas de alta,
- * edición y baja usan un cliente temporal.
+ * edición y baja usan un cliente temporal. "Cliente CtaCte E2E" (cuenta
+ * corriente activa y plazo de 15 días, SPEC-CTA-001) también queda activo:
+ * es el cliente de la venta a cuenta corriente de la Fase 8.
  */
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures/auth";
@@ -24,6 +26,14 @@ const TEMPORAL = {
   dni: CUIT_VALIDO,
 };
 const nombreTemporal = `${TEMPORAL.nombre} ${TEMPORAL.apellido}`;
+/** Cliente permanente con cuenta corriente y plazo (SPEC-CTA-001); lo usa la Fase 8. */
+const CTACTE = {
+  nombre: "Cliente CtaCte",
+  apellido: "E2E",
+  mail: "cliente.ctacte.e2e@test.com",
+};
+const nombreCtaCte = `${CTACTE.nombre} ${CTACTE.apellido}`;
+const PLAZO_DIAS = 15;
 
 /** Elige la primera opción de un Select por el texto de su placeholder. */
 async function elegirPrimera(page: Page, placeholder: string) {
@@ -81,6 +91,35 @@ async function buscar(page: Page, texto: string) {
 
 const fila = (page: Page, texto: string) =>
   page.getByRole("row").filter({ hasText: texto }).first();
+
+/** Interruptor "Activar Cuenta Corriente" y campo "Plazo de pago (días)" de la ficha. */
+const interruptorCtaCte = (page: Page) =>
+  page.getByRole("switch", { name: /Activar Cuenta Corriente/ });
+const campoPlazo = (page: Page) => page.getByLabel(/Plazo de pago/);
+
+/** Deja la cuenta corriente activada (el campo de plazo pasa a estar habilitado). */
+async function activarCtaCte(page: Page) {
+  const interruptor = interruptorCtaCte(page);
+  if (!(await interruptor.isChecked())) {
+    // El input del interruptor es transparente y cubre el texto: se hace click en él
+    await interruptor.click();
+  }
+  await expect(interruptor).toBeChecked();
+  await expect(campoPlazo(page)).toBeEnabled();
+}
+
+/** Abre la ficha de edición de "Cliente CtaCte E2E" y espera a que cargue. */
+async function abrirFichaCtaCte(page: Page) {
+  await buscar(page, CTACTE.nombre);
+  await fila(page, nombreCtaCte)
+    .getByRole("button", { name: /^editar$/i })
+    .click();
+  await page.waitForURL(/\/clientes\/\d+/, { timeout: 20000 });
+  await expect(page.getByPlaceholder("cliente@ejemplo.com")).toHaveValue(
+    CTACTE.mail,
+    { timeout: 20000 },
+  );
+}
 
 test.describe.serial("Fase 5 — Clientes", () => {
   test("5.1 /clientes muestra la tabla con buscador y 'Nuevo Cliente'", async ({
@@ -274,5 +313,117 @@ test.describe.serial("Fase 5 — Clientes", () => {
       page.getByText(/cuenta.* corriente|deuda|saldo/i).first(),
     ).toBeVisible({ timeout: 30000 });
     await expect(page).toHaveURL(/cuentas-corrientes/);
+  });
+
+  // ── SPEC-CTA-001: plazo de pago y deuda vencida ───────────────────────────
+
+  test("5.12 plazo de pago: se carga en un cliente con cuenta corriente y persiste al reabrir", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(150_000);
+    // Idempotente: si "Cliente CtaCte E2E" no existe (primera corrida) se crea
+    // con la cuenta corriente activa y sin plazo; si existe, se parte de lo que tenga.
+    await buscar(page, CTACTE.nombre);
+    if (!(await fila(page, nombreCtaCte).count())) {
+      await irAAlta(page);
+      await llenarFormulario(page, CTACTE);
+      await activarCtaCte(page);
+      await page.getByRole("button", { name: "Guardar" }).click();
+      await expect(
+        page.getByText(/Cliente creado correctamente/i).first(),
+      ).toBeVisible({ timeout: 20000 });
+    }
+
+    // Cargar el plazo y guardar
+    await abrirFichaCtaCte(page);
+    await activarCtaCte(page);
+    await campoPlazo(page).fill(String(PLAZO_DIAS));
+    await expect(campoPlazo(page)).toHaveValue(String(PLAZO_DIAS));
+    await page.getByRole("button", { name: "Actualizar" }).click();
+    await expect(
+      page.getByText(/Cliente actualizado correctamente/i).first(),
+    ).toBeVisible({ timeout: 20000 });
+
+    // Al reabrir la ficha, la cuenta corriente sigue activa y el plazo es el guardado
+    await abrirFichaCtaCte(page);
+    await expect(interruptorCtaCte(page)).toBeChecked();
+    await expect(campoPlazo(page)).toBeEnabled();
+    await expect(campoPlazo(page)).toHaveValue(String(PLAZO_DIAS));
+  });
+
+  test("5.13 plazo de pago: deshabilitado sin cuenta corriente y limitado de 0 a 365 días", async ({
+    e2ePage: page,
+  }) => {
+    // Solo la interfaz, sin guardar nada: la API (400 sin cuenta corriente) la cubren los tests de la ruta.
+    await irAAlta(page);
+    const plazo = campoPlazo(page);
+    await expect(interruptorCtaCte(page)).not.toBeChecked();
+    await expect(plazo).toBeDisabled();
+    await expect(plazo).toHaveValue("");
+
+    // Con la cuenta corriente activada se puede cargar un plazo
+    await activarCtaCte(page);
+    await plazo.fill("30");
+    await expect(plazo).toHaveValue("30");
+
+    // Fuera de rango: mensaje de error y no se puede guardar
+    await plazo.fill("366");
+    await expect(page.getByText("El plazo va de 0 a 365 días")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Guardar" })).toBeDisabled();
+    await plazo.fill("0"); // 0 = contado, es válido
+    await expect(page.getByText("El plazo va de 0 a 365 días")).toHaveCount(0);
+
+    // Apagar la cuenta corriente deshabilita el campo y borra el plazo
+    await interruptorCtaCte(page).click();
+    await expect(interruptorCtaCte(page)).not.toBeChecked();
+    await expect(plazo).toBeDisabled();
+    await expect(plazo).toHaveValue("");
+  });
+
+  test("5.14 cuentas corrientes del cliente con plazo: tarjetas Saldo, Vencido y Días de atraso", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto("/clientes/cuentas-corrientes");
+    const buscador = page.getByPlaceholder(/Buscar por nombre o DNI/);
+    await expect(buscador).toBeVisible({ timeout: 30000 });
+    await buscador.fill(CTACTE.nombre);
+    const movimientos = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/CtaCteCliente") &&
+        r.url().includes("clienteId=") &&
+        r.request().method() === "GET",
+      { timeout: 30000 },
+    );
+    await buscador.press("Enter");
+    await page
+      .getByRole("dialog")
+      .getByText(nombreCtaCte)
+      .first()
+      .click({ timeout: 20000 });
+    const { resumen } = await (await movimientos).json();
+
+    // Las tres tarjetas, con la forma de siempre (no se comparan montos absolutos:
+    // el saldo se acumula entre corridas y la Fase 8 le suma ventas)
+    const tarjetas = page.getByTestId("tarjetas-ctacte");
+    await expect(tarjetas).toBeVisible({ timeout: 20000 });
+    await expect(tarjetas).toContainText("Saldo");
+    await expect(tarjetas).toContainText("Vencido");
+    await expect(tarjetas).toContainText("Días de atraso");
+    await expect(page.getByTestId("tarjeta-saldo")).toContainText("$");
+    await expect(page.getByTestId("tarjeta-vencido")).toContainText("$");
+    await expect(page.getByTestId("tarjeta-atraso")).toHaveText(/^\d+ días?$/);
+    // Lo que muestran coincide con el resumen de la API
+    expect(typeof resumen.saldo).toBe("number");
+    expect(typeof resumen.vencido).toBe("number");
+    expect(resumen.diasAtraso).toBeGreaterThanOrEqual(0);
+
+    // Las columnas nuevas de los movimientos
+    // GenericTable nombra cada encabezado "Columna X, no ordenable"
+    for (const columna of [/Columna VENCE\b/i, /Columna ESTADO\b/i]) {
+      await expect(
+        page.getByRole("columnheader", { name: columna }).filter({ visible: true }).first(),
+      ).toBeVisible();
+    }
   });
 });

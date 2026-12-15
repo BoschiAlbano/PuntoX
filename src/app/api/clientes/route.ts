@@ -4,11 +4,8 @@ import { assertReferenciasDelTenant } from "@/lib/tenant/pertenencia";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import {
-  PERMISSIONS,
   GET_PERMISSIONS,
   SET_PERMISSIONS,
-  TIPO_COMPROBANTE_VENTA,
-  TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
 import {
   parsePaginationParams,
@@ -21,7 +18,14 @@ import {
   updateClienteSchema,
 } from "@/lib/validations/cliente.schema";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
+import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
+import { estadoDeClientes, hoyArgentina } from "@/lib/cuentaCorriente";
 import { Prisma } from "../../../../prisma/generated/prisma";
+
+const MENSAJE_PLAZO_SIN_CTA_CTE =
+  "El plazo de pago requiere la cuenta corriente activada";
+const MENSAJE_PLAZO_CONSUMIDOR_FINAL =
+  "El Consumidor Final no puede tener plazo de pago";
 
 // GET: Listar clientes
 export async function GET(req: NextRequest) {
@@ -107,6 +111,7 @@ export async function GET(req: NextRequest) {
               TieneLimiteCompra: true,
               MontoMaximoCtaCte: true,
               ListaPrecioId: true,
+              DiasPlazoPago: true,
               CondicionIva: {
                 select: {
                   Id: true,
@@ -124,48 +129,13 @@ export async function GET(req: NextRequest) {
 
     const clienteIds = clientes.map((c) => c.Id);
 
-    const [ventasCtaCte, pagosCtaCte] = await Promise.all([
-      prisma.formaPago.findMany({
-        where: {
-          TenantId: BigInt(tenantId),
-          TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
-          Comprobante: { EstaEliminado: false },
-          FormaPago_CtaCte: { ClienteId: { in: clienteIds } },
-        },
-        select: {
-          Monto: true,
-          FormaPago_CtaCte: { select: { ClienteId: true } },
-        },
-      }),
-      prisma.comprobante.findMany({
-        where: {
-          TenantId: BigInt(tenantId),
-          EstaEliminado: false,
-          TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
-          Comprobante_CuentaCorriente: { ClienteId: { in: clienteIds } },
-        },
-        select: {
-          Total: true,
-          Comprobante_CuentaCorriente: { select: { ClienteId: true } },
-        },
-      }),
-    ]);
-
-    const deudaMap = new Map<string, number>();
-    for (const fp of ventasCtaCte) {
-      const clienteId = fp.FormaPago_CtaCte?.ClienteId?.toString();
-      if (!clienteId) continue;
-      deudaMap.set(
-        clienteId,
-        (deudaMap.get(clienteId) ?? 0) + Number(fp.Monto),
-      );
-    }
-    const pagosMap = new Map<string, number>();
-    for (const p of pagosCtaCte) {
-      const clienteId = p.Comprobante_CuentaCorriente?.ClienteId?.toString();
-      if (!clienteId) continue;
-      pagosMap.set(clienteId, (pagosMap.get(clienteId) ?? 0) + Number(p.Total));
-    }
+    // Saldo, vencido y días de atraso: un solo cálculo (SPEC-CTA-001, R1)
+    const estados = await estadoDeClientes(
+      prisma,
+      BigInt(tenantId),
+      clienteIds,
+      hoyArgentina(),
+    );
 
     const formattedClientes = clientes.map((c) => ({
       Id: Number(c.Id),
@@ -179,12 +149,9 @@ export async function GET(req: NextRequest) {
       EstaEliminado: c.EstaEliminado,
       Localidad: c.Localidad,
       Persona_Cliente: c.Persona_Cliente,
-      SaldoCtaCte: parseFloat(
-        (
-          (deudaMap.get(c.Id.toString()) ?? 0) -
-          (pagosMap.get(c.Id.toString()) ?? 0)
-        ).toFixed(2),
-      ),
+      SaldoCtaCte: estados.get(c.Id.toString())?.saldo ?? 0,
+      VencidoCtaCte: estados.get(c.Id.toString())?.vencido ?? 0,
+      DiasAtrasoCtaCte: estados.get(c.Id.toString())?.diasAtraso ?? 0,
     }));
 
     const paginatedResponse = createPaginationResponse(
@@ -221,6 +188,22 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
+
+    // D1 / PD7: el plazo requiere cuenta corriente y no va en el Consumidor Final
+    if (data.DiasPlazoPago != null) {
+      if (esConsumidorFinal(data)) {
+        return NextResponse.json(
+          { error: MENSAJE_PLAZO_CONSUMIDOR_FINAL },
+          { status: 400 },
+        );
+      }
+      if (!data.ActivarCtaCte) {
+        return NextResponse.json(
+          { error: MENSAJE_PLAZO_SIN_CTA_CTE },
+          { status: 400 },
+        );
+      }
+    }
 
     // La lista de precios tiene que ser de este comercio
     await assertReferenciasDelTenant(tenantId, {
@@ -330,6 +313,7 @@ export async function POST(req: NextRequest) {
             ? new Prisma.Decimal(data.MontoMaximoCtaCte)
             : new Prisma.Decimal(0),
           ListaPrecioId: data.ListaPrecioId ? BigInt(data.ListaPrecioId) : null,
+          DiasPlazoPago: data.ActivarCtaCte ? (data.DiasPlazoPago ?? null) : null,
         },
       });
 
@@ -365,6 +349,7 @@ export async function POST(req: NextRequest) {
               TieneLimiteCompra: true,
               MontoMaximoCtaCte: true,
               ListaPrecioId: true,
+              DiasPlazoPago: true,
               CondicionIva: {
                 select: {
                   Descripcion: true,
@@ -410,6 +395,7 @@ export async function POST(req: NextRequest) {
       listaPrecioId: clienteCompleto!.Persona_Cliente?.ListaPrecioId
         ? Number(clienteCompleto!.Persona_Cliente.ListaPrecioId)
         : null,
+      diasPlazoPago: clienteCompleto!.Persona_Cliente?.DiasPlazoPago ?? null,
     };
 
     return NextResponse.json({ cliente: clienteResponse }, { status: 201 });
@@ -447,9 +433,12 @@ export async function PATCH(req: NextRequest) {
       },
       select: {
         Id: true,
+        Nombre: true,
+        Apellido: true,
         Persona_Cliente: {
           select: {
             Id: true,
+            ActivarCtaCte: true,
           },
         },
       },
@@ -460,6 +449,31 @@ export async function PATCH(req: NextRequest) {
         { error: "Cliente no encontrado" },
         { status: 404 },
       );
+    }
+
+    // D1 / PD7: el plazo requiere cuenta corriente (la del body o, si no
+    // viene, la guardada) y no va en el Consumidor Final
+    const ctaCteQuedaActiva =
+      validarCliente.ActivarCtaCte ??
+      clienteExistente.Persona_Cliente?.ActivarCtaCte ??
+      false;
+    if (validarCliente.DiasPlazoPago != null) {
+      const personaFinal = {
+        Nombre: validarCliente.Nombre ?? clienteExistente.Nombre,
+        Apellido: validarCliente.Apellido ?? clienteExistente.Apellido,
+      };
+      if (esConsumidorFinal(personaFinal)) {
+        return NextResponse.json(
+          { error: MENSAJE_PLAZO_CONSUMIDOR_FINAL },
+          { status: 400 },
+        );
+      }
+      if (!ctaCteQuedaActiva) {
+        return NextResponse.json(
+          { error: MENSAJE_PLAZO_SIN_CTA_CTE },
+          { status: 400 },
+        );
+      }
     }
 
     // Validar localidad si se proporciona
@@ -572,6 +586,11 @@ export async function PATCH(req: NextRequest) {
         };
       if (validarCliente.ActivarCtaCte !== undefined)
         updateClienteData.ActivarCtaCte = validarCliente.ActivarCtaCte;
+      // Plazo: se guarda lo que llega; al apagar la cuenta corriente se borra
+      if (validarCliente.ActivarCtaCte === false)
+        updateClienteData.DiasPlazoPago = null;
+      else if (validarCliente.DiasPlazoPago !== undefined)
+        updateClienteData.DiasPlazoPago = validarCliente.DiasPlazoPago;
       if (validarCliente.TieneLimiteCompra !== undefined)
         updateClienteData.TieneLimiteCompra = validarCliente.TieneLimiteCompra;
       if (validarCliente.MontoMaximoCtaCte !== undefined)
@@ -629,6 +648,7 @@ export async function PATCH(req: NextRequest) {
               TieneLimiteCompra: true,
               MontoMaximoCtaCte: true,
               ListaPrecioId: true,
+              DiasPlazoPago: true,
               CondicionIva: {
                 select: {
                   Descripcion: true,
@@ -670,6 +690,7 @@ export async function PATCH(req: NextRequest) {
       listaPrecioId: clienteCompleto!.Persona_Cliente?.ListaPrecioId
         ? Number(clienteCompleto!.Persona_Cliente.ListaPrecioId)
         : null,
+      diasPlazoPago: clienteCompleto!.Persona_Cliente?.DiasPlazoPago ?? null,
     };
 
     return NextResponse.json({ cliente: clienteResponse }, { status: 200 });

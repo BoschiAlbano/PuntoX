@@ -834,7 +834,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
     });
 
   /** `tx` que recibe el callback de `$transaction`. */
-  const tx = { persona: { findFirst: vi.fn() } };
+  const tx = { persona: { findFirst: vi.fn() }, persona_Cliente: { findFirst: vi.fn() } };
 
   const comprobanteCreado = (tipo: number) => ({
     Id: BigInt(55),
@@ -900,6 +900,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       prisma.persona.findFirst,
       prisma.$transaction,
       tx.persona.findFirst,
+      tx.persona_Cliente.findFirst,
       ...creadores,
       ensureConsumerFinal,
       getNextNumeroComprobante,
@@ -1385,7 +1386,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
   /* ------------------------- Creador por tipo ------------------------- */
 
   describe("creador de cada tipo de comprobante", () => {
-    it("Factura A: numera con el tipo y llama a createFacturaA con sus 13 argumentos", async () => {
+    it("Factura A: numera con el tipo y llama a createFacturaA con sus 14 argumentos (el último, el vencimiento de pago)", async () => {
       receptorRI();
 
       const res = await POST(pedido({ tipoComprobante: 1, clienteId: 5 }));
@@ -1394,7 +1395,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(getNextNumeroComprobante).toHaveBeenCalledTimes(1);
       expect(getNextNumeroComprobante).toHaveBeenCalledWith(BigInt(TENANT), 1, null, tx);
       const args = argsDe(createFacturaA);
-      expect(args).toHaveLength(13);
+      expect(args).toHaveLength(14);
       expect(args[0]).toBe(tx);
       expect(args[1]).toMatchObject({ tipoComprobante: 1, clienteId: 5 });
       expect(args[2]).toBe(BigInt(TENANT));
@@ -1408,6 +1409,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(args[10]).toBe(SUCURSAL_ID);
       expect(args[11]).toBe(CAJA_ID);
       expect(args[12]).toBe(false);
+      expect(args[13]).toBeNull(); // sin cuenta corriente: sin vencimiento de pago
       for (const otro of [createFacturaB, createFacturaC, createPresupuesto, createRemito, createCuentaCorrienteCliente]) {
         expect(otro).not.toHaveBeenCalled();
       }
@@ -1447,13 +1449,13 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(createFacturaA).toHaveBeenCalledTimes(1);
     });
 
-    it("Factura B: numera con el tipo y llama a createFacturaB con sus 13 argumentos", async () => {
+    it("Factura B: numera con el tipo y llama a createFacturaB con sus 14 argumentos (el último, el vencimiento de pago)", async () => {
       const res = await POST(pedido({ tipoComprobante: 2, clienteId: 5 }));
 
       expect(res.status).toBe(201);
       expect(getNextNumeroComprobante).toHaveBeenCalledWith(BigInt(TENANT), 2, null, tx);
       const args = argsDe(createFacturaB);
-      expect(args).toHaveLength(13);
+      expect(args).toHaveLength(14);
       expect(args[0]).toBe(tx);
       expect(args[1]).toMatchObject({ tipoComprobante: 2, clienteId: 5 });
       expect(args[2]).toBe(BigInt(TENANT));
@@ -1470,13 +1472,13 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(createFacturaA).not.toHaveBeenCalled();
     });
 
-    it("Factura C: llama a createFacturaC sin IVA (11 argumentos)", async () => {
+    it("Factura C: llama a createFacturaC sin IVA (12 argumentos)", async () => {
       const res = await POST(pedido({ tipoComprobante: 3, clienteId: 5 }));
 
       expect(res.status).toBe(201);
       expect(getNextNumeroComprobante).toHaveBeenCalledWith(BigInt(TENANT), 3, null, tx);
       const args = argsDe(createFacturaC);
-      expect(args).toHaveLength(11);
+      expect(args).toHaveLength(12);
       expect(args[0]).toBe(tx);
       expect(args[1]).toMatchObject({ tipoComprobante: 3 });
       expect(args[2]).toBe(BigInt(TENANT));
@@ -1490,13 +1492,13 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(args[10]).toBe(false);
     });
 
-    it("Presupuesto: llama a createPresupuesto con 10 argumentos (sin IVA ni esDiferido) y descuentaStock según la opción de presupuestos", async () => {
+    it("Presupuesto: llama a createPresupuesto con 11 argumentos (sin IVA ni esDiferido) y descuentaStock según la opción de presupuestos", async () => {
       const res = await POST(pedido({ tipoComprobante: 4, clienteId: 5 }));
 
       expect(res.status).toBe(201);
       expect(getNextNumeroComprobante).toHaveBeenCalledWith(BigInt(TENANT), 4, null, tx);
       const args = argsDe(createPresupuesto);
-      expect(args).toHaveLength(10);
+      expect(args).toHaveLength(11);
       expect(args[0]).toBe(tx);
       expect(args[1]).toMatchObject({ tipoComprobante: 4 });
       expect(args[2]).toBe(BigInt(TENANT));
@@ -1521,7 +1523,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(argsDe(createPresupuesto)[7]).toBe(true);
     });
 
-    it("Remito: llama a createRemito con 10 argumentos y descuentaStock según la opción de remitos", async () => {
+    it("Remito: llama a createRemito con 11 argumentos y descuentaStock según la opción de remitos", async () => {
       vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
         ...configBase,
         FacturaDescuentaStock: false,
@@ -1533,7 +1535,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(res.status).toBe(201);
       expect(getNextNumeroComprobante).toHaveBeenCalledWith(BigInt(TENANT), 5, null, tx);
       const args = argsDe(createRemito);
-      expect(args).toHaveLength(10);
+      expect(args).toHaveLength(11);
       expect(args[0]).toBe(tx);
       expect(args[1]).toMatchObject({ tipoComprobante: 5 });
       expect(args[2]).toBe(BigInt(TENANT));
@@ -1762,7 +1764,7 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
       expect(resolverSesionCaja).toHaveBeenCalledTimes(1);
       const args = argsDe(createFacturaB);
-      expect(args).toHaveLength(13);
+      expect(args).toHaveLength(14);
       expect(args[11]).toBeUndefined();
       expect(args[12]).toBe(true);
     });
@@ -2286,8 +2288,9 @@ describe("POST /api/comprobantes — caracterización (SPEC-VENT-001, tarea 2)",
       nadaGuardado();
     });
 
-    // Caracterización CAJA-001 T02: comportamiento actual
-    it("venta común a cuenta corriente: se acepta sin validar ActivarCtaCte ni el límite del cliente y el creador recibe la forma", async () => {
+    // SPEC-CTA-001 PQ2: la cuenta corriente exige ActivarCtaCte (el límite sigue sin validarse)
+    it("venta común a cuenta corriente a un cliente con la cuenta corriente activa: se acepta sin validar el límite y el creador recibe la forma", async () => {
+      tx.persona_Cliente.findFirst.mockResolvedValue({ ActivarCtaCte: true, DiasPlazoPago: null });
       const res = await POST(
         pedido({ tipoComprobante: 2, clienteId: 5, formasPago: [{ tipoPago: 4, monto: 500 }] }),
       );

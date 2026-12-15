@@ -2,6 +2,8 @@
  * Fase 8 — Venta completa, Nota de Débito y Nota de Crédito
  * (ver README-fase-08.md). Necesita la caja abierta (Fase 7), el cliente
  * "Cliente Test E2E" y "Producto E2E" (Fase 4). El comercio E2E no usa ARCA.
+ * La venta a cuenta corriente (SPEC-CTA-001) necesita además a
+ * "Cliente CtaCte E2E" con cuenta corriente y plazo de 15 días (Fase 5, 5.12).
  */
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures/auth";
@@ -10,6 +12,9 @@ import { fillProductForm } from "../fixtures/productos";
 const P1 = { nombre: "Producto E2E", barras: "7790001110003" }; // $1500
 const P2 = { nombre: "Producto E2E Dos", barras: "7790001110004" }; // $500
 const CLIENTE = "Cliente Test E2E";
+/** Cliente de la Fase 5 con cuenta corriente activa y 15 días de plazo (SPEC-CTA-001). */
+const CLIENTE_CTACTE = "Cliente CtaCte E2E";
+const PLAZO_DIAS = 15;
 
 /** Datos de la factura emitida, para las notas de la misma corrida. */
 let factura: { id: number; numero: number } | null = null;
@@ -65,11 +70,15 @@ async function agregarProducto(page: Page, p: { nombre: string; barras: string }
   ).toBeAttached({ timeout: 20000 });
 }
 
-async function elegirCliente(page: Page) {
+async function elegirCliente(
+  page: Page,
+  busqueda = "Cliente Test",
+  nombre = CLIENTE,
+) {
   await page.locator('[data-shortcut="cliente-trigger"]').first().click();
   const modal = page.getByRole("dialog");
-  await modal.getByPlaceholder("Buscar por Nombre, DNI, Email...").fill("Cliente Test");
-  await modal.getByRole("row").filter({ hasText: CLIENTE }).first().click();
+  await modal.getByPlaceholder("Buscar por Nombre, DNI, Email...").fill(busqueda);
+  await modal.getByRole("row").filter({ hasText: nombre }).first().click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
@@ -430,5 +439,225 @@ test.describe("Fase 8 — Nota de Crédito", () => {
     await expect(
       page.getByRole("dialog").getByLabel(`Cantidad a devolver de ${P1.nombre}`),
     ).toHaveValue("1");
+  });
+});
+
+// ── SPEC-CTA-001: venta a cuenta corriente con plazo y cobro aplicado a la factura ──
+
+/** El selector "Método" del pago en la pantalla de venta. */
+const selectorMetodo = (page: Page) =>
+  page
+    .locator("[aria-haspopup='listbox']")
+    .filter({ hasText: "Método" })
+    .filter({ visible: true })
+    .first();
+
+/**
+ * Hoy (más `sumarDias`) en hora Argentina, como "AAAA-MM-DD" y como "dd/mm/aaaa"
+ * (el formato de la columna "Vence"). No usa la zona del navegador ni la del servidor.
+ */
+function diaArgentina(sumarDias = 0) {
+  const [anio, mes, dia] = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+    .format(new Date())
+    .split("-")
+    .map(Number);
+  const iso = new Date(Date.UTC(anio, mes - 1, dia + sumarDias))
+    .toISOString()
+    .slice(0, 10);
+  const [a, m, d] = iso.split("-");
+  return { iso, ui: `${d}/${m}/${a}` };
+}
+
+type MovimientoCtaCteApi = {
+  id: number;
+  vencimiento: string | null;
+  estadoPago: "PAGADA" | "PARCIAL" | "PENDIENTE" | null;
+  pendiente: number | null;
+  vencida: boolean;
+};
+type CtaCteApi = {
+  items: MovimientoCtaCteApi[];
+  resumen: { saldo: number; vencido: number; diasAtraso: number; enEspera: number };
+  facturasPendientes: { id: number }[];
+};
+
+/** Abre cuentas corrientes con "Cliente CtaCte E2E" elegido y devuelve lo que respondió la API. */
+async function abrirCuentaCorriente(page: Page): Promise<CtaCteApi> {
+  await page.goto("/clientes/cuentas-corrientes");
+  const buscador = page.getByPlaceholder(/Buscar por nombre o DNI/);
+  await expect(buscador).toBeVisible({ timeout: 30000 });
+  await buscador.fill("Cliente CtaCte");
+  const respuesta = page.waitForResponse(
+    (r) =>
+      r.url().includes("/api/CtaCteCliente") &&
+      r.url().includes("clienteId=") &&
+      r.request().method() === "GET",
+    { timeout: 30000 },
+  );
+  await buscador.press("Enter");
+  await page
+    .getByRole("dialog")
+    .getByText(CLIENTE_CTACTE)
+    .first()
+    .click({ timeout: 20000 });
+  const datos = (await (await respuesta).json()) as CtaCteApi;
+  await expect(page.getByTestId("tarjetas-ctacte")).toBeVisible({
+    timeout: 20000,
+  });
+  return datos;
+}
+
+/** Fila más nueva de los movimientos con ese vencimiento (la tabla va de la más nueva a la más vieja). */
+const filaConVencimiento = (page: Page, ui: string) =>
+  page.getByRole("row").filter({ hasText: ui }).first();
+
+/** Factura de la venta a cuenta corriente de la corrida, para los tests siguientes. */
+let ventaCtaCte: { id: number; numero: number } | null = null;
+
+test.describe.serial("Fase 8 — Venta a cuenta corriente (SPEC-CTA-001)", () => {
+  test("8.21 venta a cuenta corriente al cliente con plazo desde el POS", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(150_000);
+    await irAVentas(page);
+    await agregarProducto(page, P1);
+    await expect(total(page, "1.500,00")).toBeVisible();
+    await elegirCliente(page, "Cliente CtaCte", CLIENTE_CTACTE);
+
+    // El POS ofrece "Cta. Corriente" solo a quien la tiene activa
+    await selectorMetodo(page).click();
+    const opcion = page.getByRole("option", { name: "Cta. Corriente" });
+    await expect(
+      opcion,
+      "El cliente 'Cliente CtaCte E2E' no tiene la cuenta corriente activa: falta correr la Fase 5 (5.12)",
+    ).toBeVisible({ timeout: 15000 });
+    await page.waitForTimeout(400); // animación del desplegable
+    await opcion.click({ force: true });
+    await expect(selectorMetodo(page)).toContainText("Cta. Corriente");
+
+    await page.getByLabel("Monto", { exact: true }).first().fill("1500");
+    await page.getByRole("button", { name: "Agregar pago" }).click();
+    const respuesta = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/comprobantes") && r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await page.getByRole("button", { name: "Confirmar venta" }).click();
+    const creada = await respuesta;
+    expect(creada.status(), await creada.text()).toBe(201);
+    const { comprobante } = await creada.json();
+    expect(comprobante.total).toBe(1500);
+    expect(comprobante.fiscal?.estadoVisible).toBe("No aplica");
+    await expect(page.getByText(/Venta registrada/).first()).toBeVisible();
+    await expect(avisoFiscalAdverso(page)).toHaveCount(0);
+    ventaCtaCte = { id: comprobante.id, numero: comprobante.numero };
+  });
+
+  test("8.22 cuentas corrientes: la venta vence hoy + 15 días (hora Argentina) y está Pendiente", async ({
+    e2ePage: page,
+  }) => {
+    test.skip(!ventaCtaCte, "Necesita la venta a cuenta corriente del test anterior");
+    test.setTimeout(90_000);
+    // Se calcula después de la venta: si se cruzó la medianoche, el test falla en vez de dar un falso verde
+    const vence = diaArgentina(PLAZO_DIAS);
+    const datos = await abrirCuentaCorriente(page);
+
+    // Lo que dice la API: vencimiento con el plazo del cliente y sin pagar
+    const movimiento = datos.items.find((m) => m.id === ventaCtaCte!.id);
+    expect(movimiento, "la venta figura en los movimientos").toBeTruthy();
+    expect(movimiento!.vencimiento).toBe(vence.iso);
+    expect(movimiento!.estadoPago).toBe("PENDIENTE");
+    expect(movimiento!.pendiente).toBe(1500);
+    expect(movimiento!.vencida).toBe(false);
+    expect(datos.facturasPendientes.map((f) => f.id)).toContain(ventaCtaCte!.id);
+
+    // Lo que ve el usuario: columna "Vence" y Estado "Pendiente" (todavía no vence)
+    const fila = filaConVencimiento(page, vence.ui);
+    await expect(fila).toBeVisible({ timeout: 20000 });
+    await expect(fila).toContainText("Pendiente");
+    await expect(fila).not.toContainText("Vencida");
+    await expect(fila).not.toContainText("Pagada");
+
+    // Con deuda sin vencer, lo vencido no crece: las tres tarjetas siguen mostrándose
+    await expect(page.getByTestId("tarjeta-saldo")).toContainText("$");
+    await expect(page.getByTestId("tarjeta-vencido")).toContainText("$");
+    await expect(page.getByTestId("tarjeta-atraso")).toHaveText(/^\d+ días?$/);
+  });
+
+  test("8.23 cobro por el total aplicado a la factura: queda Pagada", async ({
+    e2ePage: page,
+  }) => {
+    test.skip(!ventaCtaCte, "Necesita la venta a cuenta corriente del test anterior");
+    test.setTimeout(120_000);
+    const vence = diaArgentina(PLAZO_DIAS);
+    const antes = await abrirCuentaCorriente(page);
+    expect(antes.facturasPendientes.map((f) => f.id)).toContain(ventaCtaCte!.id);
+
+    await page
+      .getByRole("button", { name: "Nuevo Pago" })
+      .filter({ visible: true })
+      .first()
+      .click({ timeout: 20000 });
+    const modal = page.getByRole("dialog");
+    await modal.getByPlaceholder("0.00").fill("1500");
+
+    // "Aplicar a la factura" = la factura de la venta (por su número)
+    const selectorFactura = modal
+      .locator("[aria-haspopup='listbox']")
+      .filter({ hasText: "A lo más viejo" })
+      .first();
+    await expect(selectorFactura).toBeVisible({ timeout: 15000 });
+    await selectorFactura.click();
+    const numero = `#${String(ventaCtaCte!.numero).padStart(8, "0")}`;
+    // El desplegable se dibuja fuera del modal, que lo deja aria-hidden: getByRole no lo ve.
+    // Se busca por atributo y solo lo visible (HeroUI deja además un <select> oculto).
+    const opcionFactura = page
+      .locator("[role='option']")
+      .filter({ hasText: numero })
+      .filter({ visible: true })
+      .first();
+    await expect(opcionFactura).toBeVisible({ timeout: 15000 });
+    await page.waitForTimeout(400); // animación del desplegable
+    await opcionFactura.click({ force: true });
+    // Elegida la factura, el selector deja de decir "A lo más viejo" y muestra su número
+    await expect(
+      modal.locator("[aria-haspopup='listbox']").filter({ hasText: numero }),
+    ).toHaveCount(1);
+    // El cobro es igual a lo pendiente de la factura: no hay sobrante que avisar
+    await expect(page.getByTestId("aviso-sobrante")).toHaveCount(0);
+
+    const pago = page.waitForResponse(
+      (r) =>
+        r.url().includes("/api/CtaCteCliente") &&
+        r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await modal.getByRole("button", { name: "Registrar Pago" }).click();
+    const registrado = await pago;
+    expect(registrado.status(), await registrado.text()).toBe(201);
+    expect(registrado.request().postDataJSON().facturaImputadaId).toBe(
+      ventaCtaCte!.id,
+    );
+    await expect(
+      page.getByText("Pago registrado exitosamente").first(),
+    ).toBeVisible({ timeout: 20000 });
+
+    // La factura queda Pagada y el saldo baja lo cobrado (diferencia, no monto absoluto)
+    const fila = filaConVencimiento(page, vence.ui);
+    await expect(fila).toContainText("Pagada", { timeout: 20000 });
+    await expect(fila).not.toContainText("Pendiente");
+    const despues = await abrirCuentaCorriente(page);
+    const movimiento = despues.items.find((m) => m.id === ventaCtaCte!.id);
+    expect(movimiento!.estadoPago).toBe("PAGADA");
+    expect(movimiento!.pendiente).toBe(0);
+    expect(despues.facturasPendientes.map((f) => f.id)).not.toContain(
+      ventaCtaCte!.id,
+    );
+    expect(despues.resumen.saldo).toBeCloseTo(antes.resumen.saldo - 1500, 2);
   });
 });

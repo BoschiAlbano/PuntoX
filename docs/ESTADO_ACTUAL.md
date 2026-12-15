@@ -1,18 +1,18 @@
 # 📍 Estado actual — PuntoX
 
-**Actualizado:** 2 de diciembre de 2026 (último commit: `ce8703b`, 01/12/2026)
+**Actualizado:** 14 de diciembre de 2026 (último commit: `f9d7dce`, 14/12/2026; SPEC-CTA-001 cerrada y pendiente de commit)
 **Versión:** `0.1.0` — pre-producción
 
 La foto de hoy: qué está terminado, cómo está la calidad y qué falta. Lo pendiente, ordenado por prioridad, está en [ROADMAP.md](ROADMAP.md); lo ya hecho, con fecha, en [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## 1. Verificación (03/12/2026)
+## 1. Verificación (14/12/2026)
 
 | Chequeo | Resultado |
 |---|---|
-| Tests unitarios (Vitest) | 🟢 **1643/1643** en 213 archivos (~2 min) |
-| E2E fases 0–13 (Playwright, Chromium, 1 worker) | 🟢 **153 pasaron**, 1 salteado, 0 fallaron (33,6 min) |
+| Tests unitarios (Vitest) | 🟢 **5497 verdes** (más 98 salteados) |
+| E2E fases 0–13 (Playwright, Chromium, 1 worker) | 🟡 **Suite completa del 14/12/2026 (cierre de SPEC-CTA-001): 173 pasaron, 1 salteado, 2 fallaron por tiempo de carga** (7.12 `/caja` y el "Corrige a" de la ND, ninguna pantalla de la spec) y 18 no corrieron por la serie de la fase 7; repetidas las fases 7 y 8 completas: 36/36. Antes, la del cierre de SPEC-PROV-002: 187 pasaron, 1 salteado (41,6 min). Ver [TESTING.md](TESTING.md) |
 | TypeScript (`npx tsc --noEmit`) | 🟢 0 errores |
 | ESLint (`npx eslint src --quiet`) | 🟢 0 errores (quedan ~1100 warnings, ver roadmap) |
 
@@ -40,7 +40,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Notas de Crédito y Débito | 🟢 | NC desde el detalle de la factura (productos y cantidades, sin superar lo facturado); ND con importe libre; ambas A/B/C con ARCA | [modules/ventas.md](modules/ventas.md) |
 | Facturación electrónica (ARCA) | 🟡 | CAE de Facturas, NC y ND A/B/C; punto de venta por sucursal; reproceso individual y en lote; certificados cifrados; Factura A a monotributistas con la leyenda de la Ley 27.618 y condición IVA del receptor con los códigos de ARCA (RG 5616). Las facturas del "puesto de caja separado" se autorizan al cobrarlas. **Probado en homologación** (03/12/2026): Factura A a monotributista, B a consumidor final, descuento global en A/B y cobro del puesto de caja separado. El día del comprobante (`CbteFch` y QR) se toma en hora Argentina. Falta: NC/ND A, el cobro en otro día y escanear en homologación el QR de una reimpresión hecha otro día. **Integridad y concurrencia fiscal (SPEC-FISC-003, cerrada el 14/12/2026):** coordinador por serie fiscal con lease, fencing y reserva durable, 8 estados visibles, Verificar/Recuperar/Resolver, reproceso masivo por lotes y permisos `comprobantes`/`facturacion`/`facturacion_supervision`; probado con ARCA simulado (falta probar el cliente WSFEv1 nuevo en homologación) | [modules/facturacion-afip.md](modules/facturacion-afip.md) |
 | Caja y gastos | 🟢 | Una caja por sucursal, arqueo con efectivo contado obligatorio, gastos por concepto, aviso si un gasto supera el efectivo, email de cierre | [modules/caja.md](modules/caja.md) |
-| Clientes y cuenta corriente | 🟢 | DNI o CUIT validado, condición de IVA, límite de crédito, cobros | [modules/clientes.md](modules/clientes.md) |
+| Clientes y cuenta corriente | 🟢 | DNI o CUIT validado, condición de IVA, límite de crédito, cobros. **Plazo de pago y deuda vencida (SPEC-CTA-001, cerrada el 14/12/2026):** plazo por cliente y vencimiento en la venta, un solo saldo en cuentas corrientes, listado, POS y resumen diario, vencido y días de atraso, cobro aplicado a una factura y estado de pago de cada factura; el POS avisa la deuda vencida sin bloquear | [modules/clientes.md](modules/clientes.md) |
 | Proveedores y compras | 🟢 | CUIT validado, cuenta corriente, compras que suben stock y costos y recalculan precios | [modules/proveedores.md](modules/proveedores.md), [modules/compras.md](modules/compras.md) |
 | Catálogo y stock | 🟢 | Artículos y combos, códigos únicos, marcas/rubros/unidades sin repetidos, listas de precios, actualización masiva, stock por sucursal, fotos WebP y cache por código de barras | [modules/productos.md](modules/productos.md) |
 | Multi-sucursal | 🟢 | Sucursal activa por usuario, activar/desactivar, punto de venta propio, filtro en analíticas | [modules/sucursales.md](modules/sucursales.md) |
@@ -54,7 +54,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Panel del superadmin | 🟢 | Comercios (con su tipo, tienda o proveedor, y filtro por tipo), planes (para tiendas, proveedores o ambos), renovación, reset de tienda, transferir propiedad, cache de imágenes | [modules/saas.md](modules/saas.md) |
 | PWA instalable | 🟢 | Manifest con `id` y `start_url: /dashboard`; cartel para instalar en el login y el dashboard (Chrome, Edge y Safari de iPhone) que recuerda la respuesta en el navegador. Sin service worker (confirmado en Android y en la computadora) ni modo sin conexión. Falta probar en iPhone | [modules/autenticacion.md](modules/autenticacion.md) |
 | Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos, JSON-LD sin calificaciones inventadas. **Falta** verificar el dominio en Search Console | [guias/seo.md](guias/seo.md) |
-| Portal de Proveedores / Marketplace B2B | 🔵 | 26 specs SDD aprobadas (la 23 descartada; la 4 y la 5 pospuestas). **Implementadas:** la spec 1, `SPEC-VENT-001` (núcleo de ventas y compras, caja de la sucursal, 09/12/2026) y la spec 2, `SPEC-PROV-002` (14/12/2026): el proveedor como tipo de comercio (`Tenant.Tipo`), Plan Proveedor (`PlanSaaS.TipoComercio`), un solo lugar para pantallas, permisos y onboarding por tipo (`modulos.ts`), `getAuthContext` con `tipoComercio` y el perfil comercial básico (`/portal-proveedor/perfil`); para una tienda no cambia nada. El núcleo transversal que vive en la carpeta del portal (`SPEC-CAJA-001`, `SPEC-CAJA-002`) y `SPEC-FISC-003` también están implementados. El resto, sin código | [modules/portal-proveedor.md](modules/portal-proveedor.md), [Specs/portal-proveedores/](../Specs/portal-proveedores/README.md) |
+| Portal de Proveedores / Marketplace B2B | 🔵 | 26 specs SDD aprobadas (la 23 descartada; la 4 y la 5 pospuestas). **Implementadas:** la spec 1, `SPEC-VENT-001` (núcleo de ventas y compras, caja de la sucursal, 09/12/2026), la spec 2, `SPEC-PROV-002` (14/12/2026) y la spec 3, `SPEC-CTA-001` (plazo de pago y deuda vencida, 14/12/2026, núcleo; ver Clientes y cuenta corriente). La spec 2 trajo: el proveedor como tipo de comercio (`Tenant.Tipo`), Plan Proveedor (`PlanSaaS.TipoComercio`), un solo lugar para pantallas, permisos y onboarding por tipo (`modulos.ts`), `getAuthContext` con `tipoComercio` y el perfil comercial básico (`/portal-proveedor/perfil`); para una tienda no cambia nada. El núcleo transversal que vive en la carpeta del portal (`SPEC-CAJA-001`, `SPEC-CAJA-002`) y `SPEC-FISC-003` también están implementados. El resto, sin código | [modules/portal-proveedor.md](modules/portal-proveedor.md), [Specs/portal-proveedores/](../Specs/portal-proveedores/README.md) |
 
 **Descartado:** Factura E / Factura M (30/11/2026), desbloqueo automático por intentos (27/11/2026), cambio de email del usuario, envío de comprobantes y estados de cuenta por email (por ahora).
 
@@ -64,8 +64,8 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 
 | Suite | Dónde | Estado |
 |---|---|---|
-| Unitarios y de integración | `src/**/*.test.ts(x)` — 219 archivos | 🟢 1786/1786 (05/12/2026) |
-| E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 154 tests | 🟢 153 + 1 salteado |
+| Unitarios y de integración | `src/**/*.test.ts(x)` | 🟢 5497 verdes, más 98 salteados (14/12/2026) |
+| E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 14 fases, 179 tests (la fase 5 tiene 17 y la 8, 10, con los de SPEC-CTA-001) | 🟡 173 pasaron + 1 salteado + 2 fallaron por tiempo de carga (14/12/2026); fases 5, 7 y 8 repetidas en verde |
 | E2E del cartel de instalación | `e2e/pwa/cartel-instalar.spec.ts` — 5 tests, sin sesión | 🟢 5/5 (05/12/2026, fuera de la suite de 14 fases) |
 
 Cómo correrlos y convenciones: [TESTING.md](TESTING.md).

@@ -16,6 +16,7 @@ import { registrarPagoCuentaCorriente } from "@/lib/services/comprobantes";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
 import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { crearComprobanteSimulado } from "@/lib/cuentaCorriente/dbSimulada.testutil";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 // La foto de impresión tiene su propio test: acá solo hace falta que no toque la base (T02, servicio real)
@@ -143,11 +144,19 @@ describe("POST /api/CtaCteCliente", () => {
     it("busca el cliente filtrando por el TenantId de la sesión a través de Persona (no del body)", async () => {
       vi.mocked(prisma.persona_Cliente.findFirst).mockResolvedValue(null);
 
-      await pagar({ ...bodyValido, tenantId: 999, TenantId: 999 });
+      await pagar(bodyValido);
 
       expect(prisma.persona_Cliente.findFirst).toHaveBeenCalledTimes(1);
       const arg = vi.mocked(prisma.persona_Cliente.findFirst).mock.calls[0][0] as any;
       expect(arg.where).toEqual({ Id: 21n, Persona: { TenantId: BigInt(TENANT_ID) } });
+    });
+
+    it("un tenantId en el body no se acepta: 400 (schema estricto) y no se consulta nada", async () => {
+      const res = await pagar({ ...bodyValido, tenantId: 999, TenantId: 999 });
+
+      expect(res.status).toBe(400);
+      expect(prisma.persona_Cliente.findFirst).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it("la validación del cliente ocurre antes que cualquier escritura", async () => {
@@ -827,55 +836,39 @@ describe("CtaCteCliente: contrato de caja CAJA-001 T09 (cobro de cuenta corrient
       return GET(new NextRequest("http://localhost:3000/api/CtaCteCliente?clienteId=21"));
     }
 
-    // Caracterización CAJA-001 T02: comportamiento actual (el GET no cambia en T09)
-    it("las facturas salen de FormaPago tipo 4 con FormaPago_CtaCte del cliente; un diferido (sin formas de pago) no entra; no filtra por sucursal", async () => {
+    // Caracterización CAJA-001 T02, adaptada a SPEC-CTA-001: la lectura única (src/lib/cuentaCorriente)
+    it("la deuda sale de la parte en cuenta corriente del cliente y de los recibos tipo 7, del comercio de la sesión y sin filtrar por sucursal", async () => {
       vi.mocked(prisma.comprobante.findMany).mockResolvedValue([]);
 
       const res = await verCuenta();
 
       expect(res.status).toBe(200);
       const [facturas, pagos] = vi.mocked(prisma.comprobante.findMany).mock.calls.map((c) => (c[0] as any).where);
-      expect(facturas).toEqual({
-        TenantId: BigInt(TENANT_ID),
-        EstaEliminado: false,
-        FormaPago: {
-          some: { TipoPago: TIPO_PAGO.CUENTA_CORRIENTE, FormaPago_CtaCte: { ClienteId: 21n } },
-        },
+      expect(facturas.TenantId).toBe(BigInt(TENANT_ID));
+      expect(facturas.EstaEliminado).toBe(false);
+      expect(facturas.FormaPago).toEqual({
+        some: { TipoPago: TIPO_PAGO.CUENTA_CORRIENTE, FormaPago_CtaCte: { ClienteId: { in: [21n] } } },
       });
       expect(pagos).toEqual({
         TenantId: BigInt(TENANT_ID),
         EstaEliminado: false,
         TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
-        Comprobante_CuentaCorriente: { ClienteId: 21n },
+        Comprobante_CuentaCorriente: { ClienteId: { in: [21n] } },
       });
       expect(facturas).not.toHaveProperty("SucursalId");
       expect(pagos).not.toHaveProperty("SucursalId");
     });
 
-    // Caracterización CAJA-001 T02: comportamiento actual (el GET no cambia en T09)
+    // Caracterización CAJA-001 T02: el saldo acumulado de hoy no cambia
     it("suma como deuda solo la parte CUENTA_CORRIENTE de la factura, la nota de crédito y el recibo restan, y el saldo es el acumulado", async () => {
-      vi.mocked(prisma.comprobante.findMany)
-        .mockResolvedValueOnce([
-          {
-            Id: 1n,
-            Fecha: fecha(1),
-            Numero: 10,
-            TipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            FormaPago: [{ Monto: "600.00" }],
-            Movimiento: [],
-          },
-          {
-            Id: 2n,
-            Fecha: fecha(3),
-            Numero: 11,
-            TipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-            FormaPago: [{ Monto: "100.00" }],
-            Movimiento: [],
-          },
-        ] as any)
-        .mockResolvedValueOnce([
-          { Id: 3n, Fecha: fecha(2), Numero: 12, Total: "200.00", Movimiento: [{ Descripcion: "Pago Cta Cte - Comp #12" }] },
-        ] as any);
+      const cc = (monto: number) => ({ TipoPago: TIPO_PAGO.CUENTA_CORRIENTE, Monto: monto, ClienteId: 21n });
+      const T = BigInt(TENANT_ID);
+      const sim = crearComprobanteSimulado([
+        { Id: 1n, TenantId: T, TipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B, Fecha: fecha(1), Numero: 10, FormaPago: [{ TipoPago: TIPO_PAGO.EFECTIVO, Monto: 400 }, cc(600)] },
+        { Id: 2n, TenantId: T, TipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO, Fecha: fecha(3), Numero: 11, FormaPago: [cc(100)] },
+        { Id: 3n, TenantId: T, TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE, Fecha: fecha(2), Numero: 12, Total: 200, cobro: { ClienteId: 21n } },
+      ]);
+      vi.mocked(prisma.comprobante.findMany).mockImplementation(sim.findMany as any);
 
       const res = await verCuenta();
       const data = await res.json();
@@ -916,7 +909,8 @@ describe("POST /api/CtaCteCliente — matriz transversal de caja (CAJA-001 T09)"
   it("el tenant, el actor, el empleado, la sucursal y la caja nunca salen del body", async () => {
     const tx = prepararExito(3, 40n);
 
-    const res = await pagar({
+    // El schema es estricto: lo que el body trae de más se rechaza (400) sin tocar nada
+    const conExtras = await pagar({
       ...bodyValido,
       tenantId: 999,
       usuarioId: 999,
@@ -924,6 +918,11 @@ describe("POST /api/CtaCteCliente — matriz transversal de caja (CAJA-001 T09)"
       sucursalId: 999,
       cajaId: 999,
     });
+    expect(conExtras.status).toBe(400);
+    expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
+    expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+
+    const res = await pagar(bodyValido);
 
     expect(res.status).toBe(201);
     expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][1]).toEqual({
@@ -982,5 +981,236 @@ describe("POST /api/CtaCteCliente — matriz transversal de caja (CAJA-001 T09)"
     expect(configurarTimeoutLocks).not.toHaveBeenCalled();
     expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
     expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CTA-001 T06: cobro aplicado a una factura (D8, PD4, PD8)
+// ---------------------------------------------------------------------------
+describe("POST /api/CtaCteCliente — cobro aplicado a una factura (SPEC-CTA-001, D8)", () => {
+  const T = BigInt(TENANT_ID);
+  const f = (d: string) => new Date(`${d}T15:00:00Z`);
+  const cc = (monto: number, clienteId = 21n) => ({
+    TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
+    Monto: monto,
+    ClienteId: clienteId,
+  });
+
+  /** Prepara el éxito y le da a la tx la lectura de comprobantes (simulada) y la factura elegida. */
+  function prepararConFactura(
+    comprobantes: Parameters<typeof crearComprobanteSimulado>[0],
+    facturaEncontrada: { Id: bigint; TipoComprobante: number } | null,
+  ) {
+    const tx = prepararExito();
+    const sim = crearComprobanteSimulado(comprobantes);
+    (tx as any).comprobante = {
+      findFirst: vi.fn().mockResolvedValue(facturaEncontrada),
+      findMany: vi.fn(sim.findMany),
+    };
+    return tx as typeof tx & { comprobante: { findFirst: ReturnType<typeof vi.fn> } };
+  }
+
+  const FACTURA_PROPIA = {
+    Id: 100n,
+    TenantId: T,
+    TipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B,
+    Fecha: f("2026-11-01"),
+    FormaPago: [cc(500)],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(exigirCajaParaEscritura).mockReset();
+    vi.mocked(prisma.$transaction).mockReset();
+  });
+
+  it("factura propia con deuda: 201 y el servicio recibe la factura elegida", async () => {
+    const tx = prepararConFactura([FACTURA_PROPIA], { Id: 100n, TipoComprobante: FACTURA_PROPIA.TipoComprobante });
+
+    const res = await pagar({ ...bodyValido, facturaImputadaId: 100 });
+
+    expect(res.status).toBe(201);
+    // La factura se busca por el comercio de la sesión
+    expect(tx.comprobante.findFirst.mock.calls[0][0].where).toEqual({
+      Id: 100n,
+      TenantId: T,
+      EstaEliminado: false,
+    });
+    const args = vi.mocked(registrarPagoCuentaCorriente).mock.calls[0];
+    expect(args[10]).toEqual({ facturaImputadaId: 100n });
+  });
+
+  it("sin factura elegida no lee nada de la cuenta corriente y el servicio recibe opciones indefinidas (R9)", async () => {
+    const tx = prepararConFactura([FACTURA_PROPIA], null);
+
+    const res = await pagar(bodyValido);
+
+    expect(res.status).toBe(201);
+    expect(tx.comprobante.findFirst).not.toHaveBeenCalled();
+    expect((tx as any).comprobante.findMany).not.toHaveBeenCalled();
+    expect(vi.mocked(registrarPagoCuentaCorriente).mock.calls[0][10]).toBeUndefined();
+  });
+
+  it("la validación va antes del número de recibo y de cualquier escritura", async () => {
+    const tx = prepararConFactura([], null);
+
+    const res = await pagar({ ...bodyValido, facturaImputadaId: 100 });
+
+    expect(res.status).toBe(400);
+    expect(tx.contador.findFirst).not.toHaveBeenCalled();
+    expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+  });
+
+  it("factura de otro cliente: 400 y no se registra el cobro", async () => {
+    prepararConFactura(
+      [{ ...FACTURA_PROPIA, FormaPago: [cc(500, 22n)] }],
+      { Id: 100n, TipoComprobante: FACTURA_PROPIA.TipoComprobante },
+    );
+
+    const res = await pagar({ ...bodyValido, facturaImputadaId: 100 });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toContain("no tiene deuda");
+    expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+  });
+
+  it("factura de otro comercio (no se encuentra con el TenantId de la sesión): 400", async () => {
+    prepararConFactura([{ ...FACTURA_PROPIA, TenantId: 99n }], null);
+
+    const res = await pagar({ ...bodyValido, facturaImputadaId: 100 });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe("La factura elegida no existe");
+    expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+  });
+
+  it("factura sin pendiente (ya pagada por cobros anteriores): 400", async () => {
+    prepararConFactura(
+      [
+        FACTURA_PROPIA,
+        {
+          Id: 200n,
+          TenantId: T,
+          TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
+          Fecha: f("2026-11-10"),
+          Total: 500,
+          cobro: { ClienteId: 21n, FacturaImputadaId: 100n },
+        },
+      ],
+      { Id: 100n, TipoComprobante: FACTURA_PROPIA.TipoComprobante },
+    );
+
+    const res = await pagar({ ...bodyValido, facturaImputadaId: 100 });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe("La factura elegida ya está pagada");
+    expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+  });
+
+  it("comprobante de un tipo que no suma al debe (un cobro): 400", async () => {
+    prepararConFactura([], {
+      Id: 200n,
+      TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
+    });
+
+    const res = await pagar({ ...bodyValido, facturaImputadaId: 200 });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toContain("no es una factura");
+    expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+  });
+
+  it("esperaFactura en el body: 400 (PD8), sin abrir la transacción", async () => {
+    prepararConFactura([], null);
+
+    const res = await pagar({ ...bodyValido, esperaFactura: true });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Datos inválidos");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(registrarPagoCuentaCorriente).not.toHaveBeenCalled();
+  });
+
+  it("un campo cualquiera de más en el body: 400", async () => {
+    prepararConFactura([], null);
+
+    const res = await pagar({ ...bodyValido, cualquierCosa: 1 });
+
+    expect(res.status).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([0, -3, 1.5, "7"])("facturaImputadaId %s inválido: 400 'Datos inválidos'", async (facturaImputadaId) => {
+    prepararConFactura([], null);
+
+    const res = await pagar({ ...bodyValido, facturaImputadaId });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Datos inválidos");
+  });
+});
+
+describe("registrarPagoCuentaCorriente real — factura elegida y espera (SPEC-CTA-001, D8 y D10)", () => {
+  function crearTxServicio() {
+    return {
+      comprobante: { create: vi.fn().mockResolvedValue({ Id: 300n }) },
+      formaPago: { create: vi.fn().mockResolvedValue({ Id: 901n }) },
+      movimiento: { create: vi.fn().mockResolvedValue({ Id: 700n }) },
+      movimiento_CuentaCorriente: { create: vi.fn().mockResolvedValue({ Id: 700n }) },
+      comprobante_CuentaCorriente: { create: vi.fn() },
+      caja: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      detalleCaja: { findFirst: vi.fn().mockResolvedValue(null), update: vi.fn(), create: vi.fn() },
+    };
+  }
+
+  async function pagarReal(tx: ReturnType<typeof crearTxServicio>, opciones?: any) {
+    const real = await vi.importActual<typeof import("@/lib/services/comprobantes")>(
+      "@/lib/services/comprobantes",
+    );
+    return real.registrarPagoCuentaCorriente(
+      tx as any, 7n, 1n, 9n, 3n, 40n, 21, 100, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }], 5, opciones,
+    );
+  }
+
+  it("guarda FacturaImputadaId en el vínculo del cobro", async () => {
+    const tx = crearTxServicio();
+
+    await pagarReal(tx, { facturaImputadaId: 100n });
+
+    expect(tx.comprobante_CuentaCorriente.create).toHaveBeenCalledWith({
+      data: { Id: 300n, ClienteId: 21n, MovimientoCuentaCorrienteId: 700n, FacturaImputadaId: 100n },
+    });
+  });
+
+  it("guarda EsperaFactura cuando el cobro espera la factura de un pedido", async () => {
+    const tx = crearTxServicio();
+
+    await pagarReal(tx, { esperaFactura: true });
+
+    expect(tx.comprobante_CuentaCorriente.create).toHaveBeenCalledWith({
+      data: { Id: 300n, ClienteId: 21n, MovimientoCuentaCorrienteId: 700n, EsperaFactura: true },
+    });
+  });
+
+  it("factura y espera juntas: 400 antes de escribir cualquier cosa", async () => {
+    const tx = crearTxServicio();
+
+    await expect(pagarReal(tx, { facturaImputadaId: 100n, esperaFactura: true })).rejects.toMatchObject({
+      statusCode: 400,
+    });
+
+    expect(tx.caja.updateMany).not.toHaveBeenCalled();
+    expect(tx.comprobante.create).not.toHaveBeenCalled();
+    expect(tx.comprobante_CuentaCorriente.create).not.toHaveBeenCalled();
+  });
+
+  it("esperaFactura en false con factura elegida es válido (no se guarda la espera)", async () => {
+    const tx = crearTxServicio();
+
+    await pagarReal(tx, { facturaImputadaId: 100n, esperaFactura: false });
+
+    expect(tx.comprobante_CuentaCorriente.create).toHaveBeenCalledWith({
+      data: { Id: 300n, ClienteId: 21n, MovimientoCuentaCorrienteId: 700n, FacturaImputadaId: 100n },
+    });
   });
 });

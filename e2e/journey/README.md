@@ -11,17 +11,19 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **2** — Configuración de tienda | [README-fase-02.md](README-fase-02.md) | `01-onboarding.spec.ts`       | 17      | ✅ Completada (17/17; el 2.16 y el 2.17 son de SPEC-PROV-002) |
 | **3** — Datos maestros          | [README-fase-03.md](README-fase-03.md) | `02-maestros.spec.ts`         | 18      | ✅ Completada (18/18) |
 | **4** — Productos               | [README-fase-04.md](README-fase-04.md) | `03-productos.spec.ts`        | 13      | ✅ Completada (13/13) |
-| **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 14      | ✅ Completada (13 + 1 salteado) |
+| **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 17      | ✅ Completada (16 + 1 salteado; el 5.12, 5.13 y 5.14 son de SPEC-CTA-001) |
 | **6** — Proveedores             | [README-fase-06.md](README-fase-06.md) | `05-proveedores.spec.ts`      | 10      | ✅ Completada (10/10) |
 | **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 26      | ✅ Completada (26/26; 11 + 15 de "Caja por usuario": SPEC-CAJA-002 y el 7.24b de SPEC-FISC-003) |
-| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 7       | ✅ Completada (7/7)   |
+| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 10      | ✅ Completada (10/10; el 8.21 a 8.23 son de SPEC-CTA-001) |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 2       | ✅ Completada (2/2)   |
 | **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 13      | ✅ Completada (13/13; el 10.17 es de SPEC-FISC-003 y el 10.18, de SPEC-PROV-002) |
 | **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ✅ Completada (11/11) |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 
-**Total: 173 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`). La Fase 7 pasó de 11 a 26 tests con el bloque "Caja por usuario" (SPEC-CAJA-002, 11/12/2026, y el 7.24b de SPEC-FISC-003, 14/12/2026); la Fase 10 suma el 10.17 (permisos fiscales en roles) y el 10.18 (una tienda no ve módulos de proveedor, SPEC-PROV-002); la Fase 2 suma el 2.16 y el 2.17 (una tienda no ve la sección "Proveedor" ni entra a `/portal-proveedor/perfil`).
+**Total: 179 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`). La Fase 7 pasó de 11 a 26 tests con el bloque "Caja por usuario" (SPEC-CAJA-002, 11/12/2026, y el 7.24b de SPEC-FISC-003, 14/12/2026); la Fase 10 suma el 10.17 (permisos fiscales en roles) y el 10.18 (una tienda no ve módulos de proveedor, SPEC-PROV-002); la Fase 2 suma el 2.16 y el 2.17 (una tienda no ve la sección "Proveedor" ni entra a `/portal-proveedor/perfil`); la Fase 5 suma el 5.12 a 5.14 (plazo de pago en la ficha y tarjetas de cuentas corrientes) y la Fase 8, el 8.21 a 8.23 (venta a cuenta corriente con vencimiento y cobro aplicado a la factura), de SPEC-CTA-001 (14/12/2026). La 8 depende de la 5: el 5.12 deja a "Cliente CtaCte E2E" con cuenta corriente y 15 días de plazo.
+
+**Corrida de cierre de SPEC-CTA-001** (14/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas): **173 pasaron, 1 salteado (5.10), 2 fallaron y 18 no corrieron**. Las dos fallas fueron por tiempo de carga y ninguna es una pantalla de la spec: el 7.12 (`/caja`) tardó más de 30 s y el "Corrige a" de la Nota de Débito (fase 8) esperó más de 5 s; los 18 que no corrieron son de la serie de la fase 7. **Repetidas las fases 7 y 8 completas: 36 / 36.** Antes, las fases 5 y 8 focales: 26 pasaron (los 6 tests nuevos incluidos). Anotado como fragilidad en el [ROADMAP](../../docs/ROADMAP.md).
 
 **Corrida de cierre de SPEC-PROV-002** (14/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas): **187 pasaron, 1 salteado (5.10), 0 fallaron** en 41,6 min. Antes se corrieron las fases afectadas (2 y 10): 30 / 30.
 

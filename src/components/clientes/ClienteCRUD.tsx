@@ -360,10 +360,24 @@ export default function ClienteCRUD() {
                       Inactiva
                     </span>
                   )}
+                  {/* Deuda vencida (SPEC-CTA-001, D5): vale con la cuenta corriente activa o no */}
+                  {(item.VencidoCtaCte ?? 0) > 0 && (
+                    <span className="inline-flex flex-col items-start gap-0.5">
+                      <span className="inline-flex px-2 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold tracking-wide uppercase">
+                        Vencida
+                      </span>
+                      <span className="text-[11px] font-semibold text-red-600">
+                        {formatCurrency(Number(item.VencidoCtaCte), currency)}
+                        {(item.DiasAtrasoCtaCte ?? 0) > 0 &&
+                          ` · ${item.DiasAtrasoCtaCte} ${item.DiasAtrasoCtaCte === 1 ? "día" : "días"}`}
+                      </span>
+                    </span>
+                  )}
                 </div>
               );
             case "acciones": {
               const tieneDeudaCliente = (item.SaldoCtaCte ?? 0) > 0;
+              const tieneDeudaVencida = (item.VencidoCtaCte ?? 0) > 0;
               const esConsumidorFinal =
                 item.Nombre === consumidorFinalSchema.Nombre &&
                 item.Apellido === consumidorFinalSchema.Apellido;
@@ -371,11 +385,13 @@ export default function ClienteCRUD() {
                 <div className="flex sm:gap-2 gap-0 w-full justify-center items-center">
                   {!esConsumidorFinal && (
                     <CreditCardButton
-                      hasDebt={tieneDeudaCliente}
+                      hasDebt={tieneDeudaCliente || tieneDeudaVencida}
                       tooltipContent={
-                        tieneDeudaCliente
-                          ? "Tiene deuda — Ver cuenta corriente"
-                          : "Ver cuenta corriente"
+                        tieneDeudaVencida
+                          ? "Deuda vencida — Ver cuenta corriente"
+                          : tieneDeudaCliente
+                            ? "Tiene deuda — Ver cuenta corriente"
+                            : "Ver cuenta corriente"
                       }
                       onPress={() =>
                         router.push(

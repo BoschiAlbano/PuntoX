@@ -449,36 +449,39 @@ model Cheque {
 /// Cabecera genÃ©rica de comprobantes (facturas, notas de crÃ©dito, presupuestos, etc.).
 /// Cada comprobante se emite en una sucursal especÃ­fica.
 model Comprobante {
-  Id                                                                         BigInt                       @id @default(autoincrement())
+  Id                                                                         BigInt                        @id @default(autoincrement())
   EmpleadoId                                                                 BigInt
   UsuarioId                                                                  BigInt
   Fecha                                                                      DateTime
   Numero                                                                     Int
-  SubTotal                                                                   Decimal                      @db.Decimal(18, 2)
-  Descuento                                                                  Decimal                      @db.Decimal(18, 2)
-  Total                                                                      Decimal                      @db.Decimal(18, 2)
-  Iva21                                                                      Decimal                      @db.Decimal(18, 2)
-  Iva105                                                                     Decimal                      @db.Decimal(18, 2)
+  SubTotal                                                                   Decimal                       @db.Decimal(18, 2)
+  Descuento                                                                  Decimal                       @db.Decimal(18, 2)
+  Total                                                                      Decimal                       @db.Decimal(18, 2)
+  Iva21                                                                      Decimal                       @db.Decimal(18, 2)
+  Iva105                                                                     Decimal                       @db.Decimal(18, 2)
   TipoComprobante                                                            Int
   EstaEliminado                                                              Boolean
   /// Tenant dueÃ±o de este comprobante
   TenantId                                                                   BigInt
   /// Sucursal donde se emitiÃ³ el comprobante (nullable durante migraciÃ³n)
   SucursalId                                                                 BigInt?
-  Persona_Empleado                                                           Persona_Empleado             @relation(fields: [EmpleadoId], references: [Id], onUpdate: NoAction)
-  Tenant                                                                     Tenant                       @relation(fields: [TenantId], references: [Id])
-  Sucursal                                                                   Sucursal?                    @relation(fields: [SucursalId], references: [Id])
-  Usuario                                                                    Usuario                      @relation(fields: [UsuarioId], references: [Id], onUpdate: NoAction)
+  /// Vencimiento de la parte en cuenta corriente (día calendario en
+  /// hora Argentina). Vacío: sin vencimiento. SPEC-CTA-001 D2
+  FechaVencimientoPago                                                       DateTime?                     @db.Date
+  Persona_Empleado                                                           Persona_Empleado              @relation(fields: [EmpleadoId], references: [Id], onUpdate: NoAction)
+  Tenant                                                                     Tenant                        @relation(fields: [TenantId], references: [Id])
+  Sucursal                                                                   Sucursal?                     @relation(fields: [SucursalId], references: [Id])
+  Usuario                                                                    Usuario                       @relation(fields: [UsuarioId], references: [Id], onUpdate: NoAction)
   Comprobante_Compra                                                         Comprobante_Compra?
   Comprobante_CtaCteProveedor                                                Comprobante_CtaCteProveedor?
   Comprobante_CuentaCorriente                                                Comprobante_CuentaCorriente?
   Comprobante_Factura                                                        Comprobante_Factura?
-  Comprobante_NotaCredito_Comprobante_NotaCredito_ComprobanteIdToComprobante Comprobante_NotaCredito[]    @relation("Comprobante_NotaCredito_ComprobanteIdToComprobante")
-  Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante            Comprobante_NotaCredito?     @relation("Comprobante_NotaCredito_IdToComprobante")
+  Comprobante_NotaCredito_Comprobante_NotaCredito_ComprobanteIdToComprobante Comprobante_NotaCredito[]     @relation("Comprobante_NotaCredito_ComprobanteIdToComprobante")
+  Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante            Comprobante_NotaCredito?      @relation("Comprobante_NotaCredito_IdToComprobante")
   /// Notas de débito que corrigen esta factura
-  NotasDebito                                                                Comprobante_NotaDebito[]     @relation("NotaDebito_FacturaAsociada")
+  NotasDebito                                                                Comprobante_NotaDebito[]      @relation("NotaDebito_FacturaAsociada")
   /// Si este comprobante es una Nota de Débito: la factura que corrige
-  Comprobante_NotaDebito                                                     Comprobante_NotaDebito?      @relation("NotaDebito_Comprobante")
+  Comprobante_NotaDebito                                                     Comprobante_NotaDebito?       @relation("NotaDebito_Comprobante")
   Comprobante_Presupuesto                                                    Comprobante_Presupuesto?
   Comprobante_Remito                                                         Comprobante_Remito?
   DetalleComprobante                                                         DetalleComprobante[]
@@ -494,6 +497,8 @@ model Comprobante {
   DatosImpresion                                                             Json?
   /// Links públicos para compartir este comprobante (SPEC-COMP-002)
   EnlacesComprobante                                                         EnlaceComprobante[]
+  /// Cobros de cuenta corriente aplicados a esta factura (SPEC-CTA-001 D8)
+  CobrosImputados                                                            Comprobante_CuentaCorriente[] @relation("CtaCte_FacturaImputada")
 
   @@index([TenantId])
   @@index([TenantId, SucursalId])
@@ -565,13 +570,20 @@ model Comprobante_CuentaCorriente {
   /// Hereda TenantId desde Comprobante (Id es PK y FK)
   ClienteId                   BigInt
   MovimientoCuentaCorrienteId BigInt
+  /// Factura a la que se aplica este cobro (opcional). SPEC-CTA-001 D8
+  FacturaImputadaId           BigInt?
+  /// Cobro que espera la factura de un pedido: cuenta en el saldo y no se
+  /// imputa hasta que se resuelve. SPEC-CTA-001 D10
+  EsperaFactura               Boolean                    @default(false)
   Persona_Cliente             Persona_Cliente            @relation(fields: [ClienteId], references: [Id], onUpdate: NoAction)
   Comprobante                 Comprobante                @relation(fields: [Id], references: [Id], onUpdate: NoAction)
+  FacturaImputada             Comprobante?               @relation("CtaCte_FacturaImputada", fields: [FacturaImputadaId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   Movimiento_CuentaCorriente  Movimiento_CuentaCorriente @relation(fields: [MovimientoCuentaCorrienteId], references: [Id], onUpdate: NoAction)
 
   @@index([ClienteId])
   @@index([Id])
   @@index([MovimientoCuentaCorrienteId])
+  @@index([FacturaImputadaId])
 }
 
 /// InformaciÃ³n de facturas (cliente y puesto de trabajo).
@@ -1122,6 +1134,9 @@ model Persona_Cliente {
   TieneLimiteCompra           Boolean
   MontoMaximoCtaCte           Decimal                       @db.Decimal(18, 2)
   ListaPrecioId               BigInt?
+  /// Plazo de la cuenta corriente en días. Vacío: sin plazo (no vence).
+  /// 0: contado (vence el día de la venta). SPEC-CTA-001 D1
+  DiasPlazoPago               Int?
   ListaPrecio                 ListaPrecio?                  @relation(fields: [ListaPrecioId], references: [Id])
   Cheque                      Cheque[]
   Comprobante_CuentaCorriente Comprobante_CuentaCorriente[]

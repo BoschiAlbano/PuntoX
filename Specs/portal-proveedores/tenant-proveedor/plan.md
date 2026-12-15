@@ -1,6 +1,6 @@
 # SPEC-PROV-002 — Plan de implementación
 
-> **Estado (14/12/2026):** ✅ **plan APROBADO por Albano el 14/12/2026** (con PD1 a PD5 y las correcciones de hecho a la spec, publicadas en la 1.1.5). [Tareas](task.md) aprobadas el 14/12/2026; 🟢 **implementada y cerrada el 14/12/2026** (spec 1.1.7; pendiente de commit). Parte del código de `master` en `2820537` (CAJA-001, CAJA-002 y FISC-003 integradas), relevado el 14/12/2026. No hay clientes reales: todo corre en DEV y en la base de prueba.
+> **Estado (14/12/2026):** ✅ **plan APROBADO por Albano el 14/12/2026** (con PD1 a PD5 y las correcciones de hecho a la spec, publicadas en la 1.1.5). [Tareas](task.md) aprobadas el 14/12/2026; 🟢 **implementada y cerrada el 14/12/2026** (spec 1.1.7; commit `f9d7dce` en master). Parte del código de `master` en `2820537` (CAJA-001, CAJA-002 y FISC-003 integradas), relevado el 14/12/2026. No hay clientes reales: todo corre en DEV y en la base de prueba.
 
 **Objetivo:** que PuntoX tenga dos tipos de comercio, **tienda** y **proveedor**, con un único lugar que dice qué pantallas, permisos y pasos de onboarding tiene cada tipo, el Plan Proveedor y el perfil comercial básico del proveedor. Para una tienda no cambia nada.
 
