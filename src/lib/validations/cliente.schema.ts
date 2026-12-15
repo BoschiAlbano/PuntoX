@@ -99,4 +99,6 @@ export interface Cliente {
   /** Días de atraso de la deuda vencida más vieja; 0 si no hay. */
   DiasAtrasoCtaCte?: number;
   EstaEliminado?: boolean;
+  /** Vínculo con una tienda en PuntoX; solo lo trae la API para comercios proveedor (SPEC-PROV-003). */
+  VinculoPuntoX?: { id: number; estado: string } | null;
 }

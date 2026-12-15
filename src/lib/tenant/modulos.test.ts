@@ -82,6 +82,15 @@ describe("rutaPermitida", () => {
     expect(rutaPermitida("TIENDA", "/compras/marketplace/invitaciones")).toBe(true);
   });
 
+  it("PROV-003: las pantallas de vínculos son de un solo tipo", () => {
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/vinculos")).toBe(true);
+    expect(rutaPermitida("TIENDA", "/portal-proveedor/vinculos")).toBe(false);
+    expect(rutaPermitida("TIENDA", "/compras/marketplace/proveedores")).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplace/proveedores")).toBe(false);
+    expect(rutaPermitida("TIENDA", "/compras/marketplace/vincular/abc")).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplace/vincular/abc")).toBe(false);
+  });
+
   it("compara por segmento, no por substring", () => {
     expect(rutaPermitida("TIENDA", "/portal-proveedores-x")).toBe(true);
     expect(rutaPermitida("TIENDA", "/portal-proveedor-x/algo")).toBe(true);
@@ -141,11 +150,27 @@ describe("pasosOnboarding", () => {
 });
 
 describe("módulos de permisos por tipo", () => {
-  it("R8: la tienda obtiene exactamente los 16 módulos y las 45 claves de hoy", () => {
-    expect(modulosDePermisos("TIENDA").map((m) => m.module)).toEqual(PERMISSION_MODULES);
-    expect(modulosDePermisos("TIENDA")).toHaveLength(16);
-    expect(clavesDeTipo("TIENDA")).toEqual(ALL_PERMISSIONS);
-    expect(clavesDeTipo("TIENDA")).toHaveLength(45);
+  it("R8: la tienda obtiene los 16 módulos de siempre más marketplace (48 claves, sin vinculos)", () => {
+    const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
+    expect(modulos).toEqual([...PERMISSION_MODULES.filter((m) => m !== "vinculos")]);
+    expect(modulos).toHaveLength(17);
+    expect(modulos).toContain("marketplace");
+    expect(modulos).not.toContain("vinculos");
+    expect(clavesDeTipo("TIENDA")).toEqual(
+      ALL_PERMISSIONS.filter((c) => !c.startsWith("vinculos:")),
+    );
+    expect(clavesDeTipo("TIENDA")).toHaveLength(48);
+  });
+
+  it("D12: el proveedor ve vinculos y no marketplace (48 claves)", () => {
+    const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
+    expect(modulos).toHaveLength(17);
+    expect(modulos).toContain("vinculos");
+    expect(modulos).not.toContain("marketplace");
+    expect(clavesDeTipo("PROVEEDOR")).toEqual(
+      ALL_PERMISSIONS.filter((c) => !c.startsWith("marketplace:")),
+    );
+    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(48);
   });
 
   it("un tipo inválido obtiene lo de la tienda", () => {

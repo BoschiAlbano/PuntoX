@@ -34,6 +34,12 @@ import * as empleados from "./empleados/route";
 import * as cajasAbiertas from "./cajas/abiertas/route";
 import * as cajasConsolidado from "./cajas/consolidado/route";
 import * as perfilProveedor from "./portal-proveedor/perfil/route";
+import * as vinculosProveedor from "./portal-proveedor/vinculos/route";
+import * as invitacionesProveedor from "./portal-proveedor/invitaciones/route";
+import * as buscarProveedor from "./marketplace/proveedores/buscar/route";
+import * as vinculosTienda from "./marketplace/vinculos/route";
+import * as invitacionTienda from "./marketplace/invitaciones/[token]/route";
+import * as sucursalesTienda from "./marketplace/sucursales/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -47,6 +53,11 @@ const req = (method: string) =>
   new NextRequest("http://localhost/api/x", { method, body: method === "GET" || method === "DELETE" ? undefined : "{}" });
 
 type Handler = (req: NextRequest, ctx?: unknown) => Promise<Response>;
+
+/** Rutas con `[token]`: se les pasan los params como en Next. */
+const conToken =
+  (handler: (req: NextRequest, ctx: { params: Promise<{ token: string }> }) => Promise<Response>): Handler =>
+  (r) => handler(r, { params: Promise.resolve({ token: "tokenDePrueba" }) });
 
 const casos: [string, Handler, string, string][] = [
   ["POST certificados ARCA", certificados.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
@@ -124,6 +135,20 @@ const casos: [string, Handler, string, string][] = [
   // permiso de sesión, el alcance se relee de la base (page+get, ADMIN/SUPERADMIN).
   ["GET monitor de cajas abiertas", cajasAbiertas.GET, "GET", GET_PERMISSIONS.CAJA_SUPERVISION],
   ["GET consolidado de cajas", cajasConsolidado.GET, "GET", GET_PERMISSIONS.CAJA_SUPERVISION],
+  // PROV-003 T05: vínculos e invitaciones del proveedor (además piden tipoComercio PROVEEDOR)
+  ["GET vínculos del proveedor", vinculosProveedor.GET, "GET", GET_PERMISSIONS.VINCULOS],
+  ["PATCH vínculo del proveedor", vinculosProveedor.PATCH, "PATCH", SET_PERMISSIONS.VINCULOS],
+  ["GET invitaciones del proveedor", invitacionesProveedor.GET, "GET", GET_PERMISSIONS.VINCULOS],
+  ["POST invitación del proveedor", invitacionesProveedor.POST, "POST", SET_PERMISSIONS.VINCULOS],
+  ["DELETE invitación del proveedor", invitacionesProveedor.DELETE, "DELETE", SET_PERMISSIONS.VINCULOS],
+  // PROV-003 T06: marketplace de la tienda (además piden tipoComercio TIENDA)
+  ["GET buscar proveedor por CUIT", buscarProveedor.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["GET vínculos de la tienda", vinculosTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["POST solicitud de la tienda", vinculosTienda.POST, "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["PATCH vínculo de la tienda", vinculosTienda.PATCH, "PATCH", SET_PERMISSIONS.MARKETPLACE],
+  ["GET invitación (tienda)", conToken(invitacionTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["POST aceptar invitación", conToken(invitacionTienda.POST), "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["GET sucursales de entrega", sucursalesTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   // CAJA-001 T14: `GET /api/caja` y `GET /api/cajas` NO están en esta tabla a propósito:
   // llaman a `getAuthContext` sin `permission` y autorizan en la ruta con capacidades
   // releídas de la base (`caja:get` o supervisión page+get, ADMIN/SUPERADMIN). Se

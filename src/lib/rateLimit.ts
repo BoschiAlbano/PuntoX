@@ -160,6 +160,11 @@ export const LIMITES_PUBLICO = {
    * página `/c/[token]` y su PDF comparten esta regla (misma clave).
    */
   comprobante: { nombre: "publico:comprobante:ip", limite: 30, ventanaSeg: 60 },
+  /**
+   * Invitación de un proveedor a una tienda (SPEC-PROV-003, PD7): 30 por minuto
+   * por IP. La página `/invitacion/[token]` y su API pública comparten esta regla.
+   */
+  invitacion: { nombre: "publico:invitacion:ip", limite: 30, ventanaSeg: 60 },
 } satisfies Record<string, ReglaLimite>;
 
 /**
@@ -177,4 +182,6 @@ export const LIMITES_API = {
   arcaComercio: { nombre: "api:arca:comercio", limite: 30, ventanaSeg: 60 },
   /** Reprocesar facturas en lote por comercio: 5 cada 5 minutos. */
   arcaLoteComercio: { nombre: "api:arca-lote:comercio", limite: 5, ventanaSeg: 5 * 60 },
+  /** Búsqueda de proveedores por CUIT (SPEC-PROV-003, PD7) por usuario: 20 por minuto. */
+  busquedaCuit: { nombre: "api:busqueda-cuit:usuario", limite: 20, ventanaSeg: 60 },
 } satisfies Record<string, ReglaLimite>;

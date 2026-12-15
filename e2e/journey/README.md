@@ -20,8 +20,11 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ✅ Completada (11/11) |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
+| **14** — Portal de proveedores  | [README-fase-14.md](README-fase-14.md) | `13-portal-proveedores.spec.ts` | 14 (10 numerados + 4 de preparación) | ✅ Completada (14/14, dos corridas seguidas en verde el 15/12/2026; SPEC-PROV-003) |
 
-**Total: 179 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`). La Fase 7 pasó de 11 a 26 tests con el bloque "Caja por usuario" (SPEC-CAJA-002, 11/12/2026, y el 7.24b de SPEC-FISC-003, 14/12/2026); la Fase 10 suma el 10.17 (permisos fiscales en roles) y el 10.18 (una tienda no ve módulos de proveedor, SPEC-PROV-002); la Fase 2 suma el 2.16 y el 2.17 (una tienda no ve la sección "Proveedor" ni entra a `/portal-proveedor/perfil`); la Fase 5 suma el 5.12 a 5.14 (plazo de pago en la ficha y tarjetas de cuentas corrientes) y la Fase 8, el 8.21 a 8.23 (venta a cuenta corriente con vencimiento y cobro aplicado a la factura), de SPEC-CTA-001 (14/12/2026). La 8 depende de la 5: el 5.12 deja a "Cliente CtaCte E2E" con cuenta corriente y 15 días de plazo.
+**Total: 193 tests** (fases 1–14 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`). La Fase 14 (14 tests, SPEC-PROV-003) pasó 14/14 dos veces seguidas el 15/12/2026 y en la corrida completa de cierre. La Fase 10 actualiza el 10.18: la tienda ve 17 módulos (los 16 comunes y "Marketplace") y ninguno de proveedor. La Fase 7 pasó de 11 a 26 tests con el bloque "Caja por usuario" (SPEC-CAJA-002, 11/12/2026, y el 7.24b de SPEC-FISC-003, 14/12/2026); la Fase 10 suma el 10.17 (permisos fiscales en roles) y el 10.18 (una tienda no ve módulos de proveedor, SPEC-PROV-002); la Fase 2 suma el 2.16 y el 2.17 (una tienda no ve la sección "Proveedor" ni entra a `/portal-proveedor/perfil`); la Fase 5 suma el 5.12 a 5.14 (plazo de pago en la ficha y tarjetas de cuentas corrientes) y la Fase 8, el 8.21 a 8.23 (venta a cuenta corriente con vencimiento y cobro aplicado a la factura), de SPEC-CTA-001 (14/12/2026). La 8 depende de la 5: el 5.12 deja a "Cliente CtaCte E2E" con cuenta corriente y 15 días de plazo.
+
+**Corrida de cierre de SPEC-PROV-003** (15/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas, 44,5 min): **196 pasaron, 1 salteado (5.10), 2 fallaron y 9 no corrieron** por la serie. El 10.18 esperaba 16 módulos en el editor de roles y la tienda ahora ve "Marketplace" (cambio esperado de la spec); el 12.5c, cuando el navegador descartaba el cuerpo, repetía el GET de `/api/dashboard/arca` sin el header `x-sucursal-id` y recibía 400 (fragilidad del test). Corregidos los dos tests, **las fases 10 y 12 completas pasaron 27/27**. La fase 14 pasó entera.
 
 **Corrida de cierre de SPEC-CTA-001** (14/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas): **173 pasaron, 1 salteado (5.10), 2 fallaron y 18 no corrieron**. Las dos fallas fueron por tiempo de carga y ninguna es una pantalla de la spec: el 7.12 (`/caja`) tardó más de 30 s y el "Corrige a" de la Nota de Débito (fase 8) esperó más de 5 s; los 18 que no corrieron son de la serie de la fase 7. **Repetidas las fases 7 y 8 completas: 36 / 36.** Antes, las fases 5 y 8 focales: 26 pasaron (los 6 tests nuevos incluidos). Anotado como fragilidad en el [ROADMAP](../../docs/ROADMAP.md).
 
@@ -43,7 +46,7 @@ Corrida anterior (01/12/2026): 147 pasaron, 1 salteado, 1 falló (2.11, supuesto
 
 ---
 
-## Tenant E2E (ya creado ✅)
+## Comercios E2E (ya creados ✅, salvo el proveedor)
 
 | Campo          | Valor                                   |
 | -------------- | --------------------------------------- |
@@ -53,6 +56,8 @@ Corrida anterior (01/12/2026): 147 pasaron, 1 salteado, 1 falló (2.11, supuesto
 | Email          | `admin.e2e@puntox-test.com`             |
 | Plan           | Plan Básico                             |
 | Creado vía     | Panel SuperAdmin → `/admin/tenants/new` |
+
+**Proveedor E2E** (SPEC-PROV-003, Fase 14): comercio de tipo `PROVEEDOR`, `Proveedor E2E PuntoX`, administrador `admin_prov_e2e` (`admin.prov.e2e@puntox-test.com`, la misma contraseña que `admin_e2e`), CUIT `30-71500002-0`. Lo crea el `global-setup` por `/admin/tenants/new` si no existe (con el `SA_PASSWORD` correcto en `.env.e2e`; el actual no sirve, así que el comercio lo creó Albano a mano); la Fase 14 completa su onboarding y sus datos. La tienda E2E pasa a tener el CUIT `30-71500001-2`. Ver [README-fase-14.md](README-fase-14.md).
 
 **Cajero de prueba permanente** (SPEC-CAJA-002, fase 7): usuario `cajero_e2e`, rol "Rol Permanente Cajero E2E" (Ventas, Caja, Productos y Clientes), sucursal Casa Central. No se borra (tiene ventas y movimientos): cada corrida de la fase 7 lo desbloquea con una contraseña generada (no queda en el repo) y lo bloquea al terminar. Ver [README-fase-07.md](README-fase-07.md).
 

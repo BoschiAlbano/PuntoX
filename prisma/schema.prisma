@@ -27,6 +27,84 @@ model PerfilProveedor {
   DepositoPedidos    Sucursal @relation(fields: [DepositoPedidosId], references: [Id])
 }
 
+/// Estado del vínculo proveedor-tienda (SPEC-PROV-003 D2).
+enum EstadoVinculo {
+  PENDIENTE
+  APROBADO
+  RECHAZADO
+  SUSPENDIDO
+  BLOQUEADO
+  CANCELADO
+}
+
+/// Cómo nació el vínculo: solicitud de la tienda o invitación del proveedor (SPEC-PROV-003 D1).
+enum OrigenVinculo {
+  SOLICITUD
+  INVITACION
+}
+
+/// Canal por el que el proveedor mandó la invitación (SPEC-PROV-003 D3).
+enum CanalInvitacion {
+  WHATSAPP
+  EMAIL
+  LINK
+}
+
+/// Proveedor ↔ tienda (SPEC-PROV-003 D1). Un vínculo por par.
+model VinculoComercial {
+  Id                BigInt           @id @default(autoincrement())
+  /// Comercio PROVEEDOR del vínculo
+  ProveedorTenantId BigInt
+  /// Comercio TIENDA del vínculo
+  TiendaTenantId    BigInt
+  /// Cliente del proveedor (en su tenant), al aprobarse. Un cliente tiene como mucho un vínculo.
+  PersonaClienteId  BigInt?          @unique
+  /// Sucursal de la tienda que recibe
+  SucursalEntregaId BigInt
+  Estado            EstadoVinculo    @default(PENDIENTE)
+  Origen            OrigenVinculo
+  MensajeSolicitud  String?          @db.VarChar(500)
+  /// Motivo del último cambio (rechazo, suspensión, bloqueo, cancelación)
+  MotivoEstado      String?          @db.VarChar(500)
+  FechaSolicitud    DateTime         @default(now())
+  FechaEstado       DateTime         @default(now())
+  /// Quién hizo el último cambio (sin relación a Usuario, como EnlaceComprobante)
+  UsuarioEstadoId   BigInt?
+  ProveedorTenant   Tenant           @relation("VinculoProveedor", fields: [ProveedorTenantId], references: [Id], onDelete: Restrict)
+  TiendaTenant      Tenant           @relation("VinculoTienda", fields: [TiendaTenantId], references: [Id], onDelete: Restrict)
+  PersonaCliente    Persona_Cliente? @relation(fields: [PersonaClienteId], references: [Id], onDelete: Restrict)
+  SucursalEntrega   Sucursal         @relation("VinculoSucursalEntrega", fields: [SucursalEntregaId], references: [Id], onDelete: Restrict)
+
+  @@unique([ProveedorTenantId, TiendaTenantId])
+  @@index([ProveedorTenantId, Estado])
+  @@index([TiendaTenantId, Estado])
+  @@index([SucursalEntregaId])
+}
+
+/// Invitación del proveedor a un cliente suyo (SPEC-PROV-003 D3).
+model InvitacionVinculo {
+  Id                BigInt          @id @default(autoincrement())
+  ProveedorTenantId BigInt
+  PersonaClienteId  BigInt
+  /// 16 bytes aleatorios en base64url. Nunca el Id.
+  Token             String          @unique @db.VarChar(32)
+  Canal             CanalInvitacion
+  VenceEn           DateTime
+  UsadaEn           DateTime?
+  /// Tienda que la usó
+  TiendaTenantId    BigInt?
+  VinculoId         BigInt?
+  Revocada          Boolean         @default(false)
+  /// Quién la creó (sin relación a Usuario, como EnlaceComprobante)
+  UsuarioCreadorId  BigInt
+  FechaCreacion     DateTime        @default(now())
+  ProveedorTenant   Tenant          @relation("InvitacionVinculoProveedor", fields: [ProveedorTenantId], references: [Id], onDelete: Restrict)
+  PersonaCliente    Persona_Cliente @relation(fields: [PersonaClienteId], references: [Id], onDelete: Restrict)
+
+  @@index([ProveedorTenantId, PersonaClienteId])
+  @@index([PersonaClienteId])
+}
+
 /// Representa un comercio/cliente del SaaS.
 /// Todo lo que tiene TenantId pertenece a este Tenant.
 model Tenant {
@@ -95,6 +173,13 @@ model Tenant {
   /// Se elige al alta y no cambia (SPEC-PROV-002 D1)
   Tipo                  TipoTenant                  @default(TIENDA)
   PerfilProveedor       PerfilProveedor?
+  /// Vínculos donde este comercio es el proveedor (SPEC-PROV-003)
+  VinculosComoProveedor VinculoComercial[]          @relation("VinculoProveedor")
+  /// Vínculos donde este comercio es la tienda (SPEC-PROV-003)
+  VinculosComoTienda    VinculoComercial[]          @relation("VinculoTienda")
+  InvitacionesVinculo   InvitacionVinculo[]         @relation("InvitacionVinculoProveedor")
+  /// Proveedores locales de otras tiendas asociados a este comercio (SPEC-PROV-003 D7)
+  ProveedoresLocales    Proveedor[]                 @relation("ProveedorEnPuntoX")
 
   @@index([PlanId])
 }
@@ -140,6 +225,7 @@ model Sucursal {
   /// Modalidad de caja propia de la sucursal. NULL hereda Configuracion.ModalidadCajaPredeterminada.
   ModalidadCaja             ModalidadCaja?
   PerfilesProveedorDeposito PerfilProveedor[]
+  VinculosEntrega           VinculoComercial[]   @relation("VinculoSucursalEntrega")
 
   // Ã ndices y constraints
   @@unique([TenantId, Nombre]) // No puede haber dos sucursales con el mismo nombre en un tenant
@@ -1147,6 +1233,9 @@ model Persona_Cliente {
   Movimiento_CuentaCorriente  Movimiento_CuentaCorriente[]
   CondicionIva                CondicionIva                  @relation(fields: [CondicionIvaId], references: [Id], onUpdate: NoAction)
   Persona                     Persona                       @relation(fields: [Id], references: [Id], onUpdate: NoAction)
+  /// Vínculo con la tienda en PuntoX, si lo tiene (SPEC-PROV-003)
+  Vinculo                     VinculoComercial?
+  InvitacionesVinculo         InvitacionVinculo[]
 
   @@index([CondicionIvaId])
   @@index([Id])
@@ -1214,16 +1303,21 @@ model Proveedor {
   EstaEliminado                       Boolean
   /// Tenant dueÃ±o de este proveedor
   TenantId                            BigInt
+  /// Comercio en PuntoX de este proveedor (SPEC-PROV-003 D7)
+  ProveedorTenantId                   BigInt?
   Comprobante_Compra                  Comprobante_Compra[]
   Comprobante_CtaCteProveedor         Comprobante_CtaCteProveedor[]
   Movimiento_CuentaCorrienteProveedor Movimiento_CuentaCorrienteProveedor[]
   CondicionIva                        CondicionIva                          @relation(fields: [CondicionIvaId], references: [Id], onUpdate: NoAction)
   Localidad                           Localidad                             @relation(fields: [LocalidadId], references: [Id], onUpdate: NoAction)
   Tenant                              Tenant                                @relation(fields: [TenantId], references: [Id])
+  ProveedorTenant                     Tenant?                               @relation("ProveedorEnPuntoX", fields: [ProveedorTenantId], references: [Id], onDelete: Restrict)
 
+  @@unique([TenantId, ProveedorTenantId])
   @@index([TenantId])
   @@index([CondicionIvaId])
   @@index([LocalidadId])
+  @@index([ProveedorTenantId])
 }
 
 /// Rubros o categorÃ­as de artÃ­culos.

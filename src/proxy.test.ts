@@ -33,6 +33,22 @@ describe("proxy: rutas públicas", () => {
     expect(createServerClient).not.toHaveBeenCalled();
   });
 
+  it("deja pasar /invitacion/<token> sin sesión y sin consultar a Supabase (PROV-003)", async () => {
+    const res = await pedir(`/invitacion/${TOKEN}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+    expect(createServerClient).not.toHaveBeenCalled();
+  });
+
+  it.each(["/invitacion", "/invitaciones", "/compras/marketplace/vincular/abc", "/portal-proveedor/vinculos"])(
+    "no deja pública la ruta %s: sin sesión redirige al login",
+    async (ruta) => {
+      const res = await pedir(ruta);
+      expect(res.status).toBe(307);
+      expect(new URL(res.headers.get("location") ?? "").pathname).toBe("/signin");
+    },
+  );
+
   it.each(["/clientes", "/caja", "/comprobantes", "/c", "/configuracion", "/compras"])(
     "no deja pública la ruta %s: sin sesión redirige al login",
     async (ruta) => {

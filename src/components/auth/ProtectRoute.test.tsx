@@ -138,6 +138,14 @@ describe("ProtectRoute", () => {
       expect(push).toHaveBeenCalledWith("/dashboard");
     });
 
+    it("abre el link de una invitación: no redirige, la pantalla muestra el 403 de la API (PROV-003, R4)", async () => {
+      estado.admin = true;
+      estado.pathname = "/compras/marketplace/vincular/abc123";
+      renderizar();
+      expect(await screen.findByText("contenido protegido")).toBeInTheDocument();
+      expect(push).not.toHaveBeenCalled();
+    });
+
     it("las pantallas comunes siguen como en una tienda", async () => {
       estado.pathname = "/ventas";
       renderizar();

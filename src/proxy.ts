@@ -39,6 +39,9 @@ export async function proxy(req: NextRequest) {
     // Link público de un comprobante compartido (SPEC-COMP-002). Con la barra
     // final para no abrir rutas como /clientes o /caja.
     "/c/",
+    // Página pública de una invitación de un proveedor (SPEC-PROV-003). Con la
+    // barra final por la misma razón; el límite por IP lo aplica la página.
+    "/invitacion/",
     // /seleccionar-sucursal requiere autenticación, no está en publicPaths
   ];
 

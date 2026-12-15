@@ -18,6 +18,9 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Cliente } from "@/lib/validations/cliente.schema";
 import { useCurrency } from "@/hooks/useCurrency";
+import { useUserStore } from "@/store/useUserStore";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
+import { SeccionPuntoX } from "./SeccionPuntoX";
 import { getCurrencyFormatOptions } from "@/lib/utils/formatCurrency";
 import { User, MapPin, CreditCard, Save } from "lucide-react";
 
@@ -104,6 +107,9 @@ export default function ClienteForm({
 }: ClienteFormProps) {
   const [formData, setFormData] = useState<Partial<Cliente>>(clientePorDefecto);
   const currency = useCurrency();
+  const tenant = useUserStore((state) => state.tenant);
+  // La sección PuntoX (vínculos con tiendas) es solo de comercios proveedor
+  const esProveedor = tipoComercioDe(tenant?.Tipo) === "PROVEEDOR";
 
   // Queries
   const { data: condicionesIva = [], isLoading: isLoadingCondiciones } =
@@ -550,6 +556,9 @@ export default function ClienteForm({
               </div>
             </CardBody>
           </Card>
+
+          {/* PUNTOX: invitar al cliente o ver su vínculo (solo proveedores, solo al editar) */}
+          {isEdit && esProveedor && initialData && <SeccionPuntoX cliente={initialData} />}
         </div>
       </div>
     </div>

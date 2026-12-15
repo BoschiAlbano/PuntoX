@@ -147,15 +147,17 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
       .getAllByRole("checkbox")
       .map((c) => c.closest("label")?.textContent ?? "");
 
-  it("una tienda ve exactamente los módulos de hoy, en el mismo orden, sin el ficticio", () => {
+  it("una tienda ve los módulos de siempre y los suyos, en el mismo orden, sin los de otro tipo", () => {
     sesion.tenant = { Tipo: "TIENDA" };
     montar();
     const esperados = Object.values(DEFINICIONES_REALES)
-      .filter((d) => d.module !== "ficticio")
+      .filter((d) => d.module !== "ficticio" && d.module !== "vinculos")
       .map((d) => d.label);
     expect(modulosMostrados()).toEqual(esperados);
-    expect(esperados).toHaveLength(16);
+    expect(esperados).toHaveLength(17);
+    expect(esperados).toContain("Marketplace");
     expect(screen.queryByText("Módulo ficticio")).not.toBeInTheDocument();
+    expect(screen.queryByText("Vínculos comerciales")).not.toBeInTheDocument();
   });
 
   it("sin tipo en la sesión (o desconocido) se comporta como una tienda", () => {
@@ -173,6 +175,8 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
     const { onSubmit } = montar();
     expect(screen.getByText("Módulo ficticio")).toBeInTheDocument();
     expect(screen.getByText("Supervisión de caja")).toBeInTheDocument();
+    expect(screen.getByText("Vínculos comerciales")).toBeInTheDocument();
+    expect(screen.queryByText("Marketplace")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Módulo ficticio: Escribir" }));
     fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));
     expect(onSubmit.mock.calls[0][0].permisos).toContain("ficticio:set");

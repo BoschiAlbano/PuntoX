@@ -1,0 +1,963 @@
+/**
+ * Fase 14 — Portal de proveedores, etapa 1: vínculos comerciales
+ * (SPEC-PROV-003, ver README-fase-14.md).
+ *
+ * Dos comercios y dos sesiones a la vez, cada una en su contexto de navegador:
+ *  - la TIENDA E2E (`admin_e2e`), la misma de las demás fases; y
+ *  - el PROVEEDOR E2E (`admin_prov_e2e`), un segundo comercio de tipo PROVEEDOR
+ *    que crea el `global-setup`.
+ *
+ * Recorrido: el proveedor invita a su cliente "Tienda E2E Vinculada" (CUIT de la
+ * tienda) → la página pública no muestra datos del cliente → la tienda entra por
+ * "Ya uso PuntoX: entrar", elige sucursal y proveedor local y acepta → el vínculo
+ * queda aprobado de los dos lados → la invitación usada vence → el proveedor
+ * suspende y reactiva con motivo → la tienda busca por CUIT → la tienda cancela y
+ * vuelve a solicitar → el proveedor aprueba asociando el cliente sugerido.
+ *
+ * Es repetible: al empezar, la tienda cancela el vínculo que haya quedado de una
+ * corrida anterior. Un solo login por comercio para toda la fase (el límite de
+ * logins es por IP y lo comparten las otras fases); el login de "Ya uso PuntoX:
+ * entrar" (14.4) es el único extra y es el que prueba el `callbackUrl`.
+ */
+import {
+  expect,
+  type BrowserContext,
+  type Page,
+  type Response,
+} from "@playwright/test";
+import { test, loginAsE2ETenant, loginAsE2EProveedor, credenciales } from "../fixtures/auth";
+import { E2E_PROVEEDOR, E2E_TENANT } from "../fixtures/e2e-tenant";
+import { armarCuit, mismoCuit, soloDigitos } from "../fixtures/cuit";
+
+// ── Datos de la fase ─────────────────────────────────────────────────────────
+
+/** Cliente del proveedor que representa a la tienda E2E (su CUIT es el de la tienda). */
+const CLIENTE = {
+  nombre: "Tienda E2E",
+  apellido: "Vinculada",
+  mail: "tienda.vinculada.e2e@test.com",
+  dni: E2E_TENANT.cuit,
+};
+const NOMBRE_CLIENTE = `${CLIENTE.nombre} ${CLIENTE.apellido}`;
+/** Cómo ve la tienda al proveedor: nombre de fantasía (el nombre del comercio). */
+const NOMBRE_PROVEEDOR = E2E_PROVEEDOR.tenantName;
+const SUCURSAL = "Casa Central";
+const MOTIVO_SUSPENSION = "Deuda vencida";
+/** CUIT válido que no es de ningún comercio de prueba. */
+const CUIT_INEXISTENTE = armarCuit("30", "71500003");
+
+// ── Estado compartido entre los tests de la fase ─────────────────────────────
+
+let ctxTienda: BrowserContext;
+let ctxProveedor: BrowserContext;
+let tienda: Page;
+let proveedor: Page;
+/** Contexto y página de "Ya uso PuntoX: entrar" (14.3 y 14.4). */
+let ctxAnonimo: BrowserContext | null = null;
+let publica: Page | null = null;
+let invitacion: { url: string; token: string; ruta: string } | null = null;
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+const decodificar = (r: Response) =>
+  decodeURIComponent(r.url().replace(/\+/g, " "));
+
+/** Espera un GET a esa ruta exacta de la API (no a sus subrutas). */
+const esperarGet = (p: Page, ruta: string, ...partes: string[]) =>
+  p.waitForResponse(
+    (r) =>
+      r.request().method() === "GET" &&
+      new URL(r.url()).pathname === ruta &&
+      partes.every((t) => decodificar(r).includes(t)),
+    { timeout: 30000 },
+  );
+
+/** Espera una respuesta a esa ruta exacta de la API con ese método. */
+const esperarMetodo = (p: Page, metodo: string, ruta: string) =>
+  p.waitForResponse(
+    (r) =>
+      r.request().method() === metodo && new URL(r.url()).pathname === ruta,
+    { timeout: 30000 },
+  );
+
+/** Elige la primera opción de un Select por el texto de su placeholder. */
+async function elegirPrimera(p: Page, placeholder: string) {
+  const trigger = p
+    .locator("[aria-haspopup='listbox']")
+    .filter({ hasText: placeholder })
+    .first();
+  await trigger.scrollIntoViewIfNeeded();
+  await expect(trigger).toBeEnabled({ timeout: 15000 });
+  await trigger.click();
+  const lista = p.locator('[role="listbox"]').last();
+  const opcion = lista
+    .locator('[role="option"]:not([aria-disabled="true"])')
+    .first();
+  await expect(opcion).toBeVisible({ timeout: 15000 });
+  await p.waitForTimeout(400); // animación del desplegable
+  await opcion.click({ force: true, timeout: 10000 });
+  await lista.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+}
+
+/**
+ * Abre un Select y elige la opción por su texto. Las opciones de un desplegable
+ * dentro de un modal quedan `aria-hidden` y HeroUI duplica las opciones en un
+ * `<select>` oculto: se filtran las visibles.
+ */
+async function elegirOpcion(p: Page, placeholder: string, texto: string) {
+  const trigger = p
+    .locator("[aria-haspopup='listbox']")
+    .filter({ hasText: placeholder })
+    .first();
+  await trigger.scrollIntoViewIfNeeded();
+  await expect(trigger).toBeEnabled({ timeout: 15000 });
+  await trigger.click();
+  const opcion = p
+    .locator("[role='option']")
+    .filter({ hasText: texto })
+    .filter({ visible: true })
+    .first();
+  await expect(opcion).toBeVisible({ timeout: 15000 });
+  await p.waitForTimeout(400); // animación del desplegable
+  await opcion.click({ force: true, timeout: 10000 });
+}
+
+/** Login con un reintento si se agotó el límite de logins por IP. */
+async function entrarConReintento(
+  p: Page,
+  login: (pagina: Page) => Promise<void>,
+) {
+  try {
+    await login(p);
+  } catch (error) {
+    const limitado = await p
+      .getByText(/Demasiados intentos/i)
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (!limitado) throw error;
+    await p.waitForTimeout(65_000);
+    await login(p);
+  }
+}
+
+/** Fila de una tabla visible con ese texto. */
+const fila = (p: Page, texto: string) =>
+  p.getByRole("row").filter({ hasText: texto }).filter({ visible: true }).first();
+
+/** La ficha de un cliente: alta (/clientes/new). */
+async function irAAlta(p: Page) {
+  await p.goto("/clientes/new");
+  await expect(p.getByPlaceholder("Juan")).toBeVisible({ timeout: 30000 });
+  await p.waitForLoadState("networkidle");
+}
+
+async function llenarCliente(
+  p: Page,
+  c: { nombre: string; apellido: string; mail: string; dni: string },
+) {
+  await p.getByPlaceholder("Juan").fill(c.nombre);
+  await p.getByPlaceholder("Pérez").fill(c.apellido);
+  await p.getByPlaceholder("12345678").fill(c.dni);
+  await p.getByPlaceholder("cliente@ejemplo.com").fill(c.mail);
+  await p.getByPlaceholder("+54 11 1234-5678").fill("11-9999-8877");
+  await p.getByPlaceholder("Calle 123").fill("Calle Vinculada 456");
+  await elegirPrimera(p, "Condición frente al IVA");
+  await elegirPrimera(p, "Selecciona una provincia");
+  await elegirPrimera(p, "Selecciona un departamento");
+  await elegirPrimera(p, "Selecciona una localidad");
+}
+
+/** Abre /clientes con la búsqueda hecha (espera la respuesta del listado). */
+async function buscarCliente(p: Page, texto: string) {
+  await p.goto("/clientes");
+  await p.waitForLoadState("networkidle");
+  const respuesta = p.waitForResponse(
+    (r) =>
+      r.url().includes("/api/clientes") &&
+      r.request().method() === "GET" &&
+      decodificar(r).includes(texto),
+    { timeout: 20000 },
+  );
+  await p.getByPlaceholder("Buscar por nombre, email, dni").fill(texto);
+  await respuesta;
+  await p.waitForTimeout(500); // render
+}
+
+/** Abre la ficha de "Tienda E2E Vinculada" (proveedor) y espera a que cargue. */
+async function abrirFichaCliente(p: Page) {
+  await buscarCliente(p, CLIENTE.nombre);
+  await fila(p, NOMBRE_CLIENTE)
+    .getByRole("button", { name: /^editar$/i })
+    .click();
+  await p.waitForURL(/\/clientes\/\d+/, { timeout: 20000 });
+  await expect(p.getByPlaceholder("cliente@ejemplo.com")).toHaveValue(
+    CLIENTE.mail,
+    { timeout: 20000 },
+  );
+  await expect(p.getByTestId("seccion-puntox")).toBeVisible({ timeout: 20000 });
+}
+
+/** Abre una pestaña de /portal-proveedor/vinculos. */
+async function irAVinculos(p: Page, pestana: "Solicitudes" | "Tiendas vinculadas" | "Invitaciones") {
+  await p.goto("/portal-proveedor/vinculos");
+  const tab = p.getByRole("tab", { name: pestana });
+  await expect(tab).toBeVisible({ timeout: 30000 });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
+/** Abre "Mis proveedores" (tienda) y espera la lista de vínculos. */
+async function irAMisProveedores(p: Page) {
+  const lista = esperarGet(p, "/api/marketplace/vinculos");
+  await p.goto("/compras/marketplace/proveedores");
+  await lista;
+  await expect(
+    p.getByRole("button", { name: "Buscar proveedor por CUIT" }),
+  ).toBeVisible({ timeout: 30000 });
+}
+
+type VinculoTienda = {
+  id: number;
+  estado: string;
+  proveedor: { razonSocial: string; nombreFantasia: string | null } | null;
+};
+
+/** Los vínculos de la tienda con el proveedor E2E, por la API. */
+async function vinculosConElProveedor(): Promise<VinculoTienda[]> {
+  const r = await tienda.request.get("/api/marketplace/vinculos?limit=100");
+  expect(r.status()).toBe(200);
+  const { data } = (await r.json()) as { data: VinculoTienda[] };
+  return data.filter(
+    (v) =>
+      v.proveedor?.nombreFantasia === NOMBRE_PROVEEDOR ||
+      v.proveedor?.razonSocial === E2E_PROVEEDOR.razonSocial,
+  );
+}
+
+// ── La fase ──────────────────────────────────────────────────────────────────
+
+test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
+  test.beforeAll(async ({ browser }, testInfo) => {
+    testInfo.setTimeout(240_000);
+    const baseURL = testInfo.project.use.baseURL;
+    ctxTienda = await browser.newContext({ baseURL });
+    ctxProveedor = await browser.newContext({ baseURL });
+    // "Copiar link" escribe en el portapapeles: se lo permite para poder leerlo
+    await ctxProveedor.grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: baseURL,
+    });
+    tienda = await ctxTienda.newPage();
+    proveedor = await ctxProveedor.newPage();
+    await entrarConReintento(tienda, loginAsE2ETenant);
+    await entrarConReintento(proveedor, loginAsE2EProveedor);
+  });
+
+  test.afterAll(async () => {
+    await ctxAnonimo?.close();
+    await ctxTienda?.close();
+    await ctxProveedor?.close();
+  });
+
+  // ── Preparación (idempotente) ──────────────────────────────────────────────
+
+  test("preparación: el proveedor E2E completa el onboarding", async () => {
+    test.setTimeout(120_000);
+    await proveedor.goto("/dashboard");
+    await proveedor.waitForLoadState("networkidle");
+    if (!/\/onboarding/.test(proveedor.url())) return; // ya lo completó
+
+    const siguiente = proveedor.getByRole("button", { name: /siguiente paso/i });
+    const finalizar = proveedor.getByRole("button", {
+      name: /finalizar configuraci.n/i,
+    });
+    await expect(siguiente).toBeVisible({ timeout: 30000 });
+    // Un comercio proveedor tiene un paso más ("Perfil comercial"): se avanza
+    // hasta que aparece "Finalizar Configuración"
+    for (let i = 0; i < 8 && !(await finalizar.isVisible().catch(() => false)); i++) {
+      await siguiente.click();
+      await proveedor.waitForTimeout(700);
+    }
+    await expect(finalizar).toBeVisible({ timeout: 10000 });
+    await finalizar.click();
+    await proveedor.waitForURL(/\/(dashboard|ventas)/, { timeout: 30000 });
+  });
+
+  test("preparación: el proveedor E2E tiene sus datos y su CUIT válido en Configuración", async () => {
+    test.setTimeout(180_000);
+
+    // Perfil del negocio: razón social, dirección y localidad
+    const configuracion = esperarGet(proveedor, "/api/configuracion");
+    await proveedor.goto("/configuracion");
+    const { configuracion: cfg } = (await (await configuracion).json()) as {
+      configuracion: {
+        razonSocial: string;
+        direccion: string;
+        email: string;
+        localidadId: number | null;
+      };
+    };
+    await expect(proveedor.getByLabel("Razón social")).toBeVisible({
+      timeout: 30000,
+    });
+    if (
+      !cfg.localidadId ||
+      !cfg.email ||
+      cfg.razonSocial !== E2E_PROVEEDOR.razonSocial ||
+      cfg.direccion !== E2E_PROVEEDOR.direccion
+    ) {
+      await proveedor.getByLabel("Razón social").fill(E2E_PROVEEDOR.razonSocial);
+      await proveedor
+        .getByPlaceholder(/Av\. Corrientes 1234/)
+        .fill(E2E_PROVEEDOR.direccion);
+      // Un comercio creado sin mail no puede guardar el perfil con el mail vacío
+      // (la API rechaza "" como email inválido): se carga el del proveedor
+      if (!cfg.email) {
+        await proveedor
+          .getByLabel("Correo electrónico")
+          .fill(E2E_PROVEEDOR.adminEmail);
+      }
+      if (!cfg.localidadId) {
+        // Cada elección carga la lista siguiente: se espera antes de abrirla
+        const departamentos = esperarGet(proveedor, "/api/departamentos");
+        await elegirPrimera(proveedor, "Seleccioná una provincia");
+        await departamentos;
+        const localidades = esperarGet(proveedor, "/api/localidades");
+        await elegirPrimera(proveedor, "Seleccioná departamento");
+        await localidades;
+        await elegirPrimera(proveedor, "Seleccioná localidad");
+      }
+      const guardado = esperarMetodo(proveedor, "PUT", "/api/configuracion");
+      await proveedor.getByRole("button", { name: /guardar cambios/i }).click();
+      const r = await guardado;
+      expect(r.status(), await r.text()).toBe(200);
+    }
+
+    // Datos fiscales: condición IVA y CUIT
+    const fiscalGet = esperarGet(proveedor, "/api/configuracion/fiscal");
+    await proveedor.goto("/configuracion/fiscal");
+    const { fiscal } = (await (await fiscalGet).json()) as {
+      fiscal: { cuit: string; condicionIvaId: number | null };
+    };
+    const campoCuit = proveedor.getByPlaceholder("Ej: 20-12345678-0");
+    await expect(campoCuit).toBeVisible({ timeout: 30000 });
+    if (!mismoCuit(fiscal.cuit, E2E_PROVEEDOR.cuit) || !fiscal.condicionIvaId) {
+      if (!fiscal.condicionIvaId) {
+        await elegirPrimera(proveedor, "Seleccioná condición");
+      }
+      await campoCuit.fill(E2E_PROVEEDOR.cuit);
+      const guardado = esperarMetodo(
+        proveedor,
+        "PUT",
+        "/api/configuracion/fiscal",
+      );
+      await proveedor
+        .getByRole("button", { name: "Guardar datos fiscales" })
+        .click();
+      const r = await guardado;
+      expect(r.status(), await r.text()).toBe(200);
+    }
+
+    // Quedó guardado
+    const verificar = await proveedor.request.get("/api/configuracion/fiscal");
+    const { fiscal: guardada } = (await verificar.json()) as {
+      fiscal: { cuit: string; condicionIvaId: number | null };
+    };
+    expect(mismoCuit(guardada.cuit, E2E_PROVEEDOR.cuit)).toBe(true);
+    expect(guardada.condicionIvaId).not.toBeNull();
+  });
+
+  test("preparación: la tienda E2E tiene un CUIT válido en Configuración", async () => {
+    test.setTimeout(90_000);
+    const fiscalGet = esperarGet(tienda, "/api/configuracion/fiscal");
+    await tienda.goto("/configuracion/fiscal");
+    const { fiscal } = (await (await fiscalGet).json()) as {
+      fiscal: { cuit: string };
+    };
+    const campoCuit = tienda.getByPlaceholder("Ej: 20-12345678-0");
+    await expect(campoCuit).toBeVisible({ timeout: 30000 });
+    if (!mismoCuit(fiscal.cuit, E2E_TENANT.cuit)) {
+      // Solo el CUIT: la condición IVA de la tienda no se toca (define sus facturas)
+      await campoCuit.fill(E2E_TENANT.cuit);
+      const guardado = esperarMetodo(tienda, "PUT", "/api/configuracion/fiscal");
+      await tienda.getByRole("button", { name: "Guardar datos fiscales" }).click();
+      const r = await guardado;
+      expect(r.status(), await r.text()).toBe(200);
+    }
+    const verificar = await tienda.request.get("/api/configuracion/fiscal");
+    const { fiscal: guardada } = (await verificar.json()) as {
+      fiscal: { cuit: string };
+    };
+    expect(mismoCuit(guardada.cuit, E2E_TENANT.cuit)).toBe(true);
+  });
+
+  test("preparación: si quedó un vínculo de una corrida anterior, la tienda lo cancela", async () => {
+    test.setTimeout(120_000);
+    let vivos = (await vinculosConElProveedor()).filter((v) =>
+      ["PENDIENTE", "APROBADO", "SUSPENDIDO", "BLOQUEADO"].includes(v.estado),
+    );
+
+    // Un vínculo bloqueado solo lo levanta el proveedor
+    for (const v of vivos.filter((x) => x.estado === "BLOQUEADO")) {
+      const r = await proveedor.request.patch("/api/portal-proveedor/vinculos", {
+        data: { id: v.id, accion: "REACTIVAR" },
+      });
+      expect(r.status(), await r.text()).toBe(200);
+    }
+    vivos = (await vinculosConElProveedor()).filter((v) =>
+      ["PENDIENTE", "APROBADO", "SUSPENDIDO"].includes(v.estado),
+    );
+    if (vivos.length === 0) return;
+
+    for (const v of vivos) {
+      await irAMisProveedores(tienda);
+      await tienda
+        .getByRole("button", {
+          name: new RegExp(`^Cancelar (la solicitud a|el vínculo con) ${NOMBRE_PROVEEDOR}`),
+        })
+        .first()
+        .click();
+      const modal = tienda.getByRole("dialog");
+      await modal
+        .getByRole("button", { name: /^Cancelar (vínculo|solicitud)$/ })
+        .click();
+      await expect(tienda.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+      expect(v.id).toBeGreaterThan(0);
+    }
+
+    const restantes = (await vinculosConElProveedor()).filter((v) =>
+      ["PENDIENTE", "APROBADO", "SUSPENDIDO", "BLOQUEADO"].includes(v.estado),
+    );
+    expect(restantes).toHaveLength(0);
+  });
+
+  // ── La fase ────────────────────────────────────────────────────────────────
+
+  test("14.1 una tienda no ve 'Tiendas vinculadas' y un proveedor no ve 'Mis proveedores'", async () => {
+    test.setTimeout(120_000);
+
+    // Tienda: tiene "Mis proveedores", no tiene "Tiendas vinculadas"
+    await tienda.goto("/dashboard");
+    const menuTienda = tienda.locator("nav#Scroll");
+    await expect(
+      menuTienda.locator('a[href="/compras/marketplace/proveedores"]'),
+    ).toHaveCount(1, { timeout: 30000 });
+    await expect(menuTienda.getByText("Tiendas vinculadas")).toHaveCount(0);
+    await expect(
+      menuTienda.locator('a[href="/portal-proveedor/vinculos"]'),
+    ).toHaveCount(0);
+
+    // La pantalla del proveedor devuelve a la tienda al /dashboard, y su API responde 403
+    await tienda.goto("/portal-proveedor/vinculos");
+    await expect(tienda).toHaveURL(/\/dashboard(\?.*)?$/, { timeout: 30000 });
+    await expect(tienda.getByRole("tab", { name: "Invitaciones" })).toHaveCount(0);
+    const apiProveedor = await tienda.request.get("/api/portal-proveedor/vinculos");
+    expect(apiProveedor.status()).toBe(403);
+
+    // Proveedor: tiene "Tiendas vinculadas", no tiene "Mis proveedores"
+    await proveedor.goto("/dashboard");
+    const menuProveedor = proveedor.locator("nav#Scroll");
+    await expect(
+      menuProveedor.locator('a[href="/portal-proveedor/vinculos"]'),
+    ).toHaveCount(1, { timeout: 30000 });
+    await expect(menuProveedor.getByText("Mis proveedores")).toHaveCount(0);
+    await expect(
+      menuProveedor.locator('a[href="/compras/marketplace/proveedores"]'),
+    ).toHaveCount(0);
+
+    // Y a la inversa: la pantalla de la tienda lo devuelve al /dashboard, y su API responde 403
+    await proveedor.goto("/compras/marketplace/proveedores");
+    await expect(proveedor).toHaveURL(/\/dashboard(\?.*)?$/, { timeout: 30000 });
+    await expect(
+      proveedor.getByRole("button", { name: "Buscar proveedor por CUIT" }),
+    ).toHaveCount(0);
+    const apiTienda = await proveedor.request.get("/api/marketplace/vinculos");
+    expect(apiTienda.status()).toBe(403);
+  });
+
+  test("14.2 el proveedor crea el cliente con el CUIT de la tienda y genera la invitación con 'Copiar link'", async () => {
+    test.setTimeout(240_000);
+
+    // Idempotente: "Tienda E2E Vinculada" se crea una sola vez
+    await buscarCliente(proveedor, CLIENTE.nombre);
+    if (!(await fila(proveedor, NOMBRE_CLIENTE).count())) {
+      await irAAlta(proveedor);
+      await llenarCliente(proveedor, CLIENTE);
+      await proveedor.getByRole("button", { name: "Guardar" }).click();
+      await expect(
+        proveedor.getByText(/Cliente creado correctamente/i).first(),
+      ).toBeVisible({ timeout: 20000 });
+    }
+
+    // En la ficha, la sección "PuntoX" ofrece invitar (no hay vínculo vivo)
+    await abrirFichaCliente(proveedor);
+    const seccion = proveedor.getByTestId("seccion-puntox");
+    await expect(seccion.getByText("PuntoX", { exact: true })).toBeVisible();
+    await expect(seccion.getByText(/Tienda en PuntoX · Vinculada/)).toHaveCount(0);
+    await expect(
+      seccion.getByText("Cargá el CUIT del cliente para invitarlo"),
+    ).toHaveCount(0);
+
+    const creada = esperarMetodo(
+      proveedor,
+      "POST",
+      "/api/portal-proveedor/invitaciones",
+    );
+    // Con el cursor ya encima: sin el hover previo el clic de Playwright abre el
+    // menú y se cierra en el mismo instante (con el foco todavía en "Nombre")
+    const invitar = seccion.getByRole("button", { name: /Invitar a PuntoX/ });
+    await invitar.hover();
+    await invitar.click();
+    const copiarLink = proveedor.getByRole("menuitem", { name: /Copiar link/ });
+    await expect(copiarLink).toBeVisible({ timeout: 15000 });
+    await proveedor.waitForTimeout(600); // animación del menú
+    await copiarLink.click();
+    const respuesta = await creada;
+    expect([200, 201], await respuesta.text()).toContain(respuesta.status());
+    const cuerpo = (await respuesta.json()) as {
+      url: string;
+      token: string;
+      venceEn: string;
+    };
+    // Token de 22 caracteres base64url (el Id nunca viaja) y link /invitacion/{token}
+    expect(cuerpo.token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(new URL(cuerpo.url).pathname).toBe(`/invitacion/${cuerpo.token}`);
+    const dias =
+      (new Date(cuerpo.venceEn).getTime() - Date.now()) / (24 * 60 * 60 * 1000);
+    expect(dias).toBeGreaterThan(29);
+    expect(dias).toBeLessThanOrEqual(30.1);
+    invitacion = {
+      url: cuerpo.url,
+      token: cuerpo.token,
+      ruta: `/invitacion/${cuerpo.token}`,
+    };
+
+    // Lo que "Copiar link" dejó en el portapapeles es el mismo link
+    await expect(proveedor.getByText("Link copiado").first()).toBeVisible({
+      timeout: 15000,
+    });
+    expect(await proveedor.evaluate(() => navigator.clipboard.readText())).toBe(
+      cuerpo.url,
+    );
+
+    // La pestaña Invitaciones la lista como vigente, por Link
+    await irAVinculos(proveedor, "Invitaciones");
+    const filaInvitacion = fila(proveedor, NOMBRE_CLIENTE);
+    await expect(filaInvitacion).toBeVisible({ timeout: 30000 });
+    await expect(filaInvitacion.getByText("Vigente")).toBeVisible();
+    await expect(filaInvitacion.getByText("Link", { exact: true })).toBeVisible();
+    await expect(
+      filaInvitacion.getByRole("button", { name: "Copiar link" }),
+    ).toBeVisible();
+  });
+
+  test("14.3 sin sesión, /invitacion/{token} muestra al proveedor y no los datos del cliente", async ({
+    browser,
+  }, testInfo) => {
+    test.setTimeout(90_000);
+    expect(invitacion, "14.2 tiene que haber generado la invitación").not.toBeNull();
+    const { ruta, token } = invitacion!;
+
+    ctxAnonimo = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+    });
+    publica = await ctxAnonimo.newPage();
+    const respuesta = await publica.goto(ruta);
+    expect(respuesta?.status()).toBe(200);
+    await expect(publica).toHaveURL(new RegExp(`/invitacion/${token}$`));
+
+    await expect(
+      publica.getByRole("heading", {
+        name: `${NOMBRE_PROVEEDOR} te invita a comprarle por PuntoX`,
+      }),
+    ).toBeVisible({ timeout: 30000 });
+    const entrar = publica.getByRole("link", { name: "Ya uso PuntoX: entrar" });
+    await expect(entrar).toBeVisible();
+    // Vuelve al link de la aceptación después del login (D17)
+    const href = (await entrar.getAttribute("href")) ?? "";
+    expect(href).toContain("/signin");
+    expect(decodeURIComponent(href)).toContain(
+      `callbackUrl=/compras/marketplace/vincular/${token}`,
+    );
+    // "Todavía no uso PuntoX" (WhatsApp comercial) o, sin número, la ayuda del proveedor (D15)
+    await expect(
+      publica
+        .getByText(/Todavía no uso PuntoX|Pedile a tu proveedor que te ayude a darte de alta en PuntoX/)
+        .first(),
+    ).toBeVisible();
+
+    // R9: nada del cliente invitado, ni nombre, ni mail, ni CUIT
+    const html = await publica.content();
+    for (const dato of [
+      CLIENTE.nombre,
+      CLIENTE.apellido,
+      CLIENTE.mail,
+      soloDigitos(E2E_TENANT.cuit),
+      E2E_TENANT.cuit,
+    ]) {
+      expect(html, `la página pública no debe mostrar "${dato}"`).not.toContain(dato);
+    }
+    // Y la API pública devuelve solo el nombre, el logo y la vigencia
+    const api = await ctxAnonimo.request.get(`/api/publico/invitaciones/${token}`);
+    expect(api.status()).toBe(200);
+    const cuerpo = (await api.json()) as {
+      proveedor: Record<string, unknown> | null;
+      vigente: boolean;
+    };
+    expect(cuerpo.vigente).toBe(true);
+    expect(Object.keys(cuerpo.proveedor ?? {}).sort()).toEqual(["logo", "nombre"]);
+  });
+
+  test("14.4 la tienda entra con 'Ya uso PuntoX: entrar', elige sucursal y proveedor local y acepta → vinculados", async () => {
+    test.setTimeout(240_000);
+    expect(invitacion && publica, "14.3 tiene que haber abierto la página pública").toBeTruthy();
+    const { token } = invitacion!;
+    const p = publica!;
+
+    // "Ya uso PuntoX: entrar" → login → vuelve a /compras/marketplace/vincular/{token}
+    await p.getByRole("link", { name: "Ya uso PuntoX: entrar" }).click();
+    await p.waitForURL(/\/signin/, { timeout: 30000 });
+    await p.getByLabel(/nombre de usuario/i).fill(E2E_TENANT.adminUsername);
+    await p
+      .getByLabel("Contraseña", { exact: true })
+      .fill(credenciales.e2eAdminPassword);
+    await p.getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i }).click();
+    await p.waitForURL(`**/compras/marketplace/vincular/${token}`, {
+      timeout: 60000,
+    });
+
+    // El proveedor que invita, la sucursal y el proveedor local
+    await expect(
+      p.getByRole("heading", {
+        name: `${NOMBRE_PROVEEDOR} te invita a comprarle por PuntoX`,
+      }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(p.getByText("La invitación vence el")).toBeVisible();
+    await expect(p.getByText("Tu proveedor en PuntoX")).toBeVisible();
+    const aceptar = p.getByRole("button", { name: "Aceptar" });
+    await expect(aceptar).toBeDisabled(); // falta la sucursal de entrega
+    await elegirOpcion(p, "Elegí la sucursal que recibe", SUCURSAL);
+    await expect(aceptar).toBeEnabled();
+
+    // Primera corrida: "Crear proveedor nuevo"; después se sugiere el ya asociado
+    const enviada = esperarMetodo(
+      p,
+      "POST",
+      `/api/marketplace/invitaciones/${token}`,
+    );
+    await aceptar.click();
+    const r = await enviada;
+    expect([200, 201], await r.text()).toContain(r.status());
+    const { vinculo } = (await r.json()) as { vinculo: { estado: string } };
+    // Mismo CUIT que el del cliente → queda aprobado sin esperar al proveedor (D4)
+    expect(vinculo.estado).toBe("APROBADO");
+    await expect(
+      p.getByText(`¡Listo! Ya estás vinculado con ${NOMBRE_PROVEEDOR}.`),
+    ).toBeVisible({ timeout: 20000 });
+    await ctxAnonimo?.close();
+    ctxAnonimo = null;
+    publica = null;
+
+    // La tienda lo ve en "Mis proveedores", vinculado y con su sucursal
+    await irAMisProveedores(tienda);
+    const filaTienda = fila(tienda, NOMBRE_PROVEEDOR);
+    await expect(filaTienda).toBeVisible({ timeout: 30000 });
+    await expect(filaTienda.getByText("Vinculado", { exact: true })).toBeVisible();
+    await expect(filaTienda).toContainText(SUCURSAL);
+
+    // El proveedor ve la tienda en "Tiendas vinculadas", vinculada, con su cliente
+    await irAVinculos(proveedor, "Tiendas vinculadas");
+    const filaProveedor = fila(proveedor, NOMBRE_CLIENTE);
+    await expect(filaProveedor).toBeVisible({ timeout: 30000 });
+    await expect(filaProveedor).toContainText(E2E_TENANT.tenantName);
+    await expect(filaProveedor).toContainText(SUCURSAL);
+    await expect(filaProveedor.getByText("Vinculada", { exact: true })).toBeVisible();
+
+    // La invitación quedó usada
+    await irAVinculos(proveedor, "Invitaciones");
+    await expect(fila(proveedor, NOMBRE_CLIENTE).getByText("Usada")).toBeVisible({
+      timeout: 30000,
+    });
+
+    // Y la ficha del cliente muestra "Tienda en PuntoX · Vinculada" (sin botón de invitar)
+    await abrirFichaCliente(proveedor);
+    const seccion = proveedor.getByTestId("seccion-puntox");
+    await expect(seccion.getByText("Tienda en PuntoX · Vinculada")).toBeVisible();
+    await expect(
+      seccion.getByRole("button", { name: /Invitar a PuntoX/ }),
+    ).toHaveCount(0);
+  });
+
+  test("14.5 la invitación usada abierta de nuevo muestra que venció; un proveedor no puede aceptarla", async ({
+    browser,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    expect(invitacion, "14.2 tiene que haber generado la invitación").not.toBeNull();
+    const { ruta, token } = invitacion!;
+
+    // Sin sesión: la página pública
+    const anonimo = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+    });
+    try {
+      const pagina = await anonimo.newPage();
+      await pagina.goto(ruta);
+      await expect(
+        pagina.getByText("La invitación venció. Pedile una nueva a tu proveedor."),
+      ).toBeVisible({ timeout: 30000 });
+      await expect(pagina.getByRole("link", { name: "Ya uso PuntoX: entrar" })).toHaveCount(0);
+      // No distingue "usada" de "inexistente": un token inventado dice lo mismo
+      await pagina.goto("/invitacion/AAAAAAAAAAAAAAAAAAAAAA");
+      await expect(
+        pagina.getByText("La invitación venció. Pedile una nueva a tu proveedor."),
+      ).toBeVisible({ timeout: 30000 });
+    } finally {
+      await anonimo.close();
+    }
+
+    // La tienda, con sesión: el texto de la regla R5
+    await tienda.goto(`/compras/marketplace/vincular/${token}`);
+    await expect(
+      tienda.getByText(/La invitación venció o ya se usó\. Pedile una nueva a tu proveedor/),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(tienda.getByRole("button", { name: "Aceptar" })).toHaveCount(0);
+
+    // Un proveedor que abre el link no puede aceptarlo
+    await proveedor.goto(`/compras/marketplace/vincular/${token}`);
+    await expect(
+      proveedor.getByText("Esta función es solo para tiendas"),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(proveedor.getByRole("button", { name: "Aceptar" })).toHaveCount(0);
+  });
+
+  test("14.6 el proveedor suspende con motivo 'Deuda vencida', la tienda lo ve; al reactivar vuelve a vinculado", async () => {
+    test.setTimeout(180_000);
+
+    // Suspender, con motivo obligatorio
+    await irAVinculos(proveedor, "Tiendas vinculadas");
+    const filaProveedor = fila(proveedor, NOMBRE_CLIENTE);
+    await expect(filaProveedor).toBeVisible({ timeout: 30000 });
+    await filaProveedor.getByRole("button", { name: "Suspender" }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Suspender vínculo")).toBeVisible();
+    const confirmar = modal.getByRole("button", { name: "Suspender", exact: true });
+    await expect(confirmar).toBeDisabled(); // sin motivo no se puede
+    await modal.getByLabel(/Motivo/).fill(MOTIVO_SUSPENSION);
+    await expect(confirmar).toBeEnabled();
+    const patch = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/vinculos");
+    await confirmar.click();
+    expect((await patch).status()).toBe(200);
+    await expect(proveedor.getByText("Vínculo suspendido").first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      fila(proveedor, NOMBRE_CLIENTE).getByText("Suspendida", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(fila(proveedor, NOMBRE_CLIENTE)).toContainText(MOTIVO_SUSPENSION);
+
+    // La tienda ve "Suspendido: Deuda vencida"
+    await irAMisProveedores(tienda);
+    await expect(
+      fila(tienda, NOMBRE_PROVEEDOR).getByText(`Suspendido: ${MOTIVO_SUSPENSION}`),
+    ).toBeVisible({ timeout: 30000 });
+
+    // Reactivar → vuelve a vinculado, sin motivo
+    await irAVinculos(proveedor, "Tiendas vinculadas");
+    const reactivar = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/vinculos");
+    await fila(proveedor, NOMBRE_CLIENTE)
+      .getByRole("button", { name: "Reactivar" })
+      .click();
+    expect((await reactivar).status()).toBe(200);
+    await expect(proveedor.getByText("Vínculo reactivado").first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      fila(proveedor, NOMBRE_CLIENTE).getByText("Vinculada", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+
+    await irAMisProveedores(tienda);
+    const filaTienda = fila(tienda, NOMBRE_PROVEEDOR);
+    await expect(filaTienda.getByText("Vinculado", { exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    // (en la fila: el filtro por estado también tiene la opción "Suspendido")
+    await expect(filaTienda.getByText(/Suspendido/)).toHaveCount(0);
+  });
+
+  test("14.7 la tienda busca por CUIT: no encuentra otra tienda y sí al proveedor E2E con el estado del vínculo", async () => {
+    test.setTimeout(150_000);
+    await irAMisProveedores(tienda);
+    await tienda.getByRole("button", { name: "Buscar proveedor por CUIT" }).click();
+    const modal = tienda.getByRole("dialog");
+    const campo = modal.getByLabel("CUIT del proveedor");
+    const buscar = modal.getByRole("button", { name: "Buscar", exact: true });
+    await expect(campo).toBeVisible({ timeout: 15000 });
+    await expect(buscar).toBeDisabled(); // hace falta un CUIT de 11 dígitos
+
+    // Su propio CUIT (el de una tienda) y uno válido que no es de nadie
+    for (const cuit of [E2E_TENANT.cuit, CUIT_INEXISTENTE]) {
+      await campo.fill(cuit);
+      const respuesta = esperarGet(tienda, "/api/marketplace/proveedores/buscar", soloDigitos(cuit));
+      await buscar.click();
+      expect((await respuesta).status()).toBe(200);
+      await expect(
+        modal.getByText("No encontramos un proveedor con ese CUIT."),
+      ).toBeVisible({ timeout: 15000 });
+      await expect(modal.getByText("Solicitar ser cliente")).toHaveCount(0);
+    }
+
+    // El CUIT del proveedor E2E: su perfil y el estado del vínculo (ya vinculado)
+    await campo.fill(E2E_PROVEEDOR.cuit);
+    const respuesta = esperarGet(
+      tienda,
+      "/api/marketplace/proveedores/buscar",
+      soloDigitos(E2E_PROVEEDOR.cuit),
+    );
+    await buscar.click();
+    const r = await respuesta;
+    expect(r.status()).toBe(200);
+    const { proveedor: perfil } = (await r.json()) as {
+      proveedor: Record<string, unknown> | null;
+    };
+    // D10: del proveedor solo el perfil público
+    expect(Object.keys(perfil ?? {}).sort()).toEqual([
+      "descripcion",
+      "localidad",
+      "logo",
+      "nombreFantasia",
+      "razonSocial",
+      "tenantId",
+    ]);
+    await expect(modal.getByText(NOMBRE_PROVEEDOR).first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(modal.getByText("Tu vínculo con este proveedor:")).toBeVisible();
+    await expect(modal.getByText("Vinculado", { exact: true })).toBeVisible();
+    await expect(
+      modal.getByText("Ya tenés un vínculo con este proveedor: lo ves en tu lista."),
+    ).toBeVisible();
+    await expect(modal.getByText("Solicitar ser cliente")).toHaveCount(0);
+    await modal.getByRole("button", { name: /^(close|cerrar)/i }).click();
+    await expect(tienda.getByRole("dialog")).toHaveCount(0, { timeout: 10000 });
+  });
+
+  test("14.8 la tienda cancela el vínculo y el proveedor lo ve cancelado; su cliente sigue", async () => {
+    test.setTimeout(150_000);
+    await irAMisProveedores(tienda);
+    await tienda
+      .getByRole("button", { name: `Cancelar el vínculo con ${NOMBRE_PROVEEDOR}` })
+      .click();
+    const modal = tienda.getByRole("dialog");
+    await expect(modal.getByText("Cancelar el vínculo")).toBeVisible();
+    await modal.getByLabel(/Motivo/).fill("Prueba E2E");
+    const patch = esperarMetodo(tienda, "PATCH", "/api/marketplace/vinculos");
+    await modal.getByRole("button", { name: "Cancelar vínculo" }).click();
+    expect((await patch).status()).toBe(200);
+    await expect(tienda.getByText("Vínculo cancelado").first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      fila(tienda, NOMBRE_PROVEEDOR).getByText(/^Cancelado/),
+    ).toBeVisible({ timeout: 15000 });
+
+    // El proveedor ya no la tiene entre las vinculadas; su cliente sigue, como "Cancelada"
+    await irAVinculos(proveedor, "Tiendas vinculadas");
+    await expect(proveedor.getByRole("row").filter({ hasText: NOMBRE_CLIENTE })).toHaveCount(
+      0,
+      { timeout: 30000 },
+    );
+    await abrirFichaCliente(proveedor);
+    const seccion = proveedor.getByTestId("seccion-puntox");
+    await expect(
+      seccion.getByText("Tienda en PuntoX · Cancelada. Podés invitarla de nuevo."),
+    ).toBeVisible();
+    await expect(
+      seccion.getByRole("button", { name: /Invitar a PuntoX/ }),
+    ).toBeVisible();
+  });
+
+  test("14.9 la tienda vuelve a solicitar ser cliente → el vínculo queda pendiente", async () => {
+    test.setTimeout(180_000);
+    await irAMisProveedores(tienda);
+    await tienda.getByRole("button", { name: "Buscar proveedor por CUIT" }).click();
+    const modal = tienda.getByRole("dialog");
+    await modal.getByLabel("CUIT del proveedor").fill(E2E_PROVEEDOR.cuit);
+    const respuesta = esperarGet(
+      tienda,
+      "/api/marketplace/proveedores/buscar",
+      soloDigitos(E2E_PROVEEDOR.cuit),
+    );
+    await modal.getByRole("button", { name: "Buscar", exact: true }).click();
+    await respuesta;
+    // Cancelado: se puede volver a solicitar
+    await expect(modal.getByText("Tu vínculo con este proveedor:")).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(modal.getByText(/^Cancelado/)).toBeVisible(); // con el motivo: "Cancelado: Prueba E2E"
+    await modal.getByRole("button", { name: "Solicitar ser cliente" }).click();
+
+    // Sucursal, mensaje y proveedor local (se sugiere el que ya quedó asociado)
+    await expect(modal.getByText("Tu proveedor en PuntoX")).toBeVisible({
+      timeout: 15000,
+    });
+    const enviar = modal.getByRole("button", { name: "Enviar solicitud" });
+    await expect(enviar).toBeDisabled(); // falta la sucursal
+    await elegirOpcion(tienda, "Elegí la sucursal que recibe", SUCURSAL);
+    await modal.getByLabel(/Mensaje para el proveedor/).fill("Solicitud de la prueba E2E");
+    await expect(enviar).toBeEnabled();
+    const post = esperarMetodo(tienda, "POST", "/api/marketplace/vinculos");
+    await enviar.click();
+    const r = await post;
+    expect([200, 201], await r.text()).toContain(r.status());
+    await expect(tienda.getByText("Solicitud enviada").first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(tienda.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+
+    // Es la misma fila del vínculo, ahora pendiente
+    await expect(
+      fila(tienda, NOMBRE_PROVEEDOR).getByText("Pendiente", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    const vinculos = await vinculosConElProveedor();
+    expect(vinculos.filter((v) => v.estado === "PENDIENTE")).toHaveLength(1);
+  });
+
+  test("14.10 el proveedor aprueba la solicitud asociando el cliente sugerido por CUIT", async () => {
+    test.setTimeout(180_000);
+    await irAVinculos(proveedor, "Solicitudes");
+    const solicitud = fila(proveedor, E2E_TENANT.tenantName);
+    await expect(solicitud).toBeVisible({ timeout: 30000 });
+    await expect(solicitud).toContainText("Solicitud"); // origen
+    await expect(solicitud).toContainText("30-71500001-2"); // CUIT de la tienda
+
+    await solicitud.getByRole("button", { name: "Aprobar" }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Aprobar solicitud")).toBeVisible({ timeout: 15000 });
+    // Se sugiere el cliente con el mismo CUIT: viene elegido
+    await expect(
+      modal.getByText("Sugeridos por tener el mismo CUIT que la tienda."),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      modal.getByRole("radio", { name: new RegExp(NOMBRE_CLIENTE) }),
+    ).toBeChecked();
+    const patch = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/vinculos");
+    await modal.getByRole("button", { name: "Aprobar", exact: true }).click();
+    const r = await patch;
+    expect(r.status(), await r.text()).toBe(200);
+    await expect(proveedor.getByText("Solicitud aprobada").first()).toBeVisible({
+      timeout: 15000,
+    });
+
+    // Quedó vinculada al mismo cliente
+    await irAVinculos(proveedor, "Tiendas vinculadas");
+    const filaProveedor = fila(proveedor, NOMBRE_CLIENTE);
+    await expect(filaProveedor).toBeVisible({ timeout: 30000 });
+    await expect(filaProveedor.getByText("Vinculada", { exact: true })).toBeVisible();
+
+    // La tienda lo ve vinculado otra vez
+    await irAMisProveedores(tienda);
+    await expect(
+      fila(tienda, NOMBRE_PROVEEDOR).getByText("Vinculado", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+  });
+});

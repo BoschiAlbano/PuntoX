@@ -121,3 +121,21 @@ describe("caja y supervisión de caja (CAJA-002 T13)", () => {
     ]);
   });
 });
+
+describe("vínculos comerciales (PROV-003 T03)", () => {
+  it("/compras/marketplace pide marketplace:page y no compras:page", () => {
+    expect(getPermisosForRoute("/compras/marketplace/proveedores")).toEqual(["marketplace:page"]);
+    expect(getPermisosForRoute("/compras/marketplace/vincular/abc")).toEqual(["marketplace:page"]);
+    expect(getPermisosForRoute("/compras")).toEqual(["compras:page"]);
+    expect(tienePermisoParaRuta(["compras:page"], "/compras/marketplace/proveedores")).toBe(false);
+    expect(tienePermisoParaRuta(["marketplace:page"], "/compras/marketplace/proveedores")).toBe(true);
+  });
+
+  it("/portal-proveedor/vinculos pide vinculos:page", () => {
+    expect(getPermisosForRoute("/portal-proveedor/vinculos")).toEqual(["vinculos:page"]);
+    expect(tienePermisoParaRuta(["ventas:page"], "/portal-proveedor/vinculos")).toBe(false);
+    expect(tienePermisoParaRuta(["vinculos:page"], "/portal-proveedor/vinculos")).toBe(true);
+    // El perfil comercial sigue sin permiso de módulo (lo ve solo el administrador)
+    expect(getPermisosForRoute("/portal-proveedor/perfil")).toBeNull();
+  });
+});

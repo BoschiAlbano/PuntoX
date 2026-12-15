@@ -36,6 +36,15 @@ export const clienteAdapter = (data: any): Cliente => {
         ? Number(data.DiasAtrasoCtaCte)
         : undefined,
     EstaEliminado: Boolean(data.EstaEliminado),
+    // Solo viene para proveedores; si no, no se agrega la clave
+    ...(data.VinculoPuntoX !== undefined && {
+      VinculoPuntoX: data.VinculoPuntoX
+        ? {
+            id: Number(data.VinculoPuntoX.id),
+            estado: String(data.VinculoPuntoX.estado),
+          }
+        : null,
+    }),
   };
 };
 

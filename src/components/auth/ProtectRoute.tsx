@@ -112,6 +112,14 @@ export default function ProtectRoute({
       return;
     }
 
+    // Aceptar una invitación (SPEC-PROV-003, R4): se llega desde un link, así que
+    // no se redirige en silencio; la pantalla muestra lo que responde la API
+    // ("Esta función es solo para tiendas" o la falta de permiso).
+    if (pathname?.startsWith("/compras/marketplace/vincular/")) {
+      setAuthorized(true);
+      return;
+    }
+
     // Pantalla de otro tipo de comercio, o de administrador sin serlo (SPEC-PROV-002)
     const isAllowed =
       rutaPermitida(tipoComercio, pathname) &&

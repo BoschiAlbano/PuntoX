@@ -117,8 +117,13 @@ async function json<T>(respuesta: Promise<Response>): Promise<T> {
     return (await r.json()) as T;
   } catch {
     // El navegador puede descartar el cuerpo si la pantalla vuelve a pedir la misma ruta:
-    // se repite el GET con la misma sesión
-    const otra = await r.frame().page().request.get(r.url());
+    // se repite el GET con la misma sesión y la misma sucursal (sin el header
+    // x-sucursal-id, las rutas del dashboard responden 400 "Sucursal no especificada")
+    const sucursal = r.request().headers()["x-sucursal-id"];
+    const otra = await r
+      .frame()
+      .page()
+      .request.get(r.url(), sucursal ? { headers: { "x-sucursal-id": sucursal } } : undefined);
     expect(otra.status(), `${r.url()}: ${await otra.text()}`).toBe(200);
     return (await otra.json()) as T;
   }

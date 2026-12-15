@@ -7,9 +7,9 @@
  * - Un link anulado, o de un comprobante dado de baja, no se distingue de uno
  *   que nunca existió (R3).
  */
-import { randomBytes } from "crypto";
 import prisma from "@/DB/prisma";
 import { createError } from "@/lib/errors/types";
+import { generarTokenPublico } from "@/lib/utils/tokenPublico";
 import { evaluarCompartible } from "./compartible";
 
 export {
@@ -38,11 +38,6 @@ export interface EnlaceResuelto {
   enlaceId: bigint;
   tenantId: bigint;
   comprobanteId: bigint;
-}
-
-/** Código nuevo (R2): 16 bytes aleatorios en base64url, 22 caracteres. */
-function generarToken(): string {
-  return randomBytes(16).toString("base64url");
 }
 
 /** El link no anulado del comprobante de ese comercio, o `null`. */
@@ -112,7 +107,7 @@ export async function crearOReutilizarEnlace(
       data: {
         TenantId: tenantId,
         ComprobanteId: comprobanteId,
-        Token: generarToken(),
+        Token: generarTokenPublico(),
         UsuarioId: usuarioId,
       },
       select: { Token: true },

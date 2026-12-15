@@ -14,6 +14,7 @@ Directorio de proveedores del comercio y su cuenta corriente: lo que se les comp
 2. **Desactivar y reactivar**: `DELETE ?Id=` alterna `EstaEliminado`. Con `&permanente=true` borra de verdad, solo si ya estaba desactivado y no tiene compras ni movimientos (si los tiene, responde 409 con un mensaje claro, `ejecutarBorradoFisico`).
 3. **Edición**: `GET ?Id=` trae ese proveedor (antes se ignoraba y la pantalla mostraba el primero de la lista).
 4. **Cuenta corriente**: una compra pagada a cuenta corriente suma deuda; un pago la reduce. El saldo es lo que se le debe al proveedor.
+5. **Proveedor en PuntoX** (SPEC-PROV-003): `Proveedor.ProveedorTenantId` asocia el proveedor de la tienda con su comercio en PuntoX (uno por tienda y comercio). Se completa al aceptar una invitación o al solicitar el vínculo: se reutiliza el ya asociado, se elige uno con el mismo CUIT (para no partir el historial de compras) o se crea con los datos del proveedor. Al cancelar el vínculo la asociación queda. Ver [vinculos-comerciales.md](vinculos-comerciales.md).
 
 ## 2. Datos (Prisma)
 

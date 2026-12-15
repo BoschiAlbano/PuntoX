@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-003` |
-| **Versión** | `1.2.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.2.3` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados el 15/12/2026. 🟢 **Implementada y cerrada el 15/12/2026** (pendiente de commit) |
+| **Fecha de actualización** | 2026-12-15 |
 | **Módulos relacionados** | Portal del proveedor, Marketplace (tienda), Clientes, Proveedores, Permisos, Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 6, etapa 1 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `VINC-1` y, con las specs 8 y 12, de `VINC-3` |
@@ -16,11 +16,13 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D12 propuestas y preguntas Q1 a Q5. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D12 y Q1 a Q5 tal como se propusieron. |
 | 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. D2 decía que lo que habilita cada estado lo definen las specs 7 y 8, y ninguna decía qué pasa con lo que ya estaba facturado o en camino. Nueva R11 (`VINC-3`): el estado del vínculo solo frena **lo nuevo**; lo ya facturado sigue su camino (entrega, cobro, recepción, pagos y NC). Escenarios nuevos. |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
+| 1.2.2 | 2026-12-15 | **Plan aprobado** (15/12/2026). Correcciones de hecho del relevamiento sobre `1d1660c`: E3 y E9 (los permisos `vinculos` y `marketplace` no existían: los crea esta spec, con `tipos`), `Canal` en `InvitacionVinculo`, relación de `Proveedor.ProveedorTenantId`, ruta pública en `/api/publico/invitaciones/[token]`, archivos de §9. Decisiones de Albano D13 a D17 (PQ1 a PQ5 del plan): mail faltante, CUIT sin cargar, número comercial, invitación sobre un par ya vinculado y `callbackUrl`. |
+| 1.2.3 | 2026-12-15 | **Cierre de la spec, sin cambiar decisiones.** Queda 🟢 implementada. Correcciones de hecho: la regla del CUIT vive en `src/lib/vinculos/cuit.ts` (sin dependencias de Node, la usan servidor y navegador) y el generador del token en `src/lib/utils/tokenPublico.ts`; el esquema de la tienda va en `src/lib/validations/marketplace.schema.ts`; `crearCliente()` en `src/lib/clientes/`. Ajustes aceptados: ruta extra `GET /api/marketplace/sucursales` (`marketplace:get`) para elegir la sucursal de entrega sin el permiso de Sucursales; `ProtectRoute` no redirige `/compras/marketplace/vincular/*` para que el proveedor que abre el link vea el 403 de la API (escenario de §6; con D5 de la spec 2, que redirige en silencio, el escenario no se cumplía); `GET /api/portal-proveedor/invitaciones` acepta `?q=`; los clientes creados desde una tienda llevan apellido `"-"` (obligatorio). Los dos escenarios con pedidos (R11) quedan para las specs 8 y 12 con `puedePedir()`. E2E: fase 14 nueva. |
 
 ---
 
@@ -49,13 +51,13 @@ Relevado el 04/12/2026:
 |---|---|---|
 | E1 | El cliente es `Persona` + `Persona_Cliente`. El CUIT va en `Persona.Dni` (7 u 8 dígitos para DNI, 11 para CUIT). `Persona_Cliente` tiene la lista de precios, la cuenta corriente (`ActivarCtaCte`, `TieneLimiteCompra`, `MontoMaximoCtaCte`) y, con la spec 3, `DiasPlazoPago`. | `prisma/schema.prisma` (`Persona`, `Persona_Cliente`) |
 | E2 | El proveedor de una tienda es `Proveedor`: razón social, CUIT, dirección, mail, **localidad y condición IVA obligatorias**. No tiene relación con otro comercio de PuntoX. | `prisma/schema.prisma` (`Proveedor`) |
-| E3 | Los datos del comercio están en `Configuracion`: razón social, nombre de fantasía, CUIT, dirección, email, teléfono; localidad y condición IVA **opcionales**. | `prisma/schema.prisma` (`Configuracion`) |
+| E3 | Los datos del comercio están en `Configuracion`: razón social, nombre de fantasía, CUIT, dirección, email, teléfono y logo (`Foto`); email, localidad y condición IVA **opcionales**. Un comercio nuevo queda con CUIT `00000000000` hasta que carga el suyo. | `prisma/schema.prisma` (`Configuracion`), `register-tenant.ts` |
 | E4 | **No hay registro público de comercios**: solo el superadmin da de alta (`registerTenant`). | SPEC-PROV-002 E1 |
 | E5 | El proxy manda al login a quien entra sin sesión, con `callbackUrl`, y el login vuelve a esa página. | `src/proxy.ts:101,180`, `CredentialsForm.tsx:159,399` |
 | E6 | Ya hay links públicos con token: `EnlaceComprobante` (16 bytes aleatorios en base64url, nunca el Id) y la página `/c/[token]`. | SPEC-COMP-002, `src/app/c/[token]` |
 | E7 | Notificaciones in-app con `notificarAdministradores()` y envío de emails. | `src/lib/notificaciones/notificar.ts:62`, `src/lib/email` |
 | E8 | Límite de pedidos por IP para rutas públicas. | `src/lib/rateLimit.ts` |
-| E9 | Con la spec 2: `Tenant.Tipo`, `PerfilProveedor` (descripción), `modulos.ts`, `getAuthContext({ tipoComercio })` y los nombres de módulo `vinculos` (proveedor) y `marketplace` (tienda). | [SPEC-PROV-002](../tenant-proveedor/spec.md) §5.5 |
+| E9 | Con la spec 2: `Tenant.Tipo`, `PerfilProveedor` (descripción), `modulos.ts` (prefijos `/portal-proveedor` y `/compras/marketplace`) y `getAuthContext({ tipoComercio })`. Los módulos `vinculos` y `marketplace` solo están **reservados** (1.2.2): los crea esta spec. | [SPEC-PROV-002](../tenant-proveedor/spec.md) §5.5 |
 
 ---
 
@@ -99,6 +101,11 @@ Relevado el 04/12/2026:
 | D10 | Qué ve cada uno | El proveedor ve de la tienda sus datos fiscales y de contacto (de su `Configuracion`) y la sucursal de entrega (nombre y dirección). La tienda ve del proveedor su perfil público (D6). **Nada más**: ni stock, ni ventas, ni clientes del otro (regla 5 de §8.3 del borrador). | ✅ Aprobada |
 | D11 | Avisos | Con `notificarAdministradores()`: al proveedor, solicitud nueva, invitación aceptada (o pendiente por CUIT distinto) y vínculo cancelado por la tienda; a la tienda, solicitud aprobada o rechazada, vínculo suspendido, bloqueado o reactivado. | ✅ Aprobada |
 | D12 | Permisos | Módulo `vinculos` (proveedor): `vinculos:page`, `:get` y `:set`. Módulo `marketplace` (tienda): `marketplace:page`, `:get` y `:set`; esta spec lo crea con "Mis proveedores", y las specs 7 y 8 suman sus pantallas bajo el mismo módulo. Los dos los tiene el Administrador de su tipo. Todas las rutas de `/api/portal-proveedor/*` piden `PROVEEDOR` y las de `/api/marketplace/*` piden `TIENDA`. | ✅ Aprobada |
+| D13 | Mail faltante (1.2.2) | El mail es obligatorio en `Proveedor` y en el cliente, y opcional en `Configuracion`: si falta, quien hace la acción lo completa en el mismo paso, como la localidad y la condición IVA (la tienda al aceptar o solicitar; el proveedor al aprobar). Si al crear el cliente el mail ya lo usa otro cliente del proveedor: 409 "Ya tenés un cliente con ese mail: asociá la solicitud a ese cliente". | ✅ Aprobada (15/12/2026) |
+| D14 | CUIT sin cargar (1.2.2) | Un CUIT que no pasa el dígito verificador cuenta como sin CUIT: la búsqueda nunca encuentra a ese proveedor, y la tienda sin CUIT válido no puede solicitar ni aceptar (400 "Cargá el CUIT de tu comercio en Configuración para vincularte con proveedores"). | ✅ Aprobada (15/12/2026) |
+| D15 | Número comercial (1.2.2) | "Todavía no uso PuntoX" usa `NEXT_PUBLIC_WHATSAPP_COMERCIAL`; si no está, `NEXT_PUBLIC_WHATSAPP_RENOVACION`; si tampoco, el botón se reemplaza por "Pedile a tu proveedor que te ayude a darte de alta en PuntoX". | ✅ Aprobada (15/12/2026) |
+| D16 | Invitación sobre un par ya vinculado (1.2.2) | Si la tienda ya tiene un vínculo con ese proveedor (por otro cliente): `APROBADO`, `SUSPENDIDO` o `BLOQUEADO` → 409 "Ya estás vinculado con este proveedor" y la invitación no se usa; `PENDIENTE` → la invitación lo resuelve como D4; `RECHAZADO` o `CANCELADO` → reutiliza la fila (D2). | ✅ Aprobada (15/12/2026) |
+| D17 | Volver del login (1.2.2) | El `callbackUrl` del login rechaza `\` y caracteres de control, además de `//` (redirección abierta). | ✅ Aprobada (15/12/2026) |
 
 ---
 
@@ -185,9 +192,9 @@ Las relaciones con `Tenant` (las dos), `Persona_Cliente` y `Sucursal` van como e
 | `/api/marketplace/proveedores/buscar` | GET | `marketplace:get` | Tienda | `?cuit=`: perfil público del proveedor y el estado del vínculo, si hay (D6). Con límite por usuario. |
 | `/api/marketplace/vinculos` | GET · POST · PATCH | `marketplace:get` / `marketplace:set` | Tienda | Mis vínculos; `POST { proveedorTenantId, sucursalEntregaId, mensaje?, proveedorLocal }` solicita (D6, D7); `PATCH { id, accion: CANCELAR \| CAMBIAR_SUCURSAL, ... }`. |
 | `/api/marketplace/invitaciones/[token]` | GET · POST | `marketplace:get` / `marketplace:set` | Tienda | Ver la invitación y aceptarla con `{ sucursalEntregaId, proveedorLocal }` (D4, D7). |
-| `/api/invitaciones/[token]` | GET | Pública | — | Nombre y logo del proveedor y vigencia (D5). Con límite por IP (E8). No devuelve datos del cliente invitado. |
+| `/api/publico/invitaciones/[token]` | GET | Pública | — | Nombre y logo del proveedor y vigencia (D5). Con límite por IP (E8). No devuelve datos del cliente invitado. |
 
-Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.test.ts` y a `tipo-comercio-rutas.test.ts`. `/invitacion/[token]` y su API se suman a las rutas públicas del proxy.
+Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.test.ts` y a `tipo-comercio-rutas.test.ts`. `/invitacion/[token]` se suma a las rutas públicas del proxy (`/api` ya lo es). `InvitacionVinculo` lleva además `Canal` (`WHATSAPP`, `EMAIL` o `LINK`; 1.2.2).
 
 ### 5.3 Reglas
 
@@ -343,7 +350,7 @@ Feature: Vínculos comerciales
 
 ```
 pnpm test
-npx vitest run src/lib/vinculos src/app/api/portal-proveedor src/app/api/marketplace src/app/api/invitaciones src/lib/constants src/lib/tenant
+npx vitest run src/lib/vinculos src/app/api/portal-proveedor src/app/api/marketplace src/app/api/publico/invitaciones src/lib/constants src/lib/tenant
 npx tsc --noEmit
 npx eslint src --quiet
 pnpm prisma:migrate        # vínculos, invitaciones y Proveedor.ProveedorTenantId (la aplica el líder)
@@ -358,7 +365,7 @@ pnpm prisma:migrate        # vínculos, invitaciones y Proveedor.ProveedorTenant
 | `prisma/schema.prisma` + migración `…_vinculos_comerciales` | §5.1. |
 | `src/lib/vinculos/estados.ts`, `invitacion.ts`, `proveedorLocal.ts`, `clienteDesdeTienda.ts` (nuevos) | D2 a D8, funciones puras donde se pueda. |
 | `src/lib/validations/vinculos.schema.ts` (nuevo) | Zod de las rutas. |
-| `src/app/api/portal-proveedor/vinculos`, `.../invitaciones`, `src/app/api/marketplace/vinculos`, `.../invitaciones/[token]`, `.../proveedores/buscar`, `src/app/api/invitaciones/[token]` (nuevos) | §5.2. |
+| `src/app/api/portal-proveedor/vinculos`, `.../invitaciones`, `src/app/api/marketplace/vinculos`, `.../invitaciones/[token]`, `.../proveedores/buscar`, `src/app/api/publico/invitaciones/[token]` (nuevos) | §5.2. |
 | `src/lib/constants/permissions.ts`, `src/lib/tenant/modulos.ts`, `Sidebar.tsx`, `src/proxy.ts` | Módulos, menú y ruta pública. |
 | `src/app/(dashboard)/portal-proveedor/vinculos`, `src/app/(dashboard)/compras/marketplace/proveedores`, `.../vincular/[token]`, `src/app/invitacion/[token]` (nuevos) | Pantallas. |
 | Ficha y listado de clientes (`ClienteForm.tsx` y la tabla de clientes) | Sección "PuntoX" e indicador, solo para proveedores (por `modulos.ts`). |

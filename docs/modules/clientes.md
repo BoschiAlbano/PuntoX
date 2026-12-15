@@ -16,6 +16,8 @@ Clientes del comercio, sus datos fiscales y su cuenta corriente: ventas a crédi
 6. **Consumidor Final**: cliente por defecto del punto de venta; nunca puede comprar a cuenta corriente ni tener plazo. Se reconoce por nombre y apellido ("Consumidor" "Final"; `src/lib/clientes/consumidorFinal.ts`), así que un cliente real con ese nombre se trata como el genérico.
 7. **Desactivar y reactivar**: `DELETE ?Id=` alterna `EstaEliminado`; `&permanente=true` borra de verdad solo si estaba desactivado y no tiene comprobantes (si no, 409).
 8. **Edición**: `GET ?Id=` trae ese cliente con condición de IVA, ubicación, cuenta corriente y plazo (antes se ignoraba y se editaba otro).
+9. **Alta en un solo lugar**: `crearCliente()` (`src/lib/clientes/crearCliente.ts`) tiene la lógica del `POST /api/clientes` (validaciones, mail único por comercio, reglas del plazo) y la reutiliza la aprobación de un vínculo cuando el proveedor crea el cliente con los datos de la tienda (SPEC-PROV-003). Esos clientes se crean con apellido `"-"` (la tienda es un comercio y el apellido es obligatorio).
+10. **Comercio proveedor** (SPEC-PROV-003): la ficha suma la sección **"PuntoX"** (estado del vínculo con la tienda o "Invitar a PuntoX") y el listado, el chip **"En PuntoX"**; la API devuelve `VinculoPuntoX` solo a los proveedores. Ver [vinculos-comerciales.md](vinculos-comerciales.md).
 
 ## 2. Plazo de pago y deuda vencida (SPEC-CTA-001)
 

@@ -49,7 +49,11 @@ vi.mock("@/store/useUserStore", () => ({
       estado.permisos === null ||
       (ruta.startsWith("/caja")
         ? estado.permisos.includes("caja:page")
-        : estado.permisos.includes("ventas:page")),
+        : ruta.startsWith("/portal-proveedor/vinculos")
+          ? estado.permisos.includes("vinculos:page")
+          : ruta.startsWith("/compras/marketplace")
+            ? estado.permisos.includes("marketplace:page")
+            : estado.permisos.includes("ventas:page")),
     tenant: { OnboardingCompleto: true, Tipo: estado.tipo }, // sin esto los links apuntan a "#"
     isSuperAdmin: estado.superAdmin,
     // `permisos = null` simula un ADMINISTRADOR (acceso a todo)
@@ -211,6 +215,51 @@ describe("Sidebar", () => {
       estado.superAdmin = true;
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
       expect(seccionProveedor()).not.toBeNull();
+    });
+
+    it("un proveedor ve 'Tiendas vinculadas' y no 'Mis proveedores' (PROV-003)", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      expect(
+        await screen.findByRole("link", { name: /tiendas vinculadas/i }),
+      ).toHaveAttribute("href", "/portal-proveedor/vinculos");
+      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      expect(await screen.findByRole("link", { name: /^compras$/i })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /mis proveedores/i })).toBeNull();
+    }, 20_000);
+
+    it("una tienda ve 'Mis proveedores' bajo Compras y no 'Tiendas vinculadas' (PROV-003)", async () => {
+      estado.tipo = "TIENDA";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      expect(
+        await screen.findByRole("link", { name: /mis proveedores/i }),
+      ).toHaveAttribute("href", "/compras/marketplace/proveedores");
+      expect(screen.queryByText(/tiendas vinculadas/i)).toBeNull();
+    });
+
+    it("un empleado de un proveedor con vinculos:page ve la sección Proveedor sin 'Perfil comercial'", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = ["vinculos:page"];
+      estado.admin = false;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      expect(
+        await screen.findByRole("link", { name: /tiendas vinculadas/i }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/perfil comercial/i)).toBeNull();
+    });
+
+    it("un empleado de una tienda sin marketplace:page no ve 'Mis proveedores'", async () => {
+      estado.tipo = "TIENDA";
+      estado.permisos = ["ventas:page"];
+      estado.admin = false;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      // `ventas:page` no abre `/compras/marketplace` en el mapeo (aquí simulado por permiso)
+      expect(screen.queryByText(/mis proveedores/i)).toBeNull();
     });
 
     it("un empleado de un proveedor no ve la sección Proveedor", () => {

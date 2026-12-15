@@ -19,6 +19,15 @@ import { clienteListAdapter } from "@/lib/adapters/cliente.adapter";
 import { Cliente } from "@/lib/validations/cliente.schema";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
 import { useBreadcrumbStore } from "@/store/useBreadcrumbStore";
+import { useUserStore } from "@/store/useUserStore";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
+
+/** Texto del indicador de PuntoX según el estado del vínculo (SPEC-PROV-003, T07). */
+const INDICADOR_PUNTOX: Record<string, { texto: string; clases: string }> = {
+  APROBADO: { texto: "En PuntoX", clases: "bg-[#0066FF]/10 text-[#0066FF]" },
+  SUSPENDIDO: { texto: "En PuntoX · Suspendida", clases: "bg-amber-50 text-amber-600" },
+  BLOQUEADO: { texto: "En PuntoX · Bloqueada", clases: "bg-red-50 text-red-500" },
+};
 
 async function bulkPatchClientes(
   ids: (number | string)[],
@@ -41,6 +50,8 @@ export default function ClienteCRUD() {
   const currency = useCurrency();
   const router = useRouter();
   const queryClient = useQueryClient();
+  // El indicador "En PuntoX" es solo de comercios proveedor
+  const esProveedor = useUserStore((state) => tipoComercioDe(state.tenant?.Tipo) === "PROVEEDOR");
   const { setOverride } = useBreadcrumbStore();
   const [bulkEstadoModal, setBulkEstadoModal] = useState<{
     open: boolean;
@@ -272,6 +283,15 @@ export default function ClienteCRUD() {
                           Inactivo
                         </span>
                       )}
+                      {esProveedor &&
+                        item.VinculoPuntoX &&
+                        INDICADOR_PUNTOX[item.VinculoPuntoX.estado] && (
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${INDICADOR_PUNTOX[item.VinculoPuntoX.estado].clases}`}
+                          >
+                            {INDICADOR_PUNTOX[item.VinculoPuntoX.estado].texto}
+                          </span>
+                        )}
                     </span>
                     {item.Dni && (
                       <span className="text-[11px] font-medium text-slate-500">

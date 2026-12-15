@@ -151,6 +151,30 @@ export const PERMISSION_DEFINITIONS = {
     page: "analiticas:page",
     get: "analiticas:get",
   },
+  /**
+   * Vínculos comerciales del lado proveedor (SPEC-PROV-003, D12). Solo existe para
+   * comercios `PROVEEDOR`: solicitudes, tiendas vinculadas e invitaciones.
+   */
+  VINCULOS: {
+    module: "vinculos",
+    label: "Vínculos comerciales",
+    page: "vinculos:page",
+    get: "vinculos:get",
+    set: "vinculos:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
+   * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
+   * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.
+   */
+  MARKETPLACE: {
+    module: "marketplace",
+    label: "Marketplace",
+    page: "marketplace:page",
+    get: "marketplace:get",
+    set: "marketplace:set",
+    tipos: ["TIENDA"],
+  },
 } as const satisfies Record<string, DefinicionPermiso>;
 
 type PermissionDefinitions = typeof PERMISSION_DEFINITIONS;

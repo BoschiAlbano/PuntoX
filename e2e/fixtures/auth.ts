@@ -1,5 +1,5 @@
 import { test as base } from "@playwright/test";
-import { E2E_TENANT } from "./e2e-tenant";
+import { E2E_PROVEEDOR, E2E_TENANT } from "./e2e-tenant";
 
 import { credenciales } from "./credenciales";
 
@@ -16,6 +16,23 @@ async function loginAsE2ETenant(page: import("@playwright/test").Page) {
     .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
     .click();
   await page.waitForURL(/\/(ventas|dashboard|not-branches)/, {
+    timeout: 25000,
+  });
+}
+
+/**
+ * Login como administrador del comercio proveedor E2E (SPEC-PROV-003, Fase 14).
+ * Usa la misma contraseña que `admin_e2e`. Un comercio recién creado cae en
+ * /onboarding: se lo acepta como destino válido.
+ */
+async function loginAsE2EProveedor(page: import("@playwright/test").Page) {
+  await page.goto("/signin");
+  await page.getByLabel(/nombre de usuario/i).fill(E2E_PROVEEDOR.adminUsername);
+  await page.getByLabel("Contraseña", { exact: true }).fill(credenciales.e2eAdminPassword);
+  await page
+    .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
+    .click();
+  await page.waitForURL(/\/(ventas|dashboard|not-branches|onboarding)/, {
     timeout: 25000,
   });
 }
@@ -38,6 +55,12 @@ type AuthFixtures = {
   e2ePage: import("@playwright/test").Page;
   /** Página autenticada como SuperAdmin. Usar solo en tests de admin panel. */
   superAdminPage: import("@playwright/test").Page;
+  /**
+   * Página autenticada como admin del comercio PROVEEDOR E2E (`admin_prov_e2e`),
+   * en un contexto de navegador propio: se puede usar junto a `e2ePage` (tienda)
+   * sin que se pisen las sesiones.
+   */
+  proveedorPage: import("@playwright/test").Page;
 };
 
 export const test = base.extend<AuthFixtures>({
@@ -50,6 +73,19 @@ export const test = base.extend<AuthFixtures>({
     await loginAsSuperAdmin(page);
     await use(page);
   },
+
+  proveedorPage: async ({ browser }, use, testInfo) => {
+    const context = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+    });
+    const page = await context.newPage();
+    try {
+      await loginAsE2EProveedor(page);
+      await use(page);
+    } finally {
+      await context.close();
+    }
+  },
 });
 
-export { loginAsE2ETenant, loginAsSuperAdmin, credenciales };
+export { loginAsE2ETenant, loginAsE2EProveedor, loginAsSuperAdmin, credenciales };
