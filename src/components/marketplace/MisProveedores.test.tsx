@@ -130,6 +130,37 @@ describe("MisProveedores", () => {
     ).toBeInTheDocument();
   });
 
+  it("'Ver catálogo' solo para vínculos aprobados y suspendidos, hacia la página del proveedor", async () => {
+    simularApi(listar());
+    renderConQuery(<MisProveedores />);
+    await screen.findByText("Proveedor 1");
+
+    const acciones = (id: number) => within(screen.getByTestId(`celda-${id}-acciones`));
+    // El id de la página es el del comercio proveedor (perfil.tenantId), no el del vínculo
+    expect(acciones(1).getByRole("button", { name: /ver el catálogo de proveedor 1/i })).toHaveAttribute(
+      "href",
+      "/compras/marketplace/proveedores/101",
+    );
+    expect(acciones(2).getByRole("button", { name: /ver el catálogo de proveedor 2/i })).toHaveAttribute(
+      "href",
+      "/compras/marketplace/proveedores/102",
+    );
+    // Pendiente, bloqueado y rechazado: nada
+    for (const id of [3, 4, 5]) {
+      expect(acciones(id).queryByRole("button", { name: /ver el catálogo/i })).toBeNull();
+    }
+  });
+
+  it("sin permiso de escritura igual puede ver el catálogo", async () => {
+    permisos.roles = [{ Tipo: "EMPLEADO" }];
+    permisos.permissions = ["marketplace:get", "marketplace:page"];
+    simularApi(listar());
+    renderConQuery(<MisProveedores />);
+    await screen.findByText("Proveedor 1");
+    expect(screen.getByRole("button", { name: /ver el catálogo de proveedor 1/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cancelar/i })).toBeNull();
+  });
+
   it("sin permiso de escritura no hay acciones ni búsqueda", async () => {
     permisos.roles = [{ Tipo: "EMPLEADO" }];
     permisos.permissions = ["marketplace:get", "marketplace:page"];

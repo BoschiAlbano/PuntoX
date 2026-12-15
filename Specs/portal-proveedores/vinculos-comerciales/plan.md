@@ -1,6 +1,6 @@
 # SPEC-PROV-003 — Plan de implementación
 
-> **Estado (15/12/2026):** ✅ **plan APROBADO por Albano el 15/12/2026**, con PQ1 a PQ5 como se propusieron. Las correcciones de hecho y las decisiones se publican en la spec 1.2.2. [Tareas](task.md) aprobadas el 15/12/2026; 🟢 **implementada y ✅ cerrada el 15/12/2026** (spec 1.2.3; pendiente de commit, que se hace cuando Albano lo pida). Parte del código de `master` en `1d1660c` (PROV-002 y CTA-001 integradas), relevado el 15/12/2026. No hay clientes reales: todo corre en DEV y en la base de prueba.
+> **Estado (15/12/2026):** ✅ **plan APROBADO por Albano el 15/12/2026**, con PQ1 a PQ5 como se propusieron. Las correcciones de hecho y las decisiones se publican en la spec 1.2.2. [Tareas](task.md) aprobadas el 15/12/2026; 🟢 **implementada y ✅ cerrada el 15/12/2026** (spec 1.2.3; commit `3199719` en master). Parte del código de `master` en `1d1660c` (PROV-002 y CTA-001 integradas), relevado el 15/12/2026. No hay clientes reales: todo corre en DEV y en la base de prueba.
 
 **Objetivo:** que un comercio `PROVEEDOR` y uno `TIENDA` queden vinculados (invitación del proveedor o solicitud de la tienda), cada uno con su cliente o su proveedor local, con los estados de D2 y los avisos de D11. Sobre esto se apoyan las specs 7, 8 y 18.
 

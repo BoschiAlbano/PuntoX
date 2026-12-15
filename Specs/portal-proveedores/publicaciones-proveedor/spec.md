@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-004` |
-| **Versión** | `1.2.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.2.3` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados el 15/12/2026. 🟢 **Implementada y cerrada el 15/12/2026** |
+| **Fecha de actualización** | 2026-12-15 |
 | **Módulos relacionados** | Portal del proveedor, Artículos, Listas de precios, Stock por sucursal, Marketplace (tienda), Permisos |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 7, etapa 1 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): muestra el disponible de `STOCK-1` y es dueña, con la spec 8, de `STOCK-11`; `TIENDA-1` (lista cerrada de campos) |
@@ -21,6 +21,8 @@
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D11 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D11 y Q1 a Q6 tal como se propusieron. |
 | 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. D5: el disponible también resta lo que lleva el preventista en su carga (`STOCK-1`, spec 19), y un artículo que no descuenta stock se puede publicar, no reserva y no muestra cantidad aunque la publicación diga `EXACTO` (`STOCK-11`). Escenario nuevo. |
+| 1.2.2 | 2026-12-15 | **Plan aprobado** (15/12/2026). Correcciones de hecho del relevamiento sobre `3199719`: E6 y D11 (el módulo `publicaciones` no existía: lo crea esta spec, con `tipos: ["PROVEEDOR"]`), menú "Marketplace" junto a "Mis proveedores" y "Ver catálogo" desde cada vínculo, `/api/marketplace/proveedores/[id]` junto a `buscar`, stock mínimo por sucursal y lista del POS sin lista por defecto, archivos de §9. Decisiones de Albano D12 a D17 (PQ1 a PQ6 del plan). |
+| 1.2.3 | 2026-12-15 | **Cierre** (15/12/2026): implementada con T01 a T10. Migración `20261215140000_publicaciones` aplicada solo en la base de prueba. Unitarios 6519 verdes; fase 14 con 5 tests nuevos (19/19 dos veces); suite completa: 203 pasaron, 1 salteado, 1 falla de login por demora (fase 4 repetida 13/13). Documentado en [publicaciones-proveedor.md](../../../docs/modules/publicaciones-proveedor.md). Sin cambios de decisiones. |
 
 ---
 
@@ -46,10 +48,10 @@ Relevado el 04/12/2026:
 |---|---|---|
 | E1 | `Articulo` es global por comercio: descripción, detalle, código de barras, marca, rubro, foto, IVA, `StockMinimo`, `DescuentaStock`, `TipoVenta` (`UNIDAD` o `PESO`), `EsCombo`, y datos internos (`PrecioCosto`, `Ubicacion`). | `prisma/schema.prisma` (`Articulo`) |
 | E2 | El stock está por sucursal en `ArticuloStock`. | `docs/modules/productos.md` |
-| E3 | Los precios están en `PrecioLista` (artículo × lista, con IVA incluido). `ListaPrecio` tiene `PorDefecto`. El cliente tiene `Persona_Cliente.ListaPrecioId`; sin lista, el POS usa la lista por defecto. | `prisma/schema.prisma` (`ListaPrecio`, `PrecioLista`), `PriceListSelector.tsx` |
+| E3 | Los precios están en `PrecioLista` (artículo × lista, con IVA incluido). `ListaPrecio` tiene `PorDefecto`. El cliente tiene `Persona_Cliente.ListaPrecioId`; sin lista, el POS usa la lista por defecto y, si no hay ninguna marcada, la primera por nombre (1.2.2). El stock mínimo también existe por sucursal (`ArticuloStock.StockMinimo`, que hereda del artículo). | `prisma/schema.prisma` (`ListaPrecio`, `PrecioLista`), `PriceListSelector.tsx` |
 | E4 | La foto está en `Articulo.Foto` y se comparte por código de barras real entre comercios (caché de imágenes). | `docs/modules/productos-cache-imagenes.md` |
 | E5 | `GenericCrud` y `GenericTable` con selección y acciones masivas. | `docs/guias/crud-tablas-genericas.md` |
-| E6 | Con la spec 2: `PerfilProveedor.DepositoPedidosId` (la sucursal que abastece los pedidos) y el nombre de módulo `publicaciones`. Con la spec 6: `VinculoComercial` con sus estados y el módulo `marketplace` de la tienda. | [SPEC-PROV-002](../tenant-proveedor/spec.md), [SPEC-PROV-003](../vinculos-comerciales/spec.md) |
+| E6 | Con la spec 2: `PerfilProveedor.DepositoPedidosId` (la sucursal que abastece los pedidos); el módulo `publicaciones` solo estaba **reservado** y lo crea esta spec (1.2.2). Con la spec 6: `VinculoComercial` con sus estados y el módulo `marketplace` de la tienda. | [SPEC-PROV-002](../tenant-proveedor/spec.md), [SPEC-PROV-003](../vinculos-comerciales/spec.md) |
 
 ---
 
@@ -87,6 +89,12 @@ Relevado el 04/12/2026:
 | D9 | Pantalla del proveedor | `/portal-proveedor/publicaciones` con `GenericCrud`: artículo, unidad de venta, mínimo, múltiplo, visibilidad, stock disponible, precio de la lista por defecto y avisos ("Sin precio en la lista Mayorista", "Artículo dado de baja"). **"Publicar artículos"**: buscar y elegir varios, con una configuración común. Edición en modal. Acciones masivas: pausar, reanudar, cambiar mínimo y múltiplo, cambiar unidad, quitar. En **Artículos**, acción masiva "Publicar para clientes" (solo proveedor). | ✅ Aprobada |
 | D10 | Pantallas de la tienda | **`/compras/marketplace`** ("Marketplace", bajo Compras): el catálogo de todos los proveedores vinculados, con buscador (descripción, marca, código de barras) y filtros por proveedor, marca y rubro, en tarjetas con foto. **`/compras/marketplace/proveedores/[id]`**: el perfil del proveedor, el estado del vínculo y su catálogo con los mismos filtros. Desde "Mis proveedores" (spec 6) se llega a cada página. Sin botón de pedido hasta la spec 8. | ✅ Aprobada |
 | D11 | Permisos | Módulo `publicaciones` (proveedor): `:page`, `:get` y `:set`. La tienda usa `marketplace:page` y `marketplace:get` (spec 6). Rutas de `/api/portal-proveedor/*` con `PROVEEDOR` y de `/api/marketplace/*` con `TIENDA`. | ✅ Aprobada |
+| D12 | Lista cuando la del cliente no sirve (1.2.2) | Si la lista del cliente está dada de baja se usa la lista por defecto; si el proveedor no tiene ninguna por defecto, la primera lista no eliminada por nombre, como el POS. Sin ninguna lista, la tienda no ve nada de ese proveedor y el proveedor ve el aviso "No tenés listas de precios". | ✅ Aprobada (15/12/2026) |
+| D13 | Stock mínimo y rangos (1.2.2) | "Pocas unidades" compara con el stock mínimo del depósito de pedidos y, si no tiene, con el del artículo. Con disponible 0 o menos, "Sin stock" gana; con mínimo 0, nunca "Pocas unidades". Con `EXACTO` se muestran unidades de venta enteras (hacia abajo). | ✅ Aprobada (15/12/2026) |
+| D14 | Orden del catálogo (1.2.2) | `?orden=` admite **A-Z** (por defecto) y **"Más nuevos"** (fecha de publicación). Sin orden por precio (cada proveedor usa una lista distinta); si hace falta, va al ROADMAP. | ✅ Aprobada (15/12/2026) |
+| D15 | Listas que controla el aviso "Sin precio" (1.2.2) | La lista por defecto y las listas de los clientes con vínculo `APROBADO` o `SUSPENDIDO`; un aviso por lista sin precio. El filtro "Con avisos" junta sin precio, artículo dado de baja y por peso o combo (si cambió después de publicarlo). | ✅ Aprobada (15/12/2026) |
+| D16 | E2E ahora (1.2.2) | La fase 14 suma los pasos de publicar, ver el catálogo con su precio, pausar y ver la página del proveedor, sin esperar a la spec 9. | ✅ Aprobada (15/12/2026) |
+| D17 | Proveedor no disponible en el catálogo general (1.2.2) | Con la suscripción bloqueada o el comercio desactivado, sus artículos no aparecen en `/compras/marketplace` y en el filtro de proveedores figura deshabilitado con "(no disponible por ahora)"; su página muestra el mensaje de Q6. | ✅ Aprobada (15/12/2026) |
 
 ---
 

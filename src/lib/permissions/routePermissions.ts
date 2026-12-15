@@ -24,6 +24,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/compras/marketplace": "marketplace:page",
   // Vínculos del proveedor; `/portal-proveedor/perfil` sigue sin permiso (solo administrador).
   "/portal-proveedor/vinculos": "vinculos:page",
+  // Publicaciones del proveedor (PROV-004 T02)
+  "/portal-proveedor/publicaciones": "publicaciones:page",
   "/analiticas": "analiticas:page",
   "/configuracion": "configuracion:page",
   "/empleados": "empleados:page",
@@ -43,6 +45,7 @@ export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "compras:page": "Compras",
   "marketplace:page": "Mis proveedores",
   "vinculos:page": "Tiendas vinculadas",
+  "publicaciones:page": "Publicaciones",
   "analiticas:page": "Analíticas",
   "configuracion:page": "Configuración",
   "empleados:page": "Empleados",

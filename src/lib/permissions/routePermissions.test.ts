@@ -138,4 +138,11 @@ describe("vínculos comerciales (PROV-003 T03)", () => {
     // El perfil comercial sigue sin permiso de módulo (lo ve solo el administrador)
     expect(getPermisosForRoute("/portal-proveedor/perfil")).toBeNull();
   });
+
+  it("PROV-004: /portal-proveedor/publicaciones pide publicaciones:page", () => {
+    expect(getPermisosForRoute("/portal-proveedor/publicaciones")).toEqual(["publicaciones:page"]);
+    expect(tienePermisoParaRuta(["vinculos:page"], "/portal-proveedor/publicaciones")).toBe(false);
+    expect(tienePermisoParaRuta(["publicaciones:page"], "/portal-proveedor/publicaciones")).toBe(true);
+    expect(tienePermisoParaRuta(["marketplace:page"], "/compras/marketplace")).toBe(true);
+  });
 });

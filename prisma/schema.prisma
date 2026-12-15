@@ -50,6 +50,43 @@ enum CanalInvitacion {
   LINK
 }
 
+/// Quién ve una publicación (SPEC-PROV-004 D2). PUBLICA la agrega SPEC-PROV-011.
+enum VisibilidadPublicacion {
+  SOLO_CLIENTES
+  PAUSADA
+}
+
+/// Cómo ve la tienda el stock de una publicación (SPEC-PROV-004 D5)
+enum MostrarStock {
+  EXACTO
+  RANGO
+}
+
+/// Artículo publicado por un proveedor para sus clientes (SPEC-PROV-004 D1).
+/// No copia datos del artículo: descripción, foto, precio e IVA se leen del artículo.
+model PublicacionArticulo {
+  Id                   BigInt                 @id @default(autoincrement())
+  /// El comercio proveedor
+  TenantId             BigInt
+  ArticuloId           BigInt                 @unique
+  Visibilidad          VisibilidadPublicacion @default(SOLO_CLIENTES)
+  NombreUnidadVenta    String                 @default("Unidad") @db.VarChar(30)
+  UnidadesPorBulto     Int                    @default(1)
+  CantidadMinima       Int                    @default(1)
+  MultiploVenta        Int                    @default(1)
+  MostrarStock         MostrarStock           @default(RANGO)
+  PermitePedirSinStock Boolean                @default(false)
+  /// Si está vacía, se muestra Articulo.Detalle
+  DescripcionLarga     String?                @db.VarChar(2000)
+  FechaPublicacion     DateTime               @default(now())
+  FechaActualizacion   DateTime               @updatedAt
+  EstaEliminado        Boolean                @default(false)
+  Tenant               Tenant                 @relation(fields: [TenantId], references: [Id], onDelete: Restrict)
+  Articulo             Articulo               @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
+
+  @@index([TenantId, Visibilidad, EstaEliminado])
+}
+
 /// Proveedor ↔ tienda (SPEC-PROV-003 D1). Un vínculo por par.
 model VinculoComercial {
   Id                BigInt           @id @default(autoincrement())
@@ -180,6 +217,8 @@ model Tenant {
   InvitacionesVinculo   InvitacionVinculo[]         @relation("InvitacionVinculoProveedor")
   /// Proveedores locales de otras tiendas asociados a este comercio (SPEC-PROV-003 D7)
   ProveedoresLocales    Proveedor[]                 @relation("ProveedorEnPuntoX")
+  /// Artículos publicados para sus clientes (SPEC-PROV-004)
+  Publicaciones         PublicacionArticulo[]
 
   @@index([PlanId])
 }
@@ -339,6 +378,7 @@ model Articulo {
   Precios              PrecioLista[]
   PromocionesCantidad  PromocionCantidad[]
   ArticulosCombo       ArticuloComboItem[]  @relation("ComboParent")
+  Publicacion          PublicacionArticulo?
   CombosQueIntegra     ArticuloComboItem[]  @relation("ComboComponent")
 
   @@index([TenantId])

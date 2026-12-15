@@ -1,7 +1,9 @@
 "use client";
 
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
-import GenericCrud from "@/components/shared/GenericCrud";
+import GenericCrud, {
+  type BulkSelectionContext,
+} from "@/components/shared/GenericCrud";
 import { Producto } from "@/lib/validations/producto.schema";
 import { Chip, Skeleton, Tooltip } from "@heroui/react";
 import { productoListAdapter } from "@/lib/adapters/producto.adapter";
@@ -24,6 +26,11 @@ import { ProductoCard } from "./ProductoCard";
 import { BulkPrintBarcodesModal } from "./BulkPrintBarcodesModal";
 import { useBreadcrumbStore } from "@/store/useBreadcrumbStore";
 import { usePlanFeatures } from "@/hooks/usePlanFeatures";
+import {
+  PublicarArticulosModal,
+  type ArticuloElegible,
+} from "@/components/portal-proveedor/publicaciones/PublicarArticulosModal";
+import { usePermisoPublicar } from "@/components/portal-proveedor/publicaciones/usePublicaciones";
 
 function ProductoPreviewContent({ item }: { item: Producto }) {
   const currency = useCurrency();
@@ -269,6 +276,13 @@ export default function ProductoCRUD() {
     items: Producto[];
     clearSelection?: () => void;
   }>({ open: false, items: [] });
+  // "Publicar para clientes": solo comercios proveedor con `publicaciones:set`
+  const { esProveedor, puedePublicar } = usePermisoPublicar();
+  const [publicarModal, setPublicarModal] = useState<{
+    open: boolean;
+    articulos: ArticuloElegible[];
+    clearSelection?: () => void;
+  }>({ open: false, articulos: [] });
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [togglingId, setTogglingId] = useState<number | string | null>(null);
 
@@ -410,6 +424,24 @@ export default function ProductoCRUD() {
               });
             },
           },
+          ...(esProveedor && puedePublicar
+            ? [
+                {
+                  key: "publicar-clientes",
+                  label: "Publicar para clientes",
+                  onAction: (ctx: BulkSelectionContext<Producto>) => {
+                    setPublicarModal({
+                      open: true,
+                      articulos: ctx.items.map((p) => ({
+                        id: Number(p.Id),
+                        descripcion: p.Descripcion,
+                      })),
+                      clearSelection: ctx.clearSelection,
+                    });
+                  },
+                },
+              ]
+            : []),
         ]}
         transformer={(item) => productoListAdapter(item)}
         additionalInvalidateQueryKeys={["producto-detail", "global-search-products"]}
@@ -635,6 +667,15 @@ export default function ProductoCRUD() {
           invalidateProductos();
         }}
       />
+
+      {esProveedor && puedePublicar && (
+        <PublicarArticulosModal
+          isOpen={publicarModal.open}
+          onClose={() => setPublicarModal({ open: false, articulos: [] })}
+          preseleccion={publicarModal.articulos}
+          onPublicado={() => publicarModal.clearSelection?.()}
+        />
+      )}
 
       <BulkPrintBarcodesModal
         isOpen={bulkPrintModal.open}

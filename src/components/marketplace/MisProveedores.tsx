@@ -6,8 +6,9 @@
  * proveedor por CUIT, cancelar y cambiar la sucursal de entrega.
  */
 import { useCallback, useEffect, useMemo, useState, type Key } from "react";
+import Link from "next/link";
 import { Button, Chip, Select, SelectItem, Tooltip } from "@heroui/react";
-import { AlertTriangle, Building2, Search, XCircle } from "lucide-react";
+import { AlertTriangle, Building2, Search, Store, XCircle } from "lucide-react";
 import GenericTable, { type Column } from "@/components/shared/GenericTable";
 import { useMisVinculos, type VinculoTiendaDto } from "@/hooks/useMarketplace";
 import { useUserStore } from "@/store/useUserStore";
@@ -22,6 +23,7 @@ import {
   nombreProveedor,
   sePuedeCambiarSucursal,
   sePuedeCancelar,
+  sePuedeVerCatalogo,
   textoEstado,
 } from "./presentacion";
 
@@ -88,10 +90,40 @@ export default function MisProveedores() {
 
   const acciones = useCallback(
     (v: FilaVinculo, conTexto: boolean) => {
-      if (!puedeEscribir) return null;
       const nombre = nombreProveedor(v.proveedor);
+      // El catálogo es de solo lectura: lo ve también quien no puede escribir (D7, Q4)
+      const verCatalogo = sePuedeVerCatalogo(v.estado) && v.proveedor && (
+        conTexto ? (
+          <Button
+            as={Link}
+            href={`/compras/marketplace/proveedores/${v.proveedor.tenantId}`}
+            size="sm"
+            variant="flat"
+            color="primary"
+            startContent={<Store size={14} aria-hidden />}
+            aria-label={`Ver el catálogo de ${nombre}`}
+          >
+            Ver catálogo
+          </Button>
+        ) : (
+          <Tooltip content="Ver catálogo">
+            <Button
+              as={Link}
+              href={`/compras/marketplace/proveedores/${v.proveedor.tenantId}`}
+              isIconOnly
+              size="sm"
+              variant="light"
+              aria-label={`Ver el catálogo de ${nombre}`}
+            >
+              <Store size={18} className="text-primary" />
+            </Button>
+          </Tooltip>
+        )
+      );
+      if (!puedeEscribir) return verCatalogo || null;
       return (
         <div className="flex items-center justify-center gap-1">
+          {verCatalogo}
           {sePuedeCambiarSucursal(v.estado) &&
             (conTexto ? (
               <Button

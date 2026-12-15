@@ -1,0 +1,97 @@
+/**
+ * Tarjeta del catálogo de la tienda (SPEC-PROV-004, §5.4).
+ * @vitest-environment jsdom
+ */
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { TarjetaCatalogo, formatearPrecio, type ItemTarjetaCatalogo } from "./TarjetaCatalogo";
+
+const item = (extra: Partial<ItemTarjetaCatalogo> = {}): ItemTarjetaCatalogo => ({
+  publicacionId: 1,
+  proveedor: { id: 100, nombre: "Distribuidora Norte" },
+  descripcion: "Coca-Cola 500 ml",
+  foto: null,
+  marca: "Coca-Cola",
+  unidadVenta: { nombre: "Caja", unidades: 12 },
+  cantidadMinima: 1,
+  multiploVenta: 1,
+  precio: 14400,
+  precioPorUnidad: 1200,
+  precioSinIva: null,
+  stock: { tipo: "DISPONIBLE", texto: "Disponible" },
+  ...extra,
+});
+
+describe("TarjetaCatalogo", () => {
+  it("muestra 'Caja x 12', el precio de la caja y el de la unidad", () => {
+    render(<TarjetaCatalogo item={item()} />);
+    expect(screen.getByText("Caja x 12")).toBeInTheDocument();
+    expect(screen.getByText("$14.400 la caja")).toBeInTheDocument();
+    expect(screen.getByText("($1.200 por unidad)")).toBeInTheDocument();
+    expect(screen.getByText("Coca-Cola 500 ml")).toBeInTheDocument();
+    expect(screen.getByText(/Distribuidora Norte/)).toBeInTheDocument();
+  });
+
+  it("con una sola unidad muestra solo el nombre y no el precio por unidad", () => {
+    render(
+      <TarjetaCatalogo
+        item={item({ unidadVenta: { nombre: "Unidad", unidades: 1 }, precio: 1200, precioPorUnidad: 1200 })}
+      />,
+    );
+    expect(screen.getByText("Unidad")).toBeInTheDocument();
+    expect(screen.getByText("$1.200 la unidad")).toBeInTheDocument();
+    expect(screen.queryByText(/por unidad/)).toBeNull();
+  });
+
+  it("'Sin IVA' solo aparece si viene el precio", () => {
+    const { rerender } = render(<TarjetaCatalogo item={item()} />);
+    expect(screen.queryByText(/Sin IVA/)).toBeNull();
+    rerender(<TarjetaCatalogo item={item({ precioSinIva: 11900.83 })} />);
+    expect(screen.getByText("Sin IVA: $11.900,83")).toBeInTheDocument();
+  });
+
+  it("muestra el mínimo y el múltiplo solo si son mayores que 1", () => {
+    const { rerender } = render(<TarjetaCatalogo item={item()} />);
+    expect(screen.queryByText(/Mínimo/)).toBeNull();
+    expect(screen.queryByText(/De a/)).toBeNull();
+    rerender(<TarjetaCatalogo item={item({ cantidadMinima: 2, multiploVenta: 2 })} />);
+    expect(screen.getByText("Mínimo 2 cajas · De a 2")).toBeInTheDocument();
+    rerender(<TarjetaCatalogo item={item({ multiploVenta: 3 })} />);
+    expect(screen.getByText("De a 3")).toBeInTheDocument();
+  });
+
+  it("muestra el stock con el color de su tipo", () => {
+    const { rerender } = render(<TarjetaCatalogo item={item()} />);
+    expect(screen.getByTestId("stock-catalogo")).toHaveTextContent("Disponible");
+    expect(screen.getByTestId("stock-catalogo").className).toContain("emerald");
+    rerender(<TarjetaCatalogo item={item({ stock: { tipo: "POCAS", texto: "Pocas unidades" } })} />);
+    expect(screen.getByTestId("stock-catalogo")).toHaveTextContent("Pocas unidades");
+    expect(screen.getByTestId("stock-catalogo").className).toContain("amber");
+    rerender(<TarjetaCatalogo item={item({ stock: { tipo: "SIN_STOCK", texto: "Sin stock" } })} />);
+    expect(screen.getByTestId("stock-catalogo").className).toContain("rose");
+  });
+
+  it("con foto la muestra; sin foto, un ícono", () => {
+    const { rerender } = render(<TarjetaCatalogo item={item()} />);
+    expect(screen.getByRole("img", { name: "Sin foto" })).toBeInTheDocument();
+    rerender(<TarjetaCatalogo item={item({ foto: "https://x.test/coca.jpg" })} />);
+    expect(screen.getByRole("img", { name: "Coca-Cola 500 ml" })).toHaveAttribute(
+      "src",
+      "https://x.test/coca.jpg",
+    );
+  });
+
+  it("puede ocultar el proveedor y no tiene botón de pedido", () => {
+    render(<TarjetaCatalogo item={item()} mostrarProveedor={false} />);
+    expect(screen.queryByText(/Distribuidora Norte/)).toBeNull();
+    expect(screen.getByText("Coca-Cola")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("formatearPrecio", () => {
+  it("sin decimales si es entero, con dos si no", () => {
+    expect(formatearPrecio(14400)).toBe("$14.400");
+    expect(formatearPrecio(1200.5)).toBe("$1.200,50");
+  });
+});

@@ -44,7 +44,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 
 | Ruta | Componente |
 |---|---|
-| `/productos` | `ProductoCRUD.tsx` (tabla o tarjetas, filtro "bajo stock", acciones masivas, impresión de códigos de barras `BulkPrintBarcodesModal`, carga de stock `AddStockModal`) |
+| `/productos` | `ProductoCRUD.tsx` (tabla o tarjetas, filtro "bajo stock", acciones masivas, impresión de códigos de barras `BulkPrintBarcodesModal`, carga de stock `AddStockModal`; en un comercio proveedor con `publicaciones:set`, la acción masiva "Publicar para clientes", ver [publicaciones-proveedor.md](publicaciones-proveedor.md)) |
 | `/productos/new`, `/productos/[id]` | `ProductoForm.tsx`, `SeleccionarFotoModal.tsx` |
 | `/productos/promociones-combo` (+ `new`, `[id]`) | `ComboCRUD.tsx`, `ComboForm.tsx` |
 | `/productos/actualizar-precios` | `ActualizarPrecios/` |

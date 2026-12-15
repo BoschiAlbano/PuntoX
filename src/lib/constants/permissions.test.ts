@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_PERMISSIONS,
+  GET_PERMISSIONS,
+  SET_PERMISSIONS,
   PERMISSION_DEFINITIONS,
   PERMISSION_MODULES,
   clavesDeTipo,
@@ -11,12 +13,12 @@ import {
 
 const FICTICIAS: Record<string, DefinicionPermiso> = {
   ...PERMISSION_DEFINITIONS,
-  PUBLICACIONES: {
-    module: "publicaciones",
-    label: "Publicaciones",
-    page: "publicaciones:page",
-    get: "publicaciones:get",
-    set: "publicaciones:set",
+  FICTICIO_PROVEEDOR: {
+    module: "ficticio_proveedor",
+    label: "Ficticio proveedor",
+    page: "ficticio_proveedor:page",
+    get: "ficticio_proveedor:get",
+    set: "ficticio_proveedor:set",
     tipos: ["PROVEEDOR"],
   },
   CATALOGO: {
@@ -30,7 +32,10 @@ const FICTICIAS: Record<string, DefinicionPermiso> = {
 
 describe("permisos por tipo de comercio", () => {
   const COMUNES = Object.values(PERMISSION_DEFINITIONS).filter(
-    (d) => d.module !== "vinculos" && d.module !== "marketplace",
+    (d) =>
+      d.module !== "vinculos" &&
+      d.module !== "publicaciones" &&
+      d.module !== "marketplace",
   ) as DefinicionPermiso[];
 
   it("los 16 módulos de siempre no declaran `tipos` (sirven a los dos)", () => {
@@ -67,6 +72,25 @@ describe("permisos por tipo de comercio", () => {
     );
   });
 
+  it("D11: publicaciones es solo del proveedor, con page/get/set", () => {
+    expect(PERMISSION_DEFINITIONS.PUBLICACIONES).toMatchObject({
+      module: "publicaciones",
+      page: "publicaciones:page",
+      get: "publicaciones:get",
+      set: "publicaciones:set",
+      tipos: ["PROVEEDOR"],
+    });
+    expect(GET_PERMISSIONS.PUBLICACIONES).toBe("publicaciones:get");
+    expect(SET_PERMISSIONS.PUBLICACIONES).toBe("publicaciones:set");
+    expect(ALL_PERMISSIONS).toEqual(
+      expect.arrayContaining([
+        "publicaciones:page",
+        "publicaciones:get",
+        "publicaciones:set",
+      ]),
+    );
+  });
+
   it("R8: la tienda obtiene los 16 módulos de siempre, en el mismo orden, más marketplace", () => {
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
     expect(modulos).toEqual([...COMUNES.map((m) => m.module), "marketplace"]);
@@ -75,14 +99,28 @@ describe("permisos por tipo de comercio", () => {
     expect(claves).not.toContain("vinculos:page");
     expect(claves).not.toContain("vinculos:get");
     expect(claves).not.toContain("vinculos:set");
+    expect(claves).not.toContain("publicaciones:page");
+    expect(claves).not.toContain("publicaciones:get");
+    expect(claves).not.toContain("publicaciones:set");
     expect(claves).toEqual(expect.arrayContaining(["marketplace:page", "marketplace:get", "marketplace:set"]));
   });
 
-  it("el proveedor obtiene los 16 módulos de siempre más vinculos, y nada de marketplace", () => {
+  it("el proveedor obtiene los 16 módulos de siempre más vinculos y publicaciones, y nada de marketplace", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
-    expect(modulos).toEqual([...COMUNES.map((m) => m.module), "vinculos"]);
+    expect(modulos).toEqual([
+      ...COMUNES.map((m) => m.module),
+      "vinculos",
+      "publicaciones",
+    ]);
     const claves = clavesDeTipo("PROVEEDOR");
-    expect(claves).toHaveLength(48);
+    expect(claves).toHaveLength(51);
+    expect(claves).toEqual(
+      expect.arrayContaining([
+        "publicaciones:page",
+        "publicaciones:get",
+        "publicaciones:set",
+      ]),
+    );
     expect(claves).not.toContain("marketplace:page");
     expect(claves).not.toContain("marketplace:get");
     expect(claves).not.toContain("marketplace:set");
@@ -92,22 +130,22 @@ describe("permisos por tipo de comercio", () => {
   it("un módulo solo de proveedor aparece solo para proveedor, con sus claves", () => {
     const proveedor = modulosDePermisos("PROVEEDOR", FICTICIAS).map((m) => m.module);
     const tienda = modulosDePermisos("TIENDA", FICTICIAS).map((m) => m.module);
-    expect(proveedor).toContain("publicaciones");
+    expect(proveedor).toContain("ficticio_proveedor");
     expect(proveedor).not.toContain("catalogo");
-    expect(tienda).not.toContain("publicaciones");
+    expect(tienda).not.toContain("ficticio_proveedor");
     expect(tienda).toContain("catalogo");
 
     const clavesProv = clavesDeTipo("PROVEEDOR", FICTICIAS);
     const clavesTienda = clavesDeTipo("TIENDA", FICTICIAS);
     expect(clavesProv).toEqual(
       expect.arrayContaining([
-        "publicaciones:page",
-        "publicaciones:get",
-        "publicaciones:set",
+        "ficticio_proveedor:page",
+        "ficticio_proveedor:get",
+        "ficticio_proveedor:set",
       ]),
     );
     expect(clavesProv).not.toContain("catalogo:page");
-    expect(clavesTienda).not.toContain("publicaciones:set");
+    expect(clavesTienda).not.toContain("ficticio_proveedor:set");
     expect(clavesTienda).toEqual(
       expect.arrayContaining(["catalogo:page", "catalogo:get"]),
     );
@@ -119,7 +157,7 @@ describe("permisos por tipo de comercio", () => {
     expect(moduloDeClave("reportes:get")?.module).toBe("reportes");
     expect(moduloDeClave("reportes:set")).toBeUndefined();
     expect(moduloDeClave("inexistente:page")).toBeUndefined();
-    expect(moduloDeClave("publicaciones:set", FICTICIAS)?.tipos).toEqual([
+    expect(moduloDeClave("ficticio_proveedor:set", FICTICIAS)?.tipos).toEqual([
       "PROVEEDOR",
     ]);
   });

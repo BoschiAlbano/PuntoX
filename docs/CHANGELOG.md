@@ -8,9 +8,47 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Publicaciones del proveedor y catálogo para sus clientes (15/12/2026)
+Spec [SPEC-PROV-004](../Specs/portal-proveedores/publicaciones-proveedor/spec.md) (v1.2.3; plan y tareas aprobados el 15/12/2026), implementada y cerrada el 15/12/2026. Es la spec 7 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 6). Módulo: [publicaciones-proveedor.md](modules/publicaciones-proveedor.md).
+- **Estado:** ✅ **cerrada el 15/12/2026**.
+  - Migración `20261215140000_publicaciones` aplicada **solo en la base de prueba** con autorización de Albano (0 publicaciones al aplicarla).
+- **Qué cambia para el usuario:**
+  - **El proveedor publica para sus clientes.** Pantalla nueva **"Publicaciones"** (`/portal-proveedor/publicaciones`, permiso nuevo `publicaciones`).
+    - Publica varios artículos a la vez con una configuración común: unidad de venta ("Caja x 12"), mínimo y múltiplo, cómo se muestra el stock y visibilidad.
+    - Edita con vista previa de la tarjeta.
+    - Acciones masivas: pausar, reanudar, cambiar mínimo y múltiplo, cambiar unidad y quitar.
+    - Avisos: "Sin precio en la lista X", "Artículo dado de baja", y el filtro "Con avisos".
+    - En **Artículos**, la acción masiva **"Publicar para clientes"**.
+  - **La tienda ve el catálogo.** Pantalla nueva **"Marketplace"** (`/compras/marketplace`): los artículos de sus proveedores vinculados, en tarjetas.
+    - Buscador, filtros de proveedor, marca y rubro, y orden A-Z o "Más nuevos".
+    - Cada tarjeta muestra el **precio de su lista** (la caja, por unidad y sin IVA si es Responsable Inscripta), el mínimo y el stock del depósito de pedidos.
+    - Cada proveedor tiene su página (`/compras/marketplace/proveedores/[id]`), a la que se llega con **"Ver catálogo"** desde Mis proveedores.
+    - Sin botón de pedido: llega con la spec 8.
+  - **Decisiones de Albano (15/12/2026):**
+    - **Lista de precios** (D12): si la lista del cliente está dada de baja, se usa la por defecto; si el proveedor no tiene ninguna por defecto, la primera por nombre, como el POS.
+    - **"Pocas unidades"** (D13): compara con el stock mínimo del depósito y, si no tiene, con el del artículo. Con stock exacto se muestran cajas enteras.
+    - **Orden** (D14): A-Z y "Más nuevos", sin orden por precio.
+    - **Avisos** (D15): "Sin precio" se controla en la lista por defecto y en las de los clientes con vínculo activo.
+    - **E2E** (D16): los pasos se suman ya a la fase 14.
+    - **Proveedor con la suscripción bloqueada** (D17): sale del catálogo y figura "(no disponible por ahora)".
+- **Qué cambia por dentro:**
+  - **`src/lib/marketplace/`:**
+    - `publicacion.ts`: qué se puede publicar, cantidades, avisos y lista de cada cliente.
+    - `stock.ts`: disponible del depósito, rangos y plural de la unidad.
+    - `importes.ts`: precio por unidad y sin IVA.
+    - `catalogo.ts`: el **único** lector de la tienda, con una lista cerrada de campos fijada por test. Nunca devuelve costo, ubicación, otras listas ni stock de otras sucursales.
+  - **Datos:** `PublicacionArticulo` (enums `VisibilidadPublicacion` y `MostrarStock`).
+  - **API:** 3 rutas nuevas ([API.md](API.md)): `portal-proveedor/publicaciones`, `marketplace/catalogo` y `marketplace/proveedores/[id]`.
+  - **Permisos:** módulo `publicaciones` (solo proveedores). El proveedor ve 18 módulos en el editor de roles y la tienda, 17.
+  - **Nada cambia en artículos, precios, stock ni el POS.**
+- **Pruebas:**
+  - Unitarios **6519 verdes** (más 98 salteados); `tsc` y ESLint sin errores.
+  - E2E: la **fase 14** suma 5 tests (14.11 a 14.14 y la preparación de datos) y pasó dos veces seguidas, 19/19.
+  - Corrida completa de cierre (15/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas, 47,2 min): **203 pasaron, 1 salteado (5.10), 1 falló y 8 no corrieron** por la serie. El que falló fue el 4.5: el login del fixture no redirigió en 25 s (demora de carga, antes de llegar a la pantalla de Artículos). **Repetida la fase 4 completa: 13/13.** La fase 14 pasó entera, con sus 5 tests nuevos.
+
 ### Vínculos comerciales entre proveedor y tienda (15/12/2026)
 Spec [SPEC-PROV-003](../Specs/portal-proveedores/vinculos-comerciales/spec.md) (v1.2.2; plan y tareas aprobados el 15/12/2026), implementada y cerrada el 15/12/2026. Es la spec 6 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 5). Detalle en [modules/vinculos-comerciales.md](modules/vinculos-comerciales.md) y [API.md](API.md#marketplace-de-la-tienda-apimarketplace).
-- **Estado:** ✅ **cerrada el 15/12/2026** (pendiente de commit, que se hace cuando Albano lo pida). Migración `20261215120000_vinculos_comerciales` aplicada **solo en la base de prueba** con autorización de Albano: 0 vínculos, 0 invitaciones y 0 de 26 proveedores asociados. Para quien no usa vínculos no cambia nada.
+- **Estado:** ✅ **cerrada el 15/12/2026** (commit `3199719` en master). Migración `20261215120000_vinculos_comerciales` aplicada **solo en la base de prueba** con autorización de Albano: 0 vínculos, 0 invitaciones y 0 de 26 proveedores asociados. Para quien no usa vínculos no cambia nada.
 - **Qué cambia para el usuario:**
   - **El proveedor invita a sus clientes.** La ficha del cliente (solo en un comercio proveedor) suma la sección **"PuntoX"**: el estado del vínculo o **"Invitar a PuntoX"** por WhatsApp, email o link copiado. El link vence a los 30 días, es de un solo uso y reenviar revoca el anterior. Sin CUIT válido: "Cargá el CUIT del cliente para invitarlo". El listado de clientes marca **"En PuntoX"**.
   - **Pantalla "Tiendas vinculadas"** (`/portal-proveedor/vinculos`, permiso nuevo `vinculos`): solicitudes (aprobar asociando un cliente sugerido por CUIT o creándolo con los datos de la tienda, con lista de precios, cuenta corriente, límite y plazo; rechazar), tiendas vinculadas (suspender o bloquear con motivo, reactivar) e invitaciones (copiar, reenviar, revocar).

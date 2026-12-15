@@ -2,7 +2,7 @@
 
 > **Spec:** [SPEC-PROV-003](../../Specs/portal-proveedores/vinculos-comerciales/spec.md) (v1.2.2), cerrada el 15/12/2026. Es la spec 6 del [Portal de Proveedores](../../Specs/portal-proveedores/README.md).
 
-Un **proveedor** y una **tienda** (dos comercios de PuntoX, ver [portal-proveedor.md](portal-proveedor.md)) quedan **vinculados**: la tienda es un cliente del proveedor y el proveedor es un proveedor de la tienda, cada uno en su propio sistema. Sobre el vínculo se apoyan el catálogo para clientes (spec 7) y los pedidos (spec 8). Hay dos caminos:
+Un **proveedor** y una **tienda** (dos comercios de PuntoX, ver [portal-proveedor.md](portal-proveedor.md)) quedan **vinculados**: la tienda es un cliente del proveedor y el proveedor es un proveedor de la tienda, cada uno en su propio sistema. Sobre el vínculo se apoyan el catálogo para clientes ([publicaciones-proveedor.md](publicaciones-proveedor.md), spec 7) y los pedidos (spec 8). Hay dos caminos:
 
 1. **Invitación del proveedor:** desde la ficha de un cliente con CUIT, el proveedor genera un link y lo manda por WhatsApp, email o copiado. La tienda lo abre, elige la sucursal que recibe y acepta.
 2. **Solicitud de la tienda:** la tienda busca al proveedor por CUIT exacto y le pide ser cliente; el proveedor la aprueba (asociando un cliente que ya tiene o creando uno) o la rechaza.

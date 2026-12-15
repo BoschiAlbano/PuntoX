@@ -4,7 +4,7 @@
 |---|---|
 | **Identificador** | `SPEC-CTA-001` |
 | **Versión** | `1.3.3` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados el 14/12/2026. 🟢 **Implementada y ✅ cerrada el 14/12/2026** (migración aplicada solo en la base de prueba; E2E completa sin fallas de esta spec: 2 esperas por tiempo de carga, repetidas en verde; pendiente de commit). Documentada en [docs/modules/clientes.md](../../../docs/modules/clientes.md) |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados el 14/12/2026. 🟢 **Implementada y ✅ cerrada el 14/12/2026** (migración aplicada solo en la base de prueba; E2E completa sin fallas de esta spec: 2 esperas por tiempo de carga, repetidas en verde; commit `1d1660c` en master). Documentada en [docs/modules/clientes.md](../../../docs/modules/clientes.md) |
 | **Fecha de actualización** | 2026-12-14 |
 | **Módulos relacionados** | Clientes y cuenta corriente, Ventas, Notas de Crédito y de Débito, Resumen diario |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 3, etapa 1 (núcleo compartido) |

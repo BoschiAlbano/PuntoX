@@ -1,12 +1,14 @@
 # FASE 14 — Portal de proveedores, etapa 1: vínculos comerciales (SPEC-PROV-003)
 
-## Estado: ✅ Completada — 14/14 (15/12/2026, Chromium, un worker)
+## Estado: ✅ Completada — 14/14 de vínculos + 4 de publicaciones (15/12/2026, Chromium, un worker)
 
-Dos corridas seguidas en verde (14 pasaron cada una, 3,7 y 3,8 min); la segunda prueba la idempotencia (cancela el vínculo que dejó la primera, reusa el cliente y el proveedor local). El comercio proveedor lo creó a mano Albano en `/admin/tenants/new` (el `SA_PASSWORD` de `.env.e2e` no era el del SuperAdmin); el `global-setup` lo detecta por login y no toca al SuperAdmin.
+Vínculos (SPEC-PROV-003): dos corridas seguidas en verde (14 pasaron cada una, 3,7 y 3,8 min); la segunda prueba la idempotencia (cancela el vínculo que dejó la primera, reusa el cliente y el proveedor local).
+
+Publicaciones (SPEC-PROV-004, 14.11 a 14.14 más su preparación): dos corridas seguidas de la fase entera en verde (19 tests cada una, 5,0 y 4,9 min); la segunda prueba que los datos y las publicaciones se limpian y rearman solos. El comercio proveedor lo creó a mano Albano en `/admin/tenants/new` (el `SA_PASSWORD` de `.env.e2e` no era el del SuperAdmin); el `global-setup` lo detecta por login y no toca al SuperAdmin.
 
 ## Objetivo
 
-Recorrer, con **dos comercios a la vez** (cada uno en su contexto de navegador), el ciclo de vida de un vínculo entre un proveedor y una tienda: invitación → página pública → aceptación → suspensión y reactivación → búsqueda por CUIT → cancelación → nueva solicitud → aprobación. La spec 9 (pedidos) va a sumar tests a esta misma fase.
+Recorrer, con **dos comercios a la vez** (cada uno en su contexto de navegador), el ciclo de vida de un vínculo entre un proveedor y una tienda: invitación → página pública → aceptación → suspensión y reactivación → búsqueda por CUIT → cancelación → nueva solicitud → aprobación. Con el vínculo aprobado, sigue con las **publicaciones del proveedor** (SPEC-PROV-004): el proveedor publica artículos, la tienda los ve en Marketplace, el proveedor pausa uno y la tienda deja de verlo, y la página del proveedor muestra su catálogo. La spec 9 (pedidos) va a sumar tests a esta misma fase.
 
 ## Archivos
 
@@ -38,6 +40,8 @@ Si no se puede usar el SuperAdmin, el comercio se puede crear a mano en `/admin/
 3. **La tienda tiene un CUIT válido** — `/configuracion/fiscal`; solo el CUIT (la condición IVA de la tienda no se toca porque define sus facturas).
 4. **Sin vínculo vivo de una corrida anterior** — si la tienda tiene con el proveedor E2E un vínculo `PENDIENTE`, `APROBADO` o `SUSPENDIDO`, lo cancela desde "Mis proveedores" (uno `BLOQUEADO` lo reactiva antes el proveedor por la API). Así la fase se puede repetir.
 
+5. **Datos de las publicaciones (SPEC-PROV-004)** — al final de la fase, con el vínculo ya aprobado, el proveedor E2E necesita dos artículos con precio en la lista que le toca a la tienda. Se crean por la API con la sesión del proveedor (`page.request`), solo si faltan, con nombres y códigos de barras fijos (ver "Datos que deja la fase"). Además se **quitan las publicaciones activas** de esos artículos que haya dejado una corrida anterior (`DELETE ?Id=`), para que la fase se pueda repetir. La lista de precios es la del cliente "Tienda E2E Vinculada" si la tiene; si no, la por defecto o la primera por nombre; y si el proveedor no tiene ninguna, se crea "Lista E2E Pub" como por defecto.
+
 ## Tests
 
 - [x] **14.1** Una tienda no ve "Tiendas vinculadas" en el menú y `/portal-proveedor/vinculos` la devuelve a `/dashboard` (su API: 403); un proveedor no ve "Mis proveedores", `/compras/marketplace/proveedores` lo devuelve a `/dashboard` y su API da 403.
@@ -51,6 +55,13 @@ Si no se puede usar el SuperAdmin, el comercio se puede crear a mano en `/admin/
 - [x] **14.9** La tienda vuelve a solicitar desde la búsqueda por CUIT (sucursal, mensaje, proveedor local) → "Solicitud enviada"; la misma fila queda "Pendiente".
 - [x] **14.10** El proveedor la ve en "Solicitudes", abre "Aprobar", el cliente sugerido por CUIT viene elegido, aprueba → "Solicitud aprobada"; los dos ven el vínculo aprobado.
 
+### Publicaciones del proveedor (SPEC-PROV-004, D16)
+
+- [x] **14.11** El proveedor abre `/portal-proveedor/publicaciones` → "Publicar artículos": busca y elige **E2E Pub Alfajor Triple** y lo publica como "Caja", 12 unidades, mínimo 2, múltiplo 2 (se verifica el cuerpo del POST, la respuesta `{ publicadas: 1, yaPublicadas: 0, rechazadas: [] }`, el toast "1 publicado" y que el modal se cierra). Después publica **E2E Pub Galletitas Dulces** con la configuración por defecto ("Unidad", mínimo 1, múltiplo 1); la configuración del modal es común a los elegidos, por eso van en dos tandas. En la tabla aparecen los dos: "Caja x 12" y "Mín. 2 · De a 2", "Para clientes".
+- [x] **14.12** La tienda entra a `/compras/marketplace` y busca "E2E Pub": el catálogo trae 2 artículos y cada item tiene exactamente las 16 claves de la lista cerrada (R1), sin nada de costo (`/costo/i` no aparece en el JSON). La tarjeta del alfajor dice "Caja x 12", "$14.400 la caja", "($1.200 por unidad)", "Mínimo 2 cajas · De a 2", el nombre del proveedor y "Disponible"; la de las galletitas, "$9.600 la unidad" y sin mínimo. El buscador del catálogo achica la grilla al artículo buscado.
+- [x] **14.13** El proveedor selecciona el alfajor en la tabla → "Más opciones" → **Pausar** (acción masiva) → "Publicaciones pausadas" y el chip "Pausada"; el otro sigue "Para clientes". La tienda, al buscar de nuevo, ve un solo artículo (`total` 1): el pausado ya no está.
+- [x] **14.14** La tienda abre "Mis proveedores" → "Ver catálogo" y llega a `/compras/marketplace/proveedores/{id}`: ve el nombre del proveedor, "Vinculado" y su catálogo con las galletitas (activas) y sin el alfajor (pausado).
+
 ## Hallazgos de la corrida
 
 - **Un comercio creado sin mail no puede guardar su Perfil** (`/configuracion`): la pantalla manda `email: ""` y `PUT /api/configuracion` responde 400 `email: Invalid email address` (`z.string().email().optional().nullable()` rechaza el vacío). Los comercios del `global-setup` nacen con mail; el proveedor creado a mano no. Propuesta: `z.preprocess` que convierta `""` en `null` en `payloadSchema` (`src/app/api/configuracion/route.ts`). La fase lo esquiva cargando el mail del proveedor. No se tocó `src/`.
@@ -60,12 +71,19 @@ Si no se puede usar el SuperAdmin, el comercio se puede crear a mano en `/admin/
 
 - **Proveedor E2E:** el cliente `Tienda E2E Vinculada` (mail `tienda.vinculada.e2e@test.com`, CUIT de la tienda) y el vínculo, que **termina `APROBADO`** (la corrida siguiente lo cancela al empezar). Queda además un historial de invitaciones.
 - **Tienda E2E:** el CUIT `30-71500001-2` en su Configuración, el proveedor local `Proveedor E2E S.R.L.` (asociado al comercio en PuntoX; aparece en `/proveedores`) y el vínculo con el proveedor.
-- La spec 9 (pedidos) puede apoyarse en ese vínculo aprobado y en su cliente.
+- **Proveedor E2E, por SPEC-PROV-004:**
+  - Maestros: marca `Marca E2E Pub`, rubro `Rubro E2E Pub` y unidad de medida `Unidad E2E Pub`.
+  - Lista de precios `Lista E2E Pub` (por defecto), **solo si el proveedor no tenía ninguna lista**; si ya tenía, se usa la de su cliente / la por defecto / la primera por nombre y no se crea nada.
+  - Dos artículos con IVA 21 %, stock 50 en su depósito de pedidos y precio en esa lista: `E2E Pub Alfajor Triple` (código de barras `E2EPUB0001`, $14.400) y `E2E Pub Galletitas Dulces` (`E2EPUB0002`, $9.600).
+  - Sus publicaciones: al terminar quedan el alfajor **pausado** y las galletitas **para clientes**; la corrida siguiente las quita (baja lógica) al empezar y las vuelve a publicar desde la UI, que las reactiva con la configuración nueva.
+- La spec 9 (pedidos) puede apoyarse en ese vínculo aprobado, en su cliente y en esas publicaciones.
 
 ## Detalles que conviene saber
 
 - **Logins:** uno por comercio para toda la fase, más el de "Ya uso PuntoX: entrar" (14.4), que es el que prueba el `callbackUrl`. El límite de login es por IP y lo comparten las demás fases; hay un reintento si salta "Demasiados intentos".
 - **HeroUI:** el switch tiene el input transparente (clic en `role=switch`); los desplegables dentro de un modal dejan las opciones `aria-hidden` y duplican las opciones en un `<select>` oculto, por eso `elegirOpcion` filtra `[role='option']` visibles.
+- **Servidor de desarrollo:** si `/api/auth/login` (o las rutas nuevas de `/api/portal-proveedor` y `/api/marketplace`) responden 404 con el servidor levantado, el observador de archivos de `next dev` quedó desactualizado; "tocar" (`touch`) los `route.ts` afectados lo arregla sin reiniciar.
+- **Tarjetas de Marketplace:** `data-testid="tarjeta-catalogo"` y `stock-catalogo`. Los botones de HeroUI que navegan (`as={Link}`, p. ej. "Ver catálogo") son `button` para Playwright: se ubican por su `aria-label`, no con `getByRole("link")`.
 - **Link de la invitación:** se lee de la respuesta del POST (`url`, `token`) y se contrasta con el portapapeles; el origen del link es el del pedido (`http://localhost:3000`).
 
 ## Cómo ejecutar
@@ -74,7 +92,7 @@ Si no se puede usar el SuperAdmin, el comercio se puede crear a mano en `/admin/
 npx playwright test e2e/journey/13-portal-proveedores.spec.ts --project=chromium --workers=1
 ```
 
-Antes: `pnpm dev` levantado y, la primera vez, rutas precompiladas (`/signin`, `/compras/marketplace/proveedores`, `/portal-proveedor/vinculos`, `/invitacion/x`, `/clientes/new`, `/configuracion`). El comercio proveedor tiene que existir (el `global-setup` lo crea con el SuperAdmin si `SA_PASSWORD` es válido; si no, crearlo a mano).
+Antes: `pnpm dev` levantado y, la primera vez, rutas precompiladas (`/signin`, `/compras/marketplace/proveedores`, `/compras/marketplace`, `/portal-proveedor/vinculos`, `/portal-proveedor/publicaciones`, `/invitacion/x`, `/clientes/new`, `/configuracion`). Las publicaciones (14.11 a 14.14) necesitan la migración `20261215140000_publicaciones` aplicada y el servidor reiniciado después de aplicarla. El comercio proveedor tiene que existir (el `global-setup` lo crea con el SuperAdmin si `SA_PASSWORD` es válido; si no, crearlo a mano).
 
 ## Dependencias
 

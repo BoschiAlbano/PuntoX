@@ -164,6 +164,18 @@ export const PERMISSION_DEFINITIONS = {
     tipos: ["PROVEEDOR"],
   },
   /**
+   * Publicaciones del proveedor (SPEC-PROV-004, D11): qué artículos muestra a sus
+   * tiendas vinculadas. Solo existe para comercios `PROVEEDOR`.
+   */
+  PUBLICACIONES: {
+    module: "publicaciones",
+    label: "Publicaciones",
+    page: "publicaciones:page",
+    get: "publicaciones:get",
+    set: "publicaciones:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
    * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
    * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.
    */

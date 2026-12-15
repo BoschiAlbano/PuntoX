@@ -6,6 +6,7 @@
  * y aceptación de una invitación. El comercio sale siempre de la sesión.
  */
 import {
+  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -127,11 +128,16 @@ const enviar = (url: string, method: string, body: unknown) =>
 export const VINCULOS_TIENDA_QUERY_KEY = ["marketplace", "vinculos"] as const;
 const BUSQUEDA_QUERY_KEY = ["marketplace", "busqueda"] as const;
 const INVITACION_QUERY_KEY = ["marketplace", "invitacion"] as const;
+const CATALOGO_QUERY_KEY = ["marketplace", "catalogo"] as const;
+const PERFIL_PROVEEDOR_QUERY_KEY = ["marketplace", "proveedor"] as const;
 
 /** Refresca la lista de vínculos y la última búsqueda. */
 function refrescar(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: VINCULOS_TIENDA_QUERY_KEY });
   void queryClient.invalidateQueries({ queryKey: BUSQUEDA_QUERY_KEY });
+  // Un vínculo nuevo o cancelado cambia lo que se ve en el catálogo
+  void queryClient.invalidateQueries({ queryKey: CATALOGO_QUERY_KEY });
+  void queryClient.invalidateQueries({ queryKey: PERFIL_PROVEEDOR_QUERY_KEY });
 }
 
 /** Mis vínculos con proveedores (hasta 100: son pocos por tienda). */
@@ -314,6 +320,117 @@ export function useCondicionesIva(habilitado = true) {
         id: (c.id ?? c.Id) as number | string,
         descripcion: String(c.descripcion ?? c.Descripcion ?? ""),
       }));
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo de la tienda (SPEC-PROV-004, D10, D14, D17)
+// ---------------------------------------------------------------------------
+
+export type TipoStockCatalogo = "DISPONIBLE" | "POCAS" | "SIN_STOCK";
+
+/** Un artículo publicado por un proveedor, como lo ve la tienda (`ItemCatalogo` de la API). */
+export interface ItemCatalogoDto {
+  publicacionId: number;
+  proveedor: { id: number; nombre: string };
+  descripcion: string;
+  descripcionLarga: string | null;
+  foto: string | null;
+  codigoBarra: string;
+  marca: string;
+  rubro: string;
+  alicuotaIva: number;
+  unidadVenta: { nombre: string; unidades: number };
+  cantidadMinima: number;
+  multiploVenta: number;
+  /** Precio de la unidad de venta (la caja), con IVA. */
+  precio: number;
+  precioPorUnidad: number;
+  /** Solo si la tienda es Responsable Inscripta. */
+  precioSinIva: number | null;
+  stock: { tipo: TipoStockCatalogo; cantidad?: number; texto: string };
+}
+
+export interface OpcionFiltroCatalogoDto {
+  id: number;
+  nombre: string;
+}
+
+export interface FiltrosCatalogoDto {
+  proveedores: Array<OpcionFiltroCatalogoDto & { disponible: boolean }>;
+  marcas: OpcionFiltroCatalogoDto[];
+  rubros: OpcionFiltroCatalogoDto[];
+}
+
+export interface RespuestaCatalogo {
+  data: ItemCatalogoDto[];
+  pagination: { total: number; page: number; limit: number; totalPages: number };
+  filtros: FiltrosCatalogoDto;
+  sinProveedores: boolean;
+}
+
+/** Lo que se le pide al catálogo (todo opcional). */
+export interface ConsultaCatalogo {
+  q?: string;
+  proveedorId?: number;
+  marcaId?: number;
+  rubroId?: number;
+  orden?: "az" | "nuevos";
+  page?: number;
+  limit?: number;
+}
+
+/** Catálogo de los proveedores vinculados; mantiene la página anterior mientras carga la nueva. */
+export function useCatalogo(consulta: ConsultaCatalogo) {
+  return useQuery<RespuestaCatalogo, ErrorApi>({
+    queryKey: [...CATALOGO_QUERY_KEY, consulta],
+    placeholderData: keepPreviousData,
+    retry: false,
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      const q = consulta.q?.trim();
+      if (q) params.set("q", q);
+      if (consulta.proveedorId) params.set("proveedorId", String(consulta.proveedorId));
+      if (consulta.marcaId) params.set("marcaId", String(consulta.marcaId));
+      if (consulta.rubroId) params.set("rubroId", String(consulta.rubroId));
+      if (consulta.orden) params.set("orden", consulta.orden);
+      params.set("page", String(consulta.page ?? 1));
+      params.set("limit", String(consulta.limit ?? 12));
+      const res = await fetch(`/api/marketplace/catalogo?${params.toString()}`, {
+        credentials: "include",
+      });
+      return leer<RespuestaCatalogo>(res, "No se pudo cargar el catálogo");
+    },
+  });
+}
+
+/** Perfil de un proveedor vinculado y estado del vínculo. */
+export interface PerfilProveedorMarketplaceDto {
+  id: number;
+  nombre: string;
+  perfil: {
+    logo: string | null;
+    razonSocial: string;
+    nombreFantasia: string | null;
+    localidad: string | null;
+    descripcion: string | null;
+  } | null;
+  estadoVinculo: "APROBADO" | "SUSPENDIDO";
+  motivoEstado: string | null;
+  /** `false` si el proveedor no puede mostrar su catálogo (Q6). */
+  disponible: boolean;
+}
+
+/** Perfil del proveedor para su página; sin vínculo visible la API responde 404 (`ErrorApi.status`). */
+export function usePerfilProveedorMarketplace(id: number) {
+  return useQuery<PerfilProveedorMarketplaceDto, ErrorApi>({
+    queryKey: [...PERFIL_PROVEEDOR_QUERY_KEY, id],
+    enabled: Number.isInteger(id) && id > 0,
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch(`/api/marketplace/proveedores/${id}`, { credentials: "include" });
+      return leer<PerfilProveedorMarketplaceDto>(res, "No se pudo cargar el proveedor");
     },
   });
 }

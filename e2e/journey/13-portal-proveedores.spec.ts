@@ -14,6 +14,12 @@
  * suspende y reactiva con motivo → la tienda busca por CUIT → la tienda cancela y
  * vuelve a solicitar → el proveedor aprueba asociando el cliente sugerido.
  *
+ * Con el vínculo aprobado, la fase sigue con SPEC-PROV-004 (publicaciones del
+ * proveedor, 14.11 a 14.14): el proveedor publica dos artículos con "Publicar
+ * artículos" (uno "Caja x 12", mínimo 2, múltiplo 2) → la tienda los ve en
+ * Marketplace con el precio de su lista → el proveedor pausa uno y la tienda deja
+ * de verlo → la página del proveedor muestra su catálogo.
+ *
  * Es repetible: al empezar, la tienda cancela el vínculo que haya quedado de una
  * corrida anterior. Un solo login por comercio para toda la fase (el límite de
  * logins es por IP y lo comparten las otras fases); el login de "Ya uso PuntoX:
@@ -21,6 +27,7 @@
  */
 import {
   expect,
+  type APIResponse,
   type BrowserContext,
   type Page,
   type Response,
@@ -45,6 +52,51 @@ const SUCURSAL = "Casa Central";
 const MOTIVO_SUSPENSION = "Deuda vencida";
 /** CUIT válido que no es de ningún comercio de prueba. */
 const CUIT_INEXISTENTE = armarCuit("30", "71500003");
+
+/** Artículos del proveedor que publica la fase (SPEC-PROV-004): nombres fijos con prefijo "E2E Pub". */
+const PREFIJO_PUB = "E2E Pub";
+const ARTICULOS_PUB = [
+  // "Caja x 12", mínimo 2, múltiplo 2: $14.400 la caja ($1.200 por unidad)
+  {
+    descripcion: "E2E Pub Alfajor Triple",
+    barras: "E2EPUB0001",
+    costo: 10000,
+    ganancia: 44,
+    precio: 14400,
+  },
+  // Con la configuración por defecto ("Unidad", mínimo 1): $9.600 la unidad
+  {
+    descripcion: "E2E Pub Galletitas Dulces",
+    barras: "E2EPUB0002",
+    costo: 8000,
+    ganancia: 20,
+    precio: 9600,
+  },
+] as const;
+const [ALFAJOR, GALLETITAS] = ARTICULOS_PUB;
+const LISTA_PUB = "Lista E2E Pub";
+const MARCA_PUB = "Marca E2E Pub";
+const RUBRO_PUB = "Rubro E2E Pub";
+const UNIDAD_PUB = "Unidad E2E Pub";
+/** Las 16 claves del item del catálogo (R1): nunca el costo ni otras listas. */
+const CLAVES_ITEM_CATALOGO = [
+  "alicuotaIva",
+  "cantidadMinima",
+  "codigoBarra",
+  "descripcion",
+  "descripcionLarga",
+  "foto",
+  "marca",
+  "multiploVenta",
+  "precio",
+  "precioPorUnidad",
+  "precioSinIva",
+  "proveedor",
+  "publicacionId",
+  "rubro",
+  "stock",
+  "unidadVenta",
+];
 
 // ── Estado compartido entre los tests de la fase ─────────────────────────────
 
@@ -233,6 +285,167 @@ async function vinculosConElProveedor(): Promise<VinculoTienda[]> {
       v.proveedor?.nombreFantasia === NOMBRE_PROVEEDOR ||
       v.proveedor?.razonSocial === E2E_PROVEEDOR.razonSocial,
   );
+}
+
+// ── Helpers de las publicaciones (SPEC-PROV-004) ─────────────────────────────
+
+/** El cuerpo JSON de una respuesta de la API; falla con el texto si no fue 2xx. */
+async function jsonOk<T>(r: APIResponse | Response): Promise<T> {
+  const texto = await r.text();
+  expect(r.ok(), `${r.url()} → ${r.status()} ${texto}`).toBe(true);
+  return JSON.parse(texto) as T;
+}
+
+/** Id de un maestro del proveedor (marca, rubro, unidad) con esa descripción; lo crea si falta. */
+async function asegurarMaestro(
+  ruta: "marcas" | "rubros" | "unidades-medidas",
+  descripcion: string,
+): Promise<number> {
+  const lista = await jsonOk<{ data: { Id: number; Descripcion: string }[] }>(
+    await proveedor.request.get(
+      `/api/${ruta}?q=${encodeURIComponent(descripcion)}&limit=50`,
+    ),
+  );
+  const existente = lista.data.find((m) => m.Descripcion === descripcion);
+  if (existente) return existente.Id;
+  const creado = await jsonOk<{ Id: number }>(
+    await proveedor.request.post(`/api/${ruta}`, {
+      data: { Descripcion: descripcion },
+    }),
+  );
+  return creado.Id;
+}
+
+type ListaProveedor = { Id: number; Nombre: string; PorDefecto: boolean };
+
+/**
+ * La lista de precios que le toca a la tienda (D12): la de su cliente "Tienda E2E
+ * Vinculada" si tiene; si no, la por defecto; si no, la primera por nombre. Si el
+ * proveedor no tiene listas, crea "Lista E2E Pub" como por defecto.
+ */
+async function listaDeLaTienda(): Promise<ListaProveedor> {
+  const { data: listas } = await jsonOk<{ data: ListaProveedor[] }>(
+    await proveedor.request.get("/api/listas-precios"),
+  );
+  if (listas.length === 0) {
+    const creada = await jsonOk<ListaProveedor>(
+      await proveedor.request.post("/api/listas-precios", {
+        data: { Nombre: LISTA_PUB, PorDefecto: true },
+      }),
+    );
+    return { Id: creada.Id, Nombre: creada.Nombre, PorDefecto: true };
+  }
+
+  const clientes = await jsonOk<{
+    data: { Mail: string; Persona_Cliente: { ListaPrecioId: number | null } | null }[];
+  }>(
+    await proveedor.request.get(
+      `/api/clientes?q=${encodeURIComponent(CLIENTE.mail)}&limit=20`,
+    ),
+  );
+  const listaCliente = clientes.data.find((c) => c.Mail === CLIENTE.mail)
+    ?.Persona_Cliente?.ListaPrecioId;
+  const delCliente = listas.find((l) => l.Id === listaCliente);
+  if (delCliente) return delCliente;
+  const porNombre = [...listas].sort((a, b) =>
+    a.Nombre.localeCompare(b.Nombre, "es", { sensitivity: "base" }),
+  );
+  return listas.find((l) => l.PorDefecto) ?? porNombre[0];
+}
+
+type ArticuloProveedor = {
+  Id: number;
+  CodigoBarra: string;
+  EstaEliminado: boolean;
+  PreciosLista: {
+    ListaPrecioId: number;
+    PorcentajeGanancia: number;
+    PrecioFinal: number;
+  }[];
+};
+
+/** Quita las publicaciones activas de los artículos "E2E Pub" de corridas anteriores. */
+async function quitarPublicacionesPub(): Promise<number> {
+  const { data } = await jsonOk<{
+    data: { id: number; quitada: boolean }[];
+  }>(
+    await proveedor.request.get(
+      `/api/portal-proveedor/publicaciones?q=${encodeURIComponent(PREFIJO_PUB)}&limit=100&incluirQuitadas=true`,
+    ),
+  );
+  const activas = data.filter((p) => !p.quitada);
+  for (const p of activas) {
+    const r = await proveedor.request.delete(
+      `/api/portal-proveedor/publicaciones?Id=${p.id}`,
+    );
+    expect(r.status(), await r.text()).toBe(200);
+  }
+  return activas.length;
+}
+
+/** Las tarjetas del catálogo de la tienda que tienen ese texto. */
+const tarjetas = (p: Page, texto: string) =>
+  p.getByTestId("tarjeta-catalogo").filter({ hasText: texto });
+
+/** Abre el catálogo de la tienda con la búsqueda hecha; devuelve el JSON del catálogo. */
+async function buscarEnCatalogo(p: Page, texto: string) {
+  await p.goto("/compras/marketplace");
+  const campo = p.getByLabel("Buscar artículos");
+  await expect(campo).toBeVisible({ timeout: 30000 });
+  const respuesta = esperarGet(p, "/api/marketplace/catalogo", texto);
+  await campo.fill(texto);
+  const r = await respuesta;
+  expect(r.status(), await r.text()).toBe(200);
+  return (await r.json()) as {
+    data: Record<string, unknown>[];
+    pagination: { total: number };
+  };
+}
+
+/** Publica un artículo desde "Publicar artículos": lo busca, lo elige y confirma. */
+async function publicarDesdeLaUI(
+  descripcion: string,
+  config?: { unidad: string; unidades: string; minimo: string; multiplo: string },
+) {
+  await proveedor.goto("/portal-proveedor/publicaciones");
+  const nuevo = proveedor.getByRole("button", { name: "Publicar artículos" });
+  await expect(nuevo).toBeVisible({ timeout: 30000 });
+  await nuevo.click();
+  const modal = proveedor.getByRole("dialog");
+  const buscador = modal.getByLabel("Buscar artículos");
+  await expect(buscador).toBeVisible({ timeout: 15000 });
+
+  const busqueda = esperarGet(proveedor, "/api/productos", descripcion);
+  await buscador.fill(descripcion);
+  await busqueda;
+  const opcion = modal.locator("label").filter({ hasText: descripcion }).first();
+  await expect(opcion).toBeVisible({ timeout: 15000 });
+  await opcion.click();
+  await expect(modal.getByLabel("Artículos elegidos")).toContainText(descripcion);
+
+  if (config) {
+    await modal.getByLabel("Nombre de la unidad de venta").fill(config.unidad);
+    await modal.getByLabel("Unidades por bulto").fill(config.unidades);
+    await modal.getByLabel("Cantidad mínima").fill(config.minimo);
+    await modal.getByLabel("Múltiplo de venta").fill(config.multiplo);
+  }
+
+  const alta = esperarMetodo(proveedor, "POST", "/api/portal-proveedor/publicaciones");
+  await modal.getByRole("button", { name: /^Publicar 1 artículo$/ }).click();
+  const r = await alta;
+  const cuerpo = await jsonOk<{
+    publicadas: number;
+    yaPublicadas: number;
+    rechazadas: unknown[];
+  }>(r);
+  expect(cuerpo.publicadas).toBe(1);
+  expect(cuerpo.yaPublicadas).toBe(0);
+  expect(cuerpo.rechazadas).toHaveLength(0);
+  await expect(proveedor.getByText("1 publicado", { exact: true }).first()).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+  return r;
 }
 
 // ── La fase ──────────────────────────────────────────────────────────────────
@@ -959,5 +1172,237 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     await expect(
       fila(tienda, NOMBRE_PROVEEDOR).getByText("Vinculado", { exact: true }),
     ).toBeVisible({ timeout: 30000 });
+  });
+
+  // ── Publicaciones del proveedor (SPEC-PROV-004) ────────────────────────────
+
+  test("preparación: el proveedor tiene dos artículos con precio en la lista de su cliente y sin publicaciones de corridas anteriores", async () => {
+    test.setTimeout(180_000);
+
+    // Lo que dejó una corrida anterior: se quita para publicar de cero (repetible)
+    await quitarPublicacionesPub();
+
+    const { depositoPedidosId } = (
+      await jsonOk<{ perfil: { depositoPedidosId: number | null } }>(
+        await proveedor.request.get("/api/portal-proveedor/perfil"),
+      )
+    ).perfil;
+    expect(depositoPedidosId, "el proveedor necesita su depósito de pedidos").not.toBeNull();
+
+    const lista = await listaDeLaTienda();
+    const marcaId = await asegurarMaestro("marcas", MARCA_PUB);
+    const rubroId = await asegurarMaestro("rubros", RUBRO_PUB);
+    const unidadMedidaId = await asegurarMaestro("unidades-medidas", UNIDAD_PUB);
+
+    for (const articulo of ARTICULOS_PUB) {
+      const existentes = await jsonOk<{ data: ArticuloProveedor[] }>(
+        await proveedor.request.get(
+          `/api/productos?q=${encodeURIComponent(articulo.barras)}&limit=20&incluirInactivos=true`,
+        ),
+      );
+      const actual = existentes.data.find((a) => a.CodigoBarra === articulo.barras);
+      const precioLista = {
+        ListaPrecioId: lista.Id,
+        PorcentajeGanancia: articulo.ganancia,
+        PrecioFinal: articulo.precio,
+      };
+
+      if (!actual) {
+        const { ultimoCodigo } = await jsonOk<{ ultimoCodigo: number }>(
+          await proveedor.request.get("/api/productos/ultimo-codigo"),
+        );
+        await jsonOk(
+          await proveedor.request.post("/api/productos", {
+            // El stock se guarda en el depósito de pedidos del proveedor (R6)
+            headers: { "x-sucursal-id": String(depositoPedidosId) },
+            data: {
+              MarcaId: marcaId,
+              RubroId: rubroId,
+              UnidadMedidaId: unidadMedidaId,
+              IvaId: 1,
+              Codigo: ultimoCodigo,
+              CodigoBarra: articulo.barras,
+              Descripcion: articulo.descripcion,
+              TipoVenta: "UNIDAD",
+              DescuentaStock: true,
+              Stock: 50,
+              PrecioCosto: articulo.costo,
+              PreciosLista: [precioLista],
+            },
+          }),
+        );
+        continue;
+      }
+
+      // Ya existe: se lo deja activo y con su precio en la lista de la tienda
+      const precioActual = actual.PreciosLista.find((p) => p.ListaPrecioId === lista.Id);
+      if (actual.EstaEliminado || precioActual?.PrecioFinal !== articulo.precio) {
+        await jsonOk(
+          await proveedor.request.patch("/api/productos", {
+            headers: { "x-sucursal-id": String(depositoPedidosId) },
+            data: {
+              Id: actual.Id,
+              EstaEliminado: false,
+              PreciosLista: [
+                ...actual.PreciosLista.filter((p) => p.ListaPrecioId !== lista.Id),
+                precioLista,
+              ],
+            },
+          }),
+        );
+      }
+    }
+
+    // Quedaron los dos, activos y con precio en esa lista
+    const verificados = await jsonOk<{ data: ArticuloProveedor[] }>(
+      await proveedor.request.get(
+        `/api/productos?q=${encodeURIComponent(PREFIJO_PUB)}&limit=50`,
+      ),
+    );
+    for (const articulo of ARTICULOS_PUB) {
+      const a = verificados.data.find((x) => x.CodigoBarra === articulo.barras);
+      expect(a, `falta el artículo ${articulo.descripcion}`).toBeTruthy();
+      expect(
+        a!.PreciosLista.find((p) => p.ListaPrecioId === lista.Id)?.PrecioFinal,
+      ).toBe(articulo.precio);
+    }
+  });
+
+  test("14.11 el proveedor publica dos artículos desde 'Publicar artículos' (uno 'Caja x 12', mínimo 2, múltiplo 2)", async () => {
+    test.setTimeout(240_000);
+
+    // Primera tanda: "Caja x 12", mínimo 2, múltiplo 2 (la configuración se pide para todos los elegidos)
+    const r = await publicarDesdeLaUI(ALFAJOR.descripcion, {
+      unidad: "Caja",
+      unidades: "12",
+      minimo: "2",
+      multiplo: "2",
+    });
+    expect(r.request().postDataJSON()).toMatchObject({
+      configuracion: {
+        nombreUnidadVenta: "Caja",
+        unidadesPorBulto: 12,
+        cantidadMinima: 2,
+        multiploVenta: 2,
+        visibilidad: "SOLO_CLIENTES",
+      },
+    });
+
+    // Segunda tanda: con la configuración por defecto ("Unidad", mínimo 1, múltiplo 1)
+    await publicarDesdeLaUI(GALLETITAS.descripcion);
+
+    // Los dos aparecen en la tabla, para clientes y con su configuración
+    await proveedor.goto("/portal-proveedor/publicaciones");
+    const alfajor = fila(proveedor, ALFAJOR.descripcion);
+    await expect(alfajor).toBeVisible({ timeout: 30000 });
+    await expect(alfajor).toContainText("Caja x 12");
+    await expect(alfajor).toContainText("Mín. 2 · De a 2");
+    await expect(alfajor.getByText("Para clientes", { exact: true })).toBeVisible();
+    const galletitas = fila(proveedor, GALLETITAS.descripcion);
+    await expect(galletitas).toBeVisible({ timeout: 15000 });
+    await expect(galletitas).toContainText("Mín. 1 · De a 1");
+    await expect(galletitas.getByText("Para clientes", { exact: true })).toBeVisible();
+  });
+
+  test("14.12 la tienda ve los artículos en Marketplace con 'Caja x 12', el precio de su lista y 'Mínimo 2 cajas'", async () => {
+    test.setTimeout(150_000);
+
+    const catalogo = await buscarEnCatalogo(tienda, PREFIJO_PUB);
+    expect(catalogo.pagination.total).toBe(2);
+
+    // R1: el item es una lista cerrada, sin costo ni otras listas
+    for (const item of catalogo.data) {
+      expect(Object.keys(item).sort()).toEqual(CLAVES_ITEM_CATALOGO);
+    }
+    expect(JSON.stringify(catalogo)).not.toMatch(/costo/i);
+
+    const alfajor = tarjetas(tienda, ALFAJOR.descripcion);
+    await expect(alfajor).toHaveCount(1, { timeout: 30000 });
+    await expect(alfajor).toContainText("Caja x 12");
+    await expect(alfajor).toContainText(/\$\s?14\.400 la caja/);
+    await expect(alfajor).toContainText(/\(\$\s?1\.200 por unidad\)/);
+    await expect(alfajor).toContainText("Mínimo 2 cajas");
+    await expect(alfajor).toContainText("De a 2");
+    await expect(alfajor).toContainText(NOMBRE_PROVEEDOR);
+    await expect(alfajor.getByTestId("stock-catalogo")).toHaveText("Disponible");
+
+    // El otro, con la configuración por defecto: "$9.600 la unidad", sin mínimo
+    const galletitas = tarjetas(tienda, GALLETITAS.descripcion);
+    await expect(galletitas).toHaveCount(1);
+    await expect(galletitas).toContainText(/\$\s?9\.600 la unidad/);
+    await expect(galletitas).not.toContainText("Mínimo");
+    await expect(galletitas).not.toContainText("por unidad)");
+
+    // El buscador del catálogo achica la lista a ese artículo
+    await tienda.getByLabel("Buscar artículos").fill(ALFAJOR.descripcion);
+    await expect(tarjetas(tienda, GALLETITAS.descripcion)).toHaveCount(0, {
+      timeout: 15000,
+    });
+    await expect(tarjetas(tienda, ALFAJOR.descripcion)).toHaveCount(1);
+  });
+
+  test("14.13 el proveedor pausa uno con la acción masiva y la tienda deja de verlo", async () => {
+    test.setTimeout(180_000);
+
+    await proveedor.goto("/portal-proveedor/publicaciones");
+    const filaAlfajor = fila(proveedor, ALFAJOR.descripcion);
+    await expect(filaAlfajor).toBeVisible({ timeout: 30000 });
+    await filaAlfajor.getByRole("checkbox").check({ force: true });
+    await proveedor
+      .getByRole("button", { name: "Más opciones: 1 seleccionados" })
+      .click();
+    const patch = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/publicaciones");
+    await proveedor.getByRole("menuitem", { name: "Pausar", exact: true }).click();
+    expect((await patch).status()).toBe(200);
+    await expect(proveedor.getByText("Publicaciones pausadas").first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      fila(proveedor, ALFAJOR.descripcion).getByText("Pausada", { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    // El otro sigue para clientes
+    await expect(
+      fila(proveedor, GALLETITAS.descripcion).getByText("Para clientes", { exact: true }),
+    ).toBeVisible();
+
+    // La tienda, al buscar de nuevo, ya no ve el pausado y sí el otro
+    const catalogo = await buscarEnCatalogo(tienda, PREFIJO_PUB);
+    expect(catalogo.pagination.total).toBe(1);
+    await expect(tarjetas(tienda, GALLETITAS.descripcion)).toHaveCount(1, {
+      timeout: 30000,
+    });
+    await expect(tarjetas(tienda, ALFAJOR.descripcion)).toHaveCount(0);
+  });
+
+  test("14.14 la página del proveedor, desde 'Ver catálogo', muestra su nombre y el artículo que sigue publicado", async () => {
+    test.setTimeout(150_000);
+
+    await irAMisProveedores(tienda);
+    const filaProveedorTienda = fila(tienda, NOMBRE_PROVEEDOR);
+    await expect(filaProveedorTienda).toBeVisible({ timeout: 30000 });
+    // Es un Button de HeroUI que navega: se lo ubica por su etiqueta, no por el rol
+    await filaProveedorTienda
+      .getByLabel(`Ver el catálogo de ${NOMBRE_PROVEEDOR}`)
+      .filter({ visible: true })
+      .first()
+      .click();
+    await tienda.waitForURL(/\/compras\/marketplace\/proveedores\/\d+$/, {
+      timeout: 30000,
+    });
+
+    // Cabecera: el nombre del proveedor y el estado del vínculo
+    await expect(
+      tienda.getByRole("heading", { name: NOMBRE_PROVEEDOR }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(tienda.getByText("Vinculado", { exact: true }).first()).toBeVisible();
+
+    // Su catálogo: el artículo activo sí; el pausado no
+    await expect(tarjetas(tienda, GALLETITAS.descripcion)).toHaveCount(1, {
+      timeout: 30000,
+    });
+    await expect(tarjetas(tienda, GALLETITAS.descripcion)).toContainText(
+      /\$\s?9\.600 la unidad/,
+    );
+    await expect(tarjetas(tienda, ALFAJOR.descripcion)).toHaveCount(0);
   });
 });

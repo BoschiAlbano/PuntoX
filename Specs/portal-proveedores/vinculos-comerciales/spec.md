@@ -4,7 +4,7 @@
 |---|---|
 | **Identificador** | `SPEC-PROV-003` |
 | **Versión** | `1.2.3` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados el 15/12/2026. 🟢 **Implementada y cerrada el 15/12/2026** (pendiente de commit) |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados el 15/12/2026. 🟢 **Implementada y cerrada el 15/12/2026** (commit `3199719` en master) |
 | **Fecha de actualización** | 2026-12-15 |
 | **Módulos relacionados** | Portal del proveedor, Marketplace (tienda), Clientes, Proveedores, Permisos, Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 6, etapa 1 |

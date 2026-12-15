@@ -99,3 +99,8 @@ export function sePuedeCancelar(estado: EstadoVinculo): boolean {
 export function sePuedeCambiarSucursal(estado: EstadoVinculo): boolean {
   return estado === "PENDIENTE" || estado === "APROBADO" || estado === "SUSPENDIDO";
 }
+
+/** El catálogo del proveedor lo ve la tienda con un vínculo aprobado o suspendido (D7, Q4). */
+export function sePuedeVerCatalogo(estado: EstadoVinculo): boolean {
+  return estado === "APROBADO" || estado === "SUSPENDIDO";
+}

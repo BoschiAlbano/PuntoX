@@ -91,6 +91,13 @@ describe("rutaPermitida", () => {
     expect(rutaPermitida("PROVEEDOR", "/compras/marketplace/vincular/abc")).toBe(false);
   });
 
+  it("PROV-004: publicaciones (proveedor) y marketplace (tienda) son de un solo tipo", () => {
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/publicaciones")).toBe(true);
+    expect(rutaPermitida("TIENDA", "/portal-proveedor/publicaciones")).toBe(false);
+    expect(rutaPermitida("TIENDA", "/compras/marketplace")).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/compras/marketplace")).toBe(false);
+  });
+
   it("compara por segmento, no por substring", () => {
     expect(rutaPermitida("TIENDA", "/portal-proveedores-x")).toBe(true);
     expect(rutaPermitida("TIENDA", "/portal-proveedor-x/algo")).toBe(true);
@@ -150,27 +157,33 @@ describe("pasosOnboarding", () => {
 });
 
 describe("módulos de permisos por tipo", () => {
-  it("R8: la tienda obtiene los 16 módulos de siempre más marketplace (48 claves, sin vinculos)", () => {
+  it("R8: la tienda obtiene los 16 módulos de siempre más marketplace (48 claves, sin vinculos ni publicaciones)", () => {
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
-    expect(modulos).toEqual([...PERMISSION_MODULES.filter((m) => m !== "vinculos")]);
+    expect(modulos).toEqual([
+      ...PERMISSION_MODULES.filter((m) => m !== "vinculos" && m !== "publicaciones"),
+    ]);
     expect(modulos).toHaveLength(17);
     expect(modulos).toContain("marketplace");
     expect(modulos).not.toContain("vinculos");
+    expect(modulos).not.toContain("publicaciones");
     expect(clavesDeTipo("TIENDA")).toEqual(
-      ALL_PERMISSIONS.filter((c) => !c.startsWith("vinculos:")),
+      ALL_PERMISSIONS.filter(
+        (c) => !c.startsWith("vinculos:") && !c.startsWith("publicaciones:"),
+      ),
     );
     expect(clavesDeTipo("TIENDA")).toHaveLength(48);
   });
 
-  it("D12: el proveedor ve vinculos y no marketplace (48 claves)", () => {
+  it("D11/D12: el proveedor ve vinculos y publicaciones, y no marketplace (51 claves)", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
-    expect(modulos).toHaveLength(17);
+    expect(modulos).toHaveLength(18);
     expect(modulos).toContain("vinculos");
+    expect(modulos).toContain("publicaciones");
     expect(modulos).not.toContain("marketplace");
     expect(clavesDeTipo("PROVEEDOR")).toEqual(
       ALL_PERMISSIONS.filter((c) => !c.startsWith("marketplace:")),
     );
-    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(48);
+    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(51);
   });
 
   it("un tipo inválido obtiene lo de la tienda", () => {
@@ -181,26 +194,26 @@ describe("módulos de permisos por tipo", () => {
   it("un módulo ficticio solo de proveedor aparece solo para proveedor", () => {
     const definiciones: Record<string, DefinicionPermiso> = {
       BASE: { module: "base", label: "Base", page: "base:page", get: "base:get" },
-      PUBLICACIONES: {
-        module: "publicaciones",
-        label: "Publicaciones",
-        page: "publicaciones:page",
-        get: "publicaciones:get",
-        set: "publicaciones:set",
+      FICTICIO_PROVEEDOR: {
+        module: "ficticio_proveedor",
+        label: "Ficticio proveedor",
+        page: "ficticio_proveedor:page",
+        get: "ficticio_proveedor:get",
+        set: "ficticio_proveedor:set",
         tipos: ["PROVEEDOR"],
       },
     };
     expect(modulosDePermisos("PROVEEDOR", definiciones).map((m) => m.module)).toEqual([
       "base",
-      "publicaciones",
+      "ficticio_proveedor",
     ]);
     expect(modulosDePermisos("TIENDA", definiciones).map((m) => m.module)).toEqual(["base"]);
     expect(clavesDeTipo("PROVEEDOR", definiciones)).toEqual([
       "base:page",
       "base:get",
-      "publicaciones:page",
-      "publicaciones:get",
-      "publicaciones:set",
+      "ficticio_proveedor:page",
+      "ficticio_proveedor:get",
+      "ficticio_proveedor:set",
     ]);
     expect(clavesDeTipo("TIENDA", definiciones)).toEqual(["base:page", "base:get"]);
     // Un tipo desconocido no ve lo exclusivo del proveedor.

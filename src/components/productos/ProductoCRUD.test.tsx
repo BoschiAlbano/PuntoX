@@ -2,10 +2,12 @@
  * Tests mínimos para ProductoCRUD: render sin crash.
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ProductoCRUD from "./ProductoCRUD";
+import { useUserStore } from "@/store/useUserStore";
 
 vi.mock("@heroui/react", async () => {
   const actual = await vi.importActual("@heroui/react");
@@ -30,7 +32,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/hooks/useGenericApi", () => ({
   useGenericApi: vi.fn(() => ({
     data: mocks.filas,
-    paginationMeta: { page: 1, limit: 10, total: 0, totalPages: 0 },
+    paginationMeta: {
+      page: 1,
+      limit: 10,
+      total: mocks.filas.length,
+      totalPages: mocks.filas.length ? 1 : 0,
+    },
     isLoading: false,
     isFetching: false,
     isError: false,
@@ -61,6 +68,12 @@ vi.mock("./AddStockModal", () => ({
 }));
 
 vi.mock("@/lib/auth/errorHandler", () => ({ handleError: vi.fn() }));
+
+// El modal de publicar se prueba aparte: acá solo se verifica qué recibe
+vi.mock("@/components/portal-proveedor/publicaciones/PublicarArticulosModal", () => ({
+  PublicarArticulosModal: ({ isOpen, preseleccion }: any) =>
+    isOpen ? <div>modal-publicar:{JSON.stringify(preseleccion)}</div> : null,
+}));
 
 function renderWithProviders(ui: React.ReactElement) {
   const queryClient = new QueryClient({
@@ -133,6 +146,81 @@ describe("ProductoCRUD", () => {
       productoId: 7,
       cantidad: 6.5,
       stockAnterior: 1.5,
+    });
+  });
+
+  // SPEC-PROV-004 (T07): "Publicar para clientes" solo para proveedores con `publicaciones:set`
+  describe("acción masiva \"Publicar para clientes\"", () => {
+    const FILAS = [
+      { Id: 1, Codigo: 1, CodigoBarra: "111", Descripcion: "Yerba", Stock: 10, StockMinimo: 0, EstaEliminado: false, PreciosLista: [] },
+      { Id: 2, Codigo: 2, CodigoBarra: "222", Descripcion: "Azúcar", Stock: 5, StockMinimo: 0, EstaEliminado: false, PreciosLista: [] },
+    ];
+
+    beforeEach(() => {
+      mocks.filas = FILAS;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ data: FILAS }) })),
+      );
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      useUserStore.getState().reset();
+    });
+
+    async function abrirMenuConSeleccion() {
+      const usuario = userEvent.setup();
+      renderWithProviders(<ProductoCRUD />);
+      for (const descripcion of ["Yerba", "Azúcar"]) {
+        const fila = (await screen.findAllByText(descripcion))[0].closest("tr") as HTMLElement;
+        await usuario.click(within(fila).getByRole("checkbox"));
+      }
+      await usuario.click(screen.getAllByRole("button", { name: /más opciones/i })[0]);
+      return usuario;
+    }
+
+    it("un comercio proveedor con publicaciones:set la ve y abre el modal con los artículos elegidos", async () => {
+      useUserStore.setState({ tenant: { Tipo: "PROVEEDOR" }, permissions: ["publicaciones:set"], roles: [] });
+      const usuario = await abrirMenuConSeleccion();
+
+      await usuario.click(await screen.findByRole("menuitem", { name: "Publicar para clientes" }));
+
+      expect(
+        await screen.findByText(
+          'modal-publicar:[{"id":1,"descripcion":"Yerba"},{"id":2,"descripcion":"Azúcar"}]',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("un administrador de un proveedor la ve aunque no tenga el permiso suelto", async () => {
+      useUserStore.setState({
+        tenant: { Tipo: "PROVEEDOR" },
+        permissions: [],
+        roles: [{ Id: "1", Descripcion: "Admin", Tipo: "ADMINISTRADOR" }],
+      });
+      await abrirMenuConSeleccion();
+
+      expect(await screen.findByRole("menuitem", { name: "Publicar para clientes" })).toBeInTheDocument();
+    });
+
+    it("un proveedor sin publicaciones:set no la ve", async () => {
+      useUserStore.setState({ tenant: { Tipo: "PROVEEDOR" }, permissions: ["productos:set"], roles: [] });
+      await abrirMenuConSeleccion();
+
+      await screen.findByRole("menuitem", { name: "Cambiar estado" });
+      expect(screen.queryByRole("menuitem", { name: "Publicar para clientes" })).not.toBeInTheDocument();
+    });
+
+    it("una tienda no la ve, ni con el permiso ni siendo administradora", async () => {
+      useUserStore.setState({
+        tenant: { Tipo: "TIENDA" },
+        permissions: ["publicaciones:set"],
+        roles: [{ Id: "1", Descripcion: "Admin", Tipo: "ADMINISTRADOR" }],
+      });
+      await abrirMenuConSeleccion();
+
+      await screen.findByRole("menuitem", { name: "Cambiar estado" });
+      expect(screen.queryByRole("menuitem", { name: "Publicar para clientes" })).not.toBeInTheDocument();
     });
   });
 });

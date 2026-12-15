@@ -1,6 +1,6 @@
 # SPEC-CTA-001 — Plan de implementación
 
-> **Estado (14/12/2026):** ✅ **plan APROBADO por Albano el 14/12/2026**, con PQ1 como se propuso y PQ2 resuelta en esta spec (400). Las correcciones de hecho y las dos decisiones se publican en la spec 1.3.2. [Tareas](task.md) aprobadas el 14/12/2026; 🟢 **implementada y ✅ cerrada el 14/12/2026** (spec 1.3.3; pendiente de commit, que se hace cuando Albano lo pida). Parte del código de `master` en `f9d7dce` (VENT-001, CAJA-001, CAJA-002, FISC-003 y PROV-002 integradas), relevado el 14/12/2026. No hay clientes reales: todo corre en DEV y en la base de prueba.
+> **Estado (14/12/2026):** ✅ **plan APROBADO por Albano el 14/12/2026**, con PQ1 como se propuso y PQ2 resuelta en esta spec (400). Las correcciones de hecho y las dos decisiones se publican en la spec 1.3.2. [Tareas](task.md) aprobadas el 14/12/2026; 🟢 **implementada y ✅ cerrada el 14/12/2026** (spec 1.3.3; commit `1d1660c` en master). Parte del código de `master` en `f9d7dce` (VENT-001, CAJA-001, CAJA-002, FISC-003 y PROV-002 integradas), relevado el 14/12/2026. No hay clientes reales: todo corre en DEV y en la base de prueba.
 
 **Objetivo:** que el cliente tenga **plazo de pago**, que las ventas a cuenta corriente guarden su **vencimiento** y que el comercio vea **cuánto está vencido y hace cuántos días**, con **un único saldo** en las cuatro pantallas que hoy lo calculan distinto. Además, las piezas que necesitan las specs 8, 9, 11, 19 y 20: cobro aplicado a una factura, vencimiento elegido por quien llama y cobros que esperan su factura.
 

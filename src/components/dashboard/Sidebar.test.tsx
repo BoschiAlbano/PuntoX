@@ -51,9 +51,11 @@ vi.mock("@/store/useUserStore", () => ({
         ? estado.permisos.includes("caja:page")
         : ruta.startsWith("/portal-proveedor/vinculos")
           ? estado.permisos.includes("vinculos:page")
-          : ruta.startsWith("/compras/marketplace")
-            ? estado.permisos.includes("marketplace:page")
-            : estado.permisos.includes("ventas:page")),
+          : ruta.startsWith("/portal-proveedor/publicaciones")
+            ? estado.permisos.includes("publicaciones:page")
+            : ruta.startsWith("/compras/marketplace")
+              ? estado.permisos.includes("marketplace:page")
+              : estado.permisos.includes("ventas:page")),
     tenant: { OnboardingCompleto: true, Tipo: estado.tipo }, // sin esto los links apuntan a "#"
     isSuperAdmin: estado.superAdmin,
     // `permisos = null` simula un ADMINISTRADOR (acceso a todo)
@@ -260,6 +262,50 @@ describe("Sidebar", () => {
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
       // `ventas:page` no abre `/compras/marketplace` en el mapeo (aquí simulado por permiso)
       expect(screen.queryByText(/mis proveedores/i)).toBeNull();
+    });
+
+    it("un proveedor ve 'Publicaciones' después de 'Tiendas vinculadas' y no 'Marketplace' (PROV-004)", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      const publicaciones = await screen.findByRole("link", { name: /^publicaciones$/i });
+      expect(publicaciones).toHaveAttribute("href", "/portal-proveedor/publicaciones");
+      const vinculadas = screen.getByRole("link", { name: /tiendas vinculadas/i });
+      expect(
+        vinculadas.compareDocumentPosition(publicaciones) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      expect(await screen.findByRole("link", { name: /^compras$/i })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /^marketplace$/i })).toBeNull();
+    }, 20_000);
+
+    it("una tienda ve 'Marketplace' antes de 'Mis proveedores' y no 'Publicaciones' (PROV-004)", async () => {
+      estado.tipo = "TIENDA";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      const marketplace = await screen.findByRole("link", { name: /^marketplace$/i });
+      expect(marketplace).toHaveAttribute("href", "/compras/marketplace");
+      const misProveedores = screen.getByRole("link", { name: /mis proveedores/i });
+      expect(
+        marketplace.compareDocumentPosition(misProveedores) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.queryByText(/^publicaciones$/i)).toBeNull();
+    });
+
+    it("un empleado de un proveedor con solo publicaciones:page ve 'Publicaciones' y no 'Tiendas vinculadas'", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = ["publicaciones:page"];
+      estado.admin = false;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      expect(
+        await screen.findByRole("link", { name: /^publicaciones$/i }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/tiendas vinculadas/i)).toBeNull();
     });
 
     it("un empleado de un proveedor no ve la sección Proveedor", () => {
