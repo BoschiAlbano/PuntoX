@@ -17,8 +17,8 @@ import {
   type DbPedidos,
 } from "./estado";
 
-type Estado = "EN_REVISION" | "PENDIENTE" | "RECHAZADO" | "CANCELADO";
-const ESTADOS: Estado[] = ["EN_REVISION", "PENDIENTE", "RECHAZADO", "CANCELADO"];
+type Estado = "EN_REVISION" | "PENDIENTE" | "RECHAZADO" | "CANCELADO" | "FACTURADO";
+const ESTADOS: Estado[] = ["EN_REVISION", "PENDIENTE", "RECHAZADO", "CANCELADO", "FACTURADO"];
 
 const PROVEEDOR = 10;
 const TIENDA = 20;
@@ -46,8 +46,17 @@ function pedidoEn(estado: Estado) {
 }
 
 describe("TRANSICIONES (tabla de flujo-y-reglas §4.1)", () => {
-  it("tiene T1, T2, T5, T6 y T7", () => {
-    expect([...new Set(TRANSICIONES.map((t) => t.id))].sort()).toEqual(["T1", "T2", "T5", "T6", "T7"]);
+  it("tiene T1, T2, T5, T6, T7 y T8", () => {
+    expect([...new Set(TRANSICIONES.map((t) => t.id))].sort()).toEqual(["T1", "T2", "T5", "T6", "T7", "T8"]);
+  });
+
+  it("T8: facturar pasa a FACTURADO desde PENDIENTE y desde EN_REVISION (D16), solo del lado proveedor", () => {
+    expect(buscarTransicion("PENDIENTE", "FACTURAR")).toMatchObject({ id: "T8", hacia: "FACTURADO", lado: ["PROVEEDOR"] });
+    expect(buscarTransicion("EN_REVISION", "FACTURAR")?.hacia).toBe("FACTURADO");
+    for (const e of ["RECHAZADO", "CANCELADO", "FACTURADO"] as const) {
+      expect(buscarTransicion(e, "FACTURAR"), e).toBeUndefined();
+    }
+    expect(buscarTransicion(null, "FACTURAR")).toBeUndefined();
   });
 
   it("T5, T6 y T7 tienen sus orígenes y destinos", () => {
@@ -58,7 +67,7 @@ describe("TRANSICIONES (tabla de flujo-y-reglas §4.1)", () => {
     expect(buscarTransicion("PENDIENTE", "CANCELAR")?.hacia).toBe("CANCELADO");
   });
 
-  it("de los cuatro estados, solo valen las filas de la tabla (RECHAZADO y CANCELADO son finales)", () => {
+  it("de los cinco estados, solo valen las filas de la tabla (RECHAZADO, CANCELADO y FACTURADO son finales)", () => {
     const acciones = ["ACEPTAR", "RECHAZAR", "CANCELAR"] as const;
     const validas = new Set(["EN_REVISION:ACEPTAR", "EN_REVISION:RECHAZAR", "PENDIENTE:RECHAZAR", "EN_REVISION:CANCELAR", "PENDIENTE:CANCELAR"]);
     for (const e of ESTADOS) {
@@ -138,6 +147,9 @@ describe("transicionarPedido", () => {
     ["PENDIENTE", "ACEPTAR"],
     ["RECHAZADO", "RECHAZAR"],
     ["CANCELADO", "RECHAZAR"],
+    ["FACTURADO", "RECHAZAR"],
+    ["FACTURADO", "FACTURAR"],
+    ["RECHAZADO", "FACTURAR"],
   ] as const)("%s + %s: 409 con el estado actual, sin cambios ni evento", async (estado, accion) => {
     pedidoEn(estado);
     await expect(
@@ -148,6 +160,41 @@ describe("transicionarPedido", () => {
     });
     expect(tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
     expect(tx.pedidoB2BEvento.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["PENDIENTE", "PENDIENTE"],
+    ["EN_REVISION", "EN_REVISION"],
+  ] as const)("T8 desde %s: pasa a FACTURADO y el evento guarda el comprobante y es visible para la tienda", async (desde) => {
+    pedidoEn(desde);
+    const r = await transicionarPedido(db, {
+      pedidoId: 5,
+      tenantId: PROVEEDOR,
+      tenantLado: "PROVEEDOR",
+      accion: "FACTURAR",
+      usuarioId: 7,
+      comprobanteId: 321n,
+      datos: { ComprobanteVentaId: 321n },
+    });
+
+    expect(r.estadoNuevo).toBe("FACTURADO");
+    expect(tx.pedidoB2B.updateMany.mock.calls[0][0].where).toMatchObject({ Id: 5, Estado: desde });
+    expect(tx.pedidoB2B.updateMany.mock.calls[0][0].data).toEqual({ ComprobanteVentaId: 321n, Estado: "FACTURADO" });
+    expect(tx.pedidoB2BEvento.create.mock.calls[0][0].data).toMatchObject({
+      Accion: "FACTURAR",
+      EstadoAnterior: desde,
+      EstadoNuevo: "FACTURADO",
+      ComprobanteId: 321n,
+      VisibleTienda: true,
+    });
+  });
+
+  it("T8: la tienda no puede facturar (403)", async () => {
+    pedidoEn("PENDIENTE");
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: TIENDA, tenantLado: "TIENDA", accion: "FACTURAR", usuarioId: 1 }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
   });
 
   it("el mensaje trae el verbo de la acción", async () => {
@@ -302,6 +349,22 @@ describe("visibilidad para la tienda (D19)", () => {
     (accion) => expect(esVisibleParaTienda(accion)).toBe(false),
   );
 
+  it("los hechos del vencimiento y de la factura (RESERVA_VENCIDA, VOLVER_A_RESERVAR, AVISO_FACTURA) se registran sin cambiar el estado", async () => {
+    tx.pedidoB2B.count.mockResolvedValue(1);
+    for (const accion of ["RESERVA_VENCIDA", "VOLVER_A_RESERVAR", "AVISO_FACTURA"] as const) {
+      expect(ACCIONES_HECHO).toContain(accion);
+      await registrarEventoPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, accion, usuarioId: 1 });
+    }
+    expect(tx.pedidoB2BEvento.create).toHaveBeenCalledTimes(3);
+    expect(tx.pedidoB2BEvento.create.mock.calls.every((c) => c[0].data.EstadoNuevo === null)).toBe(true);
+  });
+
+  it("FACTURAR es una transición, no un hecho: no va por registrarEventoPedido", async () => {
+    await expect(
+      registrarEventoPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, accion: "FACTURAR" }),
+    ).rejects.toMatchObject({ statusCode: 500 });
+  });
+
   it("el evento guarda la visibilidad de su acción", async () => {
     tx.pedidoB2B.count.mockResolvedValue(1);
     await registrarEventoPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, accion: "RESERVA_VENCIDA" });
@@ -314,7 +377,8 @@ describe("visibilidad para la tienda (D19)", () => {
 });
 
 describe("textoEstado y resumenPedido", () => {
-  it("textos de los cuatro estados", () => {
+  it("textos de los cinco estados", () => {
+    expect(textoEstado("FACTURADO")).toBe("Facturado");
     expect(textoEstado("EN_REVISION")).toBe("En revisión del proveedor");
     expect(textoEstado("PENDIENTE")).toBe("Pendiente");
     expect(textoEstado("RECHAZADO")).toBe("Rechazado");
@@ -329,5 +393,6 @@ describe("textoEstado y resumenPedido", () => {
       texto: "Pendiente · Sin factura",
     });
     expect(resumenPedido({ Estado: "EN_REVISION" }).texto).toBe("En revisión del proveedor · Sin factura");
+    expect(resumenPedido({ Estado: "FACTURADO" }).mercaderia).toEqual({ estado: "FACTURADO", texto: "Facturado" });
   });
 });

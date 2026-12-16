@@ -17,6 +17,7 @@ import type {
   FormaEntrega,
   PedidoCreadoInterno,
   PedidoDetalle,
+  ResultadoVolverAReservar,
   ValidacionInterna,
 } from "./tipos";
 
@@ -71,6 +72,9 @@ export function usePedidoDetalle(id: number | null) {
       return res.json();
     },
     enabled: id !== null,
+    // Al volver del POS (que invalida este detalle) tiene que mostrar el pedido facturado:
+    // el default global no refresca al montar (PROV-006 T11)
+    refetchOnMount: true,
   });
 }
 
@@ -110,6 +114,16 @@ export function useAceptarPedido() {
   return useMutation({
     mutationFn: (id: number) =>
       patch<ResultadoAceptarPedido>({ id, accion: "ACEPTAR" }, "No se pudo aceptar el pedido"),
+    onSuccess: refrescar,
+  });
+}
+
+/** PATCH `{ id, accion: "VOLVER_A_RESERVAR" }`: reserva lo que alcance con un vencimiento nuevo (PROV-006, D13). */
+export function useVolverAReservar() {
+  const refrescar = useRefrescar();
+  return useMutation({
+    mutationFn: (id: number) =>
+      patch<ResultadoVolverAReservar>({ id, accion: "VOLVER_A_RESERVAR" }, "No se pudo volver a reservar"),
     onSuccess: refrescar,
   });
 }

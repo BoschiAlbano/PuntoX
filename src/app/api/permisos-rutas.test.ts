@@ -47,6 +47,7 @@ import * as carritoTienda from "./marketplace/carrito/validar/route";
 import * as pedidosTienda from "./marketplace/pedidos/route";
 import * as pedidosProveedor from "./portal-proveedor/pedidos/route";
 import * as resumenPedidosProveedor from "./portal-proveedor/pedidos/resumen/route";
+import * as pedidosParaFacturar from "./caja/pedidos-para-facturar/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -179,6 +180,8 @@ const casos: [string, Handler, string, string][] = [
   ["POST pedido interno", pedidosProveedor.POST, "POST", SET_PERMISSIONS.PEDIDOS_B2B],
   ["PATCH aceptar/rechazar pedido", pedidosProveedor.PATCH, "PATCH", SET_PERMISSIONS.PEDIDOS_B2B],
   ["GET pedidos en revisión", resumenPedidosProveedor.GET, "GET", GET_PERMISSIONS.PEDIDOS_B2B],
+  // PROV-006 T05: pedidos para facturar desde la caja (D14)
+  ["GET pedidos para facturar (caja)", pedidosParaFacturar.GET, "GET", GET_PERMISSIONS.CAJA],
   // CAJA-001 T14: `GET /api/caja` y `GET /api/cajas` NO están en esta tabla a propósito:
   // llaman a `getAuthContext` sin `permission` y autorizan en la ruta con capacidades
   // releídas de la base (`caja:get` o supervisión page+get, ADMIN/SUPERADMIN). Se

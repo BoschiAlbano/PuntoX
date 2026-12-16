@@ -88,6 +88,7 @@ export const pedidoFila = (
   total: 28800,
   cantidadRenglones: 2,
   hayAReponer: false,
+  reservaVencida: false,
   fechaCreacion: "2026-12-16T15:00:00.000Z",
   ...extra,
 });
@@ -102,6 +103,7 @@ export const pedidoDetalle = (
     montoMinimo: 20000,
     notas: null,
     fechaAceptacion: null,
+    factura: null,
     sucursalEntrega: { id: 1, nombre: "Casa Central", direccion: "San Martín 100" },
     depositoRetiro: null,
     renglones: [
@@ -116,6 +118,8 @@ export const pedidoDetalle = (
         aReponer: 2,
         precioUnitario: 14400,
         subtotal: 86400,
+        cantidadFacturada: 0,
+        agregadoAlFacturar: false,
       },
       {
         id: 2,
@@ -128,6 +132,8 @@ export const pedidoDetalle = (
         aReponer: 0,
         precioUnitario: 13000,
         subtotal: 26000,
+        cantidadFacturada: 0,
+        agregadoAlFacturar: false,
       },
     ],
     hayAReponer: true,

@@ -1,6 +1,6 @@
-# Módulo: pedidos B2B con reserva de stock
+# Módulo: pedidos B2B con reserva de stock y su venta
 
-> **Spec:** [SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5), cerrada el 16/12/2026. Es la spec 8 del [Portal de Proveedores](../../Specs/portal-proveedores/README.md) (paso 7).
+> **Specs:** [SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5), cerrada el 16/12/2026, la spec 8 del [Portal de Proveedores](../../Specs/portal-proveedores/README.md) (paso 7); y [SPEC-PROV-006](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md) (v1.5.3), cerrada el 16/12/2026, la spec 9 (paso 8), que cierra la etapa 1: [del pedido a la venta](#10-del-pedido-a-la-venta-spec-prov-006).
 
 La **tienda vinculada** ([vinculos-comerciales.md](vinculos-comerciales.md)) arma un **carrito por proveedor** desde el catálogo ([publicaciones-proveedor.md](publicaciones-proveedor.md)) y **envía el pedido**. El pedido **reserva el stock** en el depósito de pedidos del proveedor, así nadie más se lo lleva: ni otra tienda ni el mostrador del propio proveedor.
 
@@ -11,7 +11,7 @@ La reserva es **mixta**: el pedido de un cliente de confianza reserva al enviars
 - la **tienda**, que pide sin llamar ni mandar mensajes y sigue el estado de cada pedido;
 - el **proveedor**, que recibe los pedidos en una bandeja con el stock ya apartado y carga los que le llegan por teléfono o WhatsApp.
 
-Generar la venta desde el pedido, el vencimiento de las reservas y la fase E2E completa de la etapa 1 llegan con la spec 9 ([pedidos-b2b-venta](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md)).
+Con la spec 9 ([pedidos-b2b-venta](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md)) el proveedor **factura el pedido en un clic** ("Generar venta" abre el POS en modo pedido, también desde Caja › Cobros), la reserva **vence** a los días que configure y una tarea diaria la libera. Ver la [sección 10](#10-del-pedido-a-la-venta-spec-prov-006).
 
 ## 1. Reglas de negocio
 
@@ -57,7 +57,7 @@ Generar la venta desde el pedido, el vencimiento de las reservas y la fase E2E c
 
 ## 2. Ciclo de vida e historial
 
-**Estados:** `EN_REVISION` ("En revisión del proveedor"), `PENDIENTE` ("Pendiente"), `RECHAZADO` ("Rechazado") y `CANCELADO` ("Cancelado"). `FACTURADO` y los de la entrega los suman las specs 9 y 11.
+**Estados:** `EN_REVISION` ("En revisión del proveedor"), `PENDIENTE` ("Pendiente"), `RECHAZADO` ("Rechazado"), `CANCELADO` ("Cancelado") y, desde la spec 9, `FACTURADO` ("Facturado"). Los de la entrega los suma la spec 11.
 
 **Tabla única** (D18, `SIS-5`, [flujo-y-reglas §4.1](../../Specs/portal-proveedores/flujo-y-reglas.md)). Hoy tiene las filas cuyos estados existen:
 
@@ -68,12 +68,13 @@ Generar la venta desde el pedido, el vencimiento de las reservas y la fase E2E c
 | T5 | `EN_REVISION` | `ACEPTAR` | `PENDIENTE` | Proveedor |
 | T6 | `EN_REVISION`, `PENDIENTE` | `RECHAZAR` (con motivo) | `RECHAZADO` | Proveedor |
 | T7 | `EN_REVISION`, `PENDIENTE` | `CANCELAR` | `CANCELADO` | Tienda |
+| T8 | `PENDIENTE`, `EN_REVISION` | `FACTURAR` (el evento guarda el comprobante) | `FACTURADO` | Proveedor (o la caja) |
 
 - **Un solo lugar escribe el estado:** [`src/lib/pedidos/estado.ts`](../../src/lib/pedidos/estado.ts). `transicionarPedido()` busca la fila; si no existe, **409** con el texto de pantalla ("El pedido está cancelado: no se puede aceptar"). Si la acción es del otro lado (la tienda rechazando), **403**. Hace la actualización condicional (`where { Id, Estado: desde }`): si otro usuario lo cambió antes, 409 con el estado nuevo y no hace nada. Un test (`estado-escrituras.test.ts`) recorre `src/` y falla si encuentra otra escritura de `Estado`.
 - **Historial** (D19): `PedidoB2BEvento` guarda cada cambio de estado y cada hecho, con fecha, acción, estado anterior y nuevo, usuario y un detalle corto, en la misma transacción. No se edita ni se borra.
   - El **proveedor** ve la línea de tiempo completa, con el nombre de cada usuario.
   - La **tienda** ve solo los eventos `VisibleTienda`, sin nombres de empleados ("Distribuidora Norte aceptó el pedido"): enviado (con el **motivo de la revisión** si la hubo), cargado por el proveedor, aceptado, rechazado y cancelado. Decisiones de Albano del 16/12 (la cancelación y el pedido interno) y del 16/12/2026 (el motivo de la revisión).
-- **Tres estados, no uno** (D20): el estado sigue a la mercadería. `resumenPedido()` arma "Pendiente · Sin factura"; el pago y la rendición se completan con las specs 9 y 20.
+- **Tres estados, no uno** (D20): el estado sigue a la mercadería. `resumenPedido()` arma "Pendiente · Sin factura"; el pago y la rendición se completan con las specs de cobro (11 y 20). Hasta entonces un pedido facturado dice "Facturado · Sin factura" (ver el [ROADMAP](../ROADMAP.md)).
 
 ## 3. Impacto en el núcleo
 
@@ -98,7 +99,16 @@ Migración `20261216120000_pedidos_b2b` (aditiva; deja `CantidadReservada` en 0)
 | `DetallePedidoB2B` | Renglón con las fotos (`CodigoSnapshot`, `DescripcionSnapshot`, `CodigoBarraSnapshot`, `NombreUnidadVentaSnapshot`, `UnidadesPorBultoSnapshot`), `CantidadPedida`, `CantidadReservada`, `PrecioUnitario` (con IVA) y `Subtotal` |
 | `PedidoB2BEvento` | Historial: `Fecha`, `Accion`, `EstadoAnterior?`, `EstadoNuevo?`, `UsuarioId?`, `ComprobanteId?`, `RepartoId?`, `Detalle` (300), `VisibleTienda` |
 
-Enums: `EstadoPedidoB2B` (4), `AccionPedidoB2B` (todas las de la tabla única, con `ENTREGAR_SIN_SENAL`, y los hechos sin cambio de estado), `OrigenPedidoB2B` (`MARKETPLACE`, `INTERNO`, `PREVENTISTA`, `AUTOVENTA`), `FormaEntregaPedido`, `CondicionPagoPedido` y `MotivoRevisionPedido`. Los borrados son `RESTRICT`.
+**SPEC-PROV-006** (migración `20261216140000_pedidos_venta`, aditiva, aplicada **solo en la base de prueba** con autorización de Albano el 16/12/2026; los pedidos que ya tenían reserva quedan con `ReservaVenceEn` nulo, o sea sin vencimiento, hasta que se vuelvan a reservar):
+
+| Modelo | Campos |
+|---|---|
+| `EstadoPedidoB2B` | Suma `FACTURADO` |
+| `PerfilProveedor` | Suma `DiasVigenciaReserva Int @default(3)` (0 = no vence) |
+| `PedidoB2B` | Suma `ReservaVenceEn?`, `ReservaVencida` (no), `ComprobanteVentaId? @unique` (relación `ComprobanteVenta` con `Comprobante`, `RESTRICT`), `FechaFacturacion?`, `UsuarioFacturacionId?`, `AvisoFacturaPendiente` (no) y el índice `[Estado, ReservaVencida, ReservaVenceEn]` |
+| `DetallePedidoB2B` | Suma `CantidadFacturada Decimal(18,2) @default(0)` y `AgregadoAlFacturar` (no) |
+
+Enums: `EstadoPedidoB2B` (5 desde la spec 9), `AccionPedidoB2B` (todas las de la tabla única, con `ENTREGAR_SIN_SENAL`, y los hechos sin cambio de estado), `OrigenPedidoB2B` (`MARKETPLACE`, `INTERNO`, `PREVENTISTA`, `AUTOVENTA`), `FormaEntregaPedido`, `CondicionPagoPedido` y `MotivoRevisionPedido`. Los borrados son `RESTRICT`.
 
 ## 5. Código
 
@@ -115,6 +125,11 @@ Enums: `EstadoPedidoB2B` (4), `AccionPedidoB2B` (todas las de la tabla única, c
 | [`src/lib/ventas/disponiblePos.ts`](../../src/lib/ventas/disponiblePos.ts) | Disponible y "(N reservadas)" en el POS; sin dato cae al stock |
 | [`src/lib/validations/pedido.schema.ts`](../../src/lib/validations/pedido.schema.ts) | Zod de las rutas (cuerpos estrictos) |
 | [`src/store/useCarritoB2BStore.ts`](../../src/store/useCarritoB2BStore.ts) | Carrito en el navegador, por comercio y usuario |
+| [`src/lib/pedidos/facturarPedido.ts`](../../src/lib/pedidos/facturarPedido.ts) | SPEC-PROV-006: `prepararVentaPedido()`, `alConfirmar`, `avisarFactura()`, `datosParaVenta()` y los textos del aviso (`textoAvisoFactura()`, `textoCambiosFactura()`). No se re-exporta desde `index.ts` (solo sus tipos) |
+| [`src/lib/pedidos/vencimiento.ts`](../../src/lib/pedidos/vencimiento.ts) | SPEC-PROV-006: `reservaVenceEn()`, `calcularReservaVenceEn()`, `seleccionarVencidas()`, `seleccionarPorVencerHoy()`, `liberarReservaVencida()`, `volverAReservar()` y `liberarReservas()` (compartida con rechazar y cancelar) |
+| [`src/lib/pedidos/facturaDelPedido.ts`](../../src/lib/pedidos/facturaDelPedido.ts) | SPEC-PROV-006: número, tipo y link vigente de la factura del pedido, de solo lectura (nunca crea un link) |
+| [`src/components/ventas/usePedidoVenta.ts`](../../src/components/ventas/usePedidoVenta.ts), [`modoPedido.ts`](../../src/components/ventas/modoPedido.ts), [`FranjaPedido.tsx`](../../src/components/ventas/FranjaPedido.tsx) | SPEC-PROV-006: el POS en modo pedido (carga del pedido, armado del cliente y de los renglones, franja) |
+| [`src/components/cobros/PedidosParaFacturar.tsx`](../../src/components/cobros/PedidosParaFacturar.tsx) | SPEC-PROV-006: pestaña "Pedidos para facturar" de Caja › Cobros |
 
 ## 6. API
 
@@ -131,6 +146,9 @@ Todas en [API.md](../API.md):
   - `PATCH /api/portal-proveedor/pedidos` (`pedidos_b2b:set`): `ACEPTAR`, `RECHAZAR` (con `motivo`) o `CAMBIAR_FORMA_ENTREGA`;
   - `GET /api/portal-proveedor/pedidos/resumen` (`pedidos_b2b:get`): `{ enRevision }` para el número del menú.
 - **Cambios en rutas existentes:** `PATCH /api/productos` (D15), `POST /api/comprobantes` (`avisosStock`), `GET /api/ventas/productos` (`CantidadReservada` y `Disponible`), `/api/sucursales` y `/api/sucursales/[id]` (D16), `/api/portal-proveedor/perfil` (campos de pedidos y D16) y `/api/marketplace/catalogo` (resta lo reservado; cada item suma `articuloId`).
+- **SPEC-PROV-006** (detalle en la [sección 10](#10-del-pedido-a-la-venta-spec-prov-006)):
+  - rutas nuevas: `GET /api/caja/pedidos-para-facturar` (`caja:get`, solo proveedores) y `GET /api/cron/reservas-pedidos` (`CRON_SECRET`);
+  - cambian: `POST /api/comprobantes` (`pedidoB2BId`), `GET`/`PATCH /api/portal-proveedor/pedidos` (venta, reserva, `textoAviso`, `?paraVenta=true`, `porVencerHoy`, estado `FACTURADO`, acción `VOLVER_A_RESERVAR`), `GET /api/marketplace/pedidos` (`factura`, `cantidadFacturada`, `reservaVencida`), `/api/portal-proveedor/perfil` (`diasVigenciaReserva`) y `GET /api/ventas/clientes` (`?Id=`).
 
 Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
 
@@ -140,12 +158,13 @@ Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
 |---|---|---|
 | `/compras/marketplace` y `/compras/marketplace/proveedores/[id]` | Tienda, `marketplace:page` | Cada tarjeta suma la cantidad (desde el mínimo, de a múltiplo) y **"Agregar"**, con "En tu carrito: N". El ícono **Carrito** cuenta los renglones. Con el vínculo suspendido, la página del proveedor dice "Podés ver el catálogo y pedir: tus pedidos van a revisión del proveedor antes de reservar" |
 | `/compras/marketplace/carrito` | Tienda | Una sección por proveedor: renglones con sus errores, total, **barra hacia el mínimo**, "Lo que debés a este proveedor" ("Según {proveedor}"), condición de pago, sucursal de entrega, "¿Cómo lo recibís?" si hay retiro y notas. **"Enviar pedido"**, deshabilitado con el motivo |
-| `/compras/marketplace/pedidos` ("Mis pedidos") y `/[id]` | Tienda | Lista con estado, proveedor, total, entrega y "Con artículos a reponer"; filtros por estado y proveedor. Detalle con renglones (pedido, reservado, a reponer), "Rechazado: {motivo}", línea de tiempo, **"Cancelar pedido"** (con confirmación) y **"Repetir pedido"** |
-| `/portal-proveedor/pedidos` ("Pedidos") | Proveedor, `pedidos_b2b:page` | Bandeja con pestañas **En revisión** (destacada, con el motivo), **Pendientes**, **Rechazados** y **Cancelados**; buscador por número o cliente, filtros por origen y cliente, columna "Entrega". El menú muestra el número de pedidos en revisión (se refresca cada 30 s) |
-| `/portal-proveedor/pedidos/[id]` | Proveedor | Cliente, tienda y sucursal de entrega, condición de pago, renglones (pedido, reservado, a reponer), "Revisión del pedido" con el motivo y el detalle, línea de tiempo completa; **"Aceptar"**, **"Rechazar"** (el modal pide el motivo) y "Cambiar a retiro" / "Cambiar a reparto". "Generar venta" llega con la spec 9 |
+| `/compras/marketplace/pedidos` ("Mis pedidos") y `/[id]` | Tienda | Lista con estado, proveedor, total, entrega y "Con artículos a reponer"; filtros por estado y proveedor. Detalle con renglones (pedido, reservado, a reponer), "Rechazado: {motivo}", línea de tiempo, **"Cancelar pedido"** (con confirmación) y **"Repetir pedido"**. Desde la spec 9: estado y filtro **"Facturado"**, marca "Reserva vencida" (lista y detalle), la **factura** (tipo, número, total, fecha y "Ver factura"; mientras ARCA no la autorice, "Facturado: la factura se está corrigiendo", sin link) y la tabla Pedido / Facturado con "Agregado", "Menos de lo pedido", "Más de lo pedido" y "Sin facturar". "Repetir pedido" saltea los renglones agregados |
+| `/portal-proveedor/pedidos` ("Pedidos") | Proveedor, `pedidos_b2b:page` | Bandeja con pestañas **En revisión** (destacada, con el motivo), **Pendientes**, **Rechazados**, **Cancelados** y, desde la spec 9, **Facturados**; buscador por número o cliente, filtros por origen y cliente, columna "Entrega". En Pendientes, la columna **"Reserva vence"** y el filtro **"Por vencer hoy"**. El menú muestra el número de pedidos en revisión (se refresca cada 30 s) |
+| `/portal-proveedor/pedidos/[id]` | Proveedor | Cliente, tienda y sucursal de entrega, condición de pago, renglones (pedido, reservado, a reponer), "Revisión del pedido" con el motivo y el detalle, línea de tiempo completa; **"Aceptar"**, **"Rechazar"** (el modal pide el motivo) y "Cambiar a retiro" / "Cambiar a reparto". Desde la spec 9: **"Generar venta"** (en `PENDIENTE` y `EN_REVISION`), "Reserva hasta / vencida el dd/MM" con **"Volver a reservar"**, y en `FACTURADO` la tarjeta de la factura ("Ver factura", quién facturó, aviso de ARCA pendiente), lo pedido frente a lo facturado y **"Compartir aviso"** (WhatsApp) |
 | `/portal-proveedor/pedidos/new` ("Nuevo pedido") | Proveedor, `pedidos_b2b:set` | Elegir cliente y artículos, condición, forma de entrega y notas; los avisos de D7 antes de guardar, con "Guardar igual" |
-| `/portal-proveedor/perfil` | Administrador del proveedor | Sección **"Pedidos"**: monto mínimo, condiciones de pago que acepta, días de tolerancia de deuda vencida, "Revisar todos los pedidos" y "Los clientes pueden retirar en el local" |
-| `/ventas` (POS) | Todos | "Disponible: N (M reservadas)" en la tarjeta; el aviso al agregar habla del disponible; el aviso amarillo de `avisosStock` después de cobrar |
+| `/portal-proveedor/perfil` | Administrador del proveedor | Sección **"Pedidos"**: monto mínimo, condiciones de pago que acepta, días de tolerancia de deuda vencida, "Revisar todos los pedidos", "Los clientes pueden retirar en el local" y, desde la spec 9, **"Días de vigencia de la reserva"** (0 a 30) |
+| `/ventas` (POS) | Todos | "Disponible: N (M reservadas)" en la tarjeta; el aviso al agregar habla del disponible; el aviso amarillo de `avisosStock` después de cobrar. Desde la spec 9, el **modo pedido** (`/ventas?pedido={id}`) |
+| `/caja/cobros` (Caja › Cobros) | Proveedor, `caja:page` | Desde la spec 9, pestañas **"Cobros"** y **"Pedidos para facturar"** (`?tab=pedidos`) con "Facturar" |
 | `/productos` y `/productos/[id]` | Todos | En la lista, "Reservado: N" (tabla) o "Reservado por pedidos: N" (tarjetas) cuando hay reservas; en la edición, el modal de D15 al guardar el stock |
 
 ## 8. Permisos
@@ -153,6 +172,7 @@ Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
 - Módulo nuevo **`pedidos_b2b`** ("Pedidos", `page`/`get`/`set`, `tipos: ["PROVEEDOR"]`). El proveedor pasa a **19 módulos y 54 claves**; la tienda sigue con **17 y 48**. Ver [permisos.md](permisos.md).
 - La tienda usa `marketplace:get` para ver y validar, y `marketplace:set` para enviar y cancelar.
 - `routePermissions` mapea `/portal-proveedor/pedidos` a `pedidos_b2b:page`; "Mis pedidos" (`/compras/marketplace/pedidos`) y el carrito usan `marketplace:page`.
+- **Facturar un pedido** (SPEC-PROV-006, D4, D14): `ventas:set` y, además, `pedidos_b2b:set` o una caja abierta en el depósito del pedido (ver [10.4](#104-permisos-para-facturar-d4-d14)). "Pedidos para facturar" se lee con `caja:get`. Sin módulos ni claves nuevas.
 
 ## 9. Tests
 
@@ -171,10 +191,90 @@ Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
   5. el POS del proveedor no deja agregar lo reservado.
 
   La fase no deja pedidos abiertos.
+- **SPEC-PROV-006:**
+  - **Unitarios:** `src/lib/pedidos/{facturarPedido,vencimiento,facturaDelPedido}.test.ts` (nuevos), `estado.test.ts` y `crearPedido.test.ts` ampliados; `src/lib/ventas/crearVenta.pedido.test.ts` (las cuatro opciones nuevas; los tests de siempre de `crearVenta` pasan sin tocarlos, R7); rutas: `src/app/api/comprobantes/route.pedido.test.ts`, `caja/pedidos-para-facturar/route.test.ts`, `cron/reservas-pedidos/route.test.ts`, y ampliados `portal-proveedor/pedidos`, `marketplace/pedidos`, `portal-proveedor/perfil`, `ventas/clientes` y `permisos-rutas.test.ts`; pantallas: `VentasScreen.pedido.test.tsx`, `src/store/ventaStore.pedido.test.ts`, `CobrosScreen.test.tsx`, `marketplace/pedidos/presentacion.test.ts` y los de `portal-proveedor/pedidos`, `PerfilComercialForm` y `marketplace/pedidos` ampliados. Total del proyecto al cierre: **7562 verdes**.
+  - **Concurrencia contra la base de prueba** (D18), en el mismo `pedidos.concurrent.test.ts`: escenario 6 (dos y tres facturaciones simultáneas del mismo pedido: una sola venta), 7 (la tarea de reservas dos veces a la vez: libera una vez) y 8 (una venta que falla en `alConfirmar`, en `antesDeComprobante`, por las formas de pago o por stock insuficiente: el pedido queda `PENDIENTE` con su reserva y el stock intacto). **Corrido el 16/12/2026 con autorización: 24/24 en 451 s.**
+  - **E2E:** fase 14, pasos 14.20 y 14.21 más su preparación y limpieza (30 tests en la fase):
+    1. 14.20: el proveedor toca "Generar venta", el POS abre en modo pedido, reduce un renglón, agrega otro artículo y cobra → el stock baja lo facturado, la reserva queda en 0, el pedido queda "Facturado" y la tienda lo ve con lo facturado frente a lo pedido y el link;
+    2. 14.21: con la reserva vencida el proveedor ve "Reserva vencida el dd/MM" y "Volver a reservar" la renueva.
 
-## 10. Limitaciones y pendientes
+    La limpieza cancela el pedido con reserva, restaura el stock y cierra la caja que abrió la fase.
 
-Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005"):
+## 10. Del pedido a la venta (SPEC-PROV-006)
+
+El proveedor **factura un pedido en un clic**: "Generar venta" abre el POS con el cliente, los renglones, los precios y la forma de pago del pedido. En la misma transacción de la venta se descuenta el stock, se libera la reserva y el pedido queda `FACTURADO` (R1). La tienda recibe el aviso con el link a su factura. Además la reserva **vence** y una tarea diaria la libera.
+
+### 10.1 Estado `FACTURADO` y T8
+
+- **T8** (`FACTURAR`): desde `PENDIENTE` **o `EN_REVISION`** (D16, flujo-y-reglas 1.6.2). Facturar un pedido en revisión cuenta como aceptado: guarda `FechaAceptacion`. El evento guarda el `ComprobanteId` y la tienda lo ve como "{proveedor} facturó el pedido".
+- Lo no facturado **se libera y el pedido se cierra** (D7): no queda saldo pendiente para otra factura.
+- Un pedido facturado ya no se cancela, rechaza ni acepta (409 con el texto de pantalla). Para el **depósito en uso** (D16 de la spec 8) sigue contando como abierto ("sin entregar") hasta que la spec 11 sume la entrega.
+- `PedidoB2B.Estado` lo sigue escribiendo solo `estado.ts` (`transicionarPedido()`).
+
+### 10.2 El POS en modo pedido
+
+- **Entrada:** `/ventas?pedido={id}` desde el detalle del pedido, o `/ventas?pedido={id}&desde=caja` desde Caja › Cobros. La página lee los parámetros (con `Suspense`) y `usePedidoVenta` pide lo que el POS precarga (`datosParaVenta`): del portal (`GET /api/portal-proveedor/pedidos?Id=&paraVenta=true`) o, con `desde=caja`, de `GET /api/caja/pedidos-para-facturar?Id=&paraVenta=true`. Trae cada artículo del POS y los datos completos del cliente (`GET /api/ventas/clientes?Id=`).
+- **Carga:** `cargarPedido()` de `useVentaStore` (estado `pedido`, que **no se persiste** y se limpia al facturar, al salir o al entrar a `/ventas` sin `?pedido`). Si había un carrito, un modal pide confirmar antes de pisarlo.
+- **Franja** (`FranjaPedido`): "Facturando el pedido PED-000123 de Almacén Don Pepe · Cuenta corriente", con **"Salir del pedido"**.
+- **Renglones** (`VentaGrid`): "pedido: N" al lado de la cantidad; lo que no estaba en el pedido, marcado **"Agregado"**. Se puede bajar (hasta 0), quitar, subir y agregar artículos con el buscador de siempre (D2). El disponible de un artículo del pedido suma lo que el propio pedido reservó (D6).
+- **Precios** (D2): el POS precarga los del pedido y se cambian con los permisos de siempre del POS; el artículo agregado toma la lista del cliente. **El servidor no traba el precio** de un renglón del pedido.
+- **Cliente fijo** (R3): no se cambia.
+- **Forma de pago según la condición** (D3, D19): `CTA_CTE` y `CONTRA_ENTREGA` precargan cuenta corriente por el total (contra entrega la ofrece aunque el cliente no tenga la cuenta corriente activa); `ANTICIPADO`, las formas de pago de siempre. Si el vendedor la cambia, aparece "La condición del pedido es …" y deja seguir.
+- **Sucursal = depósito** (D1): con otra sucursal activa, el POS muestra "Este pedido se factura desde Depósito Central. Cambiá de sucursal" y el cobro queda deshabilitado (el servidor responde lo mismo con 400).
+- **Comprobante:** el selector de siempre (factura A, B o C según el cliente, presupuesto o remito).
+- **Al terminar:** la venta manda `pedidoB2BId`, nunca queda diferida y, al terminar de imprimir, vuelve a `/portal-proveedor/pedidos/{id}` o a `/caja/cobros?tab=pedidos`.
+- **Sin `?pedido`**, el POS es exactamente el de siempre (R7).
+
+### 10.3 La venta: `facturarPedido.ts` y `crearVenta()`
+
+`crearVenta()` no sabe que viene de un pedido (R7 de la spec 1): todo entra por sus `opciones` y el `alConfirmar` que arma `prepararVentaPedido()`.
+
+- **Opciones nuevas de `crearVenta()`**, todas apagadas por defecto (sin ellas, el resultado es idéntico al de antes; tests de caracterización):
+  - `reservaPropia` (`Map<articuloId, cantidad>`): el control previo suma esa cantidad al disponible (con combos, a sus componentes), así el pedido no se frena con su propia reserva (D6);
+  - `antesDeComprobante(tx)`: corre al empezar la transacción, antes del comprobante y del descuento de stock;
+  - `permitirDiferido` (por defecto sí): con `false` la venta nunca queda diferida, aunque el comercio use puesto de caja separado (D8);
+  - `permitirCtaCteSinActivar`: saltea el control de `ActivarCtaCte` (D3, solo contra entrega).
+- **`prepararVentaPedido()`** controla, en este orden: el pedido es del comercio (404); está `PENDIENTE` o `EN_REVISION` (409 "Este pedido ya fue facturado", o "El pedido está cancelado: no se puede facturar"); el comprobante es factura A/B/C, presupuesto o remito (400 "Un pedido se factura con factura, presupuesto o remito"); la sucursal activa es el depósito (400 "Este pedido se factura desde {depósito}. Cambiá de sucursal"); el cliente es el del pedido (400). Devuelve las opciones: `descuentaStock: true` (descuenta con cualquier comprobante, sin mirar la configuración, `STOCK-3`, R9), `permitirDiferido: false`, `vencimientoPago` según la condición (`PLAZO_CLIENTE` en `CTA_CTE`; `SIN_VENCIMIENTO` y `permitirCtaCteSinActivar` en `CONTRA_ENTREGA`), la `reservaPropia` y los dos pasos.
+- **`antesDeComprobante`:** bloquea la fila del pedido (`FOR UPDATE`), vuelve a mirar el estado (409 si otro lo facturó antes) y **libera su reserva**, así el descuento atómico ve el stock libre (R4). El stock baja una sola vez, acá.
+- **`alConfirmar`** (dentro de la transacción, después del comprobante): T8 con el comprobante; guarda `ComprobanteVentaId`, `FechaFacturacion`, `UsuarioFacturacionId` y la `CantidadFacturada` de cada renglón (0 si no se vendió); suma los artículos agregados como renglones nuevos (pedido 0, marcados `AgregadoAlFacturar`, con su foto y su precio); `FechaAceptacion` si estaba en revisión; `AvisoFacturaPendiente` si el comprobante va a ARCA. Si algo falla, no queda nada (R1).
+- **`avisarFactura()`**, **después del commit y de ARCA:** si la factura está lista (`facturaLista()`: ARCA la autorizó, o no corresponde ARCA), crea o reutiliza el link público, apaga `AvisoFacturaPendiente` con una actualización condicional (si otra corrida ya avisó, no repite), avisa a la tienda si usa PuntoX y registra `AVISO_FACTURA`. Si la factura no tiene CAE, el aviso queda pendiente para la tarea diaria. **Nunca lanza:** una venta hecha no se deshace por un aviso.
+- **Texto del aviso** (D17, hasta la spec 10): "Tu pedido PED-000123 fue facturado. Te avisamos el día de entrega" o, para retirar, "… Listo para retirar en Casa Central", con lo que cambió ("Sprite: 1 de 2, Fanta: se agregó 2") y el link.
+- **`datosParaVenta()`:** lo que el POS precarga (cliente, renglones con pedido, reservado y precio, condición, depósito y nombre).
+
+### 10.4 Permisos para facturar (D4, D14)
+
+`POST /api/comprobantes` pide siempre `ventas:set`. Con `pedidoB2BId` además hace falta **`pedidos_b2b:set`** (o ser administrador; se relee de la base si el JWT está viejo) **o una caja abierta, que se pueda operar, en la sucursal activa**, que tiene que ser el depósito del pedido (`CAJA-3`). Si el usuario tiene la caja abierta en **otra** sucursal, **409** "Tu caja está abierta en Local Centro: cambiá a esa sucursal"; sin permiso ni caja, 403. El permiso se controla antes de leer el pedido: quien no puede facturar no se entera si existe.
+
+### 10.5 Vencimiento de la reserva (D11 a D13)
+
+- `PerfilProveedor.DiasVigenciaReserva` (por defecto 3; **0 = no vence**; de 0 a 30 en el perfil).
+- Al reservar (enviar, cargar el interno, aceptar o volver a reservar) el pedido guarda `ReservaVenceEn` = **las 23:59 (hora Argentina) del día de la reserva más los días** (`reservaVenceEn()` en `vencimiento.ts`; `null` con 0).
+- Al vencer, se libera la reserva y el pedido **sigue `PENDIENTE`** con `ReservaVencida`: el detalle dice "Reserva vencida el dd/MM" y la tienda ve "Reserva vencida". Se puede facturar igual, con el stock que haya, o rechazar.
+- **Volver a reservar** (`PATCH { id, accion: "VOLVER_A_RESERVAR" }`, solo en `PENDIENTE` con la reserva vencida, si no 409): reserva lo disponible de cada renglón (lo que falta queda "a reponer", como al aceptar), fija un vencimiento nuevo, apaga `ReservaVencida` y registra `VOLVER_A_RESERVAR`.
+
+### 10.6 Tarea diaria `/api/cron/reservas-pedidos`
+
+`vercel.json`: `0 9 * * *` (6:00 en Argentina), con `Authorization: Bearer CRON_SECRET` como `cron/suscripciones`. En cada corrida:
+
+1. libera las reservas vencidas de los pedidos `PENDIENTE` (`ReservaVencida = false` y `ReservaVenceEn` pasado), **una transacción por pedido** con `liberarReservaVencida()`, que marca con una actualización condicional (corrida dos veces, libera una vez, R5); después del commit avisa al proveedor ("La reserva del pedido PED-000123 venció y se liberó el stock") y a la tienda;
+2. avisa a cada proveedor cuántas reservas **vencen hoy** ("Reservas que vencen hoy"), una vez por proveedor y día (se deduplica con la notificación `RESERVAS_VENCEN_HOY` y la fecha argentina);
+3. manda los **avisos de factura pendientes** (`FACTURADO` con `AvisoFacturaPendiente`) cuya factura ya se puede compartir (`evaluarCompartible()`: CAE autorizado o sin ARCA), con `avisarFactura()`.
+
+Cada fase y cada pedido fallan sin cortar a los demás. Responde `{ liberadas, avisosVencenHoy, avisosFactura, errores }`.
+
+### 10.7 Lo que ven el proveedor, la caja y la tienda
+
+- **Proveedor:** ver la [tabla de pantallas](#7-pantallas): "Generar venta", la factura con "Ver factura" y quién facturó, lo pedido frente a lo facturado (diferencias resaltadas), "Compartir aviso" por WhatsApp (el texto con el nombre del proveedor y el link; solo con la factura lista), la reserva y "Volver a reservar"; en la bandeja, "Facturados", "Reserva vence" y "Por vencer hoy"; en el perfil, "Días de vigencia de la reserva".
+- **Caja › Cobros** (D14): un comercio proveedor ve las pestañas "Cobros" y **"Pedidos para facturar"** (`?tab=pedidos`): los pedidos `PENDIENTE` o `EN_REVISION` cuyo depósito es la sucursal activa, de los más viejos a los más nuevos, con pedido, cliente, origen, total, condición y reserva, y **"Facturar"** (`/ventas?pedido={id}&desde=caja`). Se refresca al montar y cada 15 s. Las marcas de la calle ("Entregado", "Entregado sin facturar hace N días", cobros a rendir) llegan con las specs 19, 20 y 22.
+- **Tienda:** "Facturado", la factura con su link (o "la factura se está corrigiendo"), lo facturado frente a lo pedido, los agregados y "Reserva vencida". Nunca ve quién facturó ni las notas internas.
+
+### 10.8 Fuera de esta spec
+
+El pedido entregado en la calle (D15, R10, R11, T9, "Entregado sin facturar") llega con las specs 19, 20 y 22; la fecha de entrega en el aviso, con la spec 10; la entrega y el cobro de lo entregado (incluido el contra entrega), con la spec 11. Facturar varios pedidos en una factura no está previsto (Q3).
+
+## 11. Limitaciones y pendientes
+
+Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005" y "Retoques de SPEC-PROV-006"):
 
 - **Empleado sin acceso al perfil del proveedor:** en el pedido interno ve "Cambiar a retiro" y las tres condiciones de pago aunque el proveedor no las acepte (la API lo rechaza). Para ocultarlo hay que exponer `permiteRetiro` y las condiciones en una ruta que no sea solo de administradores.
 - **`AddStockModal`** ("Sumar stock" en Artículos) no muestra un toast si falla el guardado (solo `console.error`), así que el aviso de D15 no se ve ahí.
@@ -183,4 +283,9 @@ Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005"):
 - **E2E del cobro en el POS:** la fase 14 prueba el freno de pantalla al agregar; el rechazo del servidor al cobrar de más lo cubren los unitarios (la fase no abre caja en el proveedor).
 - **Ícono del carrito:** está en el catálogo, la página del proveedor y "Mis pedidos", no en el encabezado global.
 - **Lo que está en la calle** (spec 19) y los **cobros a rendir** (spec 20) todavía no existen: el disponible y el aviso de D15 hablan solo de lo reservado, y "lo que debe" no incluye cobros a rendir.
-- **Generar la venta, vencimiento de reservas y "volver a reservar":** spec 9.
+- **SPEC-PROV-006:**
+  - el resumen de un pedido facturado dice "Facturado · Sin factura": `resumenPedido()` fija el pago hasta las specs de cobro;
+  - la tarea de reservas tiene que excluir los pedidos entregados en la calle cuando exista ese dato (spec 19, `STOCK-7`);
+  - una factura rechazada por ARCA que nunca obtiene CAE se vuelve a consultar todos los días en la tarea diaria;
+  - un artículo del pedido que ya no está en el POS se carga sin IVA ni stock y lo valida el servidor al cobrar;
+  - al volver del POS, la bandeja de pedidos depende del refresco de la tabla genérica (el detalle y la lista de la caja ya refrescan al montar).

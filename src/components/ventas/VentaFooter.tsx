@@ -2,6 +2,7 @@
 
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import React, { useState, useEffect, ReactNode, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import {
   Button,
   Input,
@@ -45,6 +46,7 @@ import CompartirComprobante from "@/components/comprobantes/CompartirComprobante
 import { etiquetaComprobante } from "@/lib/utils/whatsapp";
 import type { FacturaElectronicaCompartible } from "@/lib/comprobantes/compartible";
 import { ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
+import { condicionVaACtaCte, TEXTO_CONDICION_PEDIDO } from "./modoPedido";
 
 /** Última venta registrada: alimenta la barra con "Reimprimir" y "Compartir" (§5.5). */
 interface UltimaVenta {
@@ -115,6 +117,8 @@ interface VentaFooterProps {
   cliente: any;
   tipoComprobante: number;
   handleLimpiar: () => void;
+  /** Modo pedido: cancelar la venta es salir del pedido y volver a `/ventas`. */
+  onSalirPedido?: () => void;
 }
 
 export default function VentaFooter({
@@ -126,8 +130,10 @@ export default function VentaFooter({
   cliente,
   tipoComprobante,
   handleLimpiar,
+  onSalirPedido,
 }: VentaFooterProps) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const [isSaving, setIsSaving] = useState(false);
   const { configuracion, fiscal } = useConfiguracion({
     enableConfiguracion: true,
@@ -138,9 +144,25 @@ export default function VentaFooter({
   });
 
   // Global Store
-  const { pagos, addPago, removePago, setPagos } =
-    useVentaStore();
+  const { pagos, addPago, removePago, setPagos, pedido } = useVentaStore();
   const { currentBranch } = useUserStore();
+
+  // ── Modo pedido (SPEC-PROV-006, PD6 y D19) ──
+  /** Cobro bloqueado si la sucursal activa no es el depósito del pedido (D1). */
+  const bloqueoSucursal =
+    !!pedido &&
+    (!currentBranch?.Id || String(currentBranch.Id) !== String(pedido.depositoId));
+  const pedidoACtaCte = !!pedido && condicionVaACtaCte(pedido.condicionPago);
+  /** Mientras nadie toque las formas de pago, la de la condición acompaña al total. */
+  const pagoAutomaticoRef = React.useRef(true);
+  /** Adónde se vuelve al terminar: el detalle del pedido o Caja › Cobros. */
+  const destinoPedidoRef = React.useRef<string | null>(null);
+  const irAlDestino = () => {
+    const destino = destinoPedidoRef.current;
+    if (!destino) return;
+    destinoPedidoRef.current = null;
+    router.push(destino);
+  };
 
   // Payment Logic State
   const [currentTipo, setCurrentTipo] = useState<number>(
@@ -188,7 +210,9 @@ export default function VentaFooter({
   const handlePrint = useReactToPrint({
     contentRef: ticketRef,
     documentTitle: "Ticket de Venta",
-    onAfterPrint: () => {},
+    // En modo pedido se vuelve recién cuando termina de imprimir
+    onAfterPrint: () => irAlDestino(),
+    onPrintError: () => irAlDestino(),
     pageStyle: `
       @page {
         size: 58mm auto;
@@ -211,13 +235,38 @@ export default function VentaFooter({
   const restante = total - totalPagado;
 
   // Modo diferido: PuestoCajaSeparado activo + factura A/B/C
+  // Un pedido se cobra en el momento: nunca queda diferido (D8)
   const modoDiferido =
+    !pedido &&
     !!configuracion?.puestoCajaSeparado &&
     [
       TIPO_COMPROBANTE_VENTA.FACTURA_A,
       TIPO_COMPROBANTE_VENTA.FACTURA_B,
       TIPO_COMPROBANTE_VENTA.FACTURA_C,
     ].includes(tipoComprobante as 1 | 2 | 3);
+
+  // Forma de pago de la condición del pedido (D19): cuenta corriente por el total
+  const pedidoId = pedido?.id;
+  useEffect(() => {
+    pagoAutomaticoRef.current = true;
+  }, [pedidoId]);
+  useEffect(() => {
+    if (!pedidoACtaCte || !pagoAutomaticoRef.current || items.length === 0) return;
+    setPagos(
+      total > 0
+        ? [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: Number(total.toFixed(2)) }]
+        : [],
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedidoACtaCte, pedidoId, total, items.length]);
+
+  // Aviso si la forma de pago no es la de la condición del pedido (D19)
+  const pagoDifiereDeCondicion =
+    !!pedido &&
+    pagos.length > 0 &&
+    (pedidoACtaCte
+      ? pagos.some((p) => p.tipoPago !== TIPO_PAGO.CUENTA_CORRIENTE)
+      : pagos.some((p) => p.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE));
 
   // Reset payments if items are cleared
   useEffect(() => {
@@ -248,6 +297,7 @@ export default function VentaFooter({
   }, [items.length]);
 
   const handleAddPayment = () => {
+    pagoAutomaticoRef.current = false;
     const montoVal = parseFloat(currentMonto);
     if (isNaN(montoVal) || montoVal <= 0) return;
 
@@ -286,6 +336,7 @@ export default function VentaFooter({
   };
 
   const handleRemovePayment = (index: number) => {
+    pagoAutomaticoRef.current = false;
     const quitado = pagos[index];
     removePago(index);
     // Al agregar un pago su método sale de la lista y el selector pasa a otro
@@ -309,6 +360,12 @@ export default function VentaFooter({
       return res.json();
     },
     onSuccess: (data) => {
+      // Se calcula antes de limpiar: la venta del pedido termina volviendo a su pantalla
+      const destinoDelPedido = pedido
+        ? pedido.desde === "caja"
+          ? "/caja/cobros?tab=pedidos"
+          : `/portal-proveedor/pedidos/${pedido.id}`
+        : null;
       // Se vendió por encima del disponible con stock negativo permitido (D25):
       // la venta ya está hecha, solo se avisa
       if (Array.isArray(data.avisosStock) && data.avisosStock.length > 0) {
@@ -331,6 +388,7 @@ export default function VentaFooter({
         setUltimaVenta(null);
         handleLimpiar();
         setIsSaving(false);
+        if (destinoDelPedido) router.push(destinoDelPedido);
         return;
       }
 
@@ -442,8 +500,24 @@ export default function VentaFooter({
 
       queryClient.invalidateQueries({ queryKey: ["productos"] });
       queryClient.invalidateQueries({ queryKey: ["caja"] });
+      if (pedido) {
+        // Claves del portal del proveedor y de Caja › Cobros
+        for (const clave of [
+          "pedidos-proveedor",
+          "pedido-proveedor-detalle",
+          "pedidos-proveedor-resumen",
+          "caja-pedidos-para-facturar",
+        ]) {
+          queryClient.invalidateQueries({ queryKey: [clave] });
+        }
+      }
       handleLimpiar();
       setIsSaving(false);
+      if (destinoDelPedido) {
+        // Vuelve al terminar de imprimir; si la impresión no avisa, igual vuelve
+        destinoPedidoRef.current = destinoDelPedido;
+        setTimeout(irAlDestino, 20000);
+      }
     },
     onError: (err: any) => {
       addToast({
@@ -475,6 +549,15 @@ export default function VentaFooter({
   const handleFinalizeSale = () => {
     if (items.length === 0) {
       addToast({ title: "Error", description: "No hay items en la venta" });
+      return;
+    }
+
+    if (bloqueoSucursal && pedido) {
+      addToast({
+        title: "Error",
+        description: `Este pedido se factura desde ${pedido.depositoNombre}. Cambiá de sucursal`,
+        color: "danger",
+      });
       return;
     }
 
@@ -510,6 +593,7 @@ export default function VentaFooter({
           })),
       descuento: subtotal * (descuento / 100),
       fecha: new Date().toISOString(),
+      ...(pedido && { pedidoB2BId: pedido.id }),
     };
     createSaleMutation.mutate(payload);
   };
@@ -525,7 +609,10 @@ export default function VentaFooter({
       case TIPO_PAGO.CHEQUE:
         return "Cheque";
       case TIPO_PAGO.CUENTA_CORRIENTE:
-        if (cliente?.Persona_Cliente?.ActivarCtaCte === true) {
+        if (
+          cliente?.Persona_Cliente?.ActivarCtaCte === true ||
+          pedidoACtaCte
+        ) {
           return "Cta. Cte.";
         }
         return null;
@@ -560,11 +647,13 @@ export default function VentaFooter({
         { key: TIPO_PAGO.TARJETA, label: "Tarjeta" },
         { key: TIPO_PAGO.TRANSFERENCIA, label: "Transferencia" },
         { key: TIPO_PAGO.CHEQUE, label: "Cheque" },
-        ...(cliente?.Persona_Cliente?.ActivarCtaCte
+        // Un pedido contra entrega admite cuenta corriente sin activar (D19)
+        ...(cliente?.Persona_Cliente?.ActivarCtaCte ||
+        pedido?.condicionPago === "CONTRA_ENTREGA"
           ? [{ key: TIPO_PAGO.CUENTA_CORRIENTE, label: "Cta. Corriente" }]
           : []),
       ].filter((option) => !pagos.some((p) => p.tipoPago === option.key)),
-    [cliente, pagos],
+    [cliente, pagos, pedido?.condicionPago],
   );
 
   useEffect(() => {
@@ -590,6 +679,16 @@ export default function VentaFooter({
           </h3>
         </div>
         <AvisoDeudaCliente cliente={cliente} />
+        {pedido && pagoDifiereDeCondicion && (
+          <div
+            role="status"
+            data-testid="aviso-condicion-pedido"
+            className="px-4 py-2 border-b border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 shrink-0"
+          >
+            La condición del pedido es{" "}
+            {TEXTO_CONDICION_PEDIDO[pedido.condicionPago]}
+          </div>
+        )}
         {modoDiferido ? (
           /* Banner modo diferido */
           <div className="flex flex-col items-center justify-center gap-3 flex-1 p-5 text-center">
@@ -959,6 +1058,7 @@ export default function VentaFooter({
                 isLoading={isSaving}
                 isDisabled={
                   items.length === 0 ||
+                  bloqueoSucursal ||
                   (!modoDiferido && Math.abs(restante) > 0.01)
                 }
               >
@@ -1026,7 +1126,8 @@ export default function VentaFooter({
                 <Button
                   className="flex-1 bg-red-500 text-white font-semibold shadow-md shadow-red-500/20"
                   onPress={() => {
-                    handleLimpiar();
+                    if (pedido && onSalirPedido) onSalirPedido();
+                    else handleLimpiar();
                     onClose();
                   }}
                 >

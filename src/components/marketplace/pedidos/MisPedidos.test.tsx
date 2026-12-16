@@ -130,6 +130,34 @@ describe("MisPedidos", () => {
     expect(screen.getByText("Con artículos a reponer")).toBeInTheDocument();
   });
 
+  it("un pedido facturado muestra el chip 'Facturado' y se puede filtrar por ese estado", async () => {
+    const fetchMock = simularApi(
+      rutaPedidos(lista([pedidoFila(1, { estado: "FACTURADO", estadoTexto: "Facturado" })])),
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+    const fila = await screen.findByTestId("fila-1");
+    expect(within(fila).getByText("Facturado")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /filtrar por estado/i }));
+    fireEvent.click(await screen.findByRole("option", { name: "Facturado" }));
+    await waitFor(() =>
+      expect(urlsDePedidos(fetchMock).some((u) => u.includes("estado=FACTURADO") && u.includes("page=1"))).toBe(
+        true,
+      ),
+    );
+  });
+
+  it("marca 'Reserva vencida' solo en los pedidos que la tienen", async () => {
+    simularApi(
+      rutaPedidos(lista([pedidoFila(1, { reservaVencida: true }), pedidoFila(2)])),
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+    expect(within(await screen.findByTestId("fila-1")).getByText("Reserva vencida")).toBeInTheDocument();
+    expect(within(screen.getByTestId("fila-2")).queryByText("Reserva vencida")).toBeNull();
+  });
+
   it("filtra por estado en el servidor y vuelve a la página 1", async () => {
     const fetchMock = simularApi(rutaPedidos(lista([pedidoFila(1)])), rutaVinculos);
     renderConQuery(<MisPedidos />);

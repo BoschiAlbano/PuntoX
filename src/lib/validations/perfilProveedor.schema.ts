@@ -9,9 +9,12 @@ export const MONTO_MINIMO_PEDIDO_MAX = 999_999_999_999;
 /** Días de tolerancia de deuda vencida: tope razonable (un año). */
 export const DIAS_TOLERANCIA_MAX = 365;
 
+/** Días de vigencia de la reserva de un pedido: 0 = no vence, tope un mes (PROV-006 D11). */
+export const DIAS_VIGENCIA_RESERVA_MAX = 30;
+
 /**
  * Cuerpo del PATCH del perfil del proveedor (SPEC-PROV-002 D8; SPEC-PROV-005 D5,
- * D6, D7 y D17 suman los campos de pedidos).
+ * D6, D7 y D17 suman los campos de pedidos; SPEC-PROV-006 D11 suma la vigencia de la reserva).
  * `.strict()`: cualquier campo de más (por ejemplo `tenantId`) se rechaza, así
  * el comercio sale siempre de la sesión (R7). Hace falta al menos un campo.
  */
@@ -60,6 +63,15 @@ export const perfilProveedorSchema = z
       .optional(),
     /** Los clientes pueden retirar en el local (D17). */
     permiteRetiro: z.boolean({ message: "Indicá si los clientes pueden retirar" }).optional(),
+    /** Días que dura la reserva de un pedido; 0 = no vence (SPEC-PROV-006 D11). */
+    diasVigenciaReserva: z
+      .number({ message: "Los días de vigencia de la reserva deben ser un número" })
+      .int({ message: "Los días de vigencia de la reserva deben ser un número entero" })
+      .min(0, { message: "Los días de vigencia de la reserva no pueden ser negativos" })
+      .max(DIAS_VIGENCIA_RESERVA_MAX, {
+        message: `Los días de vigencia de la reserva no pueden superar ${DIAS_VIGENCIA_RESERVA_MAX}`,
+      })
+      .optional(),
   })
   .strict()
   .refine((datos) => Object.values(datos).some((valor) => valor !== undefined), {

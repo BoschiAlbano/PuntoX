@@ -43,6 +43,32 @@ interface VentaGridProps {
   onChangeListaPrecios: (ids: number[], listaPrecioId: number) => void;
   onRemoveItems: (ids: number[]) => void;
   onApplyDiscount: (ids: number[], porcentaje: number) => void;
+  /** Modo pedido: cantidad pedida por artículo; sin esto la grilla es la de siempre. */
+  cantidadesPedidas?: Record<number, number>;
+}
+
+/** "pedido: 2" al lado de la cantidad, o "Agregado" si el artículo no estaba en el pedido. */
+function MarcaPedido({
+  item,
+  cantidadesPedidas,
+}: {
+  item: any;
+  cantidadesPedidas?: Record<number, number>;
+}) {
+  if (!cantidadesPedidas) return null;
+  const pedida = cantidadesPedidas[Number(item.ArticuloId ?? item.Id)];
+  if (pedida === undefined) {
+    return (
+      <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
+        Agregado
+      </span>
+    );
+  }
+  return (
+    <span className="text-[10px] font-semibold text-slate-400 whitespace-nowrap">
+      pedido: {pedida.toLocaleString("es-AR")}
+    </span>
+  );
 }
 
 // ─── Item Warning Helper ────────────────────────────────────────────────────────
@@ -95,6 +121,7 @@ export default function VentaGrid({
   onChangeListaPrecios,
   onRemoveItems,
   onApplyDiscount,
+  cantidadesPedidas,
 }: VentaGridProps) {
   const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set());
   const [bulkLista, setBulkLista] = React.useState<string>("");
@@ -400,7 +427,7 @@ export default function VentaGrid({
                         minimumFractionDigits: 2,
                       })}
                     </span>
-                    <div className="flex-1 flex justify-center">
+                    <div className="flex-1 flex flex-col items-center gap-0.5">
                       <QuantitySelector
                         value={item.cantidad}
                         stock={item.Disponible ?? item.Stock}
@@ -412,6 +439,7 @@ export default function VentaGrid({
                         onChange={(val) => onUpdateQuantity(item.Id, val)}
                         compact
                       />
+                      <MarcaPedido item={item} cantidadesPedidas={cantidadesPedidas} />
                     </div>
                     <span className="text-[11px] font-bold text-slate-800 min-w-[55px] text-right">
                       $
@@ -529,6 +557,9 @@ export default function VentaGrid({
                         limiteVenta={item.LimiteVenta}
                         onChange={(val) => onUpdateQuantity(item.Id, val)}
                       />
+                      <div className="flex justify-center mt-0.5">
+                        <MarcaPedido item={item} cantidadesPedidas={cantidadesPedidas} />
+                      </div>
                     </TableCell>
 
                     <TableCell>

@@ -27,11 +27,21 @@
  * otro con motivo → el POS del proveedor no vende lo reservado. Al final deja el
  * entorno limpio (sin pedidos abiertos y con la revisión apagada).
  *
+ * Con SPEC-PROV-006 (del pedido a la venta, 14.20 y 14.21, D20): un pedido Pendiente
+ * se factura desde el POS en modo pedido (el proveedor reduce un renglón, agrega un
+ * artículo y cobra en efectivo con la caja del proveedor abierta en su depósito) →
+ * queda Facturado, el stock baja lo facturado, la reserva queda en 0 y la tienda ve lo
+ * facturado frente a lo pedido y el link de la factura; después, con la reserva de otro
+ * pedido vencida (se le pone `ReservaVenceEn` en el pasado por Prisma y corre
+ * `GET /api/cron/reservas-pedidos`), "Volver a reservar" la renueva. Los pasos dejan el
+ * stock, la caja y los días de vigencia como estaban.
+ *
  * Es repetible: al empezar, la tienda cancela el vínculo que haya quedado de una
  * corrida anterior. Un solo login por comercio para toda la fase (el límite de
  * logins es por IP y lo comparten las otras fases); el login de "Ya uso PuntoX:
  * entrar" (14.4) es el único extra y es el que prueba el `callbackUrl`.
  */
+import { existsSync } from "node:fs";
 import {
   expect,
   type APIResponse,
@@ -503,13 +513,17 @@ let cantidadAceptada = 0;
 /** El perfil comercial del proveedor, por la API. */
 async function perfilDelProveedor() {
   const { perfil } = await jsonOk<{
-    perfil: { depositoPedidosId: number | null; revisarTodosLosPedidos: boolean };
+    perfil: {
+      depositoPedidosId: number | null;
+      revisarTodosLosPedidos: boolean;
+      diasVigenciaReserva: number;
+    };
   }>(await proveedor.request.get("/api/portal-proveedor/perfil"));
   return perfil;
 }
 
-/** Stock, reservadas y disponible de las galletitas, por la API del POS del proveedor. */
-async function stockDeLasGalletitas(): Promise<StockPos> {
+/** Stock, reservadas y disponible de un artículo "E2E Pub", por la API del POS del proveedor. */
+async function stockDeArticulo(barras: string): Promise<StockPos> {
   if (depositoPedidosId === null) {
     depositoPedidosId = (await perfilDelProveedor()).depositoPedidosId;
   }
@@ -523,18 +537,21 @@ async function stockDeLasGalletitas(): Promise<StockPos> {
     }[];
   }>(
     await proveedor.request.get(
-      `/api/ventas/productos?q=${encodeURIComponent(GALLETITAS.barras)}&limit=5`,
+      `/api/ventas/productos?q=${encodeURIComponent(barras)}&limit=5`,
       { headers: { "x-sucursal-id": String(depositoPedidosId) } },
     ),
   );
-  const a = data.find((x) => x.CodigoBarra === GALLETITAS.barras);
-  expect(a, "falta el artículo de las galletitas").toBeTruthy();
+  const a = data.find((x) => x.CodigoBarra === barras);
+  expect(a, `falta el artículo ${barras}`).toBeTruthy();
   return {
     stock: Number(a!.Stock),
     reservadas: Number(a!.CantidadReservada),
     disponible: Number(a!.Disponible),
   };
 }
+
+/** Stock, reservadas y disponible de las galletitas, por la API del POS del proveedor. */
+const stockDeLasGalletitas = () => stockDeArticulo(GALLETITAS.barras);
 
 /** El detalle del pedido para la tienda, por la API. */
 async function detalleDelPedido(id: number): Promise<PedidoDeLaTienda> {
@@ -653,7 +670,7 @@ const celdaDelRenglon = (p: Page, columna: number) =>
  * su fila. No depende de cuántos pedidos haya de otras corridas.
  */
 async function filaEnLaBandeja(
-  pestana: "En revisión" | "Pendientes" | "Rechazados" | "Cancelados",
+  pestana: "En revisión" | "Pendientes" | "Facturados" | "Rechazados" | "Cancelados",
   numeroTexto: string,
 ) {
   await proveedor.goto("/portal-proveedor/pedidos");
@@ -683,6 +700,177 @@ async function abrirDetalleDelProveedor(f: ReturnType<typeof fila>, pedido: Pedi
   });
 }
 
+// ── Helpers del pedido a la venta (SPEC-PROV-006, D20) ───────────────────────
+
+/** Stock de los dos artículos antes de facturar (después de completarlo si faltaba), para dejarlo igual. */
+let stockAntesDeFacturar: { galletitas: number; alfajor: number } | null = null;
+/** Si la fase abrió la caja del proveedor (si ya estaba abierta no se cierra). */
+let cajaAbiertaPorLaFase = false;
+/** Si la fase cambió los días de vigencia de la reserva del perfil, el valor con el que estaba. */
+let diasVigenciaOriginal: number | null = null;
+/** Pedido facturado en 14.20 y pedido con la reserva vencida en 14.21. */
+let pedidoFacturado: PedidoEnviado | null = null;
+let pedidoReservaVencida: PedidoEnviado | null = null;
+
+/** "dd/MM" en hora Argentina, como lo muestra el portal. */
+const diaMes = (fecha: Date) =>
+  fecha.toLocaleDateString("en-GB", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    day: "2-digit",
+    month: "2-digit",
+  });
+const DIA_MS = 24 * 60 * 60 * 1000;
+/** Días de vigencia de la reserva que usa la fase (el valor por defecto del perfil). */
+const DIAS_VIGENCIA = 3;
+
+/** Deja el stock del artículo en ese valor (en el depósito de pedidos del proveedor), por la API. */
+async function fijarStock(barras: string, stock: number) {
+  const { data } = await jsonOk<{ data: { Id: number; CodigoBarra: string }[] }>(
+    await proveedor.request.get(`/api/productos?q=${encodeURIComponent(barras)}&limit=20`),
+  );
+  const articulo = data.find((a) => a.CodigoBarra === barras);
+  expect(articulo, `falta el artículo ${barras}`).toBeTruthy();
+  await jsonOk(
+    await proveedor.request.patch("/api/productos", {
+      headers: { "x-sucursal-id": String(depositoPedidosId) },
+      data: { Id: articulo!.Id, Stock: stock },
+    }),
+  );
+}
+
+/** Deja el stock de los dos artículos como estaba antes de facturar. */
+async function restaurarStockDeLaVenta() {
+  if (!stockAntesDeFacturar) return;
+  await fijarStock(GALLETITAS.barras, stockAntesDeFacturar.galletitas);
+  await fijarStock(ALFAJOR.barras, stockAntesDeFacturar.alfajor);
+}
+
+const cajaCerradaDelProveedor = () =>
+  proveedor.getByText(/^(La|Tu) caja está cerrada$/);
+const botonCerrarCajaDelProveedor = () =>
+  proveedor.getByRole("button", { name: "Cerrar Caja", exact: true });
+
+/** Va a /caja del proveedor y espera a saber si está abierta o cerrada. */
+async function irALaCajaDelProveedor(): Promise<"abierta" | "cerrada"> {
+  await proveedor.goto("/caja");
+  await expect(cajaCerradaDelProveedor().or(botonCerrarCajaDelProveedor())).toBeVisible({
+    timeout: 60000,
+  });
+  return (await cajaCerradaDelProveedor().isVisible()) ? "cerrada" : "abierta";
+}
+
+/** Abre la caja del proveedor (la de su sucursal activa) si estaba cerrada. */
+async function asegurarCajaAbiertaDelProveedor() {
+  if ((await irALaCajaDelProveedor()) === "abierta") return;
+  const abrir = /^Abrir (Caja|mi caja)$/;
+  await proveedor.getByRole("button", { name: abrir }).first().click();
+  const modal = proveedor.getByRole("dialog");
+  await expect(modal.getByRole("heading", { name: abrir })).toBeVisible();
+  const monto = modal.getByLabel("Monto inicial para abrir la caja");
+  // Solo se puede escribir si "Ingreso manual de caja inicial" está activado
+  if (await monto.isEnabled()) await monto.fill("5000");
+  await modal.getByRole("button", { name: abrir }).click();
+  await expect(botonCerrarCajaDelProveedor()).toBeVisible({ timeout: 30000 });
+  cajaAbiertaPorLaFase = true;
+}
+
+/** Cierra la caja del proveedor si la abrió la fase (el comercio queda sin caja abierta, como estaba). */
+async function cerrarCajaSiLaAbrioLaFase() {
+  if (!cajaAbiertaPorLaFase) return;
+  if ((await irALaCajaDelProveedor()) === "abierta") {
+    await botonCerrarCajaDelProveedor().click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Cierre de Caja")).toBeVisible({ timeout: 15000 });
+    // Se cuenta lo que el Arqueo espera (apertura + efectivo cobrado): el cierre queda sin diferencia
+    const arqueo = await proveedor
+      .locator("div")
+      .filter({ hasText: /^Efectivo esperado\s*\$[\d.,]+$/ })
+      .first()
+      .innerText();
+    const esperado = Number(arqueo.replace(/[^\d,]/g, "").replace(",", "."));
+    await modal
+      .getByLabel("Efectivo contado en la caja")
+      .fill(Number.isFinite(esperado) ? esperado.toFixed(2) : "5000");
+    // Si no se pudo leer y lo contado no coincide, el cierre exige el motivo
+    const motivo = modal.getByLabel("Motivo de la diferencia");
+    await proveedor.waitForTimeout(500);
+    if (await motivo.isVisible()) await motivo.fill("Cierre de prueba E2E");
+    await modal.getByRole("button", { name: "Confirmar Cierre" }).click();
+    await expect(proveedor.getByText("La caja se cerró exitosamente").first()).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(cajaCerradaDelProveedor()).toBeVisible({ timeout: 30000 });
+  }
+  cajaAbiertaPorLaFase = false;
+}
+
+/** Fila de un artículo en la tabla de la venta del POS (hay una copia para móvil, oculta). */
+const filaDelPos = (descripcion: string) =>
+  proveedor.getByRole("row").filter({ hasText: descripcion }).filter({ visible: true }).first();
+
+/** Un pedido del proveedor por la API (`GET /api/portal-proveedor/pedidos?Id=`). */
+async function pedidoDelProveedor(id: number) {
+  return jsonOk<{
+    estado: string;
+    condicionPago: "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";
+    reserva: { venceEn: string | null; vencida: boolean };
+    venta: {
+      comprobanteId: number;
+      numero: string;
+      tipo: string;
+      total: number;
+      link: string | null;
+    } | null;
+    renglones: {
+      descripcion: string;
+      cantidad: number;
+      reservada: number;
+      cantidadFacturada: number;
+      agregadoAlFacturar: boolean;
+    }[];
+  }>(await proveedor.request.get(`/api/portal-proveedor/pedidos?Id=${id}`));
+}
+
+/**
+ * Hace vencer la reserva de UN pedido (el de la fase): le pone `ReservaVenceEn` en el pasado
+ * directamente en la base. No hay otra forma de que venza sin esperar los días del perfil.
+ * Solo toca ese pedido, por su Id y solo si sigue `PENDIENTE`.
+ */
+async function vencerLaReservaDelPedido(pedidoId: number, venceEn: Date) {
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  const { PrismaClient } = await import("../../prisma/generated/prisma/index.js");
+  const prisma = new PrismaClient();
+  try {
+    const { count } = await prisma.pedidoB2B.updateMany({
+      where: { Id: BigInt(pedidoId), Estado: "PENDIENTE", ReservaVencida: false },
+      data: { ReservaVenceEn: venceEn },
+    });
+    expect(count, "el pedido tiene que estar Pendiente con la reserva vigente").toBe(1);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+/**
+ * Corre la tarea diaria de reservas (`GET /api/cron/reservas-pedidos`) con el `CRON_SECRET` del
+ * `.env` (nunca se imprime). Recorre todos los comercios de la base: libera cualquier reserva
+ * vencida, no solo la del pedido de la fase.
+ */
+async function correrTareaDeReservas() {
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  const secreto = process.env.CRON_SECRET;
+  const r = await proveedor.request.get("/api/cron/reservas-pedidos", {
+    headers: secreto ? { Authorization: `Bearer ${secreto}` } : {},
+    timeout: 120_000,
+  });
+  return jsonOk<{
+    liberadas: number;
+    avisosVencenHoy: number;
+    avisosFactura: number;
+    errores: unknown[];
+  }>(r);
+}
+
 // ── La fase ──────────────────────────────────────────────────────────────────
 
 test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
@@ -702,10 +890,21 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
   });
 
   test.afterAll(async ({}, testInfo) => {
-    testInfo.setTimeout(120_000);
+    testInfo.setTimeout(240_000);
     // Red de seguridad (SPEC-PROV-005): aunque un paso haya fallado a mitad, no quedan
     // pedidos abiertos reservando stock ni la revisión de todos los pedidos prendida
     await restaurarEntornoDePedidos().catch(() => {});
+    // SPEC-PROV-006: el stock y los días de vigencia del perfil vuelven a como estaban
+    await restaurarStockDeLaVenta().catch(() => {});
+    // y la caja del proveedor, si la abrió la fase y el paso de limpieza no llegó a cerrarla
+    await cerrarCajaSiLaAbrioLaFase().catch(() => {});
+    if (diasVigenciaOriginal !== null) {
+      await proveedor.request
+        .patch("/api/portal-proveedor/perfil", {
+          data: { diasVigenciaReserva: diasVigenciaOriginal },
+        })
+        .catch(() => {});
+    }
     await ctxAnonimo?.close();
     await ctxTienda?.close();
     await ctxProveedor?.close();
@@ -1987,6 +2186,393 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     expect(final.stock).toBe(stockInicial!.stock);
     expect(final.reservadas).toBe(stockInicial!.reservadas);
     expect(final.disponible).toBe(stockInicial!.disponible);
+    await vaciarCarrito();
+  });
+
+  // ── Del pedido a la venta (SPEC-PROV-006, D20) ─────────────────────────────
+
+  test("preparación de la venta: sin pedidos abiertos, con stock para facturar, reserva de 3 días y la caja del proveedor abierta", async () => {
+    test.setTimeout(240_000);
+
+    await restaurarEntornoDePedidos();
+    expect((await perfilDelProveedor()).revisarTodosLosPedidos).toBe(false);
+
+    // La reserva vence a los 3 días (el valor por defecto del perfil); si estaba en otro, se cambia y se restaura al final
+    const { diasVigenciaReserva } = await perfilDelProveedor();
+    if (diasVigenciaReserva !== DIAS_VIGENCIA) {
+      diasVigenciaOriginal = diasVigenciaReserva;
+      const r = await proveedor.request.patch("/api/portal-proveedor/perfil", {
+        data: { diasVigenciaReserva: DIAS_VIGENCIA },
+      });
+      expect(r.status(), await r.text()).toBe(200);
+    }
+    expect((await perfilDelProveedor()).diasVigenciaReserva).toBe(DIAS_VIGENCIA);
+
+    // Stock para facturar: si una corrida anterior dejó poco, se completa a 50 (como lo arma la preparación de los artículos)
+    stockAntesDeFacturar = null;
+    for (const articulo of [GALLETITAS, ALFAJOR]) {
+      const stock = await stockDeArticulo(articulo.barras);
+      expect(stock.reservadas, `sin pedidos abiertos no hay reservas de ${articulo.descripcion}`).toBe(0);
+      if (stock.stock < 20) await fijarStock(articulo.barras, 50);
+    }
+    const galletitas = await stockDeArticulo(GALLETITAS.barras);
+    const alfajor = await stockDeArticulo(ALFAJOR.barras);
+    expect(galletitas.stock).toBeGreaterThanOrEqual(20);
+    expect(alfajor.stock).toBeGreaterThanOrEqual(20);
+    stockAntesDeFacturar = { galletitas: galletitas.stock, alfajor: alfajor.stock };
+
+    // El POS necesita la caja abierta en el depósito del pedido: se abre si estaba cerrada
+    await asegurarCajaAbiertaDelProveedor();
+    pedidoFacturado = null;
+    pedidoReservaVencida = null;
+  });
+
+  test("14.20 el proveedor toca 'Generar venta': el POS abre en modo pedido, reduce un renglón, agrega otro artículo y cobra → el pedido queda Facturado y la tienda lo ve", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(480_000);
+    expect(stockAntesDeFacturar, "la preparación de la venta tiene que haber corrido").not.toBeNull();
+    const antesG = await stockDeArticulo(GALLETITAS.barras);
+    const antesA = await stockDeArticulo(ALFAJOR.barras);
+
+    // La tienda pide 3 galletitas: queda Pendiente con la reserva de 3 días
+    const pedido = await pedirGalletitas(3);
+    pedidoFacturado = pedido;
+    expect(pedido.estado).toBe("PENDIENTE");
+    expect((await stockDeArticulo(GALLETITAS.barras)).reservadas).toBe(antesG.reservadas + 3);
+    const venceEsperado = diaMes(new Date(Date.now() + DIAS_VIGENCIA * DIA_MS));
+
+    // El proveedor lo abre desde "Pendientes": ve "Reserva hasta el dd/MM" y "Generar venta"
+    const filaPedido = await filaEnLaBandeja("Pendientes", pedido.numeroTexto);
+    await abrirDetalleDelProveedor(filaPedido, pedido);
+    await expect(
+      proveedor.getByText(`Reserva hasta el ${venceEsperado}`, { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    const condicion = (await pedidoDelProveedor(pedido.id)).condicionPago;
+
+    // La venta del POS se guarda en el navegador: lo que haya quedado de un paso anterior se vacía,
+    // porque con un carrito en curso el POS pide confirmar antes de cargar el pedido
+    await proveedor.goto("/ventas");
+    await expect(proveedor.locator("#product-search-input")).toBeVisible({ timeout: 60000 });
+    const restos = await proveedor.evaluate(() => {
+      const guardada = localStorage.getItem("venta-storage");
+      const items = guardada ? (JSON.parse(guardada)?.state?.items ?? []) : [];
+      return (items as { Descripcion?: string; cantidad?: number }[]).map(
+        (i) => `${i.Descripcion} x${i.cantidad}`,
+      );
+    });
+    if (restos.length > 0) {
+      test.info().annotations.push({
+        type: "resto-del-pos",
+        description: `El POS tenía en el navegador: ${restos.join(", ")}`,
+      });
+      const quitar = proveedor.getByRole("button", { name: /^Eliminar (?!pago)/ }).filter({ visible: true });
+      for (let i = 0; i < 10 && (await quitar.count()); i++) {
+        await quitar.first().click();
+        await proveedor.waitForTimeout(300);
+      }
+      await expect(quitar).toHaveCount(0);
+    }
+    await proveedor.goto(`/portal-proveedor/pedidos/${pedido.id}`);
+    await expect(proveedor.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+      timeout: 30000,
+    });
+
+    // "Generar venta" abre el POS en modo pedido
+    await proveedor.getByRole("button", { name: "Generar venta", exact: true }).click();
+    await proveedor.waitForURL(new RegExp(`/ventas\\?pedido=${pedido.id}$`), { timeout: 90000 });
+    const franja = proveedor.getByTestId("franja-pedido");
+    await expect(franja).toContainText(`Facturando el pedido ${pedido.numeroTexto}`, {
+      timeout: 90000,
+    });
+    await expect(franja.getByRole("button", { name: "Salir del pedido" })).toBeVisible();
+    // La sucursal activa es el depósito del pedido: el cobro no queda bloqueado
+    await expect(proveedor.getByText(/Cambiá de sucursal/)).toHaveCount(0);
+    // El cliente del pedido está fijo
+    await expect(proveedor.getByTestId("cliente-del-pedido")).toContainText("Tienda E2E", {
+      timeout: 30000,
+    });
+    // El renglón del pedido con su cantidad pedida
+    const renglonGalletitas = filaDelPos(GALLETITAS.descripcion);
+    await expect(renglonGalletitas).toContainText("pedido: 3", { timeout: 30000 });
+    await expect(renglonGalletitas.getByRole("spinbutton").first()).toHaveValue("3");
+
+    // Reduce la cantidad: de 3 a 2
+    await renglonGalletitas.getByRole("button", { name: "Reducir cantidad" }).click();
+    await expect(renglonGalletitas.getByRole("spinbutton").first()).toHaveValue("2");
+
+    // Agrega otro artículo con el buscador (el panel muestra su tarjeta): queda marcado "Agregado"
+    const buscador = proveedor.locator("#product-search-input");
+    await buscador.fill(ALFAJOR.descripcion);
+    await buscador.press("Enter");
+    const tarjetaAlfajor = proveedor
+      .getByRole("button")
+      .filter({ hasText: ALFAJOR.descripcion })
+      .filter({ hasText: /Stock:|Disponible:/ })
+      .filter({ visible: true })
+      .first();
+    await expect(tarjetaAlfajor).toBeVisible({ timeout: 30000 });
+    await tarjetaAlfajor.click();
+    const renglonAlfajor = filaDelPos(ALFAJOR.descripcion);
+    await expect(renglonAlfajor).toBeVisible({ timeout: 30000 });
+    await expect(renglonAlfajor).toContainText("Agregado");
+    await expect(renglonAlfajor.getByRole("spinbutton").first()).toHaveValue("1");
+
+    // La forma de pago: una condición a cuenta corriente la precarga; se la cambia a efectivo
+    // (D19: se puede, con el aviso "La condición del pedido es …") para no dejar deuda en el cliente
+    if (condicion !== "ANTICIPADO") {
+      await expect(proveedor.getByText("Cta. Cte.").filter({ visible: true }).first()).toBeVisible({
+        timeout: 15000,
+      });
+      await proveedor.getByRole("button", { name: /Eliminar pago/ }).first().click();
+      await elegirOpcion(proveedor, "Método", "Efectivo");
+    }
+    await expect(proveedor.getByLabel("Monto", { exact: true }).first()).toHaveValue(/\d/, {
+      timeout: 15000,
+    });
+    await proveedor.getByRole("button", { name: "Agregar pago" }).click();
+    if (condicion !== "ANTICIPADO") {
+      await expect(proveedor.getByTestId("aviso-condicion-pedido")).toContainText(
+        `La condición del pedido es ${condicion === "CONTRA_ENTREGA" ? "Contra entrega" : "Cuenta corriente"}`,
+      );
+    }
+
+    // Cobra con el comprobante de siempre (Factura B, no fiscal en este comercio): "Confirmar venta"
+    const venta = proveedor.waitForResponse(
+      (r) => r.url().endsWith("/api/comprobantes") && r.request().method() === "POST",
+      { timeout: 60000 },
+    );
+    await proveedor.getByRole("button", { name: "Confirmar venta" }).click();
+    const creada = await venta;
+    expect(creada.status(), await creada.text()).toBe(201);
+    const enviado = creada.request().postDataJSON() as {
+      pedidoB2BId: number;
+      detalles: { cantidad: number; precio: number; subtotal: number; descripcion: string }[];
+      descuento: number;
+    };
+    const { comprobante } = (await creada.json()) as {
+      comprobante: { id: number; total: number; fiscal?: { estadoVisible: string } };
+    };
+    expect(enviado.pedidoB2BId).toBe(pedido.id);
+    expect(enviado.detalles).toHaveLength(2);
+    const dGalletitas = enviado.detalles.find((d) => d.descripcion === GALLETITAS.descripcion);
+    const dAlfajor = enviado.detalles.find((d) => d.descripcion === ALFAJOR.descripcion);
+    expect(dGalletitas).toMatchObject({ cantidad: 2, precio: GALLETITAS.precio });
+    expect(dAlfajor).toMatchObject({ cantidad: 1 });
+    const totalEnviado =
+      enviado.detalles.reduce((acc, d) => acc + d.subtotal, 0) - enviado.descuento;
+    expect(comprobante.total).toBeCloseTo(totalEnviado, 2);
+    expect(comprobante.fiscal?.estadoVisible).toBe("No aplica");
+
+    // Al terminar vuelve al detalle del pedido, ahora Facturado
+    await proveedor.waitForURL(`**/portal-proveedor/pedidos/${pedido.id}`, { timeout: 90000 });
+    await expect(proveedor.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+      timeout: 30000,
+    });
+    // Al volver del POS, el detalle ya muestra el pedido facturado (sin recargar)
+    const chipFacturado = proveedor.getByText("Facturado", { exact: true }).first();
+    await expect(chipFacturado).toBeVisible({ timeout: 30000 });
+    // Ya no se puede generar otra venta ni rechazar, y se puede compartir el aviso
+    await expect(proveedor.getByRole("button", { name: "Generar venta", exact: true })).toHaveCount(0);
+    await expect(proveedor.getByRole("button", { name: "Rechazar", exact: true })).toHaveCount(0);
+    await expect(proveedor.getByRole("button", { name: "Compartir aviso" })).toBeVisible();
+
+    // La factura: tipo, número, total y "Ver factura"
+    const detalleProveedor = await pedidoDelProveedor(pedido.id);
+    expect(detalleProveedor.estado).toBe("FACTURADO");
+    expect(detalleProveedor.venta).toMatchObject({ comprobanteId: comprobante.id });
+    expect(detalleProveedor.venta!.total).toBeCloseTo(comprobante.total, 2);
+    expect(detalleProveedor.venta!.link).toMatch(/\/c\/[A-Za-z0-9_-]{22}$/);
+    await expect(
+      proveedor.getByRole("heading", { name: "Factura", exact: true }),
+    ).toBeVisible();
+    await expect(proveedor.getByText(`${detalleProveedor.venta!.tipo} ${detalleProveedor.venta!.numero}`)).toBeVisible();
+    await expect(proveedor.getByRole("link", { name: /Ver factura/ })).toHaveAttribute(
+      "href",
+      detalleProveedor.venta!.link!,
+    );
+
+    // Pedido frente a facturado: el renglón reducido (3 → 2) y el artículo agregado
+    expect(detalleProveedor.renglones).toHaveLength(2);
+    const rGalletitas = fila(proveedor, GALLETITAS.descripcion);
+    await expect(rGalletitas.getByRole("cell").nth(1)).toHaveText("3");
+    await expect(rGalletitas.getByRole("cell").nth(2)).toHaveText("2");
+    await expect(rGalletitas.getByRole("cell").nth(2)).toHaveAttribute("data-diferencia", "true");
+    const rAlfajor = fila(proveedor, ALFAJOR.descripcion);
+    await expect(rAlfajor.getByText("Agregado", { exact: true })).toBeVisible();
+    await expect(rAlfajor.getByRole("cell").nth(1)).toHaveText("—");
+    await expect(rAlfajor.getByRole("cell").nth(2)).toHaveText("1");
+    await expect(proveedor.getByText("Total facturado")).toBeVisible();
+
+    // El stock bajó lo facturado y la reserva quedó en 0 (con la reserva de las 3 liberada)
+    const despuesG = await stockDeArticulo(GALLETITAS.barras);
+    const despuesA = await stockDeArticulo(ALFAJOR.barras);
+    expect(despuesG.stock).toBe(antesG.stock - 2);
+    expect(despuesG.reservadas).toBe(antesG.reservadas);
+    expect(despuesG.disponible).toBe(antesG.disponible - 2);
+    expect(despuesA.stock).toBe(antesA.stock - 1);
+    expect(despuesA.reservadas).toBe(antesA.reservadas);
+
+    // La bandeja del proveedor: ya no está en "Pendientes" y sí en "Facturados"
+    await filaEnLaBandeja("Facturados", pedido.numeroTexto);
+
+    // La tienda: "Mis pedidos" lo muestra Facturado
+    await tienda.goto("/compras/marketplace/pedidos");
+    await tienda
+      .getByPlaceholder(/Buscar en esta página/)
+      .filter({ visible: true })
+      .first()
+      .fill(pedido.numeroTexto);
+    await expect(fila(tienda, pedido.numeroTexto)).toContainText("Facturado", { timeout: 30000 });
+
+    // El detalle de la tienda: chip, la factura con su link, lo facturado frente a lo pedido y el agregado
+    await tienda.goto(`/compras/marketplace/pedidos/${pedido.id}`);
+    await expect(tienda.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(tienda.getByText("Facturado", { exact: true }).first()).toBeVisible();
+    const tarjetaFactura = tienda.getByTestId("tarjeta-factura");
+    await expect(tarjetaFactura).toContainText(
+      `${detalleProveedor.venta!.tipo} ${detalleProveedor.venta!.numero}`,
+    );
+    // Es un Button de HeroUI con `as="a"`: se lo ubica por la etiqueta, no por el rol
+    const verFactura = tarjetaFactura.locator("a", { hasText: "Ver factura" });
+    await expect(verFactura).toBeVisible();
+    await expect(verFactura).toHaveAttribute("href", detalleProveedor.venta!.link!);
+    const tabla = tienda.getByTestId("tabla-facturado");
+    const tGalletitas = tabla.getByRole("row").filter({ hasText: GALLETITAS.descripcion });
+    await expect(tGalletitas.getByRole("cell").nth(1)).toHaveText("3");
+    await expect(tGalletitas.getByRole("cell").nth(2)).toHaveText("2");
+    await expect(tGalletitas).toContainText("Menos de lo pedido");
+    const tAlfajor = tabla.getByRole("row").filter({ hasText: ALFAJOR.descripcion });
+    await expect(tAlfajor).toContainText("Agregado");
+    await expect(tAlfajor.getByRole("cell").nth(1)).toHaveText("—");
+    await expect(tAlfajor.getByRole("cell").nth(2)).toHaveText("1");
+    // Ya no se puede cancelar un pedido facturado
+    await expect(tienda.getByRole("button", { name: "Cancelar pedido", exact: true })).toHaveCount(0);
+    const detalleTienda = await jsonOk<{
+      estado: string;
+      factura: { link: string | null; corrigiendo: boolean; total: number } | null;
+    }>(await tienda.request.get(`/api/marketplace/pedidos?Id=${pedido.id}`));
+    expect(detalleTienda.estado).toBe("FACTURADO");
+    expect(detalleTienda.factura?.link).toBe(detalleProveedor.venta!.link);
+    expect(detalleTienda.factura?.corrigiendo).toBe(false);
+
+    // El link de la factura abre sin sesión y muestra el total
+    const anonimo = await browser.newContext({ baseURL });
+    try {
+      const publica = await anonimo.newPage();
+      await publica.goto(new URL(detalleProveedor.venta!.link!).pathname);
+      await expect(publica.getByText(/Descargar PDF/).first()).toBeVisible({ timeout: 60000 });
+    } finally {
+      await anonimo.close();
+    }
+  });
+
+  test("14.21 con la reserva vencida el proveedor ve 'Reserva vencida el dd/MM' y 'Volver a reservar' la renueva", async () => {
+    test.setTimeout(420_000);
+    expect(stockAntesDeFacturar, "la preparación de la venta tiene que haber corrido").not.toBeNull();
+    const antes = await stockDeArticulo(GALLETITAS.barras);
+
+    // La tienda pide 2 galletitas: Pendiente con la reserva de 3 días
+    const pedido = await pedirGalletitas(2);
+    pedidoReservaVencida = pedido;
+    expect(pedido.estado).toBe("PENDIENTE");
+    expect((await stockDeArticulo(GALLETITAS.barras)).reservadas).toBe(antes.reservadas + 2);
+    const antesDelVencimiento = await pedidoDelProveedor(pedido.id);
+    expect(antesDelVencimiento.reserva.vencida).toBe(false);
+    expect(antesDelVencimiento.reserva.venceEn).not.toBeNull();
+
+    // Se hace vencer la reserva de ESTE pedido (ayer) y corre la tarea diaria, que libera las vencidas
+    const ayer = new Date(Date.now() - DIA_MS);
+    await vencerLaReservaDelPedido(pedido.id, ayer);
+    const cron = await correrTareaDeReservas();
+    expect(cron.liberadas).toBeGreaterThanOrEqual(1);
+
+    // La reserva se liberó: el disponible vuelve al de antes y el pedido sigue Pendiente, con la reserva vencida
+    const liberado = await stockDeArticulo(GALLETITAS.barras);
+    expect(liberado.reservadas).toBe(antes.reservadas);
+    expect(liberado.disponible).toBe(antes.disponible);
+    const vencido = await pedidoDelProveedor(pedido.id);
+    expect(vencido.estado).toBe("PENDIENTE");
+    expect(vencido.reserva.vencida).toBe(true);
+
+    // El proveedor lo ve: "Reserva vencida el dd/MM" y "Volver a reservar"
+    await proveedor.goto(`/portal-proveedor/pedidos/${pedido.id}`);
+    await expect(proveedor.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(
+      proveedor.getByText(`Reserva vencida el ${diaMes(ayer)}`, { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(celdaDelRenglon(proveedor, 2)).toHaveText("0");
+
+    // La tienda ve el aviso de que la reserva venció
+    await tienda.goto(`/compras/marketplace/pedidos/${pedido.id}`);
+    await expect(tienda.getByTestId("aviso-reserva-vencida")).toBeVisible({ timeout: 30000 });
+
+    // "Volver a reservar" reserva de nuevo con un vencimiento nuevo (hoy + 3 días)
+    const venceEsperado = diaMes(new Date(Date.now() + DIAS_VIGENCIA * DIA_MS));
+    const patch = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/pedidos");
+    await proveedor.getByRole("button", { name: "Volver a reservar" }).click();
+    expect((await patch).status()).toBe(200);
+    await expect(proveedor.getByText("Reserva renovada").first()).toBeVisible({ timeout: 15000 });
+    await expect(
+      proveedor.getByText(`Reserva hasta el ${venceEsperado}`, { exact: true }),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(proveedor.getByRole("button", { name: "Volver a reservar" })).toHaveCount(0);
+    await expect(celdaDelRenglon(proveedor, 2)).toHaveText("2");
+
+    // Reservó de nuevo: lo reservado vuelve a salir del disponible y la reserva ya no figura vencida
+    const renovado = await stockDeArticulo(GALLETITAS.barras);
+    expect(renovado.reservadas).toBe(antes.reservadas + 2);
+    expect(renovado.disponible).toBe(antes.disponible - 2);
+    const despues = await pedidoDelProveedor(pedido.id);
+    expect(despues.estado).toBe("PENDIENTE");
+    expect(despues.reserva.vencida).toBe(false);
+    expect(despues.renglones[0]).toMatchObject({ cantidad: 2, reservada: 2 });
+
+    // La tienda ya no ve el aviso y el detalle tiene la reserva completa
+    await tienda.goto(`/compras/marketplace/pedidos/${pedido.id}`);
+    await expect(tienda.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(tienda.getByTestId("aviso-reserva-vencida")).toHaveCount(0);
+    expect((await detalleDelPedido(pedido.id)).renglones[0]).toMatchObject({
+      cantidad: 2,
+      reservada: 2,
+      aReponer: 0,
+    });
+  });
+
+  test("limpieza de la venta: se cancela el pedido con reserva, se restaura el stock y se cierra la caja que abrió la fase", async () => {
+    test.setTimeout(300_000);
+
+    // El pedido de 14.21 sigue Pendiente con reserva: la tienda lo cancela (se libera)
+    expect(await cancelarPedidosAbiertos()).toBeGreaterThanOrEqual(pedidoReservaVencida ? 1 : 0);
+    expect(await cancelarPedidosAbiertos()).toBe(0);
+    expect((await stockDeArticulo(GALLETITAS.barras)).reservadas).toBe(0);
+    expect((await stockDeArticulo(ALFAJOR.barras)).reservadas).toBe(0);
+
+    // El stock queda como estaba antes de facturar
+    await restaurarStockDeLaVenta();
+    expect(stockAntesDeFacturar).not.toBeNull();
+    expect((await stockDeArticulo(GALLETITAS.barras)).stock).toBe(stockAntesDeFacturar!.galletitas);
+    expect((await stockDeArticulo(ALFAJOR.barras)).stock).toBe(stockAntesDeFacturar!.alfajor);
+
+    // Los días de vigencia vuelven al valor original, si la fase los cambió
+    if (diasVigenciaOriginal !== null) {
+      const r = await proveedor.request.patch("/api/portal-proveedor/perfil", {
+        data: { diasVigenciaReserva: diasVigenciaOriginal },
+      });
+      expect(r.status(), await r.text()).toBe(200);
+      diasVigenciaOriginal = null;
+    }
+
+    // La caja del proveedor, si la abrió la fase, se cierra
+    await cerrarCajaSiLaAbrioLaFase();
+    expect(cajaAbiertaPorLaFase).toBe(false);
     await vaciarCarrito();
   });
 });

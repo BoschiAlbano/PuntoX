@@ -27,6 +27,7 @@ const filaPerfil = {
   DiasToleranciaDeudaVencida: 2,
   RevisarTodosLosPedidos: true,
   PermiteRetiro: false,
+  DiasVigenciaReserva: 5,
   DepositoPedidos: { Nombre: "Casa Central" },
 };
 
@@ -64,6 +65,7 @@ describe("leerPerfilProveedor", () => {
         diasToleranciaDeudaVencida: 2,
         revisarTodosLosPedidos: true,
         permiteRetiro: false,
+        diasVigenciaReserva: 5,
       },
       comercio: {
         razonSocial: "Distribuidora SA",
@@ -109,6 +111,8 @@ describe("leerPerfilProveedor", () => {
         diasToleranciaDeudaVencida: 0,
         revisarTodosLosPedidos: false,
         permiteRetiro: false,
+        // Sin perfil: la vigencia por defecto del esquema (SPEC-PROV-006 D11)
+        diasVigenciaReserva: 3,
       },
       comercio: null,
       sucursales: [],
@@ -295,6 +299,20 @@ describe("guardarPerfilProveedor: depósito en uso (D16) y campos de pedidos (PR
       MontoMinimoPedido: 0,
       DiasToleranciaDeudaVencida: 0,
     });
+  });
+
+  it("SPEC-PROV-006 D11: guarda los días de vigencia de la reserva, también el 0 (no vence)", async () => {
+    await guardarPerfilProveedor(3, { diasVigenciaReserva: 7 });
+    expect(vi.mocked(prisma.perfilProveedor.update).mock.calls[0][0].data).toEqual({ DiasVigenciaReserva: 7 });
+
+    vi.mocked(prisma.perfilProveedor.update).mockClear();
+    await guardarPerfilProveedor(3, { diasVigenciaReserva: 0 });
+    expect(vi.mocked(prisma.perfilProveedor.update).mock.calls[0][0].data).toEqual({ DiasVigenciaReserva: 0 });
+  });
+
+  it("sin diasVigenciaReserva en el body no se toca la vigencia de la reserva", async () => {
+    await guardarPerfilProveedor(3, { montoMinimoPedido: 1000 });
+    expect(vi.mocked(prisma.perfilProveedor.update).mock.calls[0][0].data).not.toHaveProperty("DiasVigenciaReserva");
   });
 
   it("proveedor sin perfil: los campos de pedidos van en el create", async () => {

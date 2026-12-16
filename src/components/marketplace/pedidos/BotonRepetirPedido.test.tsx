@@ -99,6 +99,36 @@ describe("BotonRepetirPedido", () => {
     );
   });
 
+  it("con un pedido facturado repite lo pedido y no lleva los artículos que agregó el proveedor", async () => {
+    const base = pedidoDetalle(5);
+    const facturado = pedidoDetalle(5, {
+      estado: "FACTURADO",
+      estadoTexto: "Facturado",
+      renglones: [
+        { ...base.renglones[0], cantidadFacturada: 4 }, // se facturó menos de lo pedido (6)
+        { ...base.renglones[1], cantidadFacturada: 2 },
+        {
+          ...base.renglones[1],
+          id: 3,
+          articuloId: 7,
+          cantidad: 0,
+          cantidadFacturada: 3,
+          agregadoAlFacturar: true,
+        },
+      ],
+    });
+    const fetchMock = simularApi(rutaDetalle(facturado), rutaValidar());
+    dibujar();
+    fireEvent.click(boton());
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/compras/marketplace/carrito"));
+
+    expect(validaciones(fetchMock)[0].renglones).toEqual([
+      { articuloId: 5, cantidad: 6 },
+      { articuloId: 6, cantidad: 2 },
+    ]);
+    expect(estado().porCuenta[CUENTA].map((r) => r.articuloId)).toEqual([5, 6]);
+  });
+
   it("no envía ningún pedido", async () => {
     const fetchMock = simularApi(rutaDetalle(), rutaValidar());
     dibujar();

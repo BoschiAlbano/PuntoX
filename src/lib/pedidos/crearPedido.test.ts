@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { disponibleParaVenta, reservar, reservarHasta, liberar } = vi.hoisted(() => ({
   disponibleParaVenta: vi.fn(),
@@ -924,5 +924,71 @@ describe("cambiarFormaEntrega", () => {
     db.pedidoB2B.findFirst.mockResolvedValue(null);
     await expect(cambiarFormaEntrega(db, CAMBIO)).rejects.toMatchObject({ statusCode: 404 });
     expect(db.pedidoB2B.findFirst.mock.calls[0][0].where).toEqual({ Id: 55n, ProveedorTenantId: 7n });
+  });
+});
+
+describe("ReservaVenceEn (SPEC-PROV-006, D11)", () => {
+  /** 16/12/2026 23:30 hora Argentina = 17/12 02:30 UTC. */
+  const A_LAS_2330_AR = new Date("2026-12-17T02:30:00.000Z");
+  /** 23:59:59.999 AR del 19/12 (el día AR de la reserva más 3). */
+  const VENCE_EL_19 = new Date("2026-12-20T02:59:59.999Z");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(A_LAS_2330_AR);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("enviar: sin revisión guarda FechaReserva y ReservaVenceEn con los días del perfil, contados en hora Argentina", async () => {
+    const db = dbConPedido();
+    await enviarPedido(db, ENVIO);
+    const { data } = db.pedidoB2B.create.mock.calls[0][0];
+    expect(data.FechaReserva).toEqual(A_LAS_2330_AR);
+    expect(data.ReservaVenceEn).toEqual(VENCE_EL_19);
+    expect(db.perfilProveedor.findFirst.mock.calls.some((c) => c[0].select?.DiasVigenciaReserva)).toBe(true);
+  });
+
+  it("enviar: con DiasVigenciaReserva en 0 la reserva no vence (null)", async () => {
+    const db = dbConPedido({ perfil: { ...PERFIL_BASE, DiasVigenciaReserva: 0 } });
+    await enviarPedido(db, ENVIO);
+    const { data } = db.pedidoB2B.create.mock.calls[0][0];
+    expect(data.FechaReserva).toEqual(A_LAS_2330_AR);
+    expect(data.ReservaVenceEn).toBeNull();
+  });
+
+  it("enviar: en revisión no reserva, así que no hay vencimiento", async () => {
+    estadoDeClientes.mockResolvedValue(
+      new Map([["9", { saldo: 85_000, vencido: 85_000, diasAtraso: 12, enEspera: 0 }]]),
+    );
+    const db = dbConPedido();
+    await enviarPedido(db, ENVIO);
+    const { data } = db.pedidoB2B.create.mock.calls[0][0];
+    expect(data.FechaReserva).toBeNull();
+    expect(data.ReservaVenceEn).toBeNull();
+  });
+
+  it("pedido interno: guarda ReservaVenceEn junto con FechaReserva", async () => {
+    const db = dbConPedido();
+    await crearPedidoInterno(db, {
+      proveedorTenantId: 7,
+      usuarioId: 30,
+      clienteId: 9,
+      renglones: [{ articuloId: 10, cantidad: 5 }],
+      condicionPago: "CTA_CTE",
+    });
+    const { data } = db.pedidoB2B.create.mock.calls[0][0];
+    expect(data.FechaReserva).toEqual(A_LAS_2330_AR);
+    expect(data.ReservaVenceEn).toEqual(VENCE_EL_19);
+  });
+
+  it("aceptar: la reserva nueva arranca ahora y vence según el perfil", async () => {
+    const db = dbConPedido();
+    pedidoExistente(db);
+    await aceptarPedido(db, { pedidoId: 55, proveedorTenantId: 7, usuarioId: 40 });
+    const upd = db.pedidoB2B.updateMany.mock.calls[0][0];
+    expect(upd.data.FechaReserva).toEqual(A_LAS_2330_AR);
+    expect(upd.data.ReservaVenceEn).toEqual(VENCE_EL_19);
   });
 });

@@ -20,6 +20,8 @@ export interface CambiosPerfilProveedor {
   diasToleranciaDeudaVencida?: number;
   revisarTodosLosPedidos?: boolean;
   permiteRetiro?: boolean;
+  // Reserva (SPEC-PROV-006, D11): días de vigencia, 0 = no vence
+  diasVigenciaReserva?: number;
 }
 
 export const PERFIL_PROVEEDOR_QUERY_KEY = ["portal-proveedor", "perfil"] as const;

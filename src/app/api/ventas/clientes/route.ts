@@ -22,7 +22,12 @@ export async function GET(req: NextRequest) {
       Persona_Cliente: { isNot: null },
     };
 
-    if (busqueda) {
+    // `?Id=`: un cliente puntual (el POS en modo pedido, SPEC-PROV-006)
+    const idParam = searchParams.get("Id");
+    if (idParam !== null) {
+      if (!/^\d+$/.test(idParam)) return NextResponse.json([], { status: 200 });
+      where.Id = BigInt(idParam);
+    } else if (busqueda) {
       where.OR = [
         { Nombre: { contains: busqueda, mode: "insensitive" } },
         { Apellido: { contains: busqueda, mode: "insensitive" } },

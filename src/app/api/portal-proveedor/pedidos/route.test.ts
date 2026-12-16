@@ -1,9 +1,10 @@
 /**
- * Pedidos B2B del proveedor (SPEC-PROV-005, T08): GET, POST y PATCH.
- * Mocks: getAuthContext (respeta `tipoComercio`), prisma y `@/lib/pedidos/crearPedido`;
- * handleError real.
+ * Pedidos B2B del proveedor (SPEC-PROV-005, T08; SPEC-PROV-006, T05): GET, POST y PATCH.
+ * Mocks: getAuthContext (respeta `tipoComercio`), prisma, `@/lib/pedidos/crearPedido`,
+ * `vencimiento`, `datosParaVenta`, el nombre del proveedor y los links de comprobantes;
+ * handleError, Zod, estados y textos reales.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { GET, POST, PATCH } from "./route";
 import { getAuthContext, type TipoComercio } from "@/lib/auth/getAuthUser";
@@ -17,6 +18,10 @@ import {
   crearPedidoInterno,
   rechazarPedido,
 } from "@/lib/pedidos/crearPedido";
+import { datosParaVenta } from "@/lib/pedidos/facturarPedido";
+import { volverAReservar } from "@/lib/pedidos/vencimiento";
+import { nombreDelProveedor } from "@/lib/pedidos/carrito";
+import { obtenerEnlaceVigente } from "@/lib/comprobantes/enlaces";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
@@ -30,6 +35,14 @@ vi.mock("@/lib/pedidos/crearPedido", () => ({
   rechazarPedido: vi.fn(),
   cambiarFormaEntrega: vi.fn(),
   crearPedidoInterno: vi.fn(),
+}));
+vi.mock("@/lib/pedidos/vencimiento", () => ({ volverAReservar: vi.fn() }));
+vi.mock("@/lib/pedidos/carrito", () => ({ nombreDelProveedor: vi.fn() }));
+vi.mock("@/lib/comprobantes/enlaces", () => ({ obtenerEnlaceVigente: vi.fn() }));
+// Los textos y la URL son reales; solo se mockea lo que lee la base
+vi.mock("@/lib/pedidos/facturarPedido", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/pedidos/facturarPedido")>()),
+  datosParaVenta: vi.fn(),
 }));
 
 type Mocks<K extends string> = Record<K, ReturnType<typeof vi.fn>>;
@@ -68,6 +81,8 @@ function fila(extra: Record<string, unknown> = {}) {
     FormaEntrega: "REPARTO",
     MotivoRevision: "DEUDA_VENCIDA",
     FechaCreacion: new Date("2026-12-16T12:00:00Z"),
+    ReservaVenceEn: null,
+    ReservaVencida: false,
     PersonaClienteId: 40n,
     PersonaCliente: { Persona: { Nombre: "Ana", Apellido: "Pérez" } },
     Tienda: { Id: 90n, Nombre: "Kiosco Ana" },
@@ -89,6 +104,11 @@ function detalle(extra: Record<string, unknown> = {}) {
     FechaAceptacion: new Date("2026-12-16T12:05:00Z"),
     UsuarioAceptacionId: USUARIO_ID,
     UsuarioCreadorId: 500n,
+    ComprobanteVentaId: null,
+    ComprobanteVenta: null,
+    FechaFacturacion: null,
+    UsuarioFacturacionId: null,
+    AvisoFacturaPendiente: false,
     PersonaCliente: {
       Persona: { Nombre: "Ana", Apellido: "Pérez", Direccion: "Calle 1", Telefono: "11", Mail: "a@a.com" },
     },
@@ -105,6 +125,8 @@ function detalle(extra: Record<string, unknown> = {}) {
         UnidadesPorBultoSnapshot: 6,
         CantidadPedida: "10",
         CantidadReservada: "4",
+        CantidadFacturada: "0",
+        AgregadoAlFacturar: false,
         PrecioUnitario: "1000",
         Subtotal: "10000",
         Articulo: { DescuentaStock: true },
@@ -119,6 +141,8 @@ function detalle(extra: Record<string, unknown> = {}) {
         UnidadesPorBultoSnapshot: 1,
         CantidadPedida: "2",
         CantidadReservada: "0",
+        CantidadFacturada: "0",
+        AgregadoAlFacturar: false,
         PrecioUnitario: "200",
         Subtotal: "400",
         Articulo: { DescuentaStock: false },
@@ -170,6 +194,8 @@ const USUARIO_ID = 3n;
 beforeEach(() => {
   vi.resetAllMocks();
   sesion();
+  vi.mocked(nombreDelProveedor).mockResolvedValue("Distribuidora Norte");
+  vi.mocked(obtenerEnlaceVigente).mockResolvedValue(null);
 });
 
 describe("GET /api/portal-proveedor/pedidos: sesión y permisos", () => {
@@ -221,6 +247,9 @@ describe("GET /api/portal-proveedor/pedidos: bandeja", () => {
         formaEntrega: "REPARTO",
         motivoRevision: "DEUDA_VENCIDA",
         fecha: "2026-12-16T12:00:00.000Z",
+        // En revisión no hay reserva (D11)
+        reservaVenceEn: null,
+        reservaVencida: false,
       },
     ]);
 
@@ -283,7 +312,9 @@ describe("GET /api/portal-proveedor/pedidos: bandeja", () => {
   });
 
   it.each([
-    ["estado inválido", "?estado=FACTURADO"],
+    ["estado inválido", "?estado=ENTREGADO"],
+    ["porVencerHoy inválido", "?porVencerHoy=quizas"],
+    ["paraVenta inválido", "?Id=11&paraVenta=1"],
     ["origen inválido", "?origen=OTRO"],
     ["clienteId inválido", "?clienteId=abc"],
     ["page inválida", "?page=0"],
@@ -294,6 +325,81 @@ describe("GET /api/portal-proveedor/pedidos: bandeja", () => {
     expect(res.status).toBe(400);
     expect(db.pedidoB2B.findMany).not.toHaveBeenCalled();
     expect(db.pedidoB2B.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("GET /api/portal-proveedor/pedidos: facturados y reserva (SPEC-PROV-006)", () => {
+  it("el estado FACTURADO es un filtro válido", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+    const res = await GET(get("?estado=facturado"));
+    expect(res.status).toBe(200);
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].where).toEqual({
+      ProveedorTenantId: T,
+      Estado: { in: ["FACTURADO"] },
+    });
+  });
+
+  it("cada fila trae cuándo vence la reserva y si ya venció (solo un pendiente)", async () => {
+    const vence = new Date("2026-12-19T02:59:59.999Z");
+    db.pedidoB2B.count.mockResolvedValue(3);
+    db.pedidoB2B.findMany.mockResolvedValue([
+      fila({ Id: 1n, Estado: "PENDIENTE", ReservaVenceEn: vence, ReservaVencida: false }),
+      fila({ Id: 2n, Estado: "PENDIENTE", ReservaVenceEn: vence, ReservaVencida: true }),
+      // Facturado: aunque conserve la fecha o la marca, ya no hay reserva
+      fila({ Id: 3n, Estado: "FACTURADO", ReservaVenceEn: vence, ReservaVencida: true }),
+    ]);
+    const { data } = await (await GET(get())).json();
+    expect(data[0]).toMatchObject({ reservaVenceEn: vence.toISOString(), reservaVencida: false });
+    expect(data[1]).toMatchObject({ reservaVenceEn: vence.toISOString(), reservaVencida: true });
+    expect(data[2]).toMatchObject({ estado: "FACTURADO", estadoTexto: "Facturado", reservaVenceEn: null, reservaVencida: false });
+  });
+
+  describe("?porVencerHoy=true", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // 16/12 a las 00:30 en Argentina (03:30 UTC): el día argentino es el 16, no el 15
+      vi.setSystemTime(new Date("2026-12-16T03:30:00Z"));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("deja los pendientes con la reserva vigente que vence dentro del día argentino de hoy", async () => {
+      db.pedidoB2B.count.mockResolvedValue(0);
+      db.pedidoB2B.findMany.mockResolvedValue([]);
+      await GET(get("?porVencerHoy=true"));
+      expect(db.pedidoB2B.findMany.mock.calls[0][0].where).toEqual({
+        ProveedorTenantId: T,
+        AND: [
+          {
+            Estado: "PENDIENTE",
+            ReservaVencida: false,
+            ReservaVenceEn: {
+              gte: new Date("2026-12-16T03:00:00.000Z"),
+              lt: new Date("2026-12-17T03:00:00.000Z"),
+            },
+          },
+        ],
+      });
+      expect(db.pedidoB2B.count).toHaveBeenCalledWith({ where: db.pedidoB2B.findMany.mock.calls[0][0].where });
+    });
+
+    it("se combina con la búsqueda y con el estado sin perder el comercio", async () => {
+      db.pedidoB2B.count.mockResolvedValue(0);
+      db.pedidoB2B.findMany.mockResolvedValue([]);
+      await GET(get("?porVencerHoy=true&estado=PENDIENTE&q=ana"));
+      const where = db.pedidoB2B.findMany.mock.calls[0][0].where;
+      expect(where.ProveedorTenantId).toBe(T);
+      expect(where.Estado).toEqual({ in: ["PENDIENTE"] });
+      expect(where.AND).toHaveLength(2);
+    });
+
+    it("porVencerHoy=false no filtra", async () => {
+      db.pedidoB2B.count.mockResolvedValue(0);
+      db.pedidoB2B.findMany.mockResolvedValue([]);
+      await GET(get("?porVencerHoy=false"));
+      expect(db.pedidoB2B.findMany.mock.calls[0][0].where).toEqual({ ProveedorTenantId: T });
+    });
   });
 });
 
@@ -397,6 +503,239 @@ describe("GET /api/portal-proveedor/pedidos?Id=", () => {
     const res = await GET(get("?Id=99"));
     expect(res.status).toBe(404);
     expect(db.usuario.findMany).not.toHaveBeenCalled();
+  });
+});
+
+
+/** Comprobante de la venta del pedido, tal como lo devuelve el `select`. */
+function comprobante(extra: Record<string, unknown> = {}) {
+  return {
+    Id: 8n,
+    Numero: 25,
+    TipoComprobante: 1,
+    Total: "11800.00",
+    Fecha: new Date("2026-12-16T15:00:00Z"),
+    EstaEliminado: false,
+    FacturaElectronica: { Estado: "AUTORIZADO", CAE: "7412", PuntoVenta: 1, CbteNumero: 123 },
+    ...extra,
+  };
+}
+
+/** Pedido facturado: renglón reducido y uno agregado al facturar. */
+function facturado(extra: Record<string, unknown> = {}) {
+  const base = detalle({ Estado: "FACTURADO", FormaEntrega: "REPARTO" });
+  return detalle({
+    Estado: "FACTURADO",
+    FechaFacturacion: new Date("2026-12-16T15:00:00Z"),
+    ComprobanteVentaId: 8n,
+    ComprobanteVenta: comprobante(),
+    UsuarioFacturacionId: 3n,
+    Detalles: [
+      { ...base.Detalles[0], CantidadReservada: "0", CantidadFacturada: "6" },
+      {
+        ...base.Detalles[1],
+        Id: 3n,
+        ArticuloId: 72n,
+        DescripcionSnapshot: "Fanta 2,25 L",
+        CantidadPedida: "0",
+        CantidadReservada: "0",
+        CantidadFacturada: "2",
+        AgregadoAlFacturar: true,
+        Subtotal: "400",
+      },
+    ],
+    ...extra,
+  });
+}
+
+describe("GET /api/portal-proveedor/pedidos?Id=: venta y reserva (SPEC-PROV-006)", () => {
+  const usuarios = [
+    { Id: 3n, Nombre: "lucia", Persona_Empleado: { Persona: { Nombre: "Lucía", Apellido: "Gómez" } } },
+  ];
+  const ENLACE = { Id: 1n, Token: "abcdefghijklmnopqrstuv", FechaCreacion: new Date(), Accesos: 0, UltimoAcceso: null };
+
+  it("un pedido sin facturar no tiene venta ni texto de aviso", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle());
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.venta).toBeNull();
+    expect(b.textoAviso).toBeNull();
+    expect(obtenerEnlaceVigente).not.toHaveBeenCalled();
+    expect(b.renglones[0]).toMatchObject({ cantidadFacturada: 0, agregadoAlFacturar: false });
+  });
+
+  it("facturado: la factura con su número de ARCA, quién facturó y el link vigente", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(facturado());
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.estado).toBe("FACTURADO");
+    expect(b.venta).toEqual({
+      comprobanteId: 8,
+      numero: "0001-00000123",
+      tipo: "Factura A",
+      total: 11800,
+      fecha: "2026-12-16T15:00:00.000Z",
+      facturadoPor: "Lucía Gómez",
+      link: "http://localhost/c/abcdefghijklmnopqrstuv",
+      facturaPendiente: false,
+    });
+    // Solo lee el link del comprobante de este proveedor: nunca crea uno
+    expect(obtenerEnlaceVigente).toHaveBeenCalledWith(8n, T);
+  });
+
+  it("lo facturado frente a lo pedido, con el renglón agregado marcado", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(facturado());
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.renglones[0]).toMatchObject({ cantidad: 10, reservada: 0, aReponer: 0, cantidadFacturada: 6, agregadoAlFacturar: false });
+    expect(b.renglones[1]).toMatchObject({
+      descripcion: "Fanta 2,25 L",
+      cantidad: 0,
+      cantidadFacturada: 2,
+      agregadoAlFacturar: true,
+    });
+  });
+
+  it("sin CAE usa el número interno y no inventa un link", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      facturado({
+        AvisoFacturaPendiente: true,
+        ComprobanteVenta: comprobante({
+          FacturaElectronica: { Estado: "RECHAZADO", CAE: null, PuntoVenta: 1, CbteNumero: null },
+        }),
+      }),
+    );
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.venta).toMatchObject({ numero: "00000025", link: null, facturaPendiente: true });
+    // Con la factura todavía sin autorizar no hay aviso para compartir
+    expect(b.textoAviso).toBeNull();
+  });
+
+  it("un presupuesto (sin ARCA) muestra su número interno", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      facturado({ ComprobanteVenta: comprobante({ TipoComprobante: 4, FacturaElectronica: null }) }),
+    );
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.venta).toMatchObject({ tipo: "Presupuesto", numero: "00000025" });
+  });
+
+  it("un comprobante dado de baja no muestra link aunque haya uno", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      facturado({ ComprobanteVenta: comprobante({ EstaEliminado: true }) }),
+    );
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.venta.link).toBeNull();
+    expect(obtenerEnlaceVigente).not.toHaveBeenCalled();
+  });
+
+  it("textoAviso: el aviso con el nombre del proveedor y el link, para compartir por WhatsApp", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(facturado());
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.textoAviso).toBe(
+      "Distribuidora Norte: tu pedido PED-000123 fue facturado. Te avisamos el día de entrega. Factura: http://localhost/c/abcdefghijklmnopqrstuv",
+    );
+  });
+
+  it("textoAviso de un pedido para retirar dice dónde", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(facturado({ FormaEntrega: "RETIRO" }));
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.textoAviso).toContain("Listo para retirar en Casa Central");
+  });
+
+  it("textoAviso sin link (no se pudo crear) igual sale, sin la parte de la factura", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(facturado());
+    db.usuario.findMany.mockResolvedValue(usuarios);
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.textoAviso).toBe("Distribuidora Norte: tu pedido PED-000123 fue facturado. Te avisamos el día de entrega.");
+  });
+
+  it("reserva: cuándo vence en un pendiente, y vencida cuando la tarea la liberó", async () => {
+    const vence = new Date("2026-12-19T02:59:59.999Z");
+    db.usuario.findMany.mockResolvedValue(usuarios);
+
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle({ ReservaVenceEn: vence, ReservaVencida: false }));
+    expect((await (await GET(get("?Id=11"))).json()).reserva).toEqual({ venceEn: vence.toISOString(), vencida: false });
+
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle({ ReservaVenceEn: vence, ReservaVencida: true }));
+    expect((await (await GET(get("?Id=11"))).json()).reserva).toEqual({ venceEn: vence.toISOString(), vencida: true });
+
+    // Sin vencimiento (vigencia 0) o ya facturado: nada que mostrar
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle({ ReservaVenceEn: null }));
+    expect((await (await GET(get("?Id=11"))).json()).reserva).toEqual({ venceEn: null, vencida: false });
+    db.pedidoB2B.findFirst.mockResolvedValue(facturado({ ReservaVenceEn: vence, ReservaVencida: true }));
+    expect((await (await GET(get("?Id=11"))).json()).reserva).toEqual({ venceEn: null, vencida: false });
+  });
+
+  it("el select pide la factura, el facturador y las cantidades facturadas", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle());
+    db.usuario.findMany.mockResolvedValue([]);
+    await GET(get("?Id=11"));
+    const select = db.pedidoB2B.findFirst.mock.calls[0][0].select;
+    expect(select).toMatchObject({
+      ReservaVenceEn: true,
+      ReservaVencida: true,
+      UsuarioFacturacionId: true,
+      AvisoFacturaPendiente: true,
+      ComprobanteVenta: { select: expect.objectContaining({ Numero: true, FacturaElectronica: expect.anything() }) },
+    });
+    expect(select.Detalles.select).toMatchObject({ CantidadFacturada: true, AgregadoAlFacturar: true });
+  });
+});
+
+describe("GET /api/portal-proveedor/pedidos?Id=&paraVenta=true (SPEC-PROV-006 D1)", () => {
+  const DATOS = { pedido: { id: 11, facturable: true }, renglones: [] };
+
+  it("devuelve lo que precarga el POS, del comercio de la sesión", async () => {
+    vi.mocked(datosParaVenta).mockResolvedValue(DATOS as never);
+    const res = await GET(get("?Id=11&paraVenta=true"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(DATOS);
+    expect(datosParaVenta).toHaveBeenCalledWith(prisma, { tenantId: T, pedidoId: 11 });
+    // No arma el detalle completo
+    expect(db.pedidoB2B.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("pide pedidos_b2b:get y tipo PROVEEDOR; una tienda recibe 403", async () => {
+    vi.mocked(datosParaVenta).mockResolvedValue(DATOS as never);
+    await GET(get("?Id=11&paraVenta=true"));
+    expect(getAuthContext).toHaveBeenCalledWith(
+      expect.objectContaining({ permission: GET_PERMISSIONS.PEDIDOS_B2B, tipoComercio: "PROVEEDOR" }),
+    );
+
+    sesion("TIENDA");
+    vi.mocked(datosParaVenta).mockClear();
+    expect((await GET(get("?Id=11&paraVenta=true"))).status).toBe(403);
+    expect(datosParaVenta).not.toHaveBeenCalled();
+  });
+
+  it("un pedido de otro comercio es 404 (lo resuelve datosParaVenta con el tenant)", async () => {
+    vi.mocked(datosParaVenta).mockRejectedValue(createError.notFound("Pedido no encontrado"));
+    expect((await GET(get("?Id=99&paraVenta=true"))).status).toBe(404);
+  });
+
+  it("sin Id es 400", async () => {
+    const res = await GET(get("?paraVenta=true"));
+    expect(res.status).toBe(400);
+    expect(datosParaVenta).not.toHaveBeenCalled();
+  });
+
+  it("paraVenta=false devuelve el detalle de siempre", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle());
+    db.usuario.findMany.mockResolvedValue([]);
+    const res = await GET(get("?Id=11&paraVenta=false"));
+    expect(res.status).toBe(200);
+    expect(datosParaVenta).not.toHaveBeenCalled();
   });
 });
 
@@ -537,6 +876,56 @@ describe("PATCH /api/portal-proveedor/pedidos", () => {
       usuarioId: BigInt(USUARIO),
     });
     expect(rechazarPedido).not.toHaveBeenCalled();
+  });
+
+  it("VOLVER_A_RESERVAR (D13) reserva de nuevo y responde lo reservado frente a lo pedido", async () => {
+    const resultado = {
+      id: 11,
+      numeroTexto: "PED-000123",
+      reservaVenceEn: "2026-12-19T02:59:59.999Z",
+      renglones: [{ articuloId: 70, descripcion: "Coca-Cola", cantidad: 5, reservada: 3, aReponer: 2 }],
+      hayAReponer: true,
+    };
+    vi.mocked(volverAReservar).mockResolvedValue(resultado as never);
+
+    const res = await PATCH(enviar("PATCH", { id: "11", accion: "VOLVER_A_RESERVAR" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ estado: "PENDIENTE", ...resultado });
+    expect(volverAReservar).toHaveBeenCalledWith(prisma, {
+      pedidoId: 11n,
+      tenantId: T,
+      usuarioId: BigInt(USUARIO),
+    });
+    expect(aceptarPedido).not.toHaveBeenCalled();
+  });
+
+  it("VOLVER_A_RESERVAR pide pedidos_b2b:set; una tienda recibe 403", async () => {
+    vi.mocked(volverAReservar).mockResolvedValue({ id: 11 } as never);
+    await PATCH(enviar("PATCH", { id: 11, accion: "VOLVER_A_RESERVAR" }));
+    expect(getAuthContext).toHaveBeenCalledWith(
+      expect.objectContaining({ permission: SET_PERMISSIONS.PEDIDOS_B2B, tipoComercio: "PROVEEDOR" }),
+    );
+    sesion("TIENDA");
+    vi.mocked(volverAReservar).mockClear();
+    expect((await PATCH(enviar("PATCH", { id: 11, accion: "VOLVER_A_RESERVAR" }))).status).toBe(403);
+    expect(volverAReservar).not.toHaveBeenCalled();
+  });
+
+  it("VOLVER_A_RESERVAR: 404 si no es del proveedor y 409 si la reserva no venció o no está pendiente", async () => {
+    vi.mocked(volverAReservar).mockRejectedValueOnce(createError.notFound("Pedido no encontrado"));
+    expect((await PATCH(enviar("PATCH", { id: 99, accion: "VOLVER_A_RESERVAR" }))).status).toBe(404);
+
+    vi.mocked(volverAReservar).mockRejectedValueOnce(
+      createError.conflict("La reserva de este pedido no está vencida: no hace falta volver a reservar"),
+    );
+    expect((await PATCH(enviar("PATCH", { id: 11, accion: "VOLVER_A_RESERVAR" }))).status).toBe(409);
+  });
+
+  it("VOLVER_A_RESERVAR no acepta datos de más: 400", async () => {
+    for (const extra of [{ tenantId: 99 }, { motivo: "x" }, { estado: "PENDIENTE" }]) {
+      expect((await PATCH(enviar("PATCH", { id: 11, accion: "VOLVER_A_RESERVAR", ...extra }))).status).toBe(400);
+    }
+    expect(volverAReservar).not.toHaveBeenCalled();
   });
 
   it("RECHAZAR pasa el motivo recortado", async () => {

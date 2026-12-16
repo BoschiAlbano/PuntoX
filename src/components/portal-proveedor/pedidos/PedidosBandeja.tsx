@@ -1,16 +1,17 @@
 "use client";
 
 /**
- * Bandeja de pedidos del proveedor (SPEC-PROV-005, §5.4): cuatro pestañas (En revisión,
- * destacada y con su motivo; Pendientes; Rechazados; Cancelados), filtros por origen y
- * cliente, búsqueda por número o cliente y la columna "Entrega" (reparto o retiro).
+ * Bandeja de pedidos del proveedor (SPEC-PROV-005, §5.4; SPEC-PROV-006, D11, §5.4): cinco
+ * pestañas (En revisión, destacada y con su motivo; Pendientes; Facturados; Rechazados;
+ * Cancelados), filtros por origen y cliente, búsqueda por número o cliente, la columna
+ * "Entrega" (reparto o retiro) y, en Pendientes, "Reserva vence" y el filtro "Por vencer hoy".
  * "Nuevo pedido" lleva al pedido interno (D10). Cada fila lleva al detalle.
  */
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Chip, Select, SelectItem } from "@heroui/react";
-import { AlertTriangle, Ban, CheckCircle2, ClipboardList, Eye, Store, Truck, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, ClipboardList, Eye, Receipt, Store, Truck, XCircle } from "lucide-react";
 import CrudPageTabs, { type CrudTabItem } from "@/components/shared/CrudPageTabs";
 import GenericCrud from "@/components/shared/GenericCrud";
 import { useCurrency } from "@/hooks/useCurrency";
@@ -21,6 +22,7 @@ import {
   TEXTO_FORMA_ENTREGA,
   TEXTO_MOTIVO_REVISION,
   TEXTO_ORIGEN,
+  formatearDiaMes,
   formatearFechaHora,
   type EstadoPedido,
   type OrigenPedido,
@@ -39,6 +41,7 @@ const COLUMNAS = [
   { uid: "estado", name: "ESTADO" },
   { uid: "entrega", name: "ENTREGA" },
   { uid: "total", name: "TOTAL" },
+  { uid: "reserva", name: "RESERVA VENCE" },
   { uid: "fecha", name: "FECHA" },
   { uid: "acciones", name: "ACCIONES" },
 ];
@@ -48,13 +51,17 @@ const ORIGENES = Object.keys(TEXTO_ORIGEN) as OrigenPedido[];
 interface Filtros {
   origen: OrigenPedido | null;
   cliente: ClienteElegido | null;
+  /** Solo en Pendientes: los pedidos cuya reserva vence hoy (D12). */
+  porVencerHoy: boolean;
 }
 
 /** Filtros por origen y cliente (los mismos en todas las pestañas). */
 function FiltrosPedidos({
+  estado,
   filtros,
   onChange,
 }: {
+  estado: EstadoPedido;
   filtros: Filtros;
   onChange: (f: Filtros) => void;
 }) {
@@ -83,8 +90,23 @@ function FiltrosPedidos({
           etiqueta="Filtrar por cliente"
         />
       </div>
-      {(filtros.origen || filtros.cliente) && (
-        <Button size="sm" variant="light" onPress={() => onChange({ origen: null, cliente: null })}>
+      {estado === "PENDIENTE" && (
+        <Button
+          size="sm"
+          variant={filtros.porVencerHoy ? "solid" : "bordered"}
+          color={filtros.porVencerHoy ? "warning" : "default"}
+          aria-pressed={filtros.porVencerHoy}
+          onPress={() => onChange({ ...filtros, porVencerHoy: !filtros.porVencerHoy })}
+        >
+          Por vencer hoy
+        </Button>
+      )}
+      {(filtros.origen || filtros.cliente || (estado === "PENDIENTE" && filtros.porVencerHoy)) && (
+        <Button
+          size="sm"
+          variant="light"
+          onPress={() => onChange({ origen: null, cliente: null, porVencerHoy: false })}
+        >
           Limpiar filtros
         </Button>
       )}
@@ -105,6 +127,8 @@ function TablaPedidos({
   const router = useRouter();
   const currency = useCurrency();
   const { puedeEscribir } = usePermisoPedidos();
+  // La reserva solo existe en los pendientes (D11)
+  const columnas = estado === "PENDIENTE" ? COLUMNAS : COLUMNAS.filter((c) => c.uid !== "reserva");
 
   return (
     <div className="flex flex-col gap-3">
@@ -125,7 +149,7 @@ function TablaPedidos({
         queryKey={PEDIDOS_QUERY_KEY}
         searchPlaceholder="Buscar por número (PED-000123) o cliente..."
         transformer={aFilas}
-        columns={COLUMNAS}
+        columns={columnas}
         showNewButton={puedeEscribir}
         newButtonText="Nuevo pedido"
         onNewClick={() => router.push("/portal-proveedor/pedidos/new")}
@@ -134,8 +158,9 @@ function TablaPedidos({
           estado,
           ...(filtros.origen ? { origen: filtros.origen } : {}),
           ...(filtros.cliente ? { clienteId: filtros.cliente.id } : {}),
+          ...(estado === "PENDIENTE" && filtros.porVencerHoy ? { porVencerHoy: true } : {}),
         })}
-        toolbarExtraContent={<FiltrosPedidos filtros={filtros} onChange={onFiltros} />}
+        toolbarExtraContent={<FiltrosPedidos estado={estado} filtros={filtros} onChange={onFiltros} />}
         exportConfig={{
           filename: `pedidos-${estado.toLowerCase().replace(/_/g, "-")}`,
           columns: [
@@ -209,6 +234,15 @@ function TablaPedidos({
               return (
                 <span className="text-sm font-semibold text-slate-800">{formatCurrency(item.total, currency)}</span>
               );
+            case "reserva":
+              if (item.reservaVencida) {
+                return <span className="text-sm font-bold text-red-600">Vencida</span>;
+              }
+              return (
+                <span className="text-sm text-slate-600">
+                  {item.reservaVenceEn ? formatearDiaMes(item.reservaVenceEn) : "—"}
+                </span>
+              );
             case "fecha":
               return <span className="text-sm text-slate-600">{formatearFechaHora(item.fecha)}</span>;
             case "acciones":
@@ -235,7 +269,7 @@ function TablaPedidos({
 }
 
 export function PedidosBandeja() {
-  const [filtros, setFiltros] = useState<Filtros>({ origen: null, cliente: null });
+  const [filtros, setFiltros] = useState<Filtros>({ origen: null, cliente: null, porVencerHoy: false });
   const { data: resumen } = useResumenPedidos();
   const enRevision = resumen?.enRevision ?? 0;
 
@@ -257,6 +291,15 @@ export function PedidosBandeja() {
       headerDescription: "Pedidos aceptados, con la mercadería reservada, listos para preparar.",
       headerIcon: <ClipboardList size={22} aria-hidden />,
       children: <TablaPedidos estado="PENDIENTE" filtros={filtros} onFiltros={setFiltros} />,
+    },
+    {
+      key: "facturados",
+      title: "Facturados",
+      icon: <Receipt size={18} aria-hidden />,
+      headerTitle: "Pedidos facturados",
+      headerDescription: "Pedidos que ya tienen su factura: lo pedido frente a lo facturado.",
+      headerIcon: <ClipboardList size={22} aria-hidden />,
+      children: <TablaPedidos estado="FACTURADO" filtros={filtros} onFiltros={setFiltros} />,
     },
     {
       key: "rechazados",

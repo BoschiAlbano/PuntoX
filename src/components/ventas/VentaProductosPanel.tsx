@@ -25,6 +25,9 @@ interface VentaProductosPanelProps {
   searchQuery: string;
   onProductAdd: (producto: Producto) => void;
 
+  /** Modo pedido: cantidad pedida por artículo (marca "pedido: N" y "Agregado"). */
+  cantidadesPedidas?: Record<number, number>;
+
   // Tab activo controlado desde afuera
   activeTab: "carrito" | "buscar";
   onTabChange: (tab: "carrito" | "buscar") => void;
@@ -47,6 +50,7 @@ export default function VentaProductosPanel({
   isSearching,
   searchQuery,
   onProductAdd,
+  cantidadesPedidas,
   activeTab,
   onTabChange,
   highlightedIndex,
@@ -84,6 +88,7 @@ export default function VentaProductosPanel({
             onChangeListaPrecios={onChangeListaPrecios}
             onRemoveItems={onRemoveItems}
             onApplyDiscount={onApplyDiscount}
+            cantidadesPedidas={cantidadesPedidas}
           />
         ) : (
           <div className="flex-1 min-h-0 h-full w-full overflow-y-auto">

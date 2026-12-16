@@ -45,6 +45,8 @@ const fila = (id: number, extra = {}) => ({
   formaEntrega: "REPARTO",
   motivoRevision: null,
   fecha: "2026-12-15T15:30:00.000Z",
+  reservaVenceEn: null,
+  reservaVencida: false,
   ...extra,
 });
 
@@ -79,7 +81,12 @@ describe("PedidosBandeja", () => {
           formaEntrega: "RETIRO",
         }),
       ],
-      PENDIENTE: [fila(2), fila(3, { origen: "INTERNO", tienda: null })],
+      PENDIENTE: [
+        fila(2, { reservaVenceEn: "2026-12-06T02:59:00.000Z" }),
+        fila(3, { origen: "INTERNO", tienda: null, reservaVencida: true, reservaVenceEn: "2026-12-01T02:59:00.000Z" }),
+        fila(6),
+      ],
+      FACTURADO: [fila(7, { estado: "FACTURADO", estadoTexto: "Facturado" })],
       RECHAZADO: [fila(4, { estado: "RECHAZADO", estadoTexto: "Rechazado" })],
       CANCELADO: [fila(5, { estado: "CANCELADO", estadoTexto: "Cancelado" })],
     };
@@ -166,6 +173,63 @@ describe("PedidosBandeja", () => {
     expect(await tabla().findByText(numero)).toBeInTheDocument();
     // La nota de "en revisión" no aparece en las demás
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("la pestaña 'Facturados' pide solo los pedidos FACTURADO y los muestra con el chip de éxito", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(screen.getByRole("tab", { name: /facturados/i }));
+
+    expect(useGenericApi).toHaveBeenCalledWith(
+      expect.objectContaining({ extraParams: expect.objectContaining({ estado: "FACTURADO" }) }),
+    );
+    const t = tabla();
+    expect(await t.findByText("PED-000007")).toBeInTheDocument();
+    expect(t.getByText("Facturado")).toBeInTheDocument();
+    // La reserva solo se muestra en los pendientes
+    expect(t.queryByText("RESERVA VENCE")).not.toBeInTheDocument();
+  });
+
+  it("en 'Pendientes' la columna 'Reserva vence' muestra dd/MM, 'Vencida' en rojo o un guion", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(screen.getByRole("tab", { name: /pendientes/i }));
+
+    const t = tabla();
+    expect(await t.findByText("RESERVA VENCE")).toBeInTheDocument();
+    const fila2 = t.getByText("PED-000002").closest("tr") as HTMLElement;
+    expect(within(fila2).getByText("05/12")).toBeInTheDocument();
+    const fila3 = t.getByText("PED-000003").closest("tr") as HTMLElement;
+    const vencida = within(fila3).getByText("Vencida");
+    expect(vencida).toHaveClass("text-red-600");
+    const fila6 = t.getByText("PED-000006").closest("tr") as HTMLElement;
+    expect(within(fila6).getByText("—")).toBeInTheDocument();
+  });
+
+  it("'Por vencer hoy' solo se ofrece en 'Pendientes' y manda porVencerHoy", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+    expect(screen.queryByRole("button", { name: "Por vencer hoy" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /pendientes/i }));
+    await user.click(screen.getByRole("button", { name: "Por vencer hoy" }));
+
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          extraParams: expect.objectContaining({ estado: "PENDIENTE", porVencerHoy: true }),
+        }),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({ extraParams: expect.not.objectContaining({ porVencerHoy: true }) }),
+      ),
+    );
   });
 
   it("filtra por origen", async () => {

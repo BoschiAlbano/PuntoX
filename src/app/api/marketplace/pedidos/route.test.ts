@@ -1,13 +1,15 @@
 /**
- * Tests de GET/POST/PATCH /api/marketplace/pedidos (SPEC-PROV-005, §5.2, D9, D19, R2, R4).
- * getAuthContext, Prisma, `enviarPedido`/`cancelarPedido` y el nombre del proveedor se
- * mockean; el estado, el número, Zod y handleError son reales.
+ * Tests de GET/POST/PATCH /api/marketplace/pedidos (SPEC-PROV-005, §5.2, D9, D19, R2, R4;
+ * SPEC-PROV-006, D10, D11: la factura del pedido).
+ * getAuthContext, Prisma, `enviarPedido`/`cancelarPedido`, el nombre del proveedor y los links
+ * de comprobantes se mockean; el estado, el número, Zod y handleError son reales.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { nombreDelProveedor } from "@/lib/pedidos/carrito";
 import { cancelarPedido, enviarPedido } from "@/lib/pedidos/crearPedido";
+import { obtenerEnlaceVigente } from "@/lib/comprobantes/enlaces";
 import { createError } from "@/lib/errors/types";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/permissions";
 import prisma from "@/DB/prisma";
@@ -18,6 +20,7 @@ vi.mock("@/DB/prisma", () => ({
   default: { pedidoB2B: { count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() } },
 }));
 vi.mock("@/lib/pedidos/carrito", () => ({ nombreDelProveedor: vi.fn() }));
+vi.mock("@/lib/comprobantes/enlaces", () => ({ obtenerEnlaceVigente: vi.fn() }));
 vi.mock("@/lib/pedidos/crearPedido", () => ({
   enviarPedido: vi.fn(),
   cancelarPedido: vi.fn(),
@@ -49,6 +52,7 @@ const fila = (extra: Record<string, unknown> = {}) => ({
   Total: "24000.50",
   MotivoRechazo: null,
   FechaCreacion: FECHA,
+  ReservaVencida: false,
   Detalles: [
     { CantidadPedida: "10", CantidadReservada: "6", Articulo: { DescuentaStock: true } },
     { CantidadPedida: "4", CantidadReservada: "0", Articulo: { DescuentaStock: false } },
@@ -70,6 +74,9 @@ const detalleGuardado = (extra: Record<string, unknown> = {}) => ({
   MotivoRechazo: null,
   FechaCreacion: FECHA,
   FechaAceptacion: null,
+  ReservaVencida: false,
+  AvisoFacturaPendiente: false,
+  ComprobanteVenta: null,
   SucursalEntrega: { Id: 5n, Nombre: "Casa Central", Direccion: "Calle 1" },
   Deposito: { Id: 40n, Nombre: "Depósito Norte", Direccion: "Ruta 9" },
   Detalles: [
@@ -82,6 +89,8 @@ const detalleGuardado = (extra: Record<string, unknown> = {}) => ({
       UnidadesPorBultoSnapshot: 12,
       CantidadPedida: "10",
       CantidadReservada: "6",
+      CantidadFacturada: "0",
+      AgregadoAlFacturar: false,
       PrecioUnitario: "2000",
       Subtotal: "20000",
       Articulo: { DescuentaStock: true },
@@ -95,6 +104,8 @@ const detalleGuardado = (extra: Record<string, unknown> = {}) => ({
       UnidadesPorBultoSnapshot: 1,
       CantidadPedida: "2",
       CantidadReservada: "0",
+      CantidadFacturada: "0",
+      AgregadoAlFacturar: false,
       PrecioUnitario: "2000",
       Subtotal: "4000.50",
       Articulo: { DescuentaStock: false },
@@ -137,6 +148,7 @@ beforeEach(() => {
   vi.mocked(prisma.pedidoB2B.count).mockResolvedValue(1);
   vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([fila()] as never);
   vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(detalleGuardado() as never);
+  vi.mocked(obtenerEnlaceVigente).mockResolvedValue(null);
   vi.mocked(enviarPedido).mockResolvedValue(PEDIDO_CREADO as never);
   vi.mocked(cancelarPedido).mockResolvedValue({
     id: 100,
@@ -290,7 +302,7 @@ describe("GET lista", () => {
   });
 
   it.each([
-    ["estado inválido", "?estado=FACTURADO"],
+    ["estado inválido", "?estado=ENTREGADO"],
     ["id no numérico", "?proveedorId=abc"],
     ["límite mayor al máximo", "?limit=1000"],
     ["página en cero", "?page=0"],
@@ -445,6 +457,197 @@ describe("GET ?Id= (detalle)", () => {
       formaEntrega: "RETIRO",
       depositoRetiro: { id: 40, nombre: "Depósito Norte", direccion: "Ruta 9" },
     });
+  });
+});
+
+/** Comprobante de la venta del pedido, tal como lo devuelve el `select`. */
+const comprobante = (extra: Record<string, unknown> = {}) => ({
+  Id: 55n,
+  Numero: 25,
+  TipoComprobante: 2,
+  Total: "22000.00",
+  Fecha: new Date("2026-12-16T15:00:00Z"),
+  EstaEliminado: false,
+  FacturaElectronica: { Estado: "AUTORIZADO", CAE: "7412", PuntoVenta: 3, CbteNumero: 99 },
+  ...extra,
+});
+
+/** Pedido facturado: Yerba pedida 10 y facturada 8, y Fideos agregado al facturar. */
+const facturado = (extra: Record<string, unknown> = {}) => {
+  const base = detalleGuardado();
+  return detalleGuardado({
+    Estado: "FACTURADO",
+    ComprobanteVenta: comprobante(),
+    Detalles: [
+      { ...base.Detalles[0], CantidadReservada: "0", CantidadFacturada: "8" },
+      {
+        ...base.Detalles[1],
+        Id: 3n,
+        ArticuloId: 22n,
+        DescripcionSnapshot: "Fideos",
+        CantidadPedida: "0",
+        CantidadFacturada: "3",
+        AgregadoAlFacturar: true,
+      },
+    ],
+    Eventos: [
+      { Id: 1n, Fecha: FECHA, Accion: "ENVIAR", EstadoNuevo: "PENDIENTE", Detalle: null },
+      { Id: 2n, Fecha: FECHA, Accion: "FACTURAR", EstadoNuevo: "FACTURADO", Detalle: "Pedido facturado (comprobante 25)" },
+    ],
+    ...extra,
+  });
+};
+
+const ENLACE = { Id: 1n, Token: "abcdefghijklmnopqrstuv", FechaCreacion: FECHA, Accesos: 0, UltimoAcceso: null };
+
+describe("pedidos facturados (SPEC-PROV-006)", () => {
+  it("la lista acepta el estado FACTURADO y cada fila dice si la reserva venció", async () => {
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([
+      fila({ Id: 101n, Estado: "FACTURADO", ReservaVencida: true }),
+      fila({ Id: 102n, Estado: "PENDIENTE", ReservaVencida: true }),
+      fila({ Id: 103n, Estado: "PENDIENTE", ReservaVencida: false }),
+    ] as never);
+
+    const res = await GET(getReq("?estado=facturado,PENDIENTE"));
+    const { data } = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(prisma.pedidoB2B.findMany).mock.calls[0][0]).toMatchObject({
+      where: { TiendaTenantId: 7n, Estado: { in: ["FACTURADO", "PENDIENTE"] } },
+    });
+    expect(data[0]).toMatchObject({ estado: "FACTURADO", estadoTexto: "Facturado", reservaVencida: false, hayAReponer: false });
+    expect(data[1]).toMatchObject({ reservaVencida: true });
+    expect(data[2]).toMatchObject({ reservaVencida: false });
+  });
+
+  it("un pedido sin facturar no trae factura y no busca ningún link", async () => {
+    const json = await (await GET(getReq("?Id=100"))).json();
+
+    expect(json.factura).toBeNull();
+    expect(json.reservaVencida).toBe(false);
+    expect(json.renglones[0]).toMatchObject({ cantidadFacturada: 0, agregadoAlFacturar: false });
+    expect(obtenerEnlaceVigente).not.toHaveBeenCalled();
+  });
+
+  it("facturado: la factura con su número, total, fecha y link", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(facturado() as never);
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+
+    const json = await (await GET(getReq("?Id=100"))).json();
+
+    expect(json).toMatchObject({ estado: "FACTURADO", estadoTexto: "Facturado", hayAReponer: false });
+    expect(json.factura).toEqual({
+      numero: "0003-00000099",
+      tipo: "Factura B",
+      total: 22000,
+      fecha: "2026-12-16T15:00:00.000Z",
+      link: "http://localhost/c/abcdefghijklmnopqrstuv",
+      corrigiendo: false,
+    });
+    // El link es del comprobante del proveedor del pedido, no de la tienda
+    expect(obtenerEnlaceVigente).toHaveBeenCalledWith(55n, 9n);
+  });
+
+  it("lo facturado frente a lo pedido, con los artículos que agregó el proveedor", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(facturado() as never);
+
+    const { renglones } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(renglones[0]).toMatchObject({
+      descripcion: "Yerba 1kg",
+      cantidad: 10,
+      reservada: 0,
+      aReponer: 0,
+      cantidadFacturada: 8,
+      agregadoAlFacturar: false,
+    });
+    expect(renglones[1]).toMatchObject({
+      descripcion: "Fideos",
+      cantidad: 0,
+      cantidadFacturada: 3,
+      agregadoAlFacturar: true,
+    });
+  });
+
+  it("con el aviso pendiente (ARCA no autorizó): 'se está corrigiendo' y sin link", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      facturado({
+        AvisoFacturaPendiente: true,
+        ComprobanteVenta: comprobante({
+          FacturaElectronica: { Estado: "RECHAZADO", CAE: null, PuntoVenta: 3, CbteNumero: null },
+        }),
+      }) as never,
+    );
+    // Aunque exista un link (por ejemplo, creado a mano), la tienda no lo ve hasta el aviso
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+
+    const { factura } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(factura).toMatchObject({ numero: "00000025", link: null, corrigiendo: true });
+    expect(obtenerEnlaceVigente).not.toHaveBeenCalled();
+  });
+
+  it("un presupuesto o remito (sin ARCA) se muestra con su número interno y su link", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      facturado({ ComprobanteVenta: comprobante({ TipoComprobante: 5, FacturaElectronica: null }) }) as never,
+    );
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+
+    const { factura } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(factura).toMatchObject({ tipo: "Remito", numero: "00000025", corrigiendo: false });
+    expect(factura.link).toBe("http://localhost/c/abcdefghijklmnopqrstuv");
+  });
+
+  it("sin link vigente (todavía no se creó) la factura sale sin link y sin 'corrigiendo'", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(facturado() as never);
+
+    const { factura } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(factura).toMatchObject({ link: null, corrigiendo: false });
+  });
+
+  it("reservaVencida solo cuenta en un pedido pendiente", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(detalleGuardado({ ReservaVencida: true }) as never);
+    expect((await (await GET(getReq("?Id=100"))).json()).reservaVencida).toBe(true);
+
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(facturado({ ReservaVencida: true }) as never);
+    expect((await (await GET(getReq("?Id=100"))).json()).reservaVencida).toBe(false);
+  });
+
+  it("la línea de tiempo dice que el proveedor facturó, sin el número interno del comprobante", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(facturado() as never);
+
+    const { lineaDeTiempo } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(lineaDeTiempo[1]).toMatchObject({
+      accion: "FACTURAR",
+      texto: "Distribuidora Norte facturó el pedido",
+      estadoNuevoTexto: "Facturado",
+      detalle: null,
+    });
+  });
+
+  it("R6: no expone quién facturó, notas internas ni el id del comprobante interno", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(facturado() as never);
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+
+    const json = await (await GET(getReq("?Id=100"))).json();
+    const select = vi.mocked(prisma.pedidoB2B.findFirst).mock.calls[0][0]?.select as Record<string, unknown>;
+
+    for (const campo of ["UsuarioFacturacionId", "NotasProveedor", "UsuarioCreadorId", "UsuarioAceptacionId", "FechaFacturacion"]) {
+      expect(Object.keys(select)).not.toContain(campo);
+    }
+    expect(JSON.stringify(json)).not.toMatch(/usuario|facturadoPor|notasProveedor|comprobanteId/i);
+  });
+
+  it("el link se busca solo en un pedido de la tienda de la sesión", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(null);
+
+    const res = await GET(getReq("?Id=100"));
+
+    expect(res.status).toBe(404);
+    expect(obtenerEnlaceVigente).not.toHaveBeenCalled();
   });
 });
 

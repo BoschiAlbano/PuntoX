@@ -2,9 +2,9 @@
 
 | Metadato | Detalle |
 |---|---|
-| **Versión** | `1.6.1` |
+| **Versión** | `1.6.2` |
 | **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026) y `CAJA-4` por sucursal aprobada por Albano (10/12/2026); SPEC-CAJA-001 (núcleo de caja, spec 26) implementada en DEV el 10–11/12/2026, con `COMPARTIDA` y `POR_USUARIO` bloqueadas en producción hasta el gate FISC-003. El resto conserva la aprobación del usuario de la 1.4.1 (06/12/2026 y 09/12/2026) |
-| **Fecha de actualización** | 2026-12-11 |
+| **Fecha de actualización** | 2026-12-16 |
 | **Mapa** | [Portal de Proveedores](README.md) |
 | **Ejemplos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso con nombres y montos |
 
@@ -27,6 +27,7 @@ Las descripciones de aprobación o revisión de las versiones anteriores refleja
 | 1.5.2 | 2026-12-09 | Alineación editorial de la terminología de modalidades y de los ejemplos con reglas vigentes; se aclara que §8 es historial y se actualiza la aprobación técnica PLAN-01/tareas. Sin cambio funcional. |
 | 1.6.0 | 2026-12-10 | **Decisión de Albano:** `CAJA-4` pasa de "una caja abierta por usuario en todo el tenant" a "una caja abierta por usuario en cada sucursal": un usuario puede tener cajas abiertas en distintas sucursales a la vez. |
 | 1.6.1 | 2026-12-11 | Actualización editorial por la implementación de SPEC-CAJA-001 (v2.2.1): se corrigen las referencias de versión y de estado. Sin cambio de reglas. Con `CAJA-4` por sucursal, la venta ya no avisa "tu caja está abierta en otra sucursal": responde que no hay caja abierta en esta sucursal. |
+| 1.6.2 | 2026-12-16 | **Decisión de Albano (16/12/2026, PQ1 del plan de la spec 9):** T8 también desde `EN_REVISION`: facturar un pedido en revisión cuenta como aceptado (spec 9, D1 y D5). |
 
 ---
 
@@ -122,7 +123,7 @@ Nada de esto se hace sin una spec nueva aprobada:
 | T5 | `EN_REVISION` | `ACEPTAR` | `PENDIENTE` | Proveedor | Reserva lo disponible. Si está **entregado en la calle** (spec 24, D18), no reserva: la mercadería ya salió de la carga; queda `PENDIENTE`, entregado en la calle, y sigue por T9 (1.4.0). | 8, 24 |
 | T6 | `EN_REVISION` · `PENDIENTE` | `RECHAZAR` | `RECHAZADO` | Proveedor | Con motivo; no si está entregado en la calle. | 8 |
 | T7 | `EN_REVISION` · `PENDIENTE` | `CANCELAR` | `CANCELADO` | Tienda | No si está entregado en la calle. | 8 |
-| T8 | `PENDIENTE` | `FACTURAR` | `FACTURADO` | Caja | Sin entrega en la calle. | 9 |
+| T8 | `PENDIENTE`, `EN_REVISION` | `FACTURAR` | `FACTURADO` | Caja | Sin entrega en la calle. Desde `EN_REVISION` cuenta como aceptado (1.6.2). | 9 |
 | T9 | `PENDIENTE`, entregado en la calle | `FACTURAR` | `ENTREGADO` | Caja | Con las cantidades entregadas; aplica los recibos a rendir. | 9, 19, 22 |
 | T10 | `PENDIENTE`, entregado en la calle | `DESHACER_ENTREGA` | `PENDIENTE` sin la marca (pedido del preventista) o `CANCELADO` (autoventa) | Administración | Sin facturar y con la carga abierta. | 19, 22 |
 | T11 | `FACTURADO` · `NO_ENTREGADO` | `ARMAR_CARGA` | `EN_REPARTO` | Administración | Forma de entrega reparto (`R13` de la spec 11). | 11 |

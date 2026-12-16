@@ -7,6 +7,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { PerfilProveedorDto } from "@/components/portal-proveedor/usePerfilProveedor";
 import {
   DIAS_TOLERANCIA_MAX,
+  DIAS_VIGENCIA_MAX,
   MONTO_MINIMO_MAX,
   SeccionPedidosPerfil,
   cambiosDePedidos,
@@ -24,6 +25,7 @@ const perfil: PerfilProveedorDto = {
   diasToleranciaDeudaVencida: 3,
   revisarTodosLosPedidos: false,
   permiteRetiro: false,
+  diasVigenciaReserva: 3,
 };
 
 describe("cambiosDePedidos", () => {
@@ -40,6 +42,7 @@ describe("cambiosDePedidos", () => {
         aceptaAnticipado: false,
         revisarTodos: false,
         permiteRetiro: false,
+        diasVigencia: "3",
       }),
     ).toEqual({});
   });
@@ -53,8 +56,10 @@ describe("cambiosDePedidos", () => {
         aceptaAnticipado: true,
         revisarTodos: true,
         permiteRetiro: true,
+        diasVigencia: "7",
       }),
     ).toEqual({
+      diasVigenciaReserva: 7,
       montoMinimoPedido: 50000.56,
       diasToleranciaDeudaVencida: 10,
       aceptaContraEntrega: false,
@@ -66,6 +71,14 @@ describe("cambiosDePedidos", () => {
 
   it("un monto o unos días con error no se mandan", () => {
     expect(cambiosDePedidos(perfil, { montoMinimo: "-1", dias: "x" })).toEqual({});
+  });
+
+  it("0 días de vigencia es válido (la reserva no vence) y se manda", () => {
+    expect(cambiosDePedidos(perfil, { diasVigencia: "0" })).toEqual({ diasVigenciaReserva: 0 });
+  });
+
+  it("unos días de vigencia con error no se mandan", () => {
+    expect(cambiosDePedidos(perfil, { diasVigencia: "31" })).toEqual({});
   });
 
   it("0 es un monto válido: sin mínimo", () => {
@@ -99,7 +112,33 @@ describe("erroresDePedidos", () => {
   });
 });
 
+describe("erroresDePedidos: vigencia de la reserva", () => {
+  it("marca los días vacíos, con decimales, negativos o por encima de 30", () => {
+    expect(erroresDePedidos({ diasVigencia: "" }).vigencia).toBe("Ingresá un número entero de días");
+    expect(erroresDePedidos({ diasVigencia: "1.5" }).vigencia).toBe("Ingresá un número entero de días");
+    expect(erroresDePedidos({ diasVigencia: "-1" }).vigencia).toBe("Los días no pueden ser negativos");
+    expect(erroresDePedidos({ diasVigencia: String(DIAS_VIGENCIA_MAX + 1) }).vigencia).toBe(
+      `Los días no pueden superar ${DIAS_VIGENCIA_MAX}`,
+    );
+    expect(erroresDePedidos({ diasVigencia: "0" }).vigencia).toBeUndefined();
+    expect(erroresDePedidos({ diasVigencia: "30" }).vigencia).toBeUndefined();
+  });
+});
+
 describe("SeccionPedidosPerfil", () => {
+  it("muestra 'Días de vigencia de la reserva' con lo guardado y su ayuda", () => {
+    render(<SeccionPedidosPerfil perfil={perfil} borrador={{}} onChange={vi.fn()} />);
+    expect(screen.getByLabelText(/días de vigencia de la reserva/i)).toHaveValue(3);
+    expect(screen.getByText("0 = la reserva no vence.")).toBeInTheDocument();
+  });
+
+  it("avisa el cambio de los días de vigencia", () => {
+    const onChange = vi.fn();
+    render(<SeccionPedidosPerfil perfil={perfil} borrador={{}} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText(/días de vigencia de la reserva/i), { target: { value: "5" } });
+    expect(onChange).toHaveBeenLastCalledWith({ diasVigencia: "5" });
+  });
+
   it("avisa cada cambio con solo lo que se tocó", () => {
     const onChange = vi.fn();
     render(<SeccionPedidosPerfil perfil={perfil} borrador={{}} onChange={onChange} />);

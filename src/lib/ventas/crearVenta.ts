@@ -41,6 +41,7 @@ import {
 } from "@/lib/facturacion/respuestaFiscal";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { disponible } from "@/lib/stock/disponible";
+import { redondear2 } from "@/lib/marketplace/importes";
 import {
   comprobanteDescuentaStock,
   errorClienteFacturaA,
@@ -48,6 +49,49 @@ import {
 
 /** Transacción de Prisma que recibe el gancho `alConfirmar`. */
 export type TransaccionVenta = Prisma.TransactionClient;
+
+/**
+ * Opciones del flujo que llama a `crearVenta()`. Todas están apagadas por
+ * defecto: sin ellas, la venta se comporta igual que siempre (SPEC-PROV-006 R7).
+ */
+export interface OpcionesCrearVenta {
+  /**
+   * Reemplaza la regla de la Configuración del comercio: controla el stock,
+   * descuenta al crear y avisa stock bajo. Sin la opción, manda la Configuración.
+   */
+  descuentaStock?: boolean;
+  /**
+   * SPEC-CTA-001 D9: vencimiento de la parte en cuenta corriente. Sin la opción,
+   * el plazo del cliente (D2). Sin parte en cuenta corriente no se guarda nada (R5).
+   */
+  vencimientoPago?: VencimientoPagoOpcion;
+  /**
+   * SPEC-PROV-006 D6: reserva del propio pedido por id de artículo (`articuloId`
+   * → cantidad). El control previo de stock la suma al disponible, así la reserva
+   * del pedido que se factura no frena su propia venta. Con combos, el llamador
+   * pasa los ids de los COMPONENTES (el control se hace por componente), no el del combo.
+   */
+  reservaPropia?: Map<number, number>;
+  /**
+   * SPEC-PROV-006 PD2: corre al empezar la transacción principal, después de
+   * tomar el timeout de locks y la autorización/lock de la caja, y antes de
+   * resolver el cliente, numerar, crear el comprobante y descontar stock. Si lanza,
+   * la transacción se revierte entera. Sirve, por ejemplo, para liberar una reserva.
+   */
+  antesDeComprobante?: (tx: TransaccionVenta) => Promise<void>;
+  /**
+   * SPEC-PROV-006 D8: con `false`, la venta nunca queda diferida, aunque el
+   * comercio use puesto de caja separado: se emite como una venta normal (con su
+   * caja y sus formas de pago). Por defecto `true`, como siempre.
+   */
+  permitirDiferido?: boolean;
+  /**
+   * SPEC-PROV-006 D3: saltea el control de `ActivarCtaCte` del cliente (venta
+   * contra entrega a cuenta corriente). El Consumidor Final sigue rechazado y el
+   * plazo del cliente se sigue usando para el vencimiento.
+   */
+  permitirCtaCteSinActivar?: boolean;
+}
 
 export interface CrearVentaParams {
   /** Comercio de la sesión (nunca del body). Acepta `number` o `bigint`. */
@@ -58,16 +102,8 @@ export interface CrearVentaParams {
   sucursalId: bigint;
   /** Body ya validado con `createComprobanteBaseSchema`. */
   datos: CreateComprobanteData;
-  /**
-   * Opciones del flujo que llama. `descuentaStock`, si viene, reemplaza a la
-   * regla de la Configuración del comercio (control de stock, creador y aviso
-   * de stock bajo). Sin la opción, manda la Configuración.
-   *
-   * `vencimientoPago` (SPEC-CTA-001 D9) elige el vencimiento de la parte en cuenta
-   * corriente: sin la opción, el plazo del cliente (D2). Sin parte en cuenta
-   * corriente no se guarda nada (R5).
-   */
-  opciones?: { descuentaStock?: boolean; vencimientoPago?: VencimientoPagoOpcion };
+  /** Opciones del flujo que llama (ver `OpcionesCrearVenta`). */
+  opciones?: OpcionesCrearVenta;
   /**
    * Gancho opcional: corre dentro de la transacción, después de crear el
    * comprobante y antes de confirmarla. Si lanza un error, no queda nada
@@ -268,6 +304,15 @@ export async function crearVenta({
     }
   >();
 
+  // Disponible de una fila más la reserva propia del pedido (D6), si el flujo la pasa.
+  const disponibleConReservaPropia = (
+    fila: Parameters<typeof disponible>[0],
+    articuloId: number,
+  ) =>
+    redondear2(
+      disponible(fila) + Math.max(opciones?.reservaPropia?.get(articuloId) ?? 0, 0),
+    );
+
   for (const detalle of data.detalles) {
     if (!descuentaStock) break;
     const articulo = articulos.find((a) => Number(a.Id) === detalle.articuloId);
@@ -281,7 +326,7 @@ export async function crearVenta({
         const compId = Number(componente.Id);
         const reqQty = detalle.cantidad * Number(item.CantidadRequerida);
         const fila = componente.ArticuloStock[0];
-        const available = disponible(fila);
+        const available = disponibleConReservaPropia(fila, compId);
 
         if (!stockRequerido.has(compId)) {
           stockRequerido.set(compId, {
@@ -302,7 +347,7 @@ export async function crearVenta({
       const artId = Number(articulo.Id);
       const reqQty = detalle.cantidad;
       const fila = articulo.ArticuloStock[0];
-      const available = disponible(fila);
+      const available = disponibleConReservaPropia(fila, artId);
 
       if (!stockRequerido.has(artId)) {
         stockRequerido.set(artId, {
@@ -372,8 +417,12 @@ export async function crearVenta({
 
   const total = subtotalConDescuento;
 
-  // Determinar si es venta diferida (PuestoCajaSeparado activo y tipo es Factura A/B/C)
+  // Determinar si es venta diferida (PuestoCajaSeparado activo y tipo es Factura A/B/C).
+  // El diferido solo depende de la Configuración: con `permitirDiferido: false` (venta
+  // desde un pedido B2B, D8) esa configuración se ignora y la venta se emite normal,
+  // con su caja y sus formas de pago (si no hay caja abierta, falla como cualquier venta).
   const esDiferido =
+    opciones?.permitirDiferido !== false &&
     !!configuracion?.PuestoCajaSeparado &&
     (
       [
@@ -415,6 +464,11 @@ export async function crearVenta({
         esDiferido,
       );
 
+      // 0.b Gancho del flujo que llama (p. ej. liberar la reserva de un pedido):
+      // antes de numerar, crear el comprobante y descontar stock. Si lanza, se
+      // revierte toda la transacción.
+      await opciones?.antesDeComprobante?.(tx);
+
       // 1. Resolver cliente
       let cliente = null;
       if (clienteIdFinal == 0) {
@@ -444,13 +498,18 @@ export async function crearVenta({
               },
               select: { ActivarCtaCte: true, DiasPlazoPago: true },
             });
-        if (!clienteCtaCte?.ActivarCtaCte) {
+        // `permitirCtaCteSinActivar` (D3) saltea solo el control de `ActivarCtaCte`:
+        // el Consumidor Final sigue sin cuenta corriente.
+        const sinCuentaCorriente = opciones?.permitirCtaCteSinActivar
+          ? !cliente || esConsumidorFinal(cliente)
+          : !clienteCtaCte?.ActivarCtaCte;
+        if (sinCuentaCorriente) {
           throw createError.validation("El cliente no tiene habilitada la cuenta corriente");
         }
         fechaVencimientoPago = calcularVencimientoPago({
           formasPago: data.formasPago,
           fechaComprobante: data.fecha ? new Date(data.fecha) : new Date(),
-          diasPlazoPago: clienteCtaCte.DiasPlazoPago,
+          diasPlazoPago: clienteCtaCte?.DiasPlazoPago,
           opcion: opciones?.vencimientoPago,
         });
       }

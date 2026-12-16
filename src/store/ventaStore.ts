@@ -44,8 +44,31 @@ export interface Pago {
   monto: number;
 }
 
+/** Condición de pago del pedido B2B que se está facturando. */
+export type CondicionPagoPedido = "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";
+
+/** Pedido B2B que el POS está facturando (SPEC-PROV-006, PD6). */
+export interface PedidoEnVenta {
+  id: number;
+  /** `PED-000123`. */
+  numeroTexto: string;
+  /** Nombre de la tienda (o del cliente si no usa PuntoX). */
+  tiendaNombre: string;
+  condicionPago: CondicionPagoPedido;
+  depositoId: number;
+  depositoNombre: string;
+  /** De dónde se abrió el POS: del detalle del pedido o de Caja › Cobros. */
+  desde: "caja" | "pedido";
+  /** Cantidad pedida por artículo (`ArticuloId`), para "pedido: N" y la marca "Agregado". */
+  cantidadesPedidas: Record<number, number>;
+  /** Cantidad reservada por artículo: se suma al disponible del POS. */
+  cantidadesReservadas: Record<number, number>;
+}
+
 interface VentaState {
   items: Item[];
+  /** Pedido B2B en curso; `null` en una venta común. No se persiste. */
+  pedido: PedidoEnVenta | null;
   cliente: Partial<Cliente>;
   tipoComprobante: number;
   listaPrecios: number | null;
@@ -68,6 +91,12 @@ interface VentaState {
   addPago: (pago: Pago) => void;
   removePago: (index: number) => void;
   setPagos: (pagos: Pago[]) => void;
+  /** Carga un pedido B2B: reemplaza el carrito y fija el cliente (PD6). */
+  cargarPedido: (datos: {
+    pedido: PedidoEnVenta;
+    cliente: Partial<Cliente>;
+    items: Item[];
+  }) => void;
   clearVenta: () => void;
 }
 
@@ -98,6 +127,7 @@ export const useVentaStore = create<VentaState>()(
   persist(
     (set, get) => ({
       items: [],
+      pedido: null,
       cliente: CLIENTE_CONSUMIDOR_FINAL,
       tipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B,
       listaPrecios: null,
@@ -291,10 +321,13 @@ export const useVentaStore = create<VentaState>()(
         set({ items: get().items.filter((i) => i.Id !== id) });
       },
 
-      setCliente: (cliente) => set((state) => ({ 
-        cliente,
-        listaPrecios: cliente.ListaPrecioId || null
-      })),
+      // Con un pedido en curso el cliente es el del pedido: no se cambia
+      setCliente: (cliente) =>
+        set((state) =>
+          state.pedido
+            ? {}
+            : { cliente, listaPrecios: cliente.ListaPrecioId || null },
+        ),
       setTipoComprobante: (tipoComprobante) => set({ tipoComprobante }),
       setListaPrecios: (listaPrecios) => set({ listaPrecios }),
       setDescuentoPorcentaje: (descuentoPorcentaje) =>
@@ -353,8 +386,19 @@ export const useVentaStore = create<VentaState>()(
         })),
       setPagos: (pagos) => set({ pagos }),
 
+      cargarPedido: ({ pedido, cliente, items }) =>
+        set({
+          pedido,
+          items,
+          cliente,
+          listaPrecios: cliente.ListaPrecioId || null,
+          descuentoPorcentaje: 0,
+          pagos: [],
+        }),
+
       clearVenta: () =>
         set({
+          pedido: null,
           items: [],
           cliente: CLIENTE_CONSUMIDOR_FINAL,
           tipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B,
@@ -374,14 +418,26 @@ export const useVentaStore = create<VentaState>()(
         }
         return estado;
       },
-      partialize: (state) => ({
+      // Con un pedido en curso no se guarda nada: una recarga sin `?pedido` no
+      // puede dejar un carrito de pedido sin su pedido
+      partialize: (state) =>
+        state.pedido
+          ? {
+              items: [],
+              cliente: CLIENTE_CONSUMIDOR_FINAL,
+              tipoComprobante: state.tipoComprobante,
+              listaPrecios: null,
+              descuentoPorcentaje: 0,
+              pagos: [],
+            }
+          : {
         items: state.items,
         cliente: state.cliente,
         tipoComprobante: state.tipoComprobante,
         listaPrecios: state.listaPrecios,
         descuentoPorcentaje: state.descuentoPorcentaje,
         pagos: state.pagos,
-      }),
+      },
     },
   ),
 );

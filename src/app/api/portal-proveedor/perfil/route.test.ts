@@ -55,6 +55,7 @@ const filaPerfil = {
   DiasToleranciaDeudaVencida: 3,
   RevisarTodosLosPedidos: false,
   PermiteRetiro: true,
+  DiasVigenciaReserva: 3,
   DepositoPedidos: { Nombre: "Casa Central" },
 };
 
@@ -290,6 +291,31 @@ describe("PATCH /api/portal-proveedor/perfil: pedidos (SPEC-PROV-005)", () => {
       permiteRetiro: true,
     });
     expect(data.perfil).not.toHaveProperty("ultimoNumeroPedido");
+  });
+
+  it("SPEC-PROV-006 D11: guarda los días de vigencia de la reserva y los devuelve", async () => {
+    vi.mocked(prisma.perfilProveedor.update).mockResolvedValue({ ...filaPerfil, DiasVigenciaReserva: 7 } as never);
+    const res = await PATCH(patchReq({ diasVigenciaReserva: 7 }));
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(prisma.perfilProveedor.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { TenantId: 3n }, data: { DiasVigenciaReserva: 7 } }),
+    );
+    expect(data.perfil.diasVigenciaReserva).toBe(7);
+  });
+
+  it("0 días (las reservas no vencen) es un valor válido", async () => {
+    vi.mocked(prisma.perfilProveedor.update).mockResolvedValue({ ...filaPerfil, DiasVigenciaReserva: 0 } as never);
+    const res = await PATCH(patchReq({ diasVigenciaReserva: 0 }));
+    expect(res.status).toBe(200);
+    expect(vi.mocked(prisma.perfilProveedor.update).mock.calls[0][0].data).toEqual({ DiasVigenciaReserva: 0 });
+  });
+
+  it.each([-1, 31, 1.5, "3"])("días de vigencia inválidos (%s): 400 y no escribe", async (valor) => {
+    const res = await PATCH(patchReq({ diasVigenciaReserva: valor }));
+    expect(res.status).toBe(400);
+    expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
   });
 
   it("el último número de pedido no se puede editar: 400 y no escribe", async () => {

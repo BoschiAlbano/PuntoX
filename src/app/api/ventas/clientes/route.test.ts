@@ -332,4 +332,25 @@ describe("GET /api/ventas/clientes", () => {
       expect(prisma.formaPago.findMany).not.toHaveBeenCalled();
     });
   });
+
+  it("con ?Id= busca solo ese cliente, sin el filtro de texto (POS en modo pedido)", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1, usuarioId: 1, user: {} as any, sucursalId: 0, isSuperAdmin: false, permissions: ["clientes"],
+    } as any);
+    vi.mocked(prisma.persona.findMany).mockResolvedValue([] as any);
+    await GET(new NextRequest("http://localhost:3000/api/ventas/clientes?Id=42&q=juan"));
+    const where = vi.mocked(prisma.persona.findMany).mock.calls[0][0]!.where as any;
+    expect(where.Id).toBe(BigInt(42));
+    expect(where.TenantId).toBe(BigInt(1));
+    expect(where.OR).toBeUndefined();
+  });
+
+  it("con ?Id= inválido devuelve una lista vacía sin consultar", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1, usuarioId: 1, user: {} as any, sucursalId: 0, isSuperAdmin: false, permissions: ["clientes"],
+    } as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/ventas/clientes?Id=abc"));
+    expect(await res.json()).toEqual([]);
+    expect(prisma.persona.findMany).not.toHaveBeenCalled();
+  });
 });

@@ -12,6 +12,8 @@
  * - `cancelarPedido()`: la tienda (T7).
  * - `cambiarFormaEntrega()`: el proveedor, un hecho sin cambio de estado (D17).
  *
+ * Donde se fija `FechaReserva` se fija también `ReservaVenceEn` (SPEC-PROV-006, D11).
+ *
  * No se re-exporta desde `index.ts`: depende de la base y de las notificaciones; lo
  * importan directo las rutas.
  */
@@ -49,6 +51,7 @@ import {
   transicionarPedido,
 } from "./estado";
 import { formatearNumeroPedido, formatearPesos, tomarNumeroPedido } from "./numero";
+import { calcularReservaVenceEn, liberarReservas } from "./vencimiento";
 
 /** Cliente de Prisma que abre transacciones y lee lo que usa el armado del pedido. */
 export type DbPedidos = Pick<PrismaClient, "$transaction"> & DbCarrito;
@@ -347,6 +350,8 @@ export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): P
         MotivoRevision: evaluacion.revision.motivo,
         DetalleRevision: evaluacion.revision.detalle,
         FechaReserva: enRevision ? null : ahora,
+        // D11: la reserva vence a las 23:59 (hora Argentina) del día de la reserva más los días del perfil
+        ReservaVenceEn: enRevision ? null : await calcularReservaVenceEn(tx, proveedorTenantId, ahora),
         UsuarioCreadorId: BigInt(params.usuarioId),
         Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
       },
@@ -515,6 +520,7 @@ export async function crearPedidoInterno(
         MontoMinimoAplicado: evaluacion.montoMinimo,
         NotasProveedor: textoOpcional(params.notas),
         FechaReserva: ahora,
+        ReservaVenceEn: await calcularReservaVenceEn(tx, proveedorTenantId, ahora),
         UsuarioCreadorId: BigInt(params.usuarioId),
         Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
       },
@@ -586,34 +592,6 @@ async function leerPedidoConRenglones(
   return pedido;
 }
 
-/**
- * Libera lo reservado de cada renglón y lo deja en 0 (R1). Se llama después de la
- * transición: el estado condicional garantiza que solo una operación libera.
- */
-async function liberarReservas(
-  tx: Tx,
-  pedido: Awaited<ReturnType<typeof leerPedidoConRenglones>>,
-): Promise<void> {
-  let huboReserva = false;
-  for (const d of pedido.Detalles) {
-    const reservada = Number(d.CantidadReservada);
-    if (reservada <= 0) continue;
-    huboReserva = true;
-    await liberar(tx, {
-      tenantId: pedido.ProveedorTenantId,
-      articuloId: d.ArticuloId,
-      sucursalId: pedido.DepositoId,
-      cantidad: reservada,
-    });
-  }
-  if (huboReserva) {
-    await tx.detallePedidoB2B.updateMany({
-      where: { PedidoId: pedido.Id },
-      data: { CantidadReservada: 0 },
-    });
-  }
-}
-
 export interface ResultadoAceptar {
   id: number;
   numeroTexto: string;
@@ -674,11 +652,13 @@ export async function aceptarPedido(
     }
 
     const sinReserva = textoSinReserva(renglones);
+    const reservaVenceEn = await calcularReservaVenceEn(tx, proveedorTenantId, ahora);
     await transicionarPedido(tx, {
       ...base,
       detalle: sinReserva ? `Sin reserva (a reponer): ${sinReserva}` : null,
       datos: {
         FechaReserva: ahora,
+        ReservaVenceEn: reservaVenceEn,
         FechaAceptacion: ahora,
         UsuarioAceptacionId: BigInt(params.usuarioId),
       },

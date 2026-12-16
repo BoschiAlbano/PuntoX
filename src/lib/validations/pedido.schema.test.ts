@@ -99,6 +99,17 @@ describe("modificarPedidoProveedorSchema", () => {
     ).toBe(false);
   });
 
+  it("VOLVER_A_RESERVAR solo lleva el id (PROV-006 D13)", () => {
+    expect(modificarPedidoProveedorSchema.parse({ id: "4", accion: "VOLVER_A_RESERVAR" })).toEqual({
+      id: 4,
+      accion: "VOLVER_A_RESERVAR",
+    });
+    expect(
+      modificarPedidoProveedorSchema.safeParse({ id: 4, accion: "VOLVER_A_RESERVAR", motivo: "x" }).success,
+    ).toBe(false);
+    expect(modificarPedidoProveedorSchema.safeParse({ accion: "VOLVER_A_RESERVAR" }).success).toBe(false);
+  });
+
   it("RECHAZAR exige el motivo", () => {
     expect(
       modificarPedidoProveedorSchema.parse({ id: "2", accion: "RECHAZAR", motivo: " Sin reparto " }),
@@ -149,7 +160,9 @@ describe("queries", () => {
     expect(r.proveedorId).toBe(7);
     expect(r.page).toBe(1);
     expect(r.limit).toBe(10);
-    expect(listarPedidosTiendaQuerySchema.safeParse({ estado: "FACTURADO" }).success).toBe(false);
+    // SPEC-PROV-006: la tienda también filtra por "Facturado"
+    expect(listarPedidosTiendaQuerySchema.parse({ estado: "facturado" }).estado).toEqual(["FACTURADO"]);
+    expect(listarPedidosTiendaQuerySchema.safeParse({ estado: "ENTREGADO" }).success).toBe(false);
     expect(listarPedidosTiendaQuerySchema.safeParse({ limit: "1000" }).success).toBe(false);
   });
 
@@ -157,5 +170,19 @@ describe("queries", () => {
     const r = listarPedidosProveedorQuerySchema.parse({ Id: "3", origen: "INTERNO", q: " PED-12 ", clienteId: "9" });
     expect(r).toMatchObject({ Id: 3, origen: "INTERNO", q: "PED-12", clienteId: 9 });
     expect(listarPedidosProveedorQuerySchema.safeParse({ origen: "OTRO" }).success).toBe(false);
+  });
+
+  it("bandeja del proveedor: estado FACTURADO, porVencerHoy y paraVenta (PROV-006)", () => {
+    expect(listarPedidosProveedorQuerySchema.parse({ estado: "FACTURADO" }).estado).toEqual(["FACTURADO"]);
+
+    const sin = listarPedidosProveedorQuerySchema.parse({});
+    expect(sin.porVencerHoy).toBe(false);
+    expect(sin.paraVenta).toBe(false);
+
+    const con = listarPedidosProveedorQuerySchema.parse({ Id: "3", porVencerHoy: "true", paraVenta: "true" });
+    expect(con).toMatchObject({ Id: 3, porVencerHoy: true, paraVenta: true });
+    expect(listarPedidosProveedorQuerySchema.parse({ porVencerHoy: "false" }).porVencerHoy).toBe(false);
+    expect(listarPedidosProveedorQuerySchema.safeParse({ porVencerHoy: "si" }).success).toBe(false);
+    expect(listarPedidosProveedorQuerySchema.safeParse({ paraVenta: "1" }).success).toBe(false);
   });
 });

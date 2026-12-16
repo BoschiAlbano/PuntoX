@@ -38,6 +38,7 @@ const respuestaBase = {
     diasToleranciaDeudaVencida: 0,
     revisarTodosLosPedidos: false,
     permiteRetiro: false,
+    diasVigenciaReserva: 3,
   },
   comercio,
   sucursales: [
@@ -270,6 +271,28 @@ describe("PerfilComercialForm", () => {
       expect(interruptor(/revisar todos los pedidos/i)).toBeChecked();
       expect(interruptor(/pueden retirar en el local/i)).toBeChecked();
       expect(screen.getByText(/la cuenta corriente depende de cada cliente/i)).toBeInTheDocument();
+    });
+
+    it("manda los días de vigencia de la reserva (0 = no vence)", async () => {
+      const fetchMock = montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+      expect(screen.getByLabelText(/días de vigencia de la reserva/i)).toHaveValue(3);
+
+      fireEvent.change(screen.getByLabelText(/días de vigencia de la reserva/i), { target: { value: "0" } });
+      fireEvent.click(botonGuardar());
+
+      await waitFor(() => expect(patchs(fetchMock)).toHaveLength(1));
+      expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ diasVigenciaReserva: 0 });
+    });
+
+    it("unos días de vigencia por encima de 30 bloquean el guardado", async () => {
+      montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+
+      fireEvent.change(screen.getByLabelText(/días de vigencia de la reserva/i), { target: { value: "31" } });
+
+      expect(await screen.findByText("Los días no pueden superar 30")).toBeInTheDocument();
+      expect(botonGuardar()).toBeDisabled();
     });
 
     it("sin tocar nada no manda nada de pedidos y 'Guardar' sigue deshabilitado", async () => {

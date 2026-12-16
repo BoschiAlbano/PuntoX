@@ -15,6 +15,10 @@
     {
       "path": "/api/cron/lotes-fiscales",
       "schedule": "30 4 * * *"
+    },
+    {
+      "path": "/api/cron/reservas-pedidos",
+      "schedule": "0 9 * * *"
     }
   ]
 }

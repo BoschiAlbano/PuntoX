@@ -204,4 +204,185 @@ describe("DetallePedido", () => {
       "/compras/marketplace/pedidos",
     );
   });
+  describe("pedido facturado (SPEC-PROV-006, D10, D11)", () => {
+    const factura = {
+      numero: "0001-00000123",
+      tipo: "Factura A",
+      total: 99000,
+      fecha: "2026-12-17T15:00:00.000Z",
+      link: "https://app.puntox.test/f/abc123",
+      corrigiendo: false,
+    };
+    const facturado = (extra: Record<string, unknown> = {}) => {
+      const base = pedidoDetalle(5);
+      const [coca, sprite] = base.renglones;
+      return pedidoDetalle(5, {
+        estado: "FACTURADO",
+        estadoTexto: "Facturado",
+        hayAReponer: false,
+        factura,
+        renglones: [
+          { ...coca, reservada: 0, aReponer: 0, cantidadFacturada: 4 }, // menos de lo pedido
+          { ...sprite, reservada: 0, aReponer: 0, cantidadFacturada: 3 }, // más de lo pedido
+          {
+            id: 3,
+            articuloId: 7,
+            codigo: "A7",
+            descripcion: "Fanta 500 ml",
+            unidadVenta: { nombre: "Caja", unidades: 12 },
+            cantidad: 0,
+            reservada: 0,
+            aReponer: 0,
+            precioUnitario: 12000,
+            subtotal: 24000,
+            cantidadFacturada: 2,
+            agregadoAlFacturar: true,
+          },
+          {
+            id: 4,
+            articuloId: 8,
+            codigo: "A8",
+            descripcion: "Pepsi 500 ml",
+            unidadVenta: { nombre: "Caja", unidades: 12 },
+            cantidad: 5,
+            reservada: 0,
+            aReponer: 0,
+            precioUnitario: 11000,
+            subtotal: 55000,
+            cantidadFacturada: 0,
+            agregadoAlFacturar: false,
+          },
+          {
+            id: 5,
+            articuloId: 9,
+            codigo: "A9",
+            descripcion: "Agua 1 l",
+            unidadVenta: { nombre: "Pack", unidades: 6 },
+            cantidad: 3,
+            reservada: 0,
+            aReponer: 0,
+            precioUnitario: 3000,
+            subtotal: 9000,
+            cantidadFacturada: 3,
+            agregadoAlFacturar: false,
+          },
+        ],
+        ...extra,
+      });
+    };
+
+    it("muestra el estado Facturado y la tarjeta de la factura con 'Ver factura' en otra pestaña", async () => {
+      simularApi(rutaDetalle(facturado()));
+      renderConQuery(<DetallePedido id={5} />);
+      const tarjeta = await screen.findByTestId("tarjeta-factura");
+      expect(screen.getByText("Facturado", { selector: "span" })).toBeInTheDocument();
+      expect(tarjeta).toHaveTextContent("Factura A 0001-00000123");
+      expect(tarjeta).toHaveTextContent("$99.000");
+      const ver = within(tarjeta).getByRole("button", { name: /ver factura/i });
+      expect(ver).toHaveAttribute("href", "https://app.puntox.test/f/abc123");
+      expect(ver).toHaveAttribute("target", "_blank");
+      expect(ver).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    });
+
+    it("con la factura en corrección dice 'Facturado: la factura se está corrigiendo' y no ofrece el link", async () => {
+      simularApi(rutaDetalle(facturado({ factura: { ...factura, link: null, corrigiendo: true } })));
+      renderConQuery(<DetallePedido id={5} />);
+      const tarjeta = await screen.findByTestId("tarjeta-factura");
+      expect(tarjeta).toHaveTextContent("Facturado: la factura se está corrigiendo");
+      expect(within(tarjeta).queryByRole("button", { name: /ver factura/i })).toBeNull();
+    });
+
+    it("sin link y sin corrección (todavía no hay) no inventa el botón", async () => {
+      simularApi(rutaDetalle(facturado({ factura: { ...factura, link: null } })));
+      renderConQuery(<DetallePedido id={5} />);
+      const tarjeta = await screen.findByTestId("tarjeta-factura");
+      expect(within(tarjeta).queryByRole("button")).toBeNull();
+      expect(within(tarjeta).queryByText("Ver factura")).toBeNull();
+      expect(tarjeta).not.toHaveTextContent(/corrigiendo/);
+    });
+
+    it("compara lo pedido con lo facturado y marca agregados y diferencias", async () => {
+      simularApi(rutaDetalle(facturado()));
+      renderConQuery(<DetallePedido id={5} />);
+      const tabla = await screen.findByTestId("tabla-facturado");
+      expect(
+        within(tabla).getAllByRole("columnheader").map((c) => c.textContent),
+      ).toEqual(["Artículo", "Pedido", "Facturado", "Precio"]);
+
+      const fila = (nombre: string) => within(tabla).getByText(nombre).closest("tr")!;
+      const celdas = (nombre: string) => within(fila(nombre)).getAllByRole("cell");
+
+      // Menos de lo pedido
+      expect(celdas("Coca-Cola 500 ml")[1]).toHaveTextContent("6");
+      expect(celdas("Coca-Cola 500 ml")[2]).toHaveTextContent("4");
+      expect(fila("Coca-Cola 500 ml")).toHaveTextContent("Menos de lo pedido");
+      // Más de lo pedido
+      expect(celdas("Sprite 500 ml")[2]).toHaveTextContent("3");
+      expect(fila("Sprite 500 ml")).toHaveTextContent("Más de lo pedido");
+      // Agregado por el proveedor: sin cantidad pedida
+      expect(fila("Fanta 500 ml")).toHaveTextContent("Agregado");
+      expect(celdas("Fanta 500 ml")[1]).toHaveTextContent("—");
+      expect(celdas("Fanta 500 ml")[2]).toHaveTextContent("2");
+      // Quitado al facturar
+      expect(fila("Pepsi 500 ml")).toHaveTextContent("Sin facturar");
+      expect(celdas("Pepsi 500 ml")[2]).toHaveTextContent("0");
+      // Igual: sin marca
+      expect(fila("Agua 1 l").getAttribute("data-diferencia")).toBe("IGUAL");
+      expect(fila("Agua 1 l")).not.toHaveTextContent(/menos|más de lo|agregado|sin facturar/i);
+      // El total es el de la factura
+      expect(screen.getByTestId("total-pedido")).toHaveTextContent("$99.000");
+    });
+
+    it("no muestra Reservado ni A reponer y mantiene 'Repetir pedido' y la línea de tiempo", async () => {
+      simularApi(
+        rutaDetalle(
+          facturado({
+            lineaDeTiempo: [
+              {
+                id: 9,
+                fecha: "2026-12-17T15:00:00.000Z",
+                accion: "FACTURAR",
+                texto: "Distribuidora Norte facturó el pedido",
+                estadoNuevo: "FACTURADO",
+                estadoNuevoTexto: "Facturado",
+                detalle: null,
+              },
+            ],
+          }),
+        ),
+      );
+      renderConQuery(<DetallePedido id={5} />);
+      await screen.findByTestId("tabla-facturado");
+      expect(screen.queryByRole("columnheader", { name: "Reservado" })).toBeNull();
+      expect(screen.queryByRole("columnheader", { name: "A reponer" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Repetir el pedido PED-000005" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^cancelar pedido$/i })).toBeNull();
+      expect(within(screen.getByTestId("linea-de-tiempo")).getByText("Distribuidora Norte facturó el pedido")).toBeInTheDocument();
+    });
+
+    it("un pedido pendiente no muestra tarjeta de factura", async () => {
+      simularApi(rutaDetalle(pedidoDetalle(5)));
+      renderConQuery(<DetallePedido id={5} />);
+      await screen.findByRole("heading", { name: "PED-000005" });
+      expect(screen.queryByTestId("tarjeta-factura")).toBeNull();
+      expect(screen.queryByTestId("tabla-facturado")).toBeNull();
+    });
+  });
+
+  describe("reserva vencida (D11)", () => {
+    it("avisa que la reserva venció y que el proveedor puede volver a reservar", async () => {
+      simularApi(rutaDetalle(pedidoDetalle(5, { reservaVencida: true })));
+      renderConQuery(<DetallePedido id={5} />);
+      expect(await screen.findByTestId("aviso-reserva-vencida")).toHaveTextContent(
+        "La reserva de tu pedido venció: el proveedor puede volver a reservarlo",
+      );
+    });
+
+    it("sin reserva vencida no muestra el aviso", async () => {
+      simularApi(rutaDetalle(pedidoDetalle(5)));
+      renderConQuery(<DetallePedido id={5} />);
+      await screen.findByRole("heading", { name: "PED-000005" });
+      expect(screen.queryByTestId("aviso-reserva-vencida")).toBeNull();
+    });
+  });
 });

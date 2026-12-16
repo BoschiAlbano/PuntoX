@@ -7,6 +7,7 @@ import { COLOR_ESTADO, type EstadoPedido } from "./tipos";
 const TEXTO_CORTO: Record<EstadoPedido, string> = {
   EN_REVISION: "En revisión",
   PENDIENTE: "Pendiente",
+  FACTURADO: "Facturado",
   RECHAZADO: "Rechazado",
   CANCELADO: "Cancelado",
 };

@@ -6,6 +6,7 @@ import {
   ajustarRepeticion,
   cantidadAjustada,
   mezclarRenglones,
+  renglonesParaRepetir,
   textoNoDisponibles,
   type RenglonParaAjustar,
 } from "./repetirPedido";
@@ -112,5 +113,28 @@ describe("textoNoDisponibles", () => {
     expect(textoNoDisponibles(["Sprite", "Fanta"])).toBe(
       "2 artículos ya no están disponibles: Sprite, Fanta",
     );
+  });
+});
+
+describe("renglonesParaRepetir", () => {
+  it("repite lo que se pidió, aunque se haya facturado menos", () => {
+    expect(
+      renglonesParaRepetir([
+        { articuloId: 1, cantidad: 6, cantidadFacturada: 4 } as { articuloId: number; cantidad: number },
+        { articuloId: 2, cantidad: 2 },
+      ]),
+    ).toEqual([
+      { articuloId: 1, cantidad: 6 },
+      { articuloId: 2, cantidad: 2 },
+    ]);
+  });
+
+  it("no repite los renglones que agregó el proveedor al facturar (pedido 0)", () => {
+    expect(
+      renglonesParaRepetir([
+        { articuloId: 1, cantidad: 6 },
+        { articuloId: 9, cantidad: 0 },
+      ]),
+    ).toEqual([{ articuloId: 1, cantidad: 6 }]);
   });
 });

@@ -1,15 +1,18 @@
 /**
  * Pedidos B2B que recibe el proveedor (SPEC-PROV-005, §5.2, D8, D10, D17, D19).
  *
- * - GET: la bandeja paginada (`?estado=&origen=&q=&clienteId=&page=&limit=`) o, con
- *   `?Id=`, el detalle completo con la línea de tiempo.
+ * - GET: la bandeja paginada (`?estado=&origen=&q=&clienteId=&porVencerHoy=&page=&limit=`) o,
+ *   con `?Id=`, el detalle completo con la línea de tiempo, la venta y la reserva; con
+ *   `?Id=&paraVenta=true`, lo que el POS precarga para facturar el pedido (SPEC-PROV-006).
  * - POST: pedido `INTERNO` para un cliente del proveedor; con `?validar=true` solo
  *   devuelve errores y avisos, sin guardar (200). Si guarda, 201.
- * - PATCH `{ id, accion }`: `ACEPTAR`, `RECHAZAR` (con `motivo`) o `CAMBIAR_FORMA_ENTREGA`.
+ * - PATCH `{ id, accion }`: `ACEPTAR`, `RECHAZAR` (con `motivo`), `CAMBIAR_FORMA_ENTREGA` o
+ *   `VOLVER_A_RESERVAR` (reserva vencida, PROV-006 D13).
  *
  * El comercio sale siempre de la sesión (R4): toda lectura filtra por
  * `ProveedorTenantId` y un pedido ajeno es "no existe". Los estados y la reserva los
- * mueven las funciones de `@/lib/pedidos/crearPedido` (D18, R1); acá no se escribe nada.
+ * mueven las funciones de `@/lib/pedidos/crearPedido` y `vencimiento` (D18, R1); acá no se
+ * escribe nada.
  */
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
@@ -19,6 +22,7 @@ import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { createPaginationResponse } from "@/lib/pagination";
+import { nombreDelProveedor } from "@/lib/pedidos/carrito";
 import {
   aceptarPedido,
   cambiarFormaEntrega,
@@ -26,7 +30,16 @@ import {
   rechazarPedido,
 } from "@/lib/pedidos/crearPedido";
 import { resumenPedido, textoEstado } from "@/lib/pedidos/estado";
+import {
+  linkDeLaFactura,
+  numeroDeLaFactura,
+  SELECT_COMPROBANTE_PEDIDO,
+  tipoDeLaFactura,
+} from "@/lib/pedidos/facturaDelPedido";
+import { datosParaVenta, textoAvisoFactura } from "@/lib/pedidos/facturarPedido";
 import { formatearNumeroPedido, leerNumeroPedido } from "@/lib/pedidos/numero";
+import { volverAReservar } from "@/lib/pedidos/vencimiento";
+import { rangoDiaArgentina } from "@/lib/utils/rangoFechas";
 import {
   crearPedidoInternoSchema,
   listarPedidosProveedorQuerySchema,
@@ -49,6 +62,18 @@ function nombreDePersona(p: { Nombre: string; Apellido: string }): string {
   return `${p.Nombre} ${p.Apellido}`.trim();
 }
 
+/**
+ * Vencimiento de la reserva y si ya venció (D11): solo un pedido `PENDIENTE` tiene reserva.
+ * `vencida` es la marca que pone la tarea diaria al liberar; habilita "Volver a reservar".
+ */
+function reservaDelPedido(p: { Estado: string; ReservaVenceEn: Date | null; ReservaVencida: boolean }) {
+  const pendiente = p.Estado === "PENDIENTE";
+  return {
+    venceEn: pendiente ? p.ReservaVenceEn : null,
+    vencida: pendiente && p.ReservaVencida,
+  };
+}
+
 /* ------------------------------ GET ------------------------------ */
 
 /** Lo que se lee del pedido para una fila de la bandeja. */
@@ -61,6 +86,8 @@ const selectFila = {
   FormaEntrega: true,
   MotivoRevision: true,
   FechaCreacion: true,
+  ReservaVenceEn: true,
+  ReservaVencida: true,
   PersonaClienteId: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
   Tienda: { select: { Id: true, Nombre: true } },
@@ -71,10 +98,12 @@ type FilaLeida = Prisma.PedidoB2BGetPayload<{ select: typeof selectFila }>;
 /**
  * Fila de la bandeja:
  * `{ id, numero, numeroTexto, cliente: { id, nombre }, tienda: { id, nombre } | null,
- * origen, estado, estadoTexto, total, formaEntrega, motivoRevision, fecha }`.
- * `tienda` es `null` si el cliente no usa PuntoX.
+ * origen, estado, estadoTexto, total, formaEntrega, motivoRevision, fecha, reservaVenceEn,
+ * reservaVencida }`. `tienda` es `null` si el cliente no usa PuntoX. `reservaVenceEn` y
+ * `reservaVencida` solo valen en un pedido `PENDIENTE` (D11).
  */
 function filaPedido(p: FilaLeida) {
+  const reserva = reservaDelPedido(p);
   return {
     id: Number(p.Id),
     numero: p.NumeroPedido,
@@ -88,6 +117,8 @@ function filaPedido(p: FilaLeida) {
     formaEntrega: p.FormaEntrega,
     motivoRevision: p.MotivoRevision,
     fecha: p.FechaCreacion,
+    reservaVenceEn: reserva.venceEn,
+    reservaVencida: reserva.vencida,
   };
 }
 
@@ -110,9 +141,16 @@ function selectDetalle(proveedorTenantId: bigint) {
     FechaReserva: true,
     FechaAceptacion: true,
     FechaCreacion: true,
+    ReservaVenceEn: true,
+    ReservaVencida: true,
+    ComprobanteVentaId: true,
+    FechaFacturacion: true,
+    UsuarioFacturacionId: true,
+    AvisoFacturaPendiente: true,
     UsuarioAceptacionId: true,
     UsuarioCreadorId: true,
     PersonaClienteId: true,
+    ComprobanteVenta: { select: SELECT_COMPROBANTE_PEDIDO },
     PersonaCliente: {
       select: {
         Persona: {
@@ -135,6 +173,8 @@ function selectDetalle(proveedorTenantId: bigint) {
         UnidadesPorBultoSnapshot: true,
         CantidadPedida: true,
         CantidadReservada: true,
+        CantidadFacturada: true,
+        AgregadoAlFacturar: true,
         PrecioUnitario: true,
         Subtotal: true,
         Articulo: { select: { DescuentaStock: true } },
@@ -176,6 +216,7 @@ async function autoresDelPedido(
 ): Promise<(usuarioId: bigint | null) => Autor> {
   const ids = new Set<bigint>([pedido.UsuarioCreadorId]);
   if (pedido.UsuarioAceptacionId) ids.add(pedido.UsuarioAceptacionId);
+  if (pedido.UsuarioFacturacionId) ids.add(pedido.UsuarioFacturacionId);
   for (const e of pedido.Eventos) if (e.UsuarioId) ids.add(e.UsuarioId);
 
   const usuarios = await prisma.usuario.findMany({
@@ -207,17 +248,55 @@ async function autoresDelPedido(
  * direccion, telefono, mail }, tienda | null, sucursalEntrega | null, deposito,
  * condicionPago, formaEntrega, total, montoMinimoAplicado, notasTienda, notasProveedor,
  * motivoRevision, detalleRevision, motivoRechazo, fechaCreacion, fechaReserva,
- * fechaAceptacion, creadoPor, aceptadoPor, renglones, lineaDeTiempo }`.
+ * fechaAceptacion, creadoPor, aceptadoPor, reserva, venta, textoAviso, renglones,
+ * lineaDeTiempo }`.
+ *
+ * `reserva`: `{ venceEn, vencida }`, solo con valores en un pedido `PENDIENTE` (D11).
+ * `venta`: `null` hasta que se factura; después `{ comprobanteId, numero ("0001-00000123"),
+ * tipo ("Factura A"), total, fecha, facturadoPor (nombre o null), link (URL pública vigente o
+ * null), facturaPendiente (ARCA todavía no la autorizó: la tienda no ve el link) }`.
+ * `textoAviso`: el mensaje para "Compartir aviso" por WhatsApp (`textoAvisoFactura` con el
+ * nombre del proveedor y el link); solo en `FACTURADO` y con la factura ya lista, si no `null`.
  *
  * Renglón: `{ id, articuloId, codigo, descripcion, codigoBarra, unidad, unidadesPorBulto,
- * cantidad (pedida), reservada, aReponer, precioUnitario, subtotal }`. `aReponer` es lo que
- * quedó sin reserva, solo en un pedido `PENDIENTE` y de un artículo que descuenta stock.
+ * cantidad (pedida), reservada, aReponer, cantidadFacturada, agregadoAlFacturar,
+ * precioUnitario, subtotal }`. `aReponer` es lo que quedó sin reserva, solo en un pedido
+ * `PENDIENTE` y de un artículo que descuenta stock. `agregadoAlFacturar`: renglón que no
+ * estaba en el pedido y se sumó al facturar (cantidad 0, `cantidadFacturada` > 0).
  * Línea de tiempo: `{ id, fecha, accion, estadoAnterior, estadoNuevo, lado, usuario,
  * detalle, visibleTienda, comprobanteId, repartoId }`, completa y con el nombre de cada usuario.
  */
-async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido) {
+async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, origen: string) {
   const autor = await autoresDelPedido(proveedorTenantId, pedido);
   const conReserva = (ESTADOS_CON_RESERVA as readonly string[]).includes(pedido.Estado);
+
+  const comprobante = pedido.ComprobanteVenta;
+  const link = comprobante ? await linkDeLaFactura(comprobante, proveedorTenantId, origen) : null;
+  const facturador = pedido.UsuarioFacturacionId ? autor(pedido.UsuarioFacturacionId) : null;
+  const venta = comprobante
+    ? {
+        comprobanteId: Number(comprobante.Id),
+        numero: numeroDeLaFactura(comprobante),
+        tipo: tipoDeLaFactura(comprobante),
+        total: Number(comprobante.Total),
+        fecha: comprobante.Fecha,
+        facturadoPor: facturador?.lado === "PROVEEDOR" ? facturador.usuario : null,
+        link,
+        facturaPendiente: pedido.AvisoFacturaPendiente,
+      }
+    : null;
+
+  // "Compartir aviso": con la factura todavía sin autorizar no hay nada que compartir
+  let textoAviso: string | null = null;
+  if (pedido.Estado === "FACTURADO" && !pedido.AvisoFacturaPendiente) {
+    const aviso = textoAvisoFactura({
+      numeroTexto: formatearNumeroPedido(pedido.NumeroPedido),
+      formaEntrega: pedido.FormaEntrega,
+      sucursalNombre: pedido.Deposito.Nombre,
+      proveedorNombre: await nombreDelProveedor(prisma, proveedorTenantId, ""),
+    });
+    textoAviso = link ? `${aviso}. Factura: ${link}` : `${aviso}.`;
+  }
 
   return {
     id: Number(pedido.Id),
@@ -257,6 +336,9 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido) {
     fechaAceptacion: pedido.FechaAceptacion,
     creadoPor: autor(pedido.UsuarioCreadorId),
     aceptadoPor: pedido.UsuarioAceptacionId ? autor(pedido.UsuarioAceptacionId) : null,
+    reserva: reservaDelPedido(pedido),
+    venta,
+    textoAviso,
     renglones: pedido.Detalles.map((d) => {
       const pedida = Number(d.CantidadPedida);
       const reservada = Number(d.CantidadReservada);
@@ -272,6 +354,8 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido) {
         reservada,
         aReponer:
           conReserva && d.Articulo.DescuentaStock ? Math.max(0, +(pedida - reservada).toFixed(2)) : 0,
+        cantidadFacturada: Number(d.CantidadFacturada),
+        agregadoAlFacturar: d.AgregadoAlFacturar,
         precioUnitario: Number(d.PrecioUnitario),
         subtotal: Number(d.Subtotal),
       };
@@ -293,8 +377,10 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido) {
 
 /**
  * GET: sin `Id`, `{ data, pagination }` con las filas de `filaPedido`, del más nuevo al
- * más viejo. `?q=` busca por número (`PED-000123`, `123`) o por nombre del cliente; los
- * filtros se combinan. Con `?Id=`, el detalle de `detallePedido` (404 si no es del proveedor).
+ * más viejo. `?q=` busca por número (`PED-000123`, `123`) o por nombre del cliente;
+ * `?porVencerHoy=true` deja los `PENDIENTE` cuya reserva vence hoy (día argentino, D12); los
+ * filtros se combinan. Con `?Id=`, el detalle de `detallePedido` (404 si no es del proveedor);
+ * con `?Id=&paraVenta=true`, `datosParaVenta` (lo que el POS precarga, D1).
  */
 export async function GET(req: NextRequest) {
   try {
@@ -307,13 +393,23 @@ export async function GET(req: NextRequest) {
 
     const query = listarPedidosProveedorQuerySchema.parse(paramsDeLaQuery(req));
 
+    if (query.paraVenta && query.Id === undefined) {
+      throw createError.validation("Indicá el pedido que querés facturar");
+    }
+
+    if (query.Id !== undefined && query.paraVenta) {
+      return NextResponse.json(
+        await datosParaVenta(prisma, { tenantId: ProveedorTenantId, pedidoId: query.Id }),
+      );
+    }
+
     if (query.Id !== undefined) {
       const pedido = await prisma.pedidoB2B.findFirst({
         where: { Id: BigInt(query.Id), ProveedorTenantId },
         select: selectDetalle(ProveedorTenantId),
       });
       if (!pedido) throw createError.notFound("Pedido no encontrado");
-      return NextResponse.json(await detallePedido(ProveedorTenantId, pedido));
+      return NextResponse.json(await detallePedido(ProveedorTenantId, pedido, req.nextUrl.origin));
     }
 
     const { page, limit } = query;
@@ -336,6 +432,16 @@ export async function GET(req: NextRequest) {
         },
       };
       condiciones.push(numero === null ? porNombre : { OR: [{ NumeroPedido: numero }, porNombre] });
+    }
+
+    // D12: pendientes con la reserva vigente que vence hoy (hora Argentina, R8)
+    if (query.porVencerHoy) {
+      const { desde, hasta } = rangoDiaArgentina(new Date());
+      condiciones.push({
+        Estado: "PENDIENTE",
+        ReservaVencida: false,
+        ReservaVenceEn: { gte: desde, lt: hasta },
+      });
     }
 
     const where: Prisma.PedidoB2BWhereInput = {
@@ -408,6 +514,9 @@ export async function POST(req: NextRequest) {
 /**
  * PATCH `{ id, accion }` (D8, D17):
  * - `ACEPTAR` → `{ id, numeroTexto, estado, renglones, hayAReponer }` (reserva lo que hay).
+ * - `VOLVER_A_RESERVAR` → `{ id, numeroTexto, estado, reservaVenceEn, renglones, hayAReponer }`;
+ *   cada renglón `{ articuloId, descripcion, cantidad, reservada, aReponer }` (lo reservado
+ *   frente a lo pedido). Solo en un `PENDIENTE` con la reserva vencida (D13), si no 409.
  * - `RECHAZAR` + `motivo` → `{ id, numeroTexto, estado }` (libera lo reservado).
  * - `CAMBIAR_FORMA_ENTREGA` + `formaEntrega` → `{ id, numeroTexto, estado, formaEntrega }`.
  *
@@ -431,6 +540,15 @@ export async function PATCH(req: NextRequest) {
     switch (cambio.accion) {
       case "ACEPTAR":
         return NextResponse.json(await aceptarPedido(prisma, base));
+      case "VOLVER_A_RESERVAR":
+        return NextResponse.json({
+          estado: "PENDIENTE",
+          ...(await volverAReservar(prisma, {
+            pedidoId: base.pedidoId,
+            tenantId: base.proveedorTenantId,
+            usuarioId: base.usuarioId,
+          })),
+        });
       case "RECHAZAR":
         return NextResponse.json(await rechazarPedido(prisma, { ...base, motivo: cambio.motivo }));
       case "CAMBIAR_FORMA_ENTREGA":

@@ -17,6 +17,82 @@ import { acreditadoDe, aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import { crearVenta } from "@/lib/ventas/crearVenta";
 import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
+import { consultarSesionCaja } from "@/lib/caja/sesionCaja";
+import {
+  avisarFactura,
+  facturaLista,
+  prepararVentaPedido,
+} from "@/lib/pedidos/facturarPedido";
+import { z } from "zod";
+
+/** Id del pedido B2B que se factura (SPEC-PROV-006 D4): entero positivo, opcional. */
+const pedidoB2BIdSchema = z.number().int().positive().nullish();
+
+/**
+ * ¿Puede el usuario facturar un pedido B2B? (SPEC-PROV-006 D4, D14, PD5)
+ *
+ * - Con `pedidos_b2b:set` (o administrador / superadmin): sí.
+ * - Sin ese permiso: alcanza con una caja abierta en la sucursal activa (D14, CAJA-3);
+ *   la sucursal del depósito la controla `prepararVentaPedido()`.
+ *   Si su caja está abierta en OTRA sucursal, 409 con el nombre; sin caja, 403.
+ *
+ * La escritura de la venta vuelve a exigir la caja dentro de su transacción.
+ */
+async function exigirPermisoParaFacturarPedido(params: {
+  tenantId: number;
+  authUserId: string;
+  usuarioId: bigint;
+  sucursalId: bigint;
+  isAdministrador: boolean;
+  isSuperAdmin: boolean;
+  permissions: string[];
+}): Promise<void> {
+  if (params.isAdministrador || params.isSuperAdmin) return;
+  if (params.permissions.includes(SET_PERMISSIONS.PEDIDOS_B2B)) return;
+
+  // El JWT puede estar viejo: se relee de la base antes de negar el permiso
+  try {
+    const { calcularPermisosUsuario } = await import("@/lib/auth/updateUserPermissions");
+    const actuales = await calcularPermisosUsuario(params.authUserId);
+    if (
+      actuales.isAdministrador ||
+      actuales.isSuperAdmin ||
+      actuales.permisos.includes(SET_PERMISSIONS.PEDIDOS_B2B)
+    ) {
+      return;
+    }
+  } catch {
+    // Si no se puede releer, se sigue por la vía de la caja
+  }
+
+  const sesion = await consultarSesionCaja(prisma, {
+    tenantId: params.tenantId,
+    usuarioId: params.usuarioId,
+    sucursalId: params.sucursalId,
+  });
+  if (sesion.caja && sesion.capacidades.operar) return;
+
+  // ¿Tiene su caja abierta en otra sucursal? Se le dice cuál
+  const enOtra = await prisma.caja.findFirst({
+    where: {
+      TenantId: BigInt(params.tenantId),
+      UsuarioAperturaId: params.usuarioId,
+      SucursalId: { not: params.sucursalId },
+      FechaCierre: null,
+      UsuarioCierreId: null,
+      EstaEliminado: false,
+    },
+    select: { Sucursal: { select: { Nombre: true } } },
+  });
+  if (enOtra) {
+    throw createError.conflict(
+      `Tu caja está abierta en ${enOtra.Sucursal?.Nombre ?? "otra sucursal"}: cambiá a esa sucursal`,
+    );
+  }
+  throw createError.forbidden(
+    "Para facturar un pedido necesitás el permiso de pedidos o tener una caja abierta en esta sucursal",
+  );
+}
 
 /** Lo que se muestra de la factura que corrige una nota de crédito o débito. */
 const SELECT_FACTURA_ASOCIADA = {
@@ -32,7 +108,14 @@ const SELECT_FACTURA_ASOCIADA = {
 // POST: Crear comprobante (venta)
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId, user, sucursalId: ctxSucursalId } = await getAuthContext({
+    const {
+      tenantId,
+      user,
+      sucursalId: ctxSucursalId,
+      isAdministrador,
+      isSuperAdmin,
+      permissions,
+    } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.VENTAS,
     });
@@ -87,13 +170,59 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Factura de un pedido B2B (SPEC-PROV-006 D4): el schema no es estricto y descartaría el campo
+    const pedidoParseado = pedidoB2BIdSchema.safeParse(
+      (body as { pedidoB2BId?: unknown } | null)?.pedidoB2BId,
+    );
+    if (!pedidoParseado.success) {
+      return NextResponse.json(
+        { error: "Datos inválidos", details: pedidoParseado.error.issues },
+        { status: 400 },
+      );
+    }
+    const pedidoB2BId = pedidoParseado.data ?? null;
+
+    // Primero el permiso y después el pedido: quien no puede facturar no se entera si existe
+    let ventaPedido: Awaited<ReturnType<typeof prepararVentaPedido>> | null = null;
+    if (pedidoB2BId !== null) {
+      await exigirPermisoParaFacturarPedido({
+        tenantId,
+        authUserId: user.id,
+        usuarioId: usuario.Id,
+        sucursalId,
+        isAdministrador,
+        isSuperAdmin,
+        permissions,
+      });
+      ventaPedido = await prepararVentaPedido(prisma, {
+        tenantId,
+        usuarioId: usuario.Id,
+        sucursalId,
+        pedidoId: pedidoB2BId,
+        datosVenta: parsed.data,
+      });
+    }
+
     const { comprobante: resultado, esDiferido, fiscal, arcaCompat, avisosStock } = await crearVenta({
       tenantId,
       usuarioId: usuario.Id,
       empleadoId: usuario.EmpleadoId,
       sucursalId,
       datos: parsed.data,
+      ...(ventaPedido && { opciones: ventaPedido.opciones, alConfirmar: ventaPedido.alConfirmar }),
     });
+
+    // Después del commit y de ARCA: link de la factura y aviso a la tienda (nunca lanza).
+    // Si la factura todavía no tiene CAE, el aviso queda pendiente para la tarea diaria.
+    if (ventaPedido) {
+      await avisarFactura(prisma, {
+        pedidoId: ventaPedido.pedido.id,
+        tenantId,
+        usuarioId: usuario.Id,
+        autorizado: facturaLista(fiscal.estadoVisible),
+        origen: req.nextUrl.origin,
+      });
+    }
 
     return NextResponse.json(
       {
@@ -114,6 +243,10 @@ export async function POST(req: NextRequest) {
         // Se vendió por encima del disponible con stock negativo permitido (SPEC-PROV-005 D25);
         // sin avisos la respuesta queda igual que antes (R9)
         ...(avisosStock && avisosStock.length > 0 && { avisosStock }),
+        // Solo cuando se facturó un pedido B2B
+        ...(ventaPedido && {
+          pedidoB2B: { id: ventaPedido.pedido.id, numeroTexto: ventaPedido.pedido.numeroTexto },
+        }),
       },
       { status: 201 },
     );

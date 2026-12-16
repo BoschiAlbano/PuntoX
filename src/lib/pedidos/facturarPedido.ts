@@ -1,0 +1,718 @@
+/**
+ * Venta del pedido B2B (SPEC-PROV-006, D1 a D10, D16, D17, D19, R1 a R4, R9, PD4).
+ *
+ * `crearVenta()` no sabe que viene de un pedido (R7 de la spec 1): todo lo propio del pedido
+ * entra por las `opciones` y el `alConfirmar` que arma `prepararVentaPedido()`.
+ *
+ * - `prepararVentaPedido()`: controla el pedido, la sucursal, el cliente y los precios, y
+ *   devuelve las opciones y el `alConfirmar` para `crearVenta()`.
+ * - `alConfirmar`: dentro de la transacción de la venta, pasa el pedido a `FACTURADO` (T8) y
+ *   guarda la factura y lo facturado por renglón. Si algo falla, no queda nada (R1).
+ * - `avisarFactura()`: DESPUÉS del commit (y de ARCA): link de la factura y aviso a la tienda.
+ *   Nunca lanza: una venta hecha no se deshace por un aviso.
+ * - `datosParaVenta()`: lo que el POS precarga en modo pedido.
+ * - `textoAvisoFactura()` y `textoCambiosFactura()`: los textos del aviso (también los usan
+ *   "Compartir aviso" y la tarea diaria).
+ *
+ * No se re-exporta desde `index.ts`: depende de la base, del link público y de las
+ * notificaciones; lo importan directo las rutas y la tarea diaria.
+ */
+import type {
+  CondicionPagoPedido,
+  EstadoPedidoB2B,
+  FormaEntregaPedido,
+  OrigenPedidoB2B,
+  Prisma,
+} from "../../../prisma/generated/prisma";
+import { crearOReutilizarEnlace } from "@/lib/comprobantes/enlaces";
+import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import { requiereAutorizacionAfip } from "@/lib/constants/afip";
+import { createError } from "@/lib/errors/types";
+import { redondear2 } from "@/lib/marketplace/importes";
+import { notificarAdministradores } from "@/lib/notificaciones/notificar";
+import type { CreateComprobanteData } from "@/lib/services/comprobantes";
+import { nombreCliente } from "@/lib/vinculos/nombreCliente";
+import type { OpcionesCrearVenta, TransaccionVenta } from "@/lib/ventas/crearVenta";
+import {
+  buscarTransicion,
+  registrarEventoPedido,
+  textoEstado,
+  transicionarPedido,
+} from "./estado";
+import { formatearNumeroPedido } from "./numero";
+import { liberarReservas } from "./vencimiento";
+
+type IdEntrada = number | bigint;
+
+/** Cliente de Prisma (o transacción) con lo que lee `prepararVentaPedido()`. */
+export type DbPrepararVenta = Pick<Prisma.TransactionClient, "pedidoB2B">;
+
+/** Cliente de Prisma (o transacción) con lo que usan `avisarFactura()` y `datosParaVenta()`. */
+export type DbAvisoFactura = Pick<Prisma.TransactionClient, "pedidoB2B" | "pedidoB2BEvento">;
+
+/** Tolerancia al comparar importes (centavos). */
+
+/** Largo máximo del mensaje de una notificación (`VarChar(500)` en `Notificacion`). */
+const LARGO_MENSAJE = 500;
+
+/** Comprobantes con los que se factura un pedido (D2): factura A, B o C, presupuesto o remito. */
+const TIPOS_DE_PEDIDO: readonly number[] = [
+  TIPO_COMPROBANTE_VENTA.FACTURA_A,
+  TIPO_COMPROBANTE_VENTA.FACTURA_B,
+  TIPO_COMPROBANTE_VENTA.FACTURA_C,
+  TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+  TIPO_COMPROBANTE_VENTA.REMITO,
+];
+
+// ---------------------------------------------------------------------------
+// Textos (puros)
+// ---------------------------------------------------------------------------
+
+/**
+ * Texto del aviso de factura (D10, D17). Hasta la spec 10 no hay fecha de entrega:
+ * - reparto: "Tu pedido PED-000123 fue facturado. Te avisamos el día de entrega";
+ * - retiro: "Tu pedido PED-000123 fue facturado. Listo para retirar en Casa Central".
+ *
+ * Con `proveedorNombre` arranca con el comercio ("Distribuidora Norte: tu pedido…"), para
+ * "Compartir aviso" por WhatsApp a un cliente que no usa PuntoX.
+ */
+export function textoAvisoFactura(params: {
+  numeroTexto: string;
+  formaEntrega: FormaEntregaPedido;
+  /** Sucursal donde se retira (el depósito del pedido). */
+  sucursalNombre?: string | null;
+  proveedorNombre?: string | null;
+}): string {
+  const proveedor = params.proveedorNombre?.trim();
+  const inicio = proveedor
+    ? `${proveedor}: tu pedido ${params.numeroTexto} fue facturado`
+    : `Tu pedido ${params.numeroTexto} fue facturado`;
+  if (params.formaEntrega === "RETIRO") {
+    const lugar = params.sucursalNombre?.trim();
+    return `${inicio}. Listo para retirar en ${lugar || "el local"}`;
+  }
+  return `${inicio}. Te avisamos el día de entrega`;
+}
+
+/** Un renglón del pedido frente a lo que se facturó. */
+export interface RenglonFacturado {
+  descripcion: string;
+  pedida: number;
+  facturada: number;
+  agregado: boolean;
+}
+
+/**
+ * Lo facturado frente a lo pedido, solo lo que cambió (D10): "Sprite: 1 de 2, Fanta: se
+ * agregó 2". Vacío si se facturó todo igual que el pedido.
+ */
+export function textoCambiosFactura(renglones: readonly RenglonFacturado[]): string {
+  const cambios: string[] = [];
+  for (const r of renglones) {
+    if (r.agregado) {
+      if (r.facturada > 0) cambios.push(`${r.descripcion}: se agregó ${r.facturada}`);
+    } else if (r.facturada <= 0) {
+      cambios.push(`${r.descripcion}: sin facturar`);
+    } else if (r.facturada < r.pedida) {
+      cambios.push(`${r.descripcion}: ${r.facturada} de ${r.pedida}`);
+    } else if (r.facturada > r.pedida) {
+      cambios.push(`${r.descripcion}: ${r.facturada} (pediste ${r.pedida})`);
+    }
+  }
+  return cambios.join(", ");
+}
+
+/** Link público de la factura: `{origen}/c/{token}`. Sin origen, el sitio de PuntoX. */
+export function urlFactura(token: string, origen?: string): string {
+  const base = (origen || process.env.NEXT_PUBLIC_SITE_URL || "https://www.puntox.com.ar")
+    .trim()
+    .replace(/\/+$/, "");
+  return `${base}/c/${token}`;
+}
+
+/**
+ * ¿La factura está lista para avisar? (D10, `COMP-3`): ARCA la autorizó (`Sí`) o no corresponde
+ * ARCA (`No aplica`: presupuesto, remito o comercio sin ARCA). Es lo que se pasa como
+ * `autorizado` a `avisarFactura()`.
+ */
+export function facturaLista(estadoVisible: string | null | undefined): boolean {
+  return estadoVisible === "Sí" || estadoVisible === "No aplica";
+}
+
+// ---------------------------------------------------------------------------
+// Controles de estado
+// ---------------------------------------------------------------------------
+
+/** El estado como se lee en una frase ("cancelado"). */
+function estadoEnFrase(estado: EstadoPedidoB2B): string {
+  const texto = textoEstado(estado);
+  return texto.charAt(0).toLowerCase() + texto.slice(1);
+}
+
+/**
+ * 409 si el pedido no se puede facturar (T8: solo `PENDIENTE` o `EN_REVISION`).
+ * Facturado: "Este pedido ya fue facturado"; cancelado o rechazado: el texto de pantalla.
+ */
+function controlarFacturable(estado: EstadoPedidoB2B): void {
+  if (buscarTransicion(estado, "FACTURAR")) return;
+  if (estado === "FACTURADO") {
+    throw createError.conflict("Este pedido ya fue facturado", { estado, accion: "FACTURAR" });
+  }
+  throw createError.conflict(`El pedido está ${estadoEnFrase(estado)}: no se puede facturar`, {
+    estado,
+    accion: "FACTURAR",
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Preparar la venta del pedido
+// ---------------------------------------------------------------------------
+
+export interface PrepararVentaPedidoParams {
+  /** Comercio de la sesión (el proveedor). */
+  tenantId: IdEntrada;
+  /** Usuario que factura (queda en el pedido y en el historial). */
+  usuarioId: IdEntrada;
+  /** Sucursal activa de la sesión. */
+  sucursalId: IdEntrada;
+  pedidoId: IdEntrada;
+  /** Body ya validado con `createComprobanteBaseSchema`: se controla contra el pedido. */
+  datosVenta: CreateComprobanteData;
+}
+
+export interface VentaPedidoPreparada {
+  /** Para `crearVenta({ opciones })`. */
+  opciones: OpcionesCrearVenta;
+  /** Para `crearVenta({ alConfirmar })`: corre dentro de la transacción de la venta. */
+  alConfirmar: (
+    tx: TransaccionVenta,
+    comprobante: { Id: bigint; Numero: number; TipoComprobante: number },
+  ) => Promise<void>;
+  pedido: {
+    id: number;
+    numeroTexto: string;
+    estado: EstadoPedidoB2B;
+    condicionPago: CondicionPagoPedido;
+    formaEntrega: FormaEntregaPedido;
+    tiendaTenantId: number | null;
+  };
+}
+
+/** Los renglones de la venta, juntados por artículo (el mismo artículo puede venir dos veces). */
+function consolidarVenta(detalles: CreateComprobanteData["detalles"]) {
+  const porArticulo = new Map<number, { cantidad: number; subtotal: number; precio: number }>();
+  for (const d of detalles) {
+    const actual = porArticulo.get(d.articuloId);
+    if (actual) {
+      actual.cantidad = redondear2(actual.cantidad + d.cantidad);
+      actual.subtotal = redondear2(actual.subtotal + d.subtotal);
+    } else {
+      porArticulo.set(d.articuloId, {
+        cantidad: redondear2(d.cantidad),
+        subtotal: redondear2(d.subtotal),
+        precio: d.precio,
+      });
+    }
+  }
+  return porArticulo;
+}
+
+/**
+ * Controla que la venta sea la del pedido y arma lo que se le pasa a `crearVenta()` (PD4).
+ *
+ * Controles, en este orden:
+ * 1. el pedido es del comercio (404);
+ * 2. está `PENDIENTE` o `EN_REVISION` (409: "Este pedido ya fue facturado", o el texto de
+ *    pantalla si está cancelado o rechazado);
+ * 3. el comprobante es factura, presupuesto o remito (400);
+ * 4. la sucursal activa es el depósito (400, D1);
+ * 5. el cliente de la venta es el del pedido (400, R3).
+ *
+ * Precios y descuentos (D2): el POS precarga el precio del pedido y se pueden cambiar con los
+ * permisos de siempre del POS, como en cualquier venta; el artículo agregado toma la lista del
+ * cliente. El servidor no los compara con el pedido.
+ *
+ * Con la opción `antesDeComprobante`, la fila del pedido se bloquea (`FOR UPDATE`), se vuelve a
+ * mirar el estado (409 si otro lo facturó antes) y se libera su reserva, así el descuento de
+ * stock de la venta la ve libre (R4). El stock baja una sola vez, acá (R9).
+ */
+export async function prepararVentaPedido(
+  db: DbPrepararVenta,
+  params: PrepararVentaPedidoParams,
+): Promise<VentaPedidoPreparada> {
+  const tenantId = BigInt(params.tenantId);
+  const usuarioId = BigInt(params.usuarioId);
+  const sucursalId = BigInt(params.sucursalId);
+  const pedidoId = BigInt(params.pedidoId);
+  const datos = params.datosVenta;
+
+  const pedido = await db.pedidoB2B.findFirst({
+    where: { Id: pedidoId, ProveedorTenantId: tenantId },
+    select: {
+      Id: true,
+      Estado: true,
+      NumeroPedido: true,
+      PersonaClienteId: true,
+      TiendaTenantId: true,
+      DepositoId: true,
+      CondicionPago: true,
+      FormaEntrega: true,
+      Deposito: { select: { Nombre: true } },
+      Detalles: {
+        orderBy: { ArticuloId: "asc" },
+        select: {
+          ArticuloId: true,
+          DescripcionSnapshot: true,
+          CantidadReservada: true,
+          PrecioUnitario: true,
+          Articulo: {
+            select: {
+              EsCombo: true,
+              ArticulosCombo: { select: { ComponenteId: true, CantidadRequerida: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (!pedido) throw createError.notFound("Pedido no encontrado");
+
+  controlarFacturable(pedido.Estado);
+
+  if (!TIPOS_DE_PEDIDO.includes(datos.tipoComprobante)) {
+    throw createError.validation("Un pedido se factura con factura, presupuesto o remito");
+  }
+
+  if (pedido.DepositoId !== sucursalId) {
+    throw createError.validation(
+      `Este pedido se factura desde ${pedido.Deposito.Nombre}. Cambiá de sucursal`,
+    );
+  }
+
+  if (BigInt(datos.clienteId ?? 0) !== pedido.PersonaClienteId) {
+    throw createError.validation("El cliente de la venta tiene que ser el del pedido");
+  }
+
+  // D6: lo reservado por el propio pedido, por artículo; con combos, a sus componentes
+  const reservaPropia = new Map<number, number>();
+  const sumarReserva = (articuloId: number, cantidad: number) =>
+    reservaPropia.set(articuloId, redondear2((reservaPropia.get(articuloId) ?? 0) + cantidad));
+  for (const d of pedido.Detalles) {
+    const reservada = Number(d.CantidadReservada);
+    if (reservada <= 0) continue;
+    if (d.Articulo.EsCombo && d.Articulo.ArticulosCombo.length > 0) {
+      for (const item of d.Articulo.ArticulosCombo) {
+        sumarReserva(Number(item.ComponenteId), reservada * Number(item.CantidadRequerida));
+      }
+    } else {
+      sumarReserva(Number(d.ArticuloId), reservada);
+    }
+  }
+
+  // D3: el vencimiento y la cuenta corriente sin activar salen de la condición del pedido
+  const opcionesPorCondicion: Pick<OpcionesCrearVenta, "vencimientoPago" | "permitirCtaCteSinActivar"> =
+    pedido.CondicionPago === "CTA_CTE"
+      ? { vencimientoPago: { tipo: "PLAZO_CLIENTE" } }
+      : pedido.CondicionPago === "CONTRA_ENTREGA"
+        ? { vencimientoPago: { tipo: "SIN_VENCIMIENTO" }, permitirCtaCteSinActivar: true }
+        : {};
+
+  // Lo que lee `antesDeComprobante` (bajo el lock del pedido) y usa `alConfirmar`
+  let bloqueado: {
+    estado: EstadoPedidoB2B;
+    detalles: Array<{ Id: bigint; ArticuloId: bigint }>;
+  } | null = null;
+
+  const antesDeComprobante = async (tx: TransaccionVenta): Promise<void> => {
+    // Dos facturaciones a la vez: la segunda espera acá y ve el pedido ya facturado
+    const filas = await tx.$queryRaw<Array<{ Estado: EstadoPedidoB2B }>>`
+      SELECT "Estado"::text AS "Estado" FROM "PedidoB2B"
+      WHERE "Id" = ${pedidoId} AND "ProveedorTenantId" = ${tenantId} FOR UPDATE`;
+    if (filas.length === 0) throw createError.notFound("Pedido no encontrado");
+    controlarFacturable(filas[0].Estado);
+
+    const detalles = await tx.detallePedidoB2B.findMany({
+      where: { PedidoId: pedidoId },
+      orderBy: { ArticuloId: "asc" },
+      select: { Id: true, ArticuloId: true, CantidadReservada: true },
+    });
+    // R4: el pedido deja de tener nada reservado antes de que la venta descuente el stock
+    await liberarReservas(tx, {
+      Id: pedidoId,
+      ProveedorTenantId: tenantId,
+      DepositoId: pedido.DepositoId,
+      Detalles: detalles,
+    });
+    bloqueado = {
+      estado: filas[0].Estado,
+      detalles: detalles.map((d) => ({ Id: d.Id, ArticuloId: d.ArticuloId })),
+    };
+  };
+
+  const alConfirmar: VentaPedidoPreparada["alConfirmar"] = async (tx, comprobante) => {
+    if (!bloqueado) {
+      throw createError.internal("La venta del pedido se confirmó sin haber bloqueado el pedido");
+    }
+    const ahora = new Date();
+    const vendido = consolidarVenta(datos.detalles);
+
+    // R3: cada renglón del pedido queda con lo que se facturó (0 si se quitó)
+    const enElPedido = new Set<number>();
+    for (const d of bloqueado.detalles) {
+      const articuloId = Number(d.ArticuloId);
+      enElPedido.add(articuloId);
+      const facturada = vendido.get(articuloId)?.cantidad ?? 0;
+      if (facturada > 0) {
+        await tx.detallePedidoB2B.update({ where: { Id: d.Id }, data: { CantidadFacturada: facturada } });
+      }
+    }
+
+    // D2, D5: lo agregado al facturar se suma al pedido como renglón marcado (pedido 0)
+    const agregados = [...vendido.entries()].filter(([articuloId]) => !enElPedido.has(articuloId));
+    if (agregados.length > 0) {
+      const articulos = await tx.articulo.findMany({
+        where: { Id: { in: agregados.map(([id]) => BigInt(id)) }, TenantId: tenantId },
+        select: {
+          Id: true,
+          Codigo: true,
+          CodigoBarra: true,
+          Descripcion: true,
+          Publicacion: { select: { EstaEliminado: true, NombreUnidadVenta: true, UnidadesPorBulto: true } },
+        },
+      });
+      const porId = new Map(articulos.map((a) => [Number(a.Id), a]));
+      const filas: Prisma.DetallePedidoB2BCreateManyInput[] = agregados.map(([articuloId, v]) => {
+        const articulo = porId.get(articuloId);
+        if (!articulo) throw createError.notFound("Uno o más productos no fueron encontrados");
+        const publicacion = articulo.Publicacion && !articulo.Publicacion.EstaEliminado ? articulo.Publicacion : null;
+        return {
+          PedidoId: pedidoId,
+          ArticuloId: BigInt(articuloId),
+          CodigoSnapshot: articulo.Codigo ?? 0,
+          DescripcionSnapshot: articulo.Descripcion.slice(0, 250),
+          CodigoBarraSnapshot: (articulo.CodigoBarra ?? "").slice(0, 100),
+          NombreUnidadVentaSnapshot: (publicacion?.NombreUnidadVenta ?? "Unidad").slice(0, 30),
+          UnidadesPorBultoSnapshot: publicacion?.UnidadesPorBulto ?? 1,
+          CantidadPedida: 0,
+          CantidadReservada: 0,
+          PrecioUnitario: v.precio,
+          Subtotal: v.subtotal,
+          CantidadFacturada: v.cantidad,
+          AgregadoAlFacturar: true,
+        };
+      });
+      await tx.detallePedidoB2B.createMany({ data: filas });
+    }
+
+    // T8 (D5, D16): estado, factura y quién facturó; en revisión, cuenta como aceptado
+    await transicionarPedido(tx, {
+      pedidoId,
+      tenantId,
+      tenantLado: "PROVEEDOR",
+      accion: "FACTURAR",
+      usuarioId,
+      comprobanteId: comprobante.Id,
+      detalle: `Pedido facturado (comprobante ${comprobante.Numero})`,
+      datos: {
+        ComprobanteVentaId: comprobante.Id,
+        FechaFacturacion: ahora,
+        UsuarioFacturacionId: usuarioId,
+        // D10, COMP-3: una factura de ARCA avisa cuando tiene CAE; `avisarFactura()` lo apaga
+        AvisoFacturaPendiente: requiereAutorizacionAfip(comprobante.TipoComprobante),
+        ...(bloqueado.estado === "EN_REVISION"
+          ? { FechaAceptacion: ahora, UsuarioAceptacionId: usuarioId }
+          : {}),
+      },
+    });
+  };
+
+  return {
+    opciones: {
+      descuentaStock: true,
+      permitirDiferido: false,
+      ...opcionesPorCondicion,
+      reservaPropia,
+      antesDeComprobante,
+    },
+    alConfirmar,
+    pedido: {
+      id: Number(pedido.Id),
+      numeroTexto: formatearNumeroPedido(pedido.NumeroPedido),
+      estado: pedido.Estado,
+      condicionPago: pedido.CondicionPago,
+      formaEntrega: pedido.FormaEntrega,
+      tiendaTenantId: pedido.TiendaTenantId === null ? null : Number(pedido.TiendaTenantId),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Aviso de factura (después del commit)
+// ---------------------------------------------------------------------------
+
+export interface AvisarFacturaParams {
+  pedidoId: IdEntrada;
+  /** Comercio del proveedor. */
+  tenantId: IdEntrada;
+  /**
+   * Quien facturó. Sin él (la tarea diaria), se usa el que facturó el pedido.
+   */
+  usuarioId?: IdEntrada | null;
+  /** La factura está lista para avisar: ver `facturaLista()`. Con `false` no hace nada. */
+  autorizado: boolean;
+  /** Origen del sitio para armar el link (`req.nextUrl.origin`). */
+  origen?: string;
+}
+
+export type ResultadoAvisoFactura =
+  | { avisado: false; motivo: "NO_AUTORIZADA" | "YA_AVISADO" | "SIN_FACTURA" | "ERROR" }
+  | { avisado: true; token: string; tiendaNotificada: boolean };
+
+/**
+ * Link de la factura y aviso a la tienda, DESPUÉS del commit de la venta (D10, `COMP-3`).
+ *
+ * - Si la factura todavía no está lista (`autorizado: false`), no hace nada: el pedido
+ *   conserva `AvisoFacturaPendiente` y la tarea diaria lo reintenta cuando tenga CAE.
+ * - Crea (o reutiliza) el link, apaga `AvisoFacturaPendiente` con una actualización
+ *   condicional (si otra corrida ya avisó, no repite), avisa a la tienda si el pedido tiene
+ *   `TiendaTenantId` y registra `AVISO_FACTURA`.
+ *
+ * Nunca lanza: los errores van al log. Una venta hecha no se deshace por un aviso.
+ */
+export async function avisarFactura(
+  db: DbAvisoFactura,
+  params: AvisarFacturaParams,
+): Promise<ResultadoAvisoFactura> {
+  if (!params.autorizado) return { avisado: false, motivo: "NO_AUTORIZADA" };
+  try {
+    const tenantId = BigInt(params.tenantId);
+    const pedidoId = BigInt(params.pedidoId);
+
+    const pedido = await db.pedidoB2B.findFirst({
+      where: { Id: pedidoId, ProveedorTenantId: tenantId },
+      select: {
+        Id: true,
+        NumeroPedido: true,
+        TiendaTenantId: true,
+        FormaEntrega: true,
+        ComprobanteVentaId: true,
+        AvisoFacturaPendiente: true,
+        UsuarioFacturacionId: true,
+        Deposito: { select: { Nombre: true } },
+        Detalles: {
+          orderBy: { Id: "asc" },
+          select: {
+            DescripcionSnapshot: true,
+            CantidadPedida: true,
+            CantidadFacturada: true,
+            AgregadoAlFacturar: true,
+          },
+        },
+      },
+    });
+    if (!pedido?.ComprobanteVentaId) return { avisado: false, motivo: "SIN_FACTURA" };
+
+    const usuarioId = params.usuarioId ?? pedido.UsuarioFacturacionId;
+    if (usuarioId === null || usuarioId === undefined) {
+      console.error("[avisarFactura] El pedido no tiene quién facturó:", String(pedidoId));
+      return { avisado: false, motivo: "ERROR" };
+    }
+
+    // Si la factura no se puede compartir (sin CAE), lanza: queda pendiente para la tarea diaria
+    const { token } = await crearOReutilizarEnlace(pedido.ComprobanteVentaId, tenantId, BigInt(usuarioId));
+
+    // Una sola corrida avisa: la ruta y la tarea diaria no se pisan
+    if (pedido.AvisoFacturaPendiente) {
+      const { count } = await db.pedidoB2B.updateMany({
+        where: { Id: pedidoId, ProveedorTenantId: tenantId, AvisoFacturaPendiente: true },
+        data: { AvisoFacturaPendiente: false },
+      });
+      if (count === 0) return { avisado: false, motivo: "YA_AVISADO" };
+    }
+
+    const numeroTexto = formatearNumeroPedido(pedido.NumeroPedido);
+    let tiendaNotificada = false;
+    if (pedido.TiendaTenantId !== null) {
+      const cambios = textoCambiosFactura(
+        pedido.Detalles.map((d) => ({
+          descripcion: d.DescripcionSnapshot,
+          pedida: Number(d.CantidadPedida),
+          facturada: Number(d.CantidadFacturada),
+          agregado: d.AgregadoAlFacturar,
+        })),
+      );
+      await notificarAdministradores(pedido.TiendaTenantId, {
+        tipo: "SUCCESS",
+        titulo: `Pedido ${numeroTexto} facturado`,
+        mensaje: armarMensaje({
+          aviso: textoAvisoFactura({
+            numeroTexto,
+            formaEntrega: pedido.FormaEntrega,
+            sucursalNombre: pedido.Deposito.Nombre,
+          }),
+          cambios,
+          url: urlFactura(token, params.origen),
+        }),
+        accionUrl: `/compras/marketplace/pedidos/${pedido.Id}`,
+        entidadTipo: "PEDIDO_B2B",
+        entidadId: String(pedido.Id),
+      });
+      tiendaNotificada = true;
+    }
+
+    await registrarEventoPedido(db, {
+      pedidoId,
+      tenantId,
+      accion: "AVISO_FACTURA",
+      usuarioId: params.usuarioId ?? null,
+      comprobanteId: pedido.ComprobanteVentaId,
+      detalle: tiendaNotificada ? "Se avisó a la tienda que el pedido se facturó" : "Se creó el link de la factura",
+    });
+    return { avisado: true, token, tiendaNotificada };
+  } catch (error) {
+    console.error("[avisarFactura] No se pudo avisar la factura del pedido:", String(params.pedidoId), error);
+    return { avisado: false, motivo: "ERROR" };
+  }
+}
+
+/** "Aviso. Cambios: …. Factura: link", recortando los cambios para que el link entre siempre. */
+function armarMensaje(partes: { aviso: string; cambios: string; url: string }): string {
+  const fin = ` Factura: ${partes.url}`;
+  const inicio = `${partes.aviso}.`;
+  if (!partes.cambios) return `${inicio}${fin}`.slice(0, LARGO_MENSAJE);
+  const prefijo = " Cambios: ";
+  const lugar = LARGO_MENSAJE - inicio.length - fin.length - prefijo.length - 1;
+  if (lugar < 10) return `${inicio}${fin}`.slice(0, LARGO_MENSAJE);
+  const cambios = partes.cambios.length > lugar ? `${partes.cambios.slice(0, lugar - 1)}…` : partes.cambios;
+  return `${inicio}${prefijo}${cambios}.${fin}`;
+}
+
+// ---------------------------------------------------------------------------
+// Datos para el POS en modo pedido
+// ---------------------------------------------------------------------------
+
+export interface DatosParaVenta {
+  pedido: {
+    id: number;
+    numero: number;
+    /** `PED-000123`. */
+    numeroTexto: string;
+    estado: EstadoPedidoB2B;
+    /** `true` si "Generar venta" corresponde (`PENDIENTE` o `EN_REVISION`). */
+    facturable: boolean;
+    condicionPago: CondicionPagoPedido;
+    formaEntrega: FormaEntregaPedido;
+    origen: OrigenPedidoB2B;
+    total: number;
+  };
+  cliente: {
+    id: number;
+    nombre: string;
+    /** Lista de precios del cliente, para los artículos que se agreguen. */
+    listaPrecio: { id: number; nombre: string } | null;
+    activarCtaCte: boolean;
+    diasPlazoPago: number | null;
+  };
+  /** Sucursal desde la que se factura (D1). */
+  deposito: { id: number; nombre: string };
+  /** La tienda que hizo el pedido; `null` si el cliente no usa PuntoX. */
+  tienda: { tenantId: number; nombre: string } | null;
+  renglones: Array<{
+    articuloId: number;
+    codigo: number;
+    descripcion: string;
+    unidad: string;
+    cantidadPedida: number;
+    cantidadReservada: number;
+    precioUnitario: number;
+    subtotal: number;
+    /** `false`: el artículo no baja stock (`STOCK-11`). */
+    descuentaStock: boolean;
+  }>;
+}
+
+/**
+ * Lo que el POS precarga en modo pedido (D1, PD4): pedido, cliente, depósito, tienda y
+ * renglones con su precio. No lanza por el estado: devuelve `facturable` y deja que la
+ * pantalla lo explique; la venta lo vuelve a controlar. 404 si el pedido no es del comercio.
+ */
+export async function datosParaVenta(
+  db: Pick<Prisma.TransactionClient, "pedidoB2B">,
+  params: { tenantId: IdEntrada; pedidoId: IdEntrada },
+): Promise<DatosParaVenta> {
+  const pedido = await db.pedidoB2B.findFirst({
+    where: { Id: BigInt(params.pedidoId), ProveedorTenantId: BigInt(params.tenantId) },
+    select: {
+      Id: true,
+      NumeroPedido: true,
+      Estado: true,
+      CondicionPago: true,
+      FormaEntrega: true,
+      Origen: true,
+      Total: true,
+      PersonaClienteId: true,
+      DepositoId: true,
+      Deposito: { select: { Nombre: true } },
+      Tienda: { select: { Id: true, Nombre: true } },
+      PersonaCliente: {
+        select: {
+          ActivarCtaCte: true,
+          DiasPlazoPago: true,
+          ListaPrecio: { select: { Id: true, Nombre: true } },
+          Persona: { select: { Nombre: true, Apellido: true } },
+        },
+      },
+      Detalles: {
+        orderBy: { Id: "asc" },
+        select: {
+          ArticuloId: true,
+          CodigoSnapshot: true,
+          DescripcionSnapshot: true,
+          NombreUnidadVentaSnapshot: true,
+          CantidadPedida: true,
+          CantidadReservada: true,
+          PrecioUnitario: true,
+          Subtotal: true,
+          Articulo: { select: { DescuentaStock: true } },
+        },
+      },
+    },
+  });
+  if (!pedido) throw createError.notFound("Pedido no encontrado");
+
+  return {
+    pedido: {
+      id: Number(pedido.Id),
+      numero: pedido.NumeroPedido,
+      numeroTexto: formatearNumeroPedido(pedido.NumeroPedido),
+      estado: pedido.Estado,
+      facturable: buscarTransicion(pedido.Estado, "FACTURAR") !== undefined,
+      condicionPago: pedido.CondicionPago,
+      formaEntrega: pedido.FormaEntrega,
+      origen: pedido.Origen,
+      total: Number(pedido.Total),
+    },
+    cliente: {
+      id: Number(pedido.PersonaClienteId),
+      nombre: nombreCliente(pedido.PersonaCliente.Persona),
+      listaPrecio: pedido.PersonaCliente.ListaPrecio
+        ? { id: Number(pedido.PersonaCliente.ListaPrecio.Id), nombre: pedido.PersonaCliente.ListaPrecio.Nombre }
+        : null,
+      activarCtaCte: pedido.PersonaCliente.ActivarCtaCte,
+      diasPlazoPago: pedido.PersonaCliente.DiasPlazoPago,
+    },
+    deposito: { id: Number(pedido.DepositoId), nombre: pedido.Deposito.Nombre },
+    tienda: pedido.Tienda ? { tenantId: Number(pedido.Tienda.Id), nombre: pedido.Tienda.Nombre } : null,
+    renglones: pedido.Detalles.map((d) => ({
+      articuloId: Number(d.ArticuloId),
+      codigo: d.CodigoSnapshot,
+      descripcion: d.DescripcionSnapshot,
+      unidad: d.NombreUnidadVentaSnapshot,
+      cantidadPedida: Number(d.CantidadPedida),
+      cantidadReservada: Number(d.CantidadReservada),
+      precioUnitario: Number(d.PrecioUnitario),
+      subtotal: Number(d.Subtotal),
+      descuentaStock: d.Articulo.DescuentaStock,
+    })),
+  };
+}

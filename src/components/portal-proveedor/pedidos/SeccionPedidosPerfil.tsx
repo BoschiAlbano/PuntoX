@@ -3,6 +3,7 @@
 /**
  * Sección "Pedidos" del perfil comercial del proveedor (SPEC-PROV-005, D5, D6, D7, D17, §5.4):
  * monto mínimo, condiciones de pago aceptadas, días de tolerancia de la deuda vencida,
+ * días de vigencia de la reserva (PROV-006, D11),
  * "Revisar todos los pedidos" y "Los clientes pueden retirar en el local". Es controlada:
  * el formulario del perfil guarda el borrador y arma el PATCH con `cambiosDePedidos`.
  */
@@ -19,11 +20,13 @@ export interface BorradorPedidos {
   dias?: string;
   revisarTodos?: boolean;
   permiteRetiro?: boolean;
+  diasVigencia?: string;
 }
 
 /** Mismos topes que el schema del servidor. */
 export const MONTO_MINIMO_MAX = 999_999_999_999;
 export const DIAS_TOLERANCIA_MAX = 365;
+export const DIAS_VIGENCIA_MAX = 30;
 
 const labelCls = "text-slate-500 font-bold uppercase text-[10px] tracking-widest ml-0.5";
 
@@ -36,8 +39,12 @@ function leerNumero(texto: string): number | null {
 }
 
 /** Errores de los campos numéricos del borrador (vacío = sin errores). */
-export function erroresDePedidos(borrador: BorradorPedidos): { monto?: string; dias?: string } {
-  const errores: { monto?: string; dias?: string } = {};
+export function erroresDePedidos(borrador: BorradorPedidos): {
+  monto?: string;
+  dias?: string;
+  vigencia?: string;
+} {
+  const errores: { monto?: string; dias?: string; vigencia?: string } = {};
   if (borrador.montoMinimo !== undefined) {
     const n = leerNumero(borrador.montoMinimo);
     if (n === null) errores.monto = "Ingresá un monto";
@@ -49,6 +56,12 @@ export function erroresDePedidos(borrador: BorradorPedidos): { monto?: string; d
     if (n === null || !Number.isInteger(n)) errores.dias = "Ingresá un número entero de días";
     else if (n < 0) errores.dias = "Los días no pueden ser negativos";
     else if (n > DIAS_TOLERANCIA_MAX) errores.dias = `Los días no pueden superar ${DIAS_TOLERANCIA_MAX}`;
+  }
+  if (borrador.diasVigencia !== undefined) {
+    const n = leerNumero(borrador.diasVigencia);
+    if (n === null || !Number.isInteger(n)) errores.vigencia = "Ingresá un número entero de días";
+    else if (n < 0) errores.vigencia = "Los días no pueden ser negativos";
+    else if (n > DIAS_VIGENCIA_MAX) errores.vigencia = `Los días no pueden superar ${DIAS_VIGENCIA_MAX}`;
   }
   return errores;
 }
@@ -65,6 +78,10 @@ export function cambiosDePedidos(perfil: PerfilProveedorDto, borrador: BorradorP
   if (borrador.dias !== undefined && !errores.dias) {
     const n = leerNumero(borrador.dias) ?? 0;
     if (n !== perfil.diasToleranciaDeudaVencida) cambios.diasToleranciaDeudaVencida = n;
+  }
+  if (borrador.diasVigencia !== undefined && !errores.vigencia) {
+    const n = leerNumero(borrador.diasVigencia) ?? 0;
+    if (n !== perfil.diasVigenciaReserva) cambios.diasVigenciaReserva = n;
   }
   if (borrador.aceptaContraEntrega !== undefined && borrador.aceptaContraEntrega !== perfil.aceptaContraEntrega) {
     cambios.aceptaContraEntrega = borrador.aceptaContraEntrega;
@@ -91,6 +108,7 @@ export function SeccionPedidosPerfil({ perfil, borrador, onChange }: Props) {
   const errores = erroresDePedidos(borrador);
   const monto = borrador.montoMinimo ?? String(perfil.montoMinimoPedido);
   const dias = borrador.dias ?? String(perfil.diasToleranciaDeudaVencida);
+  const vigencia = borrador.diasVigencia ?? String(perfil.diasVigenciaReserva);
 
   return (
     <SectionPanel
@@ -129,6 +147,21 @@ export function SeccionPedidosPerfil({ perfil, borrador, onChange }: Props) {
           onValueChange={(v) => onChange({ dias: v })}
           isInvalid={!!errores.dias}
           errorMessage={errores.dias}
+          classNames={{ label: labelCls }}
+        />
+        <Input
+          type="number"
+          min={0}
+          max={DIAS_VIGENCIA_MAX}
+          step={1}
+          label="Días de vigencia de la reserva"
+          labelPlacement="outside"
+          variant="bordered"
+          description="0 = la reserva no vence."
+          value={vigencia}
+          onValueChange={(v) => onChange({ diasVigencia: v })}
+          isInvalid={!!errores.vigencia}
+          errorMessage={errores.vigencia}
           classNames={{ label: labelCls }}
         />
       </div>

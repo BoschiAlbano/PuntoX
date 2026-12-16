@@ -16,7 +16,7 @@ import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useCarritoB2B, useCarritoB2BStore } from "@/store/useCarritoB2BStore";
 import { useUserStore } from "@/store/useUserStore";
-import { ajustarRepeticion, mezclarRenglones } from "@/components/marketplace/pedidos/repetirPedido";
+import { ajustarRepeticion, mezclarRenglones, renglonesParaRepetir } from "@/components/marketplace/pedidos/repetirPedido";
 
 export type EstadoVinculo =
   | "PENDIENTE"
@@ -447,7 +447,7 @@ export function usePerfilProveedorMarketplace(id: number) {
 
 export type CondicionPagoDto = "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";
 export type FormaEntregaDto = "REPARTO" | "RETIRO";
-export type EstadoPedidoDto = "EN_REVISION" | "PENDIENTE" | "CANCELADO" | "RECHAZADO";
+export type EstadoPedidoDto = "EN_REVISION" | "PENDIENTE" | "FACTURADO" | "CANCELADO" | "RECHAZADO";
 
 const CARRITO_QUERY_KEY = ["marketplace", "carrito"] as const;
 export const PEDIDOS_TIENDA_QUERY_KEY = ["marketplace", "pedidos"] as const;
@@ -605,6 +605,8 @@ export interface PedidoTiendaDto {
   total: number;
   cantidadRenglones: number;
   hayAReponer: boolean;
+  /** La reserva venció y se liberó: el proveedor puede volver a reservar (D11). */
+  reservaVencida: boolean;
   fechaCreacion: string;
 }
 
@@ -619,6 +621,20 @@ export interface RenglonPedidoTiendaDto {
   aReponer: number;
   precioUnitario: number;
   subtotal: number;
+  /** Lo que salió en la factura (0 si se quitó; solo cuenta con el pedido facturado). */
+  cantidadFacturada: number;
+  /** Lo sumó el proveedor al facturar: la cantidad pedida es 0 (D10). */
+  agregadoAlFacturar: boolean;
+}
+
+/** La factura del pedido (D10); `link` es `null` si todavía no hay o se está corrigiendo. */
+export interface FacturaPedidoTiendaDto {
+  numero: string;
+  tipo: string;
+  total: number;
+  fecha: string;
+  link: string | null;
+  corrigiendo: boolean;
 }
 
 export interface EventoPedidoTiendaDto {
@@ -637,6 +653,8 @@ export interface PedidoTiendaDetalleDto
   montoMinimo: number;
   notas: string | null;
   fechaAceptacion: string | null;
+  /** `null` mientras el pedido no esté facturado. */
+  factura: FacturaPedidoTiendaDto | null;
   sucursalEntrega: { id: number; nombre: string; direccion: string | null } | null;
   depositoRetiro: { id: number; nombre: string; direccion: string | null } | null;
   renglones: RenglonPedidoTiendaDto[];
@@ -731,10 +749,7 @@ export function useRepetirPedido() {
       const res = await fetch(`/api/marketplace/pedidos?Id=${pedidoId}`, { credentials: "include" });
       const pedido = await leer<PedidoTiendaDetalleDto>(res, "No se pudo cargar el pedido");
       const proveedorId = pedido.proveedor.id;
-      const delPedido = pedido.renglones.map((r) => ({
-        articuloId: r.articuloId,
-        cantidad: r.cantidad,
-      }));
+      const delPedido = renglonesParaRepetir(pedido.renglones);
 
       const base = modo === "SUMAR" ? de(proveedorId) : [];
       const propuesta = mezclarRenglones(base, delPedido);

@@ -23,6 +23,8 @@ export interface PerfilProveedorDto {
   revisarTodosLosPedidos: boolean;
   /** Los clientes pueden retirar en el local (D17). */
   permiteRetiro: boolean;
+  /** Días que dura la reserva de un pedido; 0 = no vence (SPEC-PROV-006 D11). */
+  diasVigenciaReserva: number;
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -61,6 +63,7 @@ const SELECT_PERFIL = {
   DiasToleranciaDeudaVencida: true,
   RevisarTodosLosPedidos: true,
   PermiteRetiro: true,
+  DiasVigenciaReserva: true,
   DepositoPedidos: { select: { Nombre: true } },
 } as const;
 
@@ -74,6 +77,7 @@ type FilaPerfil = {
   DiasToleranciaDeudaVencida: number;
   RevisarTodosLosPedidos: boolean;
   PermiteRetiro: boolean;
+  DiasVigenciaReserva: number;
   DepositoPedidos: { Nombre: string };
 };
 
@@ -85,6 +89,7 @@ const PEDIDOS_POR_DEFECTO = {
   diasToleranciaDeudaVencida: 0,
   revisarTodosLosPedidos: false,
   permiteRetiro: false,
+  diasVigenciaReserva: 3,
 } as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
@@ -108,6 +113,7 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     diasToleranciaDeudaVencida: fila.DiasToleranciaDeudaVencida,
     revisarTodosLosPedidos: fila.RevisarTodosLosPedidos,
     permiteRetiro: fila.PermiteRetiro,
+    diasVigenciaReserva: fila.DiasVigenciaReserva,
   };
 }
 
@@ -180,12 +186,15 @@ function datosDePedidos(datos: PerfilProveedorInput) {
       ? { RevisarTodosLosPedidos: datos.revisarTodosLosPedidos }
       : {}),
     ...(datos.permiteRetiro !== undefined ? { PermiteRetiro: datos.permiteRetiro } : {}),
+    ...(datos.diasVigenciaReserva !== undefined
+      ? { DiasVigenciaReserva: datos.diasVigenciaReserva }
+      : {}),
   };
 }
 
 /**
  * Guarda la descripción, el depósito de pedidos y la configuración de pedidos
- * del proveedor (monto mínimo, condiciones, tolerancia, revisión y retiro).
+ * del proveedor (monto mínimo, condiciones, tolerancia, revisión, retiro y días de vigencia de la reserva).
  * `UltimoNumeroPedido` no se edita: lo mueve solo el envío de pedidos.
  *
  * - R6: el depósito tiene que ser una sucursal activa del comercio; se valida

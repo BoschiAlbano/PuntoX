@@ -65,6 +65,7 @@ export const PERFIL_BASE = {
   DiasToleranciaDeudaVencida: 0,
   RevisarTodosLosPedidos: false,
   PermiteRetiro: false,
+  DiasVigenciaReserva: 3,
 };
 
 export const CLIENTE_BASE = {

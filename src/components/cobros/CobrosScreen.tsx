@@ -2,7 +2,8 @@
 
 import React, { useState, useMemo, Key } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Chip, useDisclosure } from "@heroui/react";
+import { useSearchParams } from "next/navigation";
+import { Button, Chip, Tab, Tabs, useDisclosure } from "@heroui/react";
 import { Clock, DollarSign, Lock, Unlock } from "lucide-react";
 import { TIPO_COMPROBANTE_VENTA_LABELS } from "@/lib/constants/comprobantes";
 import { CobrarModal } from "./CobrarModal";
@@ -10,6 +11,9 @@ import { ModalAbrirCaja } from "@/components/caja/ModalAbrirCaja";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { useCaja } from "@/hooks/useCaja";
+import { useUserStore } from "@/store/useUserStore";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
+import { PedidosParaFacturar } from "./PedidosParaFacturar";
 
 interface ComprobantePendiente {
   id: number;
@@ -56,7 +60,8 @@ async function fetchCobros(page: number): Promise<{
   return res.json();
 }
 
-export function CobrosScreen() {
+/** Cobros pendientes de comprobantes diferidos (lo de siempre). */
+function CobrosPendientes() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [selectedComprobante, setSelectedComprobante] =
@@ -248,6 +253,34 @@ export function CobrosScreen() {
           comprobante={selectedComprobante}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Caja › Cobros. Un comercio proveedor suma la pestaña "Pedidos para facturar" (SPEC-PROV-006,
+ * D14); `?tab=pedidos` la abre de entrada. Para el resto, la pantalla es la de siempre.
+ */
+export function CobrosScreen() {
+  const esProveedor = useUserStore((s) => tipoComercioDe(s.tenant?.Tipo) === "PROVEEDOR");
+  const tabInicial = useSearchParams()?.get("tab") === "pedidos" ? "pedidos" : "cobros";
+  const [tab, setTab] = useState<string>(tabInicial);
+
+  if (!esProveedor) return <CobrosPendientes />;
+
+  return (
+    <div className="flex flex-1 min-h-0 flex-col gap-4">
+      <Tabs
+        aria-label="Cobros y pedidos para facturar"
+        variant="underlined"
+        selectedKey={tab}
+        onSelectionChange={(key) => setTab(String(key))}
+        classNames={{ cursor: "bg-[#67afc3]", tabContent: "group-data-[selected=true]:text-[#0F2233] font-semibold" }}
+      >
+        <Tab key="cobros" title="Cobros" />
+        <Tab key="pedidos" title="Pedidos para facturar" />
+      </Tabs>
+      {tab === "pedidos" ? <PedidosParaFacturar /> : <CobrosPendientes />}
     </div>
   );
 }

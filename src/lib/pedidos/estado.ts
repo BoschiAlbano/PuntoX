@@ -4,8 +4,8 @@
  * Es el ÚNICO lugar que escribe `PedidoB2B.Estado`: ninguna ruta ni función lo cambia
  * directo (`SIS-5`). Hay un test que recorre `src/` y falla si encuentra otra escritura.
  *
- * - `TRANSICIONES`: la tabla de flujo-y-reglas §4.1 como datos (hoy T1, T2, T5, T6 y T7;
- *   las demás las suman las specs 9, 11, 19, 20, 22 y 24).
+ * - `TRANSICIONES`: la tabla de flujo-y-reglas §4.1 como datos (hoy T1, T2, T5, T6, T7 y T8;
+ *   las demás las suman las specs 11, 19, 20, 22 y 24).
  * - `transicionarPedido()`: cambia el estado con una actualización condicional y deja el
  *   evento en la misma transacción.
  * - `crearPedidoConEstadoInicial()`: T1 y T2, el único alta de un pedido (no hay estado de
@@ -53,6 +53,8 @@ export const TRANSICIONES: readonly Transicion[] = [
   { id: "T6", desde: ["EN_REVISION", "PENDIENTE"], accion: "RECHAZAR", hacia: "RECHAZADO", lado: ["PROVEEDOR"] },
   // T7: la tienda cancela
   { id: "T7", desde: ["EN_REVISION", "PENDIENTE"], accion: "CANCELAR", hacia: "CANCELADO", lado: ["TIENDA"] },
+  // T8: el proveedor factura el pedido (venta, D16: también desde revisión); el evento guarda el comprobante
+  { id: "T8", desde: ["PENDIENTE", "EN_REVISION"], accion: "FACTURAR", hacia: "FACTURADO", lado: ["PROVEEDOR"] },
 ];
 
 /** Hechos sin cambio de estado (flujo-y-reglas §4.1): van por `registrarEventoPedido`. */
@@ -125,6 +127,7 @@ const TEXTOS_ESTADO: Record<EstadoPedidoB2B, string> = {
   PENDIENTE: "Pendiente",
   RECHAZADO: "Rechazado",
   CANCELADO: "Cancelado",
+  FACTURADO: "Facturado",
 };
 
 /** Texto del estado para las pantallas. */

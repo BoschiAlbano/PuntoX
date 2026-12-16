@@ -75,6 +75,14 @@ describe("perfilProveedorSchema", () => {
       },
     );
 
+    it("días de vigencia de la reserva: 0 a 30, enteros (PROV-006 D11)", () => {
+      expect(perfilProveedorSchema.parse({ diasVigenciaReserva: 0 })).toEqual({ diasVigenciaReserva: 0 });
+      expect(perfilProveedorSchema.parse({ diasVigenciaReserva: 30 })).toEqual({ diasVigenciaReserva: 30 });
+      for (const valor of [-1, 31, 1.5, "3", null, Number.NaN]) {
+        expect(perfilProveedorSchema.safeParse({ diasVigenciaReserva: valor }).success).toBe(false);
+      }
+    });
+
     it("el último número de pedido no se edita: rechazado por el modo estricto", () => {
       expect(perfilProveedorSchema.safeParse({ ultimoNumeroPedido: 0 }).success).toBe(false);
       expect(perfilProveedorSchema.safeParse({ permiteRetiro: true, UltimoNumeroPedido: 5 }).success).toBe(false);

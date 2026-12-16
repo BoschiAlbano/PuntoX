@@ -4,7 +4,7 @@
  * para el navegador.
  */
 
-export type EstadoPedido = "EN_REVISION" | "PENDIENTE" | "RECHAZADO" | "CANCELADO";
+export type EstadoPedido = "EN_REVISION" | "PENDIENTE" | "FACTURADO" | "RECHAZADO" | "CANCELADO";
 export type OrigenPedido = "MARKETPLACE" | "INTERNO" | "PREVENTISTA" | "AUTOVENTA";
 export type FormaEntrega = "REPARTO" | "RETIRO";
 export type CondicionPago = "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";
@@ -29,6 +29,9 @@ export interface PedidoFila {
   formaEntrega: FormaEntrega;
   motivoRevision: MotivoRevision | null;
   fecha: string;
+  /** Hasta cuándo vale la reserva (ISO); `null` si no vence o no es un pendiente (PROV-006, D11). */
+  reservaVenceEn: string | null;
+  reservaVencida: boolean;
 }
 
 /** Fila para `GenericCrud` (pide `Id`). */
@@ -52,6 +55,10 @@ export interface RenglonPedido {
   aReponer: number;
   precioUnitario: number;
   subtotal: number;
+  /** Lo que salió en la factura (PROV-006, D2); 0 mientras el pedido no se factura. */
+  cantidadFacturada: number;
+  /** Renglón que no estaba en el pedido y se sumó al facturar (cantidad pedida 0). */
+  agregadoAlFacturar: boolean;
 }
 
 export interface EventoPedido {
@@ -66,6 +73,21 @@ export interface EventoPedido {
   visibleTienda: boolean;
   comprobanteId: number | null;
   repartoId: number | null;
+}
+
+/** La factura (o el comprobante) de un pedido facturado (PROV-006, D10). */
+export interface VentaDelPedido {
+  comprobanteId: number;
+  /** "0001-00000123" con CAE; el número interno si no. */
+  numero: string;
+  /** "Factura A", "Presupuesto"… */
+  tipo: string;
+  total: number;
+  fecha: string;
+  facturadoPor: string | null;
+  link: string | null;
+  /** ARCA todavía no la autorizó (o se está corrigiendo): el aviso sale cuando esté lista. */
+  facturaPendiente: boolean;
 }
 
 /** Detalle de un pedido (`GET /api/portal-proveedor/pedidos?Id=`). */
@@ -101,8 +123,28 @@ export interface PedidoDetalle {
   fechaAceptacion: string | null;
   creadoPor: AutorPedido;
   aceptadoPor: AutorPedido | null;
+  reserva: { venceEn: string | null; vencida: boolean };
+  venta: VentaDelPedido | null;
+  /** Texto listo para WhatsApp; solo en un pedido facturado cuya factura no está pendiente. */
+  textoAviso: string | null;
   renglones: RenglonPedido[];
   lineaDeTiempo: EventoPedido[];
+}
+
+/** Respuesta de `VOLVER_A_RESERVAR` (PROV-006, D13). */
+export interface ResultadoVolverAReservar {
+  estado: string;
+  id: number;
+  numeroTexto: string;
+  reservaVenceEn: string | null;
+  renglones: {
+    articuloId: number;
+    descripcion: string;
+    cantidad: number;
+    reservada: number;
+    aReponer: number;
+  }[];
+  hayAReponer: boolean;
 }
 
 /** Un problema que impide guardar el pedido interno. */
@@ -203,6 +245,9 @@ const TEXTO_ACCION: Record<string, string> = {
   ANULAR: "Pedido anulado",
   COBRO_REGISTRADO: "Cobro registrado",
   FECHA_ENTREGA: "Fecha de entrega",
+  RESERVA_VENCIDA: "Reserva vencida",
+  VOLVER_A_RESERVAR: "Se volvió a reservar",
+  AVISO_FACTURA: "Aviso de la factura",
 };
 
 /** "ARMAR_CARGA" → "Armar carga" para las acciones sin texto propio. */
@@ -213,9 +258,10 @@ export function textoAccion(accion: string): string {
   return legible.charAt(0).toUpperCase() + legible.slice(1);
 }
 
-export const COLOR_ESTADO: Record<EstadoPedido, "warning" | "primary" | "danger" | "default"> = {
+export const COLOR_ESTADO: Record<EstadoPedido, "warning" | "primary" | "success" | "danger" | "default"> = {
   EN_REVISION: "warning",
   PENDIENTE: "primary",
+  FACTURADO: "success",
   RECHAZADO: "danger",
   CANCELADO: "default",
 };
@@ -239,6 +285,22 @@ export function formatearFechaHora(valor: string | Date | null | undefined): str
     hour12: false,
   });
   return `${dia} ${hora}`;
+}
+
+/**
+ * Día y mes en hora Argentina ("05/12") para las reservas; "—" si falta o es inválida. El
+ * servidor corre en UTC: acá siempre se convierte (AGENTS.md, fechas).
+ */
+export function formatearDiaMes(valor: string | Date | null | undefined): string {
+  if (!valor) return "—";
+  const fecha = new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return "—";
+  // es-AR sin año da "5/12"; en-GB siempre da dos dígitos ("05/12")
+  return fecha.toLocaleDateString("en-GB", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    day: "2-digit",
+    month: "2-digit",
+  });
 }
 
 /** Cantidad sin ceros de más ("3", "2,5"). */

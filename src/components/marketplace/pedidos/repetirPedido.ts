@@ -29,6 +29,18 @@ export interface ResultadoAjuste {
   noDisponibles: string[];
 }
 
+/**
+ * Qué se repite de un pedido (D10, D21): lo que la tienda pidió (`cantidad`), aunque se haya
+ * facturado menos. Los renglones que agregó el proveedor al facturar (pedido 0) no se repiten.
+ */
+export function renglonesParaRepetir(
+  renglones: ReadonlyArray<{ articuloId: number; cantidad: number }>,
+): RenglonRepetido[] {
+  return renglones
+    .filter((r) => r.cantidad > 0)
+    .map((r) => ({ articuloId: r.articuloId, cantidad: r.cantidad }));
+}
+
 /** La cantidad válida más cercana por arriba: desde el mínimo y de a múltiplo. */
 export function cantidadAjustada(cantidad: number, minimo: number, multiplo: number): number {
   const paso = Math.max(Math.trunc(multiplo) || 1, 1);

@@ -5,25 +5,32 @@
  * estado, motivo del rechazo, forma de entrega, renglones con lo pedido, lo reservado y lo
  * que quedó "a reponer", la línea de tiempo (solo lo que ve la tienda), "Cancelar pedido"
  * (solo en revisión o pendiente) y "Repetir pedido".
+ * SPEC-PROV-006 (D10, D11): con el pedido facturado, la factura con su link (o "se está
+ * corrigiendo"), lo facturado frente a lo pedido con los agregados, y el aviso de reserva vencida.
  */
 import { useState } from "react";
 import Link from "next/link";
 import { Button, Chip, Skeleton } from "@heroui/react";
-import { AlertTriangle, ArrowLeft, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ExternalLink, FileText, XCircle } from "lucide-react";
 import {
   usePedidoTienda,
   usePuedeEscribirMarketplace,
   type PedidoTiendaDetalleDto,
 } from "@/hooks/useMarketplace";
 import { formatearPesos } from "@/lib/pedidos/numero";
-import { formatearFechaHora } from "../presentacion";
+import { formatearFecha, formatearFechaHora } from "../presentacion";
 import { nombreUnidadVenta } from "../TarjetaCatalogo";
 import { BotonRepetirPedido } from "./BotonRepetirPedido";
 import { CancelarPedidoModal } from "./CancelarPedidoModal";
 import {
+  AVISO_RESERVA_VENCIDA,
   colorEstadoPedido,
+  diferenciaFacturado,
   sePuedeCancelarPedido,
+  TEXTO_DIFERENCIA,
+  TEXTO_FACTURA_CORRIGIENDO,
   textoCondicionPago,
+  type DiferenciaFacturado,
 } from "./presentacion";
 
 export const URL_MIS_PEDIDOS = "/compras/marketplace/pedidos";
@@ -55,6 +62,114 @@ function textoEntrega(pedido: PedidoTiendaDetalleDto): string {
         pedido.sucursalEntrega.direccion ? `, ${pedido.sucursalEntrega.direccion}` : ""
       }`
     : "Reparto";
+}
+
+/** Clases de la celda "Facturado" según la diferencia con lo pedido. */
+const CLASE_DIFERENCIA: Record<DiferenciaFacturado, string> = {
+  IGUAL: "",
+  AGREGADO: "text-[#0066FF]",
+  MENOS: "text-amber-700",
+  MAS: "text-sky-700",
+  SIN_FACTURAR: "text-rose-700",
+};
+
+/** La factura del pedido: tipo, número, total, fecha y "Ver factura" (D10). */
+function TarjetaFactura({ factura }: { factura: NonNullable<PedidoTiendaDetalleDto["factura"]> }) {
+  return (
+    <section
+      data-testid="tarjeta-factura"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4"
+    >
+      <div className="flex min-w-0 items-start gap-3">
+        <FileText size={20} className="mt-0.5 shrink-0 text-emerald-700" aria-hidden />
+        <div className="min-w-0">
+          <p className="font-extrabold text-slate-800">
+            {factura.tipo} {factura.numero}
+          </p>
+          <p className="text-sm text-slate-600">
+            {formatearPesos(factura.total)} · {formatearFecha(factura.fecha)}
+          </p>
+          {factura.corrigiendo && (
+            <p role="status" className="mt-1 text-sm font-medium text-amber-800">
+              {TEXTO_FACTURA_CORRIGIENDO}
+            </p>
+          )}
+        </div>
+      </div>
+      {!factura.corrigiendo && factura.link && (
+        <Button
+          as="a"
+          href={factura.link}
+          target="_blank"
+          rel="noopener noreferrer"
+          color="primary"
+          startContent={<ExternalLink size={16} aria-hidden />}
+        >
+          Ver factura
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** Lo facturado frente a lo pedido, con los agregados y las diferencias marcadas (D10). */
+function TablaFacturado({ pedido }: { pedido: PedidoTiendaDetalleDto }) {
+  return (
+    <div className="overflow-x-auto">
+      <table data-testid="tabla-facturado" className="w-full min-w-[520px] text-sm">
+        <thead>
+          <tr className="border-b border-slate-100 text-left text-xs uppercase text-slate-400">
+            <th className="py-2 pr-2 font-bold">Artículo</th>
+            <th className="px-2 text-right font-bold">Pedido</th>
+            <th className="px-2 text-right font-bold">Facturado</th>
+            <th className="pl-2 text-right font-bold">Precio</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pedido.renglones.map((r) => {
+            const diferencia = diferenciaFacturado(r);
+            return (
+              <tr
+                key={r.id}
+                data-diferencia={diferencia}
+                className={`border-b border-slate-50 last:border-b-0 ${
+                  diferencia === "IGUAL" ? "" : "bg-slate-50/60"
+                }`}
+              >
+                <td className="py-2 pr-2">
+                  <p className="break-words font-bold text-slate-800">{r.descripcion}</p>
+                  <p className="text-xs text-slate-400">{nombreUnidadVenta(r.unidadVenta)}</p>
+                  {diferencia !== "IGUAL" && (
+                    <span className={`text-xs font-bold ${CLASE_DIFERENCIA[diferencia]}`}>
+                      {TEXTO_DIFERENCIA[diferencia]}
+                    </span>
+                  )}
+                </td>
+                <td className="px-2 text-right">{r.agregadoAlFacturar ? "—" : r.cantidad}</td>
+                <td className={`px-2 text-right font-bold ${CLASE_DIFERENCIA[diferencia]}`}>
+                  {r.cantidadFacturada}
+                </td>
+                <td className="pl-2 text-right">{formatearPesos(r.precioUnitario)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={3} className="pt-3 text-right text-sm font-bold text-slate-600">
+              {pedido.factura ? "Total facturado" : "Total con IVA"}
+            </td>
+            <td
+              data-testid="total-pedido"
+              className="pl-2 pt-3 text-right text-base font-extrabold text-[#0066FF]"
+            >
+              {formatearPesos(pedido.factura ? pedido.factura.total : pedido.total)}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
 }
 
 export default function DetallePedido({ id }: { id: number }) {
@@ -94,6 +209,7 @@ export default function DetallePedido({ id }: { id: number }) {
   }
 
   const pendiente = pedido.estado === "PENDIENTE";
+  const facturado = pedido.estado === "FACTURADO";
   const cancelable = puedeEscribir && sePuedeCancelarPedido(pedido.estado);
 
   return (
@@ -130,6 +246,16 @@ export default function DetallePedido({ id }: { id: number }) {
             className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800"
           >
             El proveedor tiene que revisar el pedido antes de aceptarlo. Todavía no reservó nada.
+          </p>
+        )}
+
+        {pedido.reservaVencida && (
+          <p
+            role="status"
+            data-testid="aviso-reserva-vencida"
+            className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800"
+          >
+            {AVISO_RESERVA_VENCIDA}
           </p>
         )}
 
@@ -178,6 +304,8 @@ export default function DetallePedido({ id }: { id: number }) {
         </div>
       </section>
 
+      {facturado && pedido.factura && <TarjetaFactura factura={pedido.factura} />}
+
       <section className="rounded-2xl border border-slate-200 bg-white p-4">
         <h3 className="mb-2 text-sm font-extrabold uppercase tracking-wide text-slate-500">
           Artículos
@@ -187,52 +315,56 @@ export default function DetallePedido({ id }: { id: number }) {
             Hay artículos sin reserva: el proveedor los repone y te los entrega cuando los tenga.
           </p>
         )}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-sm">
-            <thead>
-              <tr className="border-b border-slate-100 text-left text-xs uppercase text-slate-400">
-                <th className="py-2 pr-2 font-bold">Artículo</th>
-                <th className="px-2 text-right font-bold">Pedido</th>
-                <th className="px-2 text-right font-bold">Reservado</th>
-                <th className="px-2 text-right font-bold">A reponer</th>
-                <th className="px-2 text-right font-bold">Precio</th>
-                <th className="pl-2 text-right font-bold">Subtotal</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pedido.renglones.map((r) => (
-                <tr key={r.id} className="border-b border-slate-50 last:border-b-0">
-                  <td className="py-2 pr-2">
-                    <p className="break-words font-bold text-slate-800">{r.descripcion}</p>
-                    <p className="text-xs text-slate-400">{nombreUnidadVenta(r.unidadVenta)}</p>
-                  </td>
-                  <td className="px-2 text-right">{r.cantidad}</td>
-                  <td className="px-2 text-right">{pendiente ? r.reservada : "—"}</td>
-                  <td
-                    className={`px-2 text-right ${r.aReponer > 0 ? "font-bold text-amber-700" : ""}`}
-                  >
-                    {r.aReponer > 0 ? r.aReponer : "—"}
-                  </td>
-                  <td className="px-2 text-right">{formatearPesos(r.precioUnitario)}</td>
-                  <td className="pl-2 text-right font-bold">{formatearPesos(r.subtotal)}</td>
+        {facturado ? (
+          <TablaFacturado pedido={pedido} />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-xs uppercase text-slate-400">
+                  <th className="py-2 pr-2 font-bold">Artículo</th>
+                  <th className="px-2 text-right font-bold">Pedido</th>
+                  <th className="px-2 text-right font-bold">Reservado</th>
+                  <th className="px-2 text-right font-bold">A reponer</th>
+                  <th className="px-2 text-right font-bold">Precio</th>
+                  <th className="pl-2 text-right font-bold">Subtotal</th>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan={5} className="pt-3 text-right text-sm font-bold text-slate-600">
-                  Total con IVA
-                </td>
-                <td
-                  data-testid="total-pedido"
-                  className="pl-2 pt-3 text-right text-base font-extrabold text-[#0066FF]"
-                >
-                  {formatearPesos(pedido.total)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {pedido.renglones.map((r) => (
+                  <tr key={r.id} className="border-b border-slate-50 last:border-b-0">
+                    <td className="py-2 pr-2">
+                      <p className="break-words font-bold text-slate-800">{r.descripcion}</p>
+                      <p className="text-xs text-slate-400">{nombreUnidadVenta(r.unidadVenta)}</p>
+                    </td>
+                    <td className="px-2 text-right">{r.cantidad}</td>
+                    <td className="px-2 text-right">{pendiente ? r.reservada : "—"}</td>
+                    <td
+                      className={`px-2 text-right ${r.aReponer > 0 ? "font-bold text-amber-700" : ""}`}
+                    >
+                      {r.aReponer > 0 ? r.aReponer : "—"}
+                    </td>
+                    <td className="px-2 text-right">{formatearPesos(r.precioUnitario)}</td>
+                    <td className="pl-2 text-right font-bold">{formatearPesos(r.subtotal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={5} className="pt-3 text-right text-sm font-bold text-slate-600">
+                    Total con IVA
+                  </td>
+                  <td
+                    data-testid="total-pedido"
+                    className="pl-2 pt-3 text-right text-base font-extrabold text-[#0066FF]"
+                  >
+                    {formatearPesos(pedido.total)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4">

@@ -1,15 +1,29 @@
 "use client";
 
 /**
- * Detalle de un pedido del proveedor (SPEC-PROV-005, §5.4, D8, D17, D19): cliente, tienda y
- * sucursal de entrega, condición de pago, renglones (pedido, reservado, a reponer), motivo
- * y detalle de la revisión, línea de tiempo completa y las acciones "Aceptar", "Rechazar" y
- * "Cambiar a retiro/reparto". Escribir pide `pedidos_b2b:set`.
+ * Detalle de un pedido del proveedor (SPEC-PROV-005, §5.4, D8, D17, D19; SPEC-PROV-006, D10,
+ * D11, D13, D17): cliente, tienda y sucursal de entrega, condición de pago, renglones (pedido,
+ * reservado, a reponer; en un pedido facturado, pedido frente a facturado), motivo y detalle de
+ * la revisión, la factura con su link, la reserva (vence o vencida, con "Volver a reservar"),
+ * línea de tiempo completa y las acciones "Aceptar", "Generar venta", "Rechazar", "Cambiar a
+ * retiro/reparto" y "Compartir aviso". Escribir pide `pedidos_b2b:set`.
  */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button, Chip, addToast } from "@heroui/react";
-import { AlertTriangle, ArrowLeft, Check, Truck, Store, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  ExternalLink,
+  Receipt,
+  RefreshCw,
+  Share2,
+  Store,
+  Truck,
+  XCircle,
+} from "lucide-react";
 import { useCurrency } from "@/hooks/useCurrency";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { usePerfilProveedor } from "@/components/portal-proveedor/usePerfilProveedor";
@@ -22,6 +36,7 @@ import {
   TEXTO_MOTIVO_REVISION,
   TEXTO_ORIGEN,
   formatearCantidad,
+  formatearDiaMes,
   formatearFechaHora,
   type PedidoDetalle as PedidoDetalleDto,
 } from "./tipos";
@@ -30,6 +45,7 @@ import {
   useCambiarFormaEntrega,
   usePedidoDetalle,
   usePermisoPedidos,
+  useVolverAReservar,
 } from "./usePedidosProveedor";
 
 function Tarjeta({ titulo, children }: { titulo: string; children: ReactNode }) {
@@ -47,6 +63,127 @@ function Dato({ etiqueta, valor }: { etiqueta: string; valor?: string | null }) 
       <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{etiqueta}</p>
       <p className="mt-0.5 break-words text-sm font-medium text-slate-700">{valor?.trim() ? valor : "—"}</p>
     </div>
+  );
+}
+
+/**
+ * Pedido frente a facturado (PROV-006, D2): marca "Agregado" en lo que se sumó al facturar y
+ * resalta lo que salió distinto de lo pedido.
+ */
+function TablaFacturado({ pedido }: { pedido: PedidoDetalleDto }) {
+  const currency = useCurrency();
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[520px] text-left text-sm">
+        <thead>
+          <tr className="border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            <th className="py-2 pr-3">Artículo</th>
+            <th className="px-3 py-2 text-right">Pedido</th>
+            <th className="px-3 py-2 text-right">Facturado</th>
+            <th className="px-3 py-2 text-right">Precio del pedido</th>
+            <th className="py-2 pl-3 text-right">Subtotal del pedido</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pedido.renglones.map((r) => {
+            const distinto = r.cantidadFacturada !== r.cantidad;
+            return (
+              <tr key={r.id} className="border-b border-slate-50 align-top">
+                <td className="py-2 pr-3">
+                  <span className="font-semibold text-slate-800">{r.descripcion}</span>
+                  {r.agregadoAlFacturar && (
+                    <Chip size="sm" variant="flat" color="secondary" className="ml-2 align-middle">
+                      Agregado
+                    </Chip>
+                  )}
+                  <span className="block text-[11px] text-slate-400">
+                    Cód. {r.codigo} · {r.unidad}
+                    {r.unidadesPorBulto > 1 ? ` (${r.unidadesPorBulto} u.)` : ""}
+                  </span>
+                </td>
+                <td className="px-3 py-2 text-right font-medium text-slate-700">
+                  {r.agregadoAlFacturar ? "—" : formatearCantidad(r.cantidad)}
+                </td>
+                <td
+                  className={
+                    distinto
+                      ? "bg-amber-50 px-3 py-2 text-right font-bold text-amber-700"
+                      : "px-3 py-2 text-right font-medium text-slate-700"
+                  }
+                  data-diferencia={distinto ? "true" : undefined}
+                >
+                  {formatearCantidad(r.cantidadFacturada)}
+                </td>
+                <td className="px-3 py-2 text-right text-slate-700">{formatCurrency(r.precioUnitario, currency)}</td>
+                <td className="py-2 pl-3 text-right font-medium text-slate-800">
+                  {formatCurrency(r.subtotal, currency)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={4} className="pt-3 text-right text-sm font-bold text-slate-500">
+              Total del pedido (con IVA)
+            </td>
+            <td className="pt-3 text-right text-base font-extrabold text-slate-900">
+              {formatCurrency(pedido.total, currency)}
+            </td>
+          </tr>
+          {pedido.venta && (
+            <tr>
+              <td colSpan={4} className="pt-1 text-right text-sm font-bold text-slate-500">
+                Total facturado
+              </td>
+              <td className="pt-1 text-right text-base font-extrabold text-slate-900">
+                {formatCurrency(pedido.venta.total, currency)}
+              </td>
+            </tr>
+          )}
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+/** La factura del pedido (PROV-006, D10): tipo, número, total, fecha, quién facturó y el link. */
+function TarjetaFactura({ pedido }: { pedido: PedidoDetalleDto }) {
+  const currency = useCurrency();
+  const venta = pedido.venta;
+  if (!venta) return null;
+  return (
+    <Tarjeta titulo="Factura">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-base font-extrabold text-slate-900">
+              {venta.tipo} {venta.numero}
+            </p>
+            <p className="text-xs text-slate-500">
+              {formatearFechaHora(venta.fecha)}
+              {venta.facturadoPor ? ` · Facturado por ${venta.facturadoPor}` : ""}
+            </p>
+          </div>
+          <p className="text-lg font-extrabold text-slate-900">{formatCurrency(venta.total, currency)}</p>
+        </div>
+        {venta.link && (
+          <a
+            href={venta.link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex w-fit items-center gap-1 text-sm font-bold text-[#0066FF] hover:underline"
+          >
+            <ExternalLink size={14} aria-hidden /> Ver factura
+          </a>
+        )}
+        {venta.facturaPendiente && (
+          <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            La factura se está autorizando/corrigiendo en ARCA: el aviso sale cuando esté autorizada.
+          </p>
+        )}
+      </div>
+    </Tarjeta>
   );
 }
 
@@ -125,6 +262,8 @@ export function PedidoDetalle({ id }: { id: number }) {
   const permiteRetiro = perfil.isError || (perfil.data?.perfil.permiteRetiro ?? false);
   const aceptar = useAceptarPedido();
   const cambiarEntrega = useCambiarFormaEntrega();
+  const volverAReservar = useVolverAReservar();
+  const router = useRouter();
   const [rechazando, setRechazando] = useState(false);
 
   if (isLoading) {
@@ -188,6 +327,35 @@ export function PedidoDetalle({ id }: { id: number }) {
     }
   };
 
+  /** "Volver a reservar" (D13): reserva lo que alcance; lo que no, queda a reponer. */
+  const reservarDeNuevo = async () => {
+    try {
+      const r = await volverAReservar.mutateAsync(pedido.id);
+      const faltantes = r.renglones
+        .filter((x) => x.aReponer > 0)
+        .map((x) => `${x.descripcion} (${formatearCantidad(x.aReponer)})`);
+      addToast({
+        title: "Reserva renovada",
+        description: r.hayAReponer
+          ? `Quedó a reponer: ${faltantes.join(", ")}.`
+          : `${pedido.numeroTexto} quedó reservado hasta el ${formatearDiaMes(r.reservaVenceEn)}.`,
+        color: r.hayAReponer ? "warning" : "success",
+      });
+    } catch (e) {
+      addToast({
+        title: "No se pudo volver a reservar",
+        description: e instanceof Error ? e.message : undefined,
+        color: "danger",
+      });
+    }
+  };
+
+  /** "Compartir aviso" (D17): abre WhatsApp con el texto ya armado por el servidor. */
+  const compartirAviso = () => {
+    if (!pedido.textoAviso) return;
+    window.open(`https://wa.me/?text=${encodeURIComponent(pedido.textoAviso)}`, "_blank", "noopener,noreferrer");
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 pb-8 sm:px-6">
       <Link
@@ -212,8 +380,25 @@ export function PedidoDetalle({ id }: { id: number }) {
           </p>
         </div>
 
+        {pedido.estado === "FACTURADO" && pedido.textoAviso && (
+          <Button
+            variant="flat"
+            startContent={<Share2 size={16} aria-hidden />}
+            onPress={compartirAviso}
+          >
+            Compartir aviso
+          </Button>
+        )}
+
         {puedeEscribir && abierto && (
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              className="bg-[#FF6100] font-bold text-white"
+              startContent={<Receipt size={16} aria-hidden />}
+              onPress={() => router.push(`/ventas?pedido=${pedido.id}`)}
+            >
+              Generar venta
+            </Button>
             {pedido.estado === "EN_REVISION" && (
               <Button
                 className="bg-linear-to-r from-[#0066ff] to-[#0050cb] font-bold text-white"
@@ -263,6 +448,36 @@ export function PedidoDetalle({ id }: { id: number }) {
           </div>
         </div>
       )}
+      {pedido.estado === "PENDIENTE" && pedido.reserva.vencida && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-900"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle size={20} className="mt-0.5 shrink-0" aria-hidden />
+            <div>
+              <p className="text-sm font-bold">Reserva vencida el {formatearDiaMes(pedido.reserva.venceEn)}</p>
+              <p className="mt-0.5 text-sm">La mercadería volvió al stock disponible. Podés reservarla de nuevo.</p>
+            </div>
+          </div>
+          {puedeEscribir && (
+            <Button
+              color="danger"
+              variant="flat"
+              startContent={!volverAReservar.isPending && <RefreshCw size={16} aria-hidden />}
+              isLoading={volverAReservar.isPending}
+              onPress={reservarDeNuevo}
+            >
+              Volver a reservar
+            </Button>
+          )}
+        </div>
+      )}
+      {pedido.estado === "PENDIENTE" && !pedido.reserva.vencida && pedido.reserva.venceEn && (
+        <p className="text-sm font-medium text-slate-500">
+          Reserva hasta el {formatearDiaMes(pedido.reserva.venceEn)}
+        </p>
+      )}
       {pedido.estado === "RECHAZADO" && (
         <div role="status" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-900">
           <p className="text-sm font-bold">Rechazado</p>
@@ -309,8 +524,10 @@ export function PedidoDetalle({ id }: { id: number }) {
         </Tarjeta>
       </div>
 
+      <TarjetaFactura pedido={pedido} />
+
       <Tarjeta titulo="Artículos">
-        <TablaRenglones pedido={pedido} />
+        {pedido.estado === "FACTURADO" ? <TablaFacturado pedido={pedido} /> : <TablaRenglones pedido={pedido} />}
       </Tarjeta>
 
       <Tarjeta titulo="Línea de tiempo">

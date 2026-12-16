@@ -3,8 +3,9 @@
  * D11, D12, D17, D19, D20, R2, R4).
  *
  * - GET: pedidos de la tienda, paginados (`?estado=&proveedorId=&page=&limit=`).
- *   Con `?Id=` devuelve el detalle: renglones (pedido, reservado, a reponer), estado y
- *   la línea de tiempo con solo los eventos `VisibleTienda`, sin nombres de empleados.
+ *   Con `?Id=` devuelve el detalle: renglones (pedido, reservado, a reponer, facturado),
+ *   estado, la factura (SPEC-PROV-006 D10) y la línea de tiempo con solo los eventos
+ *   `VisibleTienda`, sin nombres de empleados. Nunca expone quién facturó ni notas internas.
  * - POST: envía el pedido (`enviarPedido`).
  * - PATCH: `{ id, accion: "CANCELAR" }` cancela un pedido de la tienda (`cancelarPedido`).
  *
@@ -23,6 +24,12 @@ import { createPaginationResponse } from "@/lib/pagination";
 import { nombreDelProveedor } from "@/lib/pedidos/carrito";
 import { cancelarPedido, enviarPedido } from "@/lib/pedidos/crearPedido";
 import { resumenPedido, textoEstado } from "@/lib/pedidos/estado";
+import {
+  linkDeLaFactura,
+  numeroDeLaFactura,
+  SELECT_COMPROBANTE_PEDIDO,
+  tipoDeLaFactura,
+} from "@/lib/pedidos/facturaDelPedido";
 import { formatearNumeroPedido } from "@/lib/pedidos/numero";
 import {
   enviarPedidoSchema,
@@ -59,6 +66,11 @@ function reservaDelRenglon(estado: EstadoPedidoB2B, d: DetalleGuardado) {
   return { cantidad, reservada, aReponer };
 }
 
+/** La reserva del pedido ya venció y se liberó (D11): solo en un pedido `PENDIENTE`. */
+function reservaVencida(p: { Estado: EstadoPedidoB2B; ReservaVencida: boolean }): boolean {
+  return p.Estado === "PENDIENTE" && p.ReservaVencida;
+}
+
 /** Texto de la línea de tiempo: la tienda ve al proveedor por su nombre, nunca a un empleado (D19). */
 function textoEvento(accion: AccionPedidoB2B, origen: OrigenPedidoB2B, proveedor: string): string {
   switch (accion) {
@@ -72,6 +84,8 @@ function textoEvento(accion: AccionPedidoB2B, origen: OrigenPedidoB2B, proveedor
       return `${proveedor} rechazó el pedido`;
     case "CANCELAR":
       return "Cancelaste el pedido";
+    case "FACTURAR":
+      return `${proveedor} facturó el pedido`;
     default:
       return `${proveedor}: ${accion.toLowerCase().replace(/_/g, " ")}`;
   }
@@ -120,6 +134,9 @@ export async function GET(req: NextRequest) {
           MotivoRechazo: true,
           FechaCreacion: true,
           FechaAceptacion: true,
+          ReservaVencida: true,
+          AvisoFacturaPendiente: true,
+          ComprobanteVenta: { select: SELECT_COMPROBANTE_PEDIDO },
           SucursalEntrega: { select: { Id: true, Nombre: true, Direccion: true } },
           Deposito: { select: { Id: true, Nombre: true, Direccion: true } },
           Detalles: {
@@ -133,6 +150,8 @@ export async function GET(req: NextRequest) {
               UnidadesPorBultoSnapshot: true,
               CantidadPedida: true,
               CantidadReservada: true,
+              CantidadFacturada: true,
+              AgregadoAlFacturar: true,
               PrecioUnitario: true,
               Subtotal: true,
               Articulo: { select: { DescuentaStock: true } },
@@ -155,6 +174,23 @@ export async function GET(req: NextRequest) {
       if (!pedido) throw createError.notFound("Pedido no encontrado");
 
       const proveedor = await nombreDelProveedor(prisma, pedido.ProveedorTenantId);
+
+      // D10: la factura. Mientras ARCA no la autorice y el aviso esté pendiente, "se está
+      // corrigiendo" y sin link. Nada interno del proveedor (quién facturó, notas).
+      const comprobante = pedido.ComprobanteVenta;
+      const corrigiendo = pedido.Estado === "FACTURADO" && pedido.AvisoFacturaPendiente;
+      const factura = comprobante
+        ? {
+            numero: numeroDeLaFactura(comprobante),
+            tipo: tipoDeLaFactura(comprobante),
+            total: Number(comprobante.Total),
+            fecha: comprobante.Fecha,
+            link: corrigiendo
+              ? null
+              : await linkDeLaFactura(comprobante, pedido.ProveedorTenantId, req.nextUrl.origin),
+            corrigiendo,
+          }
+        : null;
       const renglones = pedido.Detalles.map((d) => ({
         id: Number(d.Id),
         articuloId: Number(d.ArticuloId),
@@ -162,6 +198,8 @@ export async function GET(req: NextRequest) {
         descripcion: d.DescripcionSnapshot,
         unidadVenta: { nombre: d.NombreUnidadVentaSnapshot, unidades: d.UnidadesPorBultoSnapshot },
         ...reservaDelRenglon(pedido.Estado, d),
+        cantidadFacturada: Number(d.CantidadFacturada),
+        agregadoAlFacturar: d.AgregadoAlFacturar,
         precioUnitario: Number(d.PrecioUnitario),
         subtotal: Number(d.Subtotal),
       }));
@@ -183,6 +221,8 @@ export async function GET(req: NextRequest) {
         notas: pedido.NotasTienda,
         fechaCreacion: pedido.FechaCreacion,
         fechaAceptacion: pedido.FechaAceptacion,
+        reservaVencida: reservaVencida(pedido),
+        factura,
         sucursalEntrega: pedido.SucursalEntrega
           ? {
               id: Number(pedido.SucursalEntrega.Id),
@@ -209,8 +249,8 @@ export async function GET(req: NextRequest) {
           estadoNuevo: e.EstadoNuevo,
           estadoNuevoTexto: e.EstadoNuevo ? textoEstado(e.EstadoNuevo) : null,
           // La tienda ve el motivo de la revisión en el envío (decisión de Albano, spec 1.7.4);
-          // el alta interna no lleva detalle para la tienda
-          detalle: e.Accion === "CREAR_INTERNO" ? null : e.Detalle,
+          // el alta interna y la factura no llevan detalle para la tienda (la factura va en `factura`)
+          detalle: e.Accion === "CREAR_INTERNO" || e.Accion === "FACTURAR" ? null : e.Detalle,
         })),
       });
     }
@@ -239,6 +279,7 @@ export async function GET(req: NextRequest) {
           Total: true,
           MotivoRechazo: true,
           FechaCreacion: true,
+          ReservaVencida: true,
           Detalles: {
             select: {
               CantidadPedida: true,
@@ -268,6 +309,7 @@ export async function GET(req: NextRequest) {
       formaEntrega: f.FormaEntrega,
       total: Number(f.Total),
       cantidadRenglones: f.Detalles.length,
+      reservaVencida: reservaVencida(f),
       hayAReponer: f.Detalles.some((d) => reservaDelRenglon(f.Estado, d).aReponer > 0),
       fechaCreacion: f.FechaCreacion,
     }));

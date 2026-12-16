@@ -26,10 +26,19 @@
  * Invariante que se revisa después de CADA escenario (`afterEach`): la reserva del
  * artículo nunca es negativa, nunca supera el stock y es igual a la suma de lo reservado
  * en los renglones de los pedidos.
+ *
+ * SPEC-PROV-006 T07 (D18, R1, R2, R4, R5): se suman los escenarios 6 a 8 (facturar el mismo
+ * pedido dos veces a la vez, la tarea de reservas corrida dos veces a la vez y una venta de
+ * pedido que falla). Usan los mismos comercios y el mismo artículo; las ventas son
+ * PRESUPUESTOS (no fiscales, nunca van a ARCA) y la tarea de reservas se corre pedido por
+ * pedido con `liberarReservaVencida()` (NO la ruta del cron, que recorre los pedidos vencidos
+ * de TODOS los comercios de la base). Además de lo de arriba, la limpieza borra los
+ * `Comprobante_Presupuesto` de esas ventas.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { appendFileSync } from "node:fs";
 import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { createError } from "@/lib/errors/types";
 
 const ACTIVO = process.env.PEDIDOS_DB_TESTS === "1";
 const TIMEOUT = 600_000;
@@ -77,6 +86,9 @@ const M = {} as {
   crearVenta: typeof import("@/lib/ventas/crearVenta");
   servicios: typeof import("@/lib/services/comprobantes");
   handler: typeof import("@/lib/errors/handler");
+  facturar: typeof import("@/lib/pedidos/facturarPedido");
+  vencimiento: typeof import("@/lib/pedidos/vencimiento");
+  lock: typeof import("@/lib/db/lock");
 };
 
 // ---------------------------------------------------------------------------
@@ -215,6 +227,93 @@ function venderPOS(cantidad = 1) {
   );
 }
 
+type VentaCreada = Awaited<ReturnType<typeof import("@/lib/ventas/crearVenta").crearVenta>>;
+
+/** Dónde se fuerza una falla de la venta del pedido, ya adentro de la transacción. */
+type FallaForzada = "antesDeComprobante" | "alConfirmar";
+
+/**
+ * Factura un pedido como lo hace `POST /api/comprobantes` con `pedidoB2BId` (sin la ruta):
+ * `prepararVentaPedido()` -> `crearVenta()` -> `avisarFactura()`. La venta es un PRESUPUESTO
+ * (no fiscal: nunca va a ARCA) en efectivo, de `cantidad` unidades del artículo propio.
+ * `montoPago` permite que las formas de pago no sumen el total.
+ */
+function facturarPedidoPOS(
+  pedidoId: number,
+  opts: { cantidad?: number; montoPago?: number; fallar?: FallaForzada } = {},
+) {
+  const cantidad = opts.cantidad ?? 1;
+  const total = PRECIO * cantidad;
+  ventasHechas = true;
+  return correr<VentaCreada>(async () => {
+    // Un body nuevo por pedido: `crearVenta()` completa `iva` y `costo` sobre el mismo objeto
+    const datos = M.servicios.createComprobanteBaseSchema.parse({
+      tipoComprobante: TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+      clienteId: Number(F.clienteId),
+      descuento: 0,
+      detalles: [
+        {
+          articuloId: Number(F.articuloId),
+          codigo: "PROV005",
+          descripcion: "Artículo PROV-005",
+          cantidad,
+          precio: PRECIO,
+          iva: 21,
+          subtotal: total,
+          costo: 0,
+        },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: opts.montoPago ?? total }],
+    });
+    const preparada = await M.facturar.prepararVentaPedido(prisma, {
+      tenantId: F.proveedorId,
+      usuarioId: F.admin.id,
+      sucursalId: F.depositoId,
+      pedidoId,
+      datosVenta: datos,
+    });
+
+    let { opciones, alConfirmar } = preparada;
+    if (opts.fallar === "antesDeComprobante") {
+      // Corre el real (libera la reserva en la transacción) y recién después falla
+      const real = opciones.antesDeComprobante!;
+      opciones = {
+        ...opciones,
+        antesDeComprobante: async (tx) => {
+          await real(tx);
+          throw createError.conflict("Falla forzada de la prueba (después de antesDeComprobante)");
+        },
+      };
+    }
+    if (opts.fallar === "alConfirmar") {
+      // Corre el real (comprobante creado, pedido FACTURADO en la transacción) y recién después falla
+      const real = alConfirmar;
+      alConfirmar = async (tx, comprobante) => {
+        await real(tx, comprobante);
+        throw createError.conflict("Falla forzada de la prueba (después de alConfirmar)");
+      };
+    }
+
+    const venta = await M.crearVenta.crearVenta({
+      tenantId: F.proveedorId,
+      usuarioId: F.admin.id,
+      empleadoId: F.admin.empleadoId,
+      sucursalId: F.depositoId,
+      datos,
+      opciones,
+      alConfirmar,
+    });
+    // Después del commit; nunca lanza (como en la ruta)
+    await M.facturar.avisarFactura(prisma, {
+      pedidoId: preparada.pedido.id,
+      tenantId: F.proveedorId,
+      usuarioId: F.admin.id,
+      autorizado: M.facturar.facturaLista(venta.fiscal.estadoVisible),
+    });
+    return venta;
+  });
+}
+
 /** Indica si hay que limpiar lo que dejaron las ventas del POS. */
 let ventasHechas = false;
 
@@ -285,6 +384,9 @@ async function purgarVentas() {
   await prisma.detalleComprobante.deleteMany({ where: { TenantId: t } });
   await prisma.enlaceComprobante.deleteMany({ where: { TenantId: t } });
   await prisma.comprobante_Factura.deleteMany({ where: { Comprobante: { TenantId: t } } });
+  // Las ventas de pedido de las pruebas son presupuestos (T07)
+  await prisma.comprobante_Presupuesto.deleteMany({ where: { Comprobante: { TenantId: t } } });
+  await prisma.comprobante_Remito.deleteMany({ where: { Comprobante: { TenantId: t } } });
   await prisma.comprobante.deleteMany({ where: { TenantId: t } });
   await prisma.caja.deleteMany({ where: { TenantId: t } });
   await prisma.contador.deleteMany({ where: { TenantId: t } });
@@ -683,6 +785,9 @@ describe.skipIf(!ACTIVO)(
       M.crearVenta = await import("@/lib/ventas/crearVenta");
       M.servicios = await import("@/lib/services/comprobantes");
       M.handler = await import("@/lib/errors/handler");
+      M.facturar = await import("@/lib/pedidos/facturarPedido");
+      M.vencimiento = await import("@/lib/pedidos/vencimiento");
+      M.lock = await import("@/lib/db/lock");
 
       // Los pedidos de una corrida anterior se borran ANTES de tocar el fixture
       const previo = await prisma.tenant.findFirst({ where: { Nombre: NOMBRE_PROVEEDOR, Tipo: "PROVEEDOR" } });
@@ -1116,6 +1221,217 @@ describe.skipIf(!ACTIVO)(
         expect(s.reservada).toBe(pendientes.length * 2);
         expect(s.reservada).toBeGreaterThanOrEqual(0);
         expect(s.disponible).toBe(6 - pendientes.length * 2);
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    // SPEC-PROV-006 T07 (D18)
+    // -----------------------------------------------------------------------
+
+    /** Con caja abierta, envía un pedido PENDIENTE de `cantidad` con `stock` en el depósito. */
+    async function pedidoPendiente(stock: number, cantidad: number) {
+      await fijarStock(stock);
+      await abrirCaja();
+      const env = await enviar(cantidad);
+      expect(env.ok, JSON.stringify(env.body)).toBe(true);
+      expect(env.valor!.estado).toBe("PENDIENTE");
+      expect(await estadoStock()).toEqual({ stock, reservada: cantidad, disponible: stock - cantidad });
+      return env.valor!.id;
+    }
+
+    const acciones = (p: Awaited<ReturnType<typeof pedidoDe>>) => p.Eventos.map((e) => e.Accion);
+
+    // -----------------------------------------------------------------------
+    describe("6. Facturar el mismo pedido dos veces a la vez (D18, R2, R4)", () => {
+      it("queda una sola venta, la otra da 409 'ya fue facturado', el stock baja una vez y la reserva queda en 0", async () => {
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          const id = await pedidoPendiente(5, 2);
+
+          const res = await Promise.all([
+            facturarPedidoPOS(id, { cantidad: 2 }),
+            facturarPedidoPOS(id, { cantidad: 2 }),
+          ]);
+          anotar(`6a ronda ${ronda}, dos facturaciones del mismo pedido: ${resumen(res)}`);
+
+          const ganadoras = res.filter((r) => r.ok);
+          const perdedoras = res.filter((r) => !r.ok);
+          expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+          expect(perdedoras).toHaveLength(1);
+          expect(perdedoras[0].status, JSON.stringify(perdedoras[0].body)).toBe(409);
+          expect(JSON.stringify(perdedoras[0].body)).toContain("Este pedido ya fue facturado");
+
+          // Una sola venta
+          const venta = ganadoras[0].valor!.comprobante;
+          expect(await contarComprobantes()).toBe(1);
+
+          // El stock bajó una sola vez (R9) y la reserva quedó en 0 (R4)
+          expect(await estadoStock()).toEqual({ stock: 3, reservada: 0, disponible: 3 });
+
+          // El pedido quedó FACTURADO con la factura que ganó y una sola transición FACTURAR
+          const guardado = await pedidoDe(id);
+          expect(guardado.Estado).toBe("FACTURADO");
+          expect(guardado.ComprobanteVentaId).toBe(venta.Id);
+          expect(guardado.UsuarioFacturacionId).toBe(F.admin.id);
+          expect(guardado.FechaFacturacion).not.toBeNull();
+          expect(guardado.Detalles.map((d) => Number(d.CantidadReservada))).toEqual([0]);
+          expect(guardado.Detalles.map((d) => Number(d.CantidadFacturada))).toEqual([2]);
+          expect(acciones(guardado).filter((a) => a === "FACTURAR")).toHaveLength(1);
+        }
+      });
+
+      it("ráfaga de 3 facturaciones: una gana y las otras dan 409 (nunca 500), sin doble descuento", async () => {
+        const id = await pedidoPendiente(5, 2);
+        const res = await Promise.all([
+          facturarPedidoPOS(id, { cantidad: 2 }),
+          facturarPedidoPOS(id, { cantidad: 2 }),
+          facturarPedidoPOS(id, { cantidad: 2 }),
+        ]);
+        anotar(`6b ráfaga de 3 facturaciones del mismo pedido: ${resumen(res)}`);
+
+        expect(res.filter((r) => r.ok), JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+        for (const r of res.filter((x) => !x.ok)) {
+          expect(r.status, JSON.stringify(r.body)).toBe(409);
+          expect(JSON.stringify(r.body)).toContain("Este pedido ya fue facturado");
+        }
+        expect(await contarComprobantes()).toBe(1);
+        expect(await estadoStock()).toEqual({ stock: 3, reservada: 0, disponible: 3 });
+        const guardado = await pedidoDe(id);
+        expect(guardado.Estado).toBe("FACTURADO");
+        expect(acciones(guardado).filter((a) => a === "FACTURAR")).toHaveLength(1);
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    describe("7. La tarea de reservas corrida dos veces a la vez (D18, R5)", () => {
+      it("una sola liberación y un solo RESERVA_VENCIDA; el otro pedido conserva su reserva", async () => {
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          await fijarStock(5);
+          const a = await enviar(2);
+          const b = await enviar(1);
+          expect(a.ok && b.ok, JSON.stringify([a.body, b.body])).toBe(true);
+          expect(await estadoStock()).toEqual({ stock: 5, reservada: 3, disponible: 2 });
+
+          // El pedido A venció ayer; el B no vence (conserva el vencimiento del perfil)
+          await prisma.pedidoB2B.update({
+            where: { Id: BigInt(a.valor!.id) },
+            data: { ReservaVenceEn: new Date(Date.now() - 24 * 60 * 60 * 1000), ReservaVencida: false },
+          });
+
+          // Cada corrida abre su propia transacción, como el cron
+          const ahora = new Date();
+          const liberar = () =>
+            correr(() =>
+              prisma.$transaction(
+                async (tx) => {
+                  await M.lock.configurarTimeoutLocks(tx);
+                  return M.vencimiento.liberarReservaVencida(tx, a.valor!.id, ahora);
+                },
+                { timeout: 15_000, maxWait: 10_000 },
+              ),
+            );
+          const res = await Promise.all([liberar(), liberar()]);
+          anotar(`7a ronda ${ronda}, tarea de reservas dos veces a la vez: ${resumen(res)}`);
+
+          expect(res.every((r) => r.ok), JSON.stringify(res.map((r) => r.body))).toBe(true);
+          expect(res.filter((r) => r.valor?.liberado)).toHaveLength(1);
+
+          // Se liberó una sola vez: bajaron 2 de la reserva (si fueran dos veces, el pedido B se comería)
+          expect(await estadoStock()).toEqual({ stock: 5, reservada: 1, disponible: 4 });
+
+          const A = await pedidoDe(a.valor!.id);
+          expect(A.Estado).toBe("PENDIENTE");
+          expect(A.ReservaVencida).toBe(true);
+          expect(A.Detalles.map((d) => Number(d.CantidadReservada))).toEqual([0]);
+          expect(acciones(A).filter((x) => x === "RESERVA_VENCIDA")).toHaveLength(1);
+          expect(await prisma.pedidoB2BEvento.count({ where: { TenantId: F.proveedorId, Accion: "RESERVA_VENCIDA" } })).toBe(1);
+
+          const B = await pedidoDe(b.valor!.id);
+          expect(B.Estado).toBe("PENDIENTE");
+          expect(B.ReservaVencida).toBe(false);
+          expect(B.Detalles.map((d) => Number(d.CantidadReservada))).toEqual([1]);
+
+          // Una tercera corrida, ya sin carrera, tampoco repite nada
+          const otra = await liberar();
+          expect(otra.ok, JSON.stringify(otra.body)).toBe(true);
+          expect(otra.valor).toEqual({ liberado: false });
+          expect(await estadoStock()).toEqual({ stock: 5, reservada: 1, disponible: 4 });
+          expect(await prisma.pedidoB2BEvento.count({ where: { TenantId: F.proveedorId, Accion: "RESERVA_VENCIDA" } })).toBe(1);
+        }
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    describe("8. Una venta de pedido que falla no cambia nada (D18, R1)", () => {
+      /** El pedido sigue PENDIENTE con su reserva, el stock no bajó y no quedó ni comprobante ni cobro. */
+      async function verificarSinCambios(id: number, stock: number, cantidad: number) {
+        const guardado = await pedidoDe(id);
+        expect(guardado.Estado).toBe("PENDIENTE");
+        expect(guardado.ComprobanteVentaId).toBeNull();
+        expect(guardado.FechaFacturacion).toBeNull();
+        expect(guardado.UsuarioFacturacionId).toBeNull();
+        expect(guardado.ReservaVencida).toBe(false);
+        // Renglones: la reserva intacta, nada facturado y ningún renglón agregado
+        expect(guardado.Detalles).toHaveLength(1);
+        expect(guardado.Detalles.map((d) => Number(d.CantidadReservada))).toEqual([cantidad]);
+        expect(guardado.Detalles.map((d) => Number(d.CantidadFacturada))).toEqual([0]);
+        // Línea de tiempo: solo el alta
+        expect(acciones(guardado)).toEqual(["ENVIAR"]);
+        // Stock y reserva del depósito
+        expect(await estadoStock()).toEqual({ stock, reservada: cantidad, disponible: stock - cantidad });
+        // Ni comprobante, ni cobro, ni link
+        expect(await contarComprobantes()).toBe(0);
+        expect(await prisma.formaPago.count({ where: { TenantId: F.proveedorId } })).toBe(0);
+        expect(await prisma.enlaceComprobante.count({ where: { TenantId: F.proveedorId } })).toBe(0);
+      }
+
+      it("falla después de crear el comprobante y pasar el pedido a FACTURADO (alConfirmar): se revierte todo", async () => {
+        const id = await pedidoPendiente(5, 2);
+        const venta = await facturarPedidoPOS(id, { cantidad: 2, fallar: "alConfirmar" });
+        anotar(`8a falla en alConfirmar: ${venta.status} ${JSON.stringify(venta.body?.error?.message ?? venta.body)}`);
+        expect(venta.ok).toBe(false);
+        expect(venta.status).toBe(409);
+        expect(JSON.stringify(venta.body)).toContain("Falla forzada de la prueba");
+        await verificarSinCambios(id, 5, 2);
+
+        // El pedido sigue siendo facturable: el reintento sale bien y baja el stock una sola vez
+        const reintento = await facturarPedidoPOS(id, { cantidad: 2 });
+        expect(reintento.ok, JSON.stringify(reintento.body)).toBe(true);
+        expect(await estadoStock()).toEqual({ stock: 3, reservada: 0, disponible: 3 });
+        expect(await contarComprobantes()).toBe(1);
+        expect((await pedidoDe(id)).Estado).toBe("FACTURADO");
+      });
+
+      it("falla después de liberar la reserva (antesDeComprobante): la reserva liberada vuelve", async () => {
+        const id = await pedidoPendiente(5, 2);
+        const venta = await facturarPedidoPOS(id, { cantidad: 2, fallar: "antesDeComprobante" });
+        anotar(`8b falla en antesDeComprobante: ${venta.status} ${JSON.stringify(venta.body?.error?.message ?? venta.body)}`);
+        expect(venta.ok).toBe(false);
+        expect(venta.status).toBe(409);
+        expect(JSON.stringify(venta.body)).toContain("Falla forzada de la prueba");
+        await verificarSinCambios(id, 5, 2);
+      });
+
+      it("formas de pago que no suman el total: 400 y el pedido queda como estaba", async () => {
+        const id = await pedidoPendiente(5, 2);
+        const venta = await facturarPedidoPOS(id, { cantidad: 2, montoPago: 50 });
+        anotar(`8c formas de pago que no suman: ${venta.status} ${JSON.stringify(venta.body?.error?.message ?? venta.body)}`);
+        expect(venta.ok).toBe(false);
+        expect(venta.status).toBe(400);
+        expect(JSON.stringify(venta.body)).toMatch(/no coincide con el total/);
+        await verificarSinCambios(id, 5, 2);
+      });
+
+      it("más cantidad que el stock con la reserva propia: 400 'Stock insuficiente' y el pedido queda como estaba", async () => {
+        // Stock 2, todo reservado por este pedido: facturar 3 no alcanza ni con la reserva propia
+        const id = await pedidoPendiente(2, 2);
+        const venta = await facturarPedidoPOS(id, { cantidad: 3 });
+        anotar(`8d sin stock: ${venta.status} ${JSON.stringify(venta.body?.error?.message ?? venta.body)}`);
+        expect(venta.ok).toBe(false);
+        expect(venta.status).toBe(400);
+        expect(JSON.stringify(venta.body)).toMatch(/Stock insuficiente/);
+        await verificarSinCambios(id, 2, 2);
       });
     });
   },

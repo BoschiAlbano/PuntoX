@@ -3,7 +3,7 @@
 /**
  * "Mis pedidos" de la tienda (SPEC-PROV-005, §5.4, D9, D17, D20, D21): tabla paginada en el
  * servidor con filtros por estado y proveedor, el estado ("En revisión del proveedor",
- * "Pendiente", "Rechazado: …"), la forma de entrega y las acciones Ver y Repetir pedido.
+ * "Pendiente", "Facturado", "Rechazado: …"), "Reserva vencida" (SPEC-PROV-006), la forma de entrega y las acciones Ver y Repetir pedido.
  * La búsqueda de texto filtra los pedidos de la página que se está viendo.
  */
 import { useCallback, useEffect, useMemo, useState, type Key } from "react";
@@ -24,6 +24,7 @@ import { BotonRepetirPedido } from "./BotonRepetirPedido";
 import {
   colorEstadoPedido,
   ESTADOS_FILTRO_PEDIDO,
+  TEXTO_RESERVA_VENCIDA,
   textoArticulos,
   textoFormaEntrega,
 } from "./presentacion";
@@ -90,6 +91,9 @@ export default function MisPedidos() {
           ? `${p.estadoTexto}: ${p.motivoRechazo}`
           : p.estadoTexto}
       </Chip>
+      {p.reservaVencida && (
+        <span className="text-xs font-bold text-amber-700">{TEXTO_RESERVA_VENCIDA}</span>
+      )}
       {p.hayAReponer && <span className="text-xs font-medium text-amber-700">Con artículos a reponer</span>}
     </div>
   );

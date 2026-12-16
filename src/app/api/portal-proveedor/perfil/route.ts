@@ -21,7 +21,7 @@ function exigirAdministrador(ctx: Pick<AuthContext, "isAdministrador" | "isSuper
   }
 }
 
-/** GET: perfil + datos de Configuracion + sucursales activas para el selector. */
+/** GET: perfil (con `diasVigenciaReserva`) + datos de Configuracion + sucursales activas para el selector. */
 export async function GET(req: NextRequest) {
   try {
     const ctx = await getAuthContext({ req, tipoComercio: "PROVEEDOR" });
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** PATCH { descripcion?, depositoPedidosId? }: actualiza solo lo que llega. */
+/** PATCH { descripcion?, depositoPedidosId?, …, diasVigenciaReserva? }: actualiza solo lo que llega. */
 export async function PATCH(req: NextRequest) {
   try {
     const ctx = await getAuthContext({ req, tipoComercio: "PROVEEDOR" });

@@ -40,7 +40,13 @@ const textoOpcional = (mensaje: string) =>
 
 export const CONDICIONES_PAGO = ["CTA_CTE", "CONTRA_ENTREGA", "ANTICIPADO"] as const;
 export const FORMAS_ENTREGA = ["REPARTO", "RETIRO"] as const;
-export const ESTADOS_PEDIDO = ["EN_REVISION", "PENDIENTE", "CANCELADO", "RECHAZADO"] as const;
+export const ESTADOS_PEDIDO = [
+  "EN_REVISION",
+  "PENDIENTE",
+  "CANCELADO",
+  "RECHAZADO",
+  "FACTURADO",
+] as const;
 export const ORIGENES_PEDIDO = ["MARKETPLACE", "INTERNO", "PREVENTISTA", "AUTOVENTA"] as const;
 
 const condicionPagoSchema = z.enum(CONDICIONES_PAGO, { message: "Condición de pago inválida" });
@@ -117,13 +123,25 @@ export const listarPedidosTiendaQuerySchema = z.object({
   limit: enteroQuery(100).default(10),
 });
 
-/** GET /api/portal-proveedor/pedidos: la bandeja (`?Id=` trae el detalle). */
+/** Booleano de la query: `"true"` / `"false"`; sin el parámetro, `false`. */
+const booleanoQuery = z
+  .enum(["true", "false"], { message: "Valor inválido" })
+  .optional()
+  .transform((valor) => valor === "true");
+
+/**
+ * GET /api/portal-proveedor/pedidos: la bandeja (`?Id=` trae el detalle).
+ * `porVencerHoy=true` (SPEC-PROV-006 D12): pendientes cuya reserva vence hoy.
+ * `paraVenta=true` (con `Id`, D1): lo que el POS precarga para facturar el pedido.
+ */
 export const listarPedidosProveedorQuerySchema = z.object({
   Id: idSchema.optional(),
   estado: estadosQuerySchema.optional(),
   origen: z.enum(ORIGENES_PEDIDO, { message: "Origen inválido" }).optional(),
   q: z.string().trim().max(100, { message: "La búsqueda es demasiado larga" }).optional(),
   clienteId: idSchema.optional(),
+  porVencerHoy: booleanoQuery,
+  paraVenta: booleanoQuery,
   page: enteroQuery(100_000).default(1),
   limit: enteroQuery(100).default(10),
 });
@@ -143,15 +161,16 @@ export const crearPedidoInternoSchema = z
 
 /** `?validar=true` del POST del pedido interno: devuelve los avisos sin guardar. */
 export const validarInternoQuerySchema = z.object({
-  validar: z
-    .enum(["true", "false"], { message: "Valor inválido" })
-    .optional()
-    .transform((valor) => valor === "true"),
+  validar: booleanoQuery,
 });
 
-/** PATCH /api/portal-proveedor/pedidos: aceptar, rechazar o cambiar la forma de entrega (D8, D17). */
+/**
+ * PATCH /api/portal-proveedor/pedidos: aceptar, rechazar, cambiar la forma de entrega
+ * (PROV-005 D8, D17) o volver a reservar un pedido con la reserva vencida (PROV-006 D13).
+ */
 export const modificarPedidoProveedorSchema = z.discriminatedUnion("accion", [
   z.object({ id: idSchema, accion: z.literal("ACEPTAR") }).strict(),
+  z.object({ id: idSchema, accion: z.literal("VOLVER_A_RESERVAR") }).strict(),
   z
     .object({
       id: idSchema,
