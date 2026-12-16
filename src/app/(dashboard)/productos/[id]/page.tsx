@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { Button, addToast } from "@heroui/react";
 import { ArrowLeft } from "lucide-react";
@@ -7,15 +8,26 @@ import ProductoForm from "@/components/productos/ProductoForm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Producto } from "@/lib/validations/producto.schema";
 import { handleError } from "@/lib/auth/errorHandler";
+import ConfirmarStockBajoModal, {
+  leerStockBajoComprometido,
+  type StockBajoComprometido,
+} from "@/components/productos/ConfirmarStockBajoModal";
+
+type DatosEdicion = Partial<Producto> & { confirmarBajoComprometido?: boolean };
 
 export default function EditarProductoPage() {
   const router = useRouter();
   const params = useParams();
   const id = params?.id as string;
   const queryClient = useQueryClient();
+  // D15: el guardado que el servidor frenó por dejar el stock debajo de lo reservado
+  const [pendiente, setPendiente] = useState<{
+    data: DatosEdicion;
+    aviso: StockBajoComprometido;
+  } | null>(null);
 
   const editMutation = useMutation({
-    mutationFn: async (data: Partial<Producto>) => {
+    mutationFn: async (data: DatosEdicion) => {
       const payload = { ...data, Id: Number(id) };
       const res = await fetch("/api/productos", {
         method: "PATCH",
@@ -29,6 +41,7 @@ export default function EditarProductoPage() {
       return res.json();
     },
     onSuccess: () => {
+      setPendiente(null);
       addToast({
         title: "Éxito",
         description: "Producto actualizado correctamente",
@@ -40,7 +53,13 @@ export default function EditarProductoPage() {
       queryClient.invalidateQueries({ queryKey: ["global-search-products"] });
       router.back();
     },
-    onError: (error: any) => {
+    onError: (error: any, variables) => {
+      const aviso = leerStockBajoComprometido(error);
+      if (aviso) {
+        setPendiente({ data: variables, aviso });
+        return;
+      }
+      setPendiente(null);
       handleError(error, "Error al actualizar producto");
     },
   });
@@ -68,6 +87,17 @@ export default function EditarProductoPage() {
           onCancel={() => router.back()}
         />
       </div>
+
+      <ConfirmarStockBajoModal
+        isOpen={pendiente !== null}
+        aviso={pendiente?.aviso ?? null}
+        isLoading={editMutation.isPending}
+        onClose={() => setPendiente(null)}
+        onConfirm={() =>
+          pendiente &&
+          editMutation.mutate({ ...pendiente.data, confirmarBajoComprometido: true })
+        }
+      />
     </main>
   );
 }

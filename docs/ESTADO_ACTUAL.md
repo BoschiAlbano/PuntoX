@@ -1,18 +1,19 @@
 # 📍 Estado actual — PuntoX
 
-**Actualizado:** 15 de diciembre de 2026 (último commit: `3199719`, 15/12/2026, SPEC-PROV-003; SPEC-PROV-004 cerrada el 15/12/2026)
+**Actualizado:** 17 de diciembre de 2026 (último commit: `2891c15`, 15/12/2026, SPEC-PROV-004; SPEC-PROV-005 cerrada el 16/12/2026, pendiente del commit)
 **Versión:** `0.1.0` — pre-producción
 
 La foto de hoy: qué está terminado, cómo está la calidad y qué falta. Lo pendiente, ordenado por prioridad, está en [ROADMAP.md](ROADMAP.md); lo ya hecho, con fecha, en [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## 1. Verificación (14/12/2026)
+## 1. Verificación (16/12/2026)
 
 | Chequeo | Resultado |
 |---|---|
-| Tests unitarios (Vitest) | 🟢 **5497 verdes** (más 98 salteados) |
-| E2E fases 0–14 (Playwright, Chromium, 1 worker) | 🟢 **Suite completa del 15/12/2026 (cierre de SPEC-PROV-004): 203 pasaron, 1 salteado, 1 falló y 8 no corrieron** (el 4.5 no pasó del login en 25 s, demora de carga; repetida la fase 4: 13/13). Antes, **la del cierre de SPEC-PROV-003: 196 pasaron, 1 salteado, 2 fallaron y 9 no corrieron** por la serie (el 10.18 esperaba 16 módulos y la tienda ahora ve "Marketplace"; el 12.5c repetía un GET sin el header de sucursal: los dos tests corregidos); repetidas las fases 10 y 12 completas: 27/27. Antes, la del cierre de SPEC-CTA-001: 173 pasaron, 1 salteado, 2 fallaron por tiempo de carga (repetidas las fases 7 y 8: 36/36). Ver [TESTING.md](TESTING.md) |
+| Tests unitarios (Vitest) | 🟢 **7206 verdes** en 413 archivos (más 115 salteados), 16/12/2026 |
+| Concurrencia PostgreSQL (base de prueba) | 🟢 Pedidos B2B (`PEDIDOS_DB_TESTS=1`): **17/17** en 264 s (16/12/2026). Caja (`CAJA_DB_TESTS=1`): 58 escenarios |
+| E2E fases 0–14 (Playwright, Chromium, 1 worker) | **Suite completa del cierre de SPEC-PROV-005 (16/12/2026): 🟢 219 pasaron, 1 salteado, 0 fallaron (49,8 min), sin repeticiones**. La fase 14 (26 tests, con los pedidos 14.15 a 14.19) pasó 26/26 dos veces seguidas. Antes, 🟢 **la del 15/12/2026 (cierre de SPEC-PROV-004): 203 pasaron, 1 salteado, 1 falló y 8 no corrieron** (el 4.5 no pasó del login en 25 s, demora de carga; repetida la fase 4: 13/13). Antes, **la del cierre de SPEC-PROV-003: 196 pasaron, 1 salteado, 2 fallaron y 9 no corrieron** por la serie (el 10.18 esperaba 16 módulos y la tienda ahora ve "Marketplace"; el 12.5c repetía un GET sin el header de sucursal: los dos tests corregidos); repetidas las fases 10 y 12 completas: 27/27. Antes, la del cierre de SPEC-CTA-001: 173 pasaron, 1 salteado, 2 fallaron por tiempo de carga (repetidas las fases 7 y 8: 36/36). Ver [TESTING.md](TESTING.md) |
 | TypeScript (`npx tsc --noEmit`) | 🟢 0 errores |
 | ESLint (`npx eslint src --quiet`) | 🟢 0 errores (quedan ~1100 warnings, ver roadmap) |
 
@@ -26,7 +27,7 @@ SaaS de gestión comercial y punto de venta para comercios argentinos: ventas co
 
 Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prisma 6 · PostgreSQL (Supabase) · Supabase Auth · ARCA (`@arcasdk/core`) · Resend · Vercel. Detalle en [ARCHITECTURE.md](ARCHITECTURE.md).
 
-**Tamaño:** 59 páginas, 99 rutas de API (168 operaciones, ver [API.md](API.md)), 69 modelos de Prisma, 26 migraciones.
+**Tamaño** (16/12/2026): 75 páginas, 125 rutas de API (211 operaciones, ver [API.md](API.md)), 82 modelos de Prisma, 34 migraciones.
 
 ---
 
@@ -42,7 +43,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Caja y gastos | 🟢 | Una caja por sucursal, arqueo con efectivo contado obligatorio, gastos por concepto, aviso si un gasto supera el efectivo, email de cierre | [modules/caja.md](modules/caja.md) |
 | Clientes y cuenta corriente | 🟢 | DNI o CUIT validado, condición de IVA, límite de crédito, cobros. **Plazo de pago y deuda vencida (SPEC-CTA-001, cerrada el 14/12/2026):** plazo por cliente y vencimiento en la venta, un solo saldo en cuentas corrientes, listado, POS y resumen diario, vencido y días de atraso, cobro aplicado a una factura y estado de pago de cada factura; el POS avisa la deuda vencida sin bloquear | [modules/clientes.md](modules/clientes.md) |
 | Proveedores y compras | 🟢 | CUIT validado, cuenta corriente, compras que suben stock y costos y recalculan precios | [modules/proveedores.md](modules/proveedores.md), [modules/compras.md](modules/compras.md) |
-| Catálogo y stock | 🟢 | Artículos y combos, códigos únicos, marcas/rubros/unidades sin repetidos, listas de precios, actualización masiva, stock por sucursal, fotos WebP y cache por código de barras | [modules/productos.md](modules/productos.md) |
+| Catálogo y stock | 🟢 | Artículos y combos, códigos únicos, marcas/rubros/unidades sin repetidos, listas de precios, actualización masiva, stock por sucursal, fotos WebP y cache por código de barras. Desde SPEC-PROV-005, lo reservado por pedidos B2B: "Reservado: N", el POS vende solo el disponible y bajar el stock por debajo de lo reservado pide confirmación | [modules/productos.md](modules/productos.md) |
 | Multi-sucursal | 🟢 | Sucursal activa por usuario, activar/desactivar, punto de venta propio, filtro en analíticas | [modules/sucursales.md](modules/sucursales.md) |
 | Empleados, roles y auditoría | 🟢 | Alta con contraseña o invitación por email, dueño del comercio protegido, roles con permisos, auditoría (también de eliminaciones) | [modules/empleados-roles.md](modules/empleados-roles.md) |
 | Permisos | 🟢 | Tres niveles por módulo; revisión de permisos de toda la API (27/11/2026) | [modules/permisos.md](modules/permisos.md) |
@@ -54,7 +55,7 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 | Panel del superadmin | 🟢 | Comercios (con su tipo, tienda o proveedor, y filtro por tipo), planes (para tiendas, proveedores o ambos), renovación, reset de tienda, transferir propiedad, cache de imágenes | [modules/saas.md](modules/saas.md) |
 | PWA instalable | 🟢 | Manifest con `id` y `start_url: /dashboard`; cartel para instalar en el login y el dashboard (Chrome, Edge y Safari de iPhone) que recuerda la respuesta en el navegador. Sin service worker (confirmado en Android y en la computadora) ni modo sin conexión. Falta probar en iPhone | [modules/autenticacion.md](modules/autenticacion.md) |
 | Landing y SEO | 🟡 | Landing, imagen para compartir generada, `robots.txt` y `sitemap.xml` públicos, JSON-LD sin calificaciones inventadas. **Falta** verificar el dominio en Search Console | [guias/seo.md](guias/seo.md) |
-| Portal de Proveedores / Marketplace B2B | 🔵 | 26 specs SDD aprobadas (la 23 descartada; la 4 y la 5 pospuestas). **Implementadas:** la spec 1, `SPEC-VENT-001` (núcleo de ventas y compras, caja de la sucursal, 09/12/2026), la spec 2, `SPEC-PROV-002` (14/12/2026) la spec 3, `SPEC-CTA-001` (plazo de pago y deuda vencida, 14/12/2026, núcleo; ver Clientes y cuenta corriente) y la spec 6, `SPEC-PROV-003` (vínculos entre proveedor y tienda: invitación por link con página pública, solicitud por CUIT, estados, "Tiendas vinculadas" y "Mis proveedores", 15/12/2026; [módulo](modules/vinculos-comerciales.md)) y la spec 7, `SPEC-PROV-004` (publicaciones del proveedor con unidad de venta, mínimo y múltiplo, y el catálogo de la tienda en "Marketplace" con su precio y el stock del depósito de pedidos, 15/12/2026; [módulo](modules/publicaciones-proveedor.md)). La spec 2 trajo: el proveedor como tipo de comercio (`Tenant.Tipo`), Plan Proveedor (`PlanSaaS.TipoComercio`), un solo lugar para pantallas, permisos y onboarding por tipo (`modulos.ts`), `getAuthContext` con `tipoComercio` y el perfil comercial básico (`/portal-proveedor/perfil`); para una tienda no cambia nada. El núcleo transversal que vive en la carpeta del portal (`SPEC-CAJA-001`, `SPEC-CAJA-002`) y `SPEC-FISC-003` también están implementados. El resto, sin código | [modules/portal-proveedor.md](modules/portal-proveedor.md), [Specs/portal-proveedores/](../Specs/portal-proveedores/README.md) |
+| Portal de Proveedores / Marketplace B2B | 🔵 | 26 specs SDD aprobadas (la 23 descartada; la 4 y la 5 pospuestas). **Implementadas:** la spec 1, `SPEC-VENT-001` (núcleo de ventas y compras, caja de la sucursal, 09/12/2026), la spec 2, `SPEC-PROV-002` (14/12/2026) la spec 3, `SPEC-CTA-001` (plazo de pago y deuda vencida, 14/12/2026, núcleo; ver Clientes y cuenta corriente) y la spec 6, `SPEC-PROV-003` (vínculos entre proveedor y tienda: invitación por link con página pública, solicitud por CUIT, estados, "Tiendas vinculadas" y "Mis proveedores", 15/12/2026; [módulo](modules/vinculos-comerciales.md)), la spec 7, `SPEC-PROV-004` (publicaciones del proveedor con unidad de venta, mínimo y múltiplo, y el catálogo de la tienda en "Marketplace" con su precio y el stock del depósito de pedidos, 15/12/2026; [módulo](modules/publicaciones-proveedor.md)) y la spec 8, `SPEC-PROV-005` (pedidos B2B con reserva de stock: carrito por proveedor con monto mínimo, condición de pago y retiro en el local, reserva en el depósito de pedidos, revisión, bandeja "Pedidos" del proveedor con aceptar y rechazar, pedido interno, "Mis pedidos" de la tienda con la línea de tiempo, y el POS que no vende lo reservado, 16/12/2026; [módulo](modules/pedidos-b2b.md)). **Sigue la spec 9** (la caja factura los pedidos). La spec 2 trajo: el proveedor como tipo de comercio (`Tenant.Tipo`), Plan Proveedor (`PlanSaaS.TipoComercio`), un solo lugar para pantallas, permisos y onboarding por tipo (`modulos.ts`), `getAuthContext` con `tipoComercio` y el perfil comercial básico (`/portal-proveedor/perfil`); para una tienda no cambia nada. El núcleo transversal que vive en la carpeta del portal (`SPEC-CAJA-001`, `SPEC-CAJA-002`) y `SPEC-FISC-003` también están implementados. El resto, sin código | [modules/portal-proveedor.md](modules/portal-proveedor.md), [Specs/portal-proveedores/](../Specs/portal-proveedores/README.md) |
 
 **Descartado:** Factura E / Factura M (30/11/2026), desbloqueo automático por intentos (27/11/2026), cambio de email del usuario, envío de comprobantes y estados de cuenta por email (por ahora).
 
@@ -64,8 +65,9 @@ Stack: Next.js 16 · React 19 · TypeScript · HeroUI · TanStack Query · Prism
 
 | Suite | Dónde | Estado |
 |---|---|---|
-| Unitarios y de integración | `src/**/*.test.ts(x)` | 🟢 5497 verdes, más 98 salteados (14/12/2026) |
-| E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 15 fases, 198 tests (la fase 14, de SPEC-PROV-003 y SPEC-PROV-004, tiene 19 y usa un segundo comercio de prueba, "Proveedor E2E PuntoX") | 🟢 203 pasaron + 1 salteado (15/12/2026; el total de la corrida incluye los smoke sueltos de `e2e/`); la fase 4 repetida en verde tras una demora del login |
+| Unitarios y de integración | `src/**/*.test.ts(x)` | 🟢 7206 verdes en 413 archivos, más 115 salteados (16/12/2026) |
+| Concurrencia de pedidos B2B (PostgreSQL) | `src/lib/pedidos/pedidos.concurrent.test.ts`, salteado sin `PEDIDOS_DB_TESTS=1`; usa los comercios propios "PROV-005 concurrencia" | 🟢 17/17 en 264 s (16/12/2026, base de prueba, con autorización) |
+| E2E "journey" | `e2e/journey/` (+ `e2e/auth/login-completo.spec.ts` y `global-setup.ts`) — 15 fases, 205 tests (la fase 14, de SPEC-PROV-003, SPEC-PROV-004 y SPEC-PROV-005, tiene 26 y usa un segundo comercio de prueba, "Proveedor E2E PuntoX") | Corrida completa del 16/12/2026: 🟢 219 pasaron, 1 salteado, 0 fallaron (49,8 min), sin repeticiones. Fase 14: 26/26 dos veces seguidas. La anterior (15/12/2026): 🟢 203 pasaron + 1 salteado (el total de la corrida incluye los smoke sueltos de `e2e/`); la fase 4 repetida en verde tras una demora del login |
 | E2E del cartel de instalación | `e2e/pwa/cartel-instalar.spec.ts` — 5 tests, sin sesión | 🟢 5/5 (05/12/2026, fuera de la suite de 14 fases) |
 
 Cómo correrlos y convenciones: [TESTING.md](TESTING.md).

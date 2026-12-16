@@ -60,7 +60,7 @@ function getItemWarning(item: any): ItemWarning {
     !item.PermiteStockNegativo &&
     item.Stock !== null
   ) {
-    const stock = parseFloat(item.Stock);
+    const stock = parseFloat(item.Disponible ?? item.Stock);
     if (!isNaN(stock)) {
       if (item.cantidad > stock) {
         return {
@@ -403,7 +403,7 @@ export default function VentaGrid({
                     <div className="flex-1 flex justify-center">
                       <QuantitySelector
                         value={item.cantidad}
-                        stock={item.Stock}
+                        stock={item.Disponible ?? item.Stock}
                         tipoVenta={item.TipoVenta}
                         descuentaStock={item.DescuentaStock}
                         permiteStockNegativo={item.PermiteStockNegativo}
@@ -521,7 +521,7 @@ export default function VentaGrid({
                     <TableCell>
                       <QuantitySelector
                         value={item.cantidad}
-                        stock={item.Stock}
+                        stock={item.Disponible ?? item.Stock}
                         tipoVenta={item.TipoVenta}
                         descuentaStock={item.DescuentaStock}
                         permiteStockNegativo={item.PermiteStockNegativo}

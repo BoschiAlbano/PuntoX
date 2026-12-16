@@ -1,6 +1,6 @@
 # 🏷️ Catálogo, productos y stock — PuntoX
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 17 de diciembre de 2026 (lo reservado por pedidos B2B y el aviso de D15, por SPEC-PROV-005)
 
 Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precios, stock por sucursal y fotos.
 
@@ -19,7 +19,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 | Modelo | Qué guarda |
 |---|---|
 | `Articulo` | Del comercio: código interno, código de barras (`CodigoBarraGenerado` si se generó), descripción, marca, rubro, IVA, unidad, `PrecioCosto`, foto, `StockMinimo`, `DescuentaStock`, `PermiteStockNegativo`, `TipoVenta` (`UNIDAD` / `PESO`), `EsCombo`, límite de venta por horario. `Articulo.Stock` está **deprecado**: usar `ArticuloStock` |
-| `ArticuloStock` | Cantidad por `(ArticuloId, SucursalId)` |
+| `ArticuloStock` | Cantidad por `(ArticuloId, SucursalId)`, y desde SPEC-PROV-005 `CantidadReservada` (lo reservado por pedidos B2B, 0 por defecto). **Disponible = Stock − CantidadReservada**, calculado solo en `src/lib/stock/disponible.ts` ([pedidos-b2b.md](pedidos-b2b.md)) |
 | `ListaPrecio` / `PrecioLista` | Listas (minorista, mayorista…) y, por artículo, `% de ganancia` y `PrecioFinal` |
 | `ArticuloComboItem` | Componentes de un combo y su cantidad |
 | `PromocionCantidad` | Descuento por llevar cierta cantidad |
@@ -37,8 +37,11 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
    - **Stock al editar** ([SPEC-COR-001](../../Specs/correcciones-auditoria/spec.md)): el formulario y "Sumar stock" mandan `StockAnterior` y el servidor aplica solo la diferencia; dentro de la venta, un artículo sin stock negativo se descuenta solo si alcanza.
 5. **Límite del plan**: crear artículos o combos controla el máximo de artículos del plan.
 6. **Balanza**: artículos por peso o por unidad con código de barras de báscula (prefijo configurable en Configuración › Ventas).
-7. **Stock bajo**: cuando el stock de una sucursal queda en o por debajo del mínimo se crea una notificación; se resuelve sola al reponer (`isLowStock` en `src/lib/stock/lowStock.ts`; `triggerStockBajoNotifications` y `resolveStockNotifications`).
-8. **Desactivar / borrar**: `DELETE ?Id=` alterna la baja lógica; en catálogos, `&permanente=true` borra si no está en uso.
+7. **Lo reservado por pedidos** ([SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md)): solo un comercio que recibe pedidos B2B tiene reservas; para el resto nada cambia.
+   - **Indicador "Reservado":** `GET /api/productos` devuelve `CantidadReservada` de la sucursal activa (0 en un combo). En `/productos` (`ProductoCRUD`), la tabla muestra "Reservado: N" bajo el stock y la vista de tarjetas, "Reservado por pedidos: N", solo si hay algo reservado.
+   - **Stock por debajo de lo comprometido** (D15, `STOCK-10`): si al editar el stock de la sucursal el nuevo queda por debajo de lo reservado (y baja), `PATCH /api/productos` responde **400 `STOCK_BAJO_COMPROMETIDO`** ("Hay 8 reservadas para pedidos: el stock quedaría por debajo", `details.reservado`) sin escribir nada. La edición del artículo (`/productos/[id]`) lo muestra en `ConfirmarStockBajoModal` y, con "Confirmar", reenvía con `confirmarBajoComprometido: true`. Con la confirmación los pedidos **conservan su reserva** y el disponible queda negativo (el catálogo muestra "Sin stock"). Sin reservas, nunca aparece. "Sumar stock" (`AddStockModal`) todavía no muestra este aviso (ver el [ROADMAP](../ROADMAP.md)).
+8. **Stock bajo**: cuando el stock de una sucursal queda en o por debajo del mínimo se crea una notificación; se resuelve sola al reponer (`isLowStock` en `src/lib/stock/lowStock.ts`; `triggerStockBajoNotifications` y `resolveStockNotifications`).
+9. **Desactivar / borrar**: `DELETE ?Id=` alterna la baja lógica; en catálogos, `&permanente=true` borra si no está en uso.
 
 ## 4. Pantallas
 
@@ -54,7 +57,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 
 | Ruta | Métodos | Acceso |
 |---|---|---|
-| `/api/productos` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` (filtros `?q=`, `?bajoStock=true`, `?incluirInactivos=true`, `?tipo=`) |
+| `/api/productos` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` (filtros `?q=`, `?bajoStock=true`, `?incluirInactivos=true`, `?tipo=`). El GET suma `CantidadReservada`; el PATCH acepta `confirmarBajoComprometido` (D15) |
 | `/api/productos/[id]`, `/con-precios`, `/ultimo-codigo` | GET | `productos:get` |
 | `/api/productos/buscar-foto`, `/buscar-foto-texto` | GET | `productos:get` (30 por minuto por usuario) |
 | `/api/precios/actualizar-masivo` | PATCH | `productos:set` |
@@ -64,4 +67,4 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 
 ## 6. Tests
 
-`src/app/api/{productos,productos/[id],productos/ultimo-codigo,marcas,rubros,unidades-medidas,ivas}/route.test.ts`, `src/components/productos/{ProductoCRUD,ProductoForm}.test.tsx`, `src/lib/productos/codigos.test.ts`, `src/lib/catalogos/descripcionRepetida.test.ts`, `src/lib/stock/lowStock.test.ts`, `src/lib/utils/barcode.test.ts`, `src/lib/adapters/producto.adapter.test.ts`, `src/test/validation/{producto,catalogos,iva}-validation.test.ts`, hook `useProductos`. E2E: Fases 3 (maestros) y 4 (productos).
+`src/app/api/{productos,productos/[id],productos/ultimo-codigo,marcas,rubros,unidades-medidas,ivas}/route.test.ts`, `src/components/productos/{ProductoCRUD,ProductoForm}.test.tsx`, `src/lib/productos/codigos.test.ts`, `src/lib/catalogos/descripcionRepetida.test.ts`, `src/lib/stock/lowStock.test.ts`, `src/lib/utils/barcode.test.ts`, `src/lib/adapters/producto.adapter.test.ts`, `src/test/validation/{producto,catalogos,iva}-validation.test.ts`, hook `useProductos`. SPEC-PROV-005: `src/lib/stock/disponible.test.ts`, `src/components/productos/ConfirmarStockBajoModal.test.tsx`, `src/app/(dashboard)/productos/[id]/page.test.tsx` y los casos de D15 en `src/app/api/productos/route.test.ts`. E2E: Fases 3 (maestros) y 4 (productos).

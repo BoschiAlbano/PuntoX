@@ -107,7 +107,7 @@ export default function PaginaProveedor({ id }: { id: number }) {
           role="status"
           className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-800"
         >
-          Podés ver el catálogo; los pedidos están suspendidos.
+          Podés ver el catálogo y pedir: tus pedidos van a revisión del proveedor antes de reservar.
         </p>
       )}
 

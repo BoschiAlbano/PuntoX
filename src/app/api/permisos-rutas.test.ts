@@ -43,6 +43,10 @@ import * as invitacionTienda from "./marketplace/invitaciones/[token]/route";
 import * as sucursalesTienda from "./marketplace/sucursales/route";
 import * as catalogoTienda from "./marketplace/catalogo/route";
 import * as proveedorTienda from "./marketplace/proveedores/[id]/route";
+import * as carritoTienda from "./marketplace/carrito/validar/route";
+import * as pedidosTienda from "./marketplace/pedidos/route";
+import * as pedidosProveedor from "./portal-proveedor/pedidos/route";
+import * as resumenPedidosProveedor from "./portal-proveedor/pedidos/resumen/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -165,6 +169,16 @@ const casos: [string, Handler, string, string][] = [
   // PROV-004 T06: catálogo de la tienda y página del proveedor
   ["GET catálogo de la tienda", catalogoTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET página del proveedor", conId(proveedorTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],
+  // PROV-005 T07: carrito y pedidos de la tienda (tipoComercio TIENDA)
+  ["POST validar carrito", carritoTienda.POST, "POST", GET_PERMISSIONS.MARKETPLACE],
+  ["GET pedidos de la tienda", pedidosTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["POST enviar pedido", pedidosTienda.POST, "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["PATCH cancelar pedido", pedidosTienda.PATCH, "PATCH", SET_PERMISSIONS.MARKETPLACE],
+  // PROV-005 T08: pedidos del proveedor (tipoComercio PROVEEDOR)
+  ["GET bandeja de pedidos", pedidosProveedor.GET, "GET", GET_PERMISSIONS.PEDIDOS_B2B],
+  ["POST pedido interno", pedidosProveedor.POST, "POST", SET_PERMISSIONS.PEDIDOS_B2B],
+  ["PATCH aceptar/rechazar pedido", pedidosProveedor.PATCH, "PATCH", SET_PERMISSIONS.PEDIDOS_B2B],
+  ["GET pedidos en revisión", resumenPedidosProveedor.GET, "GET", GET_PERMISSIONS.PEDIDOS_B2B],
   // CAJA-001 T14: `GET /api/caja` y `GET /api/cajas` NO están en esta tabla a propósito:
   // llaman a `getAuthContext` sin `permission` y autorizan en la ruta con capacidades
   // releídas de la base (`caja:get` o supervisión page+get, ADMIN/SUPERADMIN). Se

@@ -1,14 +1,16 @@
 # FASE 14 — Portal de proveedores, etapa 1: vínculos comerciales (SPEC-PROV-003)
 
-## Estado: ✅ Completada — 14/14 de vínculos + 4 de publicaciones (15/12/2026, Chromium, un worker)
+## Estado: ✅ Completada — 14/14 de vínculos + 4 de publicaciones + 5 de pedidos (16/12/2026, Chromium, un worker)
 
 Vínculos (SPEC-PROV-003): dos corridas seguidas en verde (14 pasaron cada una, 3,7 y 3,8 min); la segunda prueba la idempotencia (cancela el vínculo que dejó la primera, reusa el cliente y el proveedor local).
 
 Publicaciones (SPEC-PROV-004, 14.11 a 14.14 más su preparación): dos corridas seguidas de la fase entera en verde (19 tests cada una, 5,0 y 4,9 min); la segunda prueba que los datos y las publicaciones se limpian y rearman solos. El comercio proveedor lo creó a mano Albano en `/admin/tenants/new` (el `SA_PASSWORD` de `.env.e2e` no era el del SuperAdmin); el `global-setup` lo detecta por login y no toca al SuperAdmin.
 
+Pedidos (SPEC-PROV-005, 14.15 a 14.19 más su preparación y limpieza): dos corridas seguidas de la fase entera en verde (26 tests cada una, 7,4 y 7,5 min, 16/12/2026); la segunda prueba que no queda nada abierto de la primera. Una corrida intermedia falló por un `ECONNRESET` del servidor de desarrollo en el 14.1 (ajeno a los pasos nuevos) y otra por la lista de claves del catálogo, que ganó `articuloId` con SPEC-PROV-005 (14.12 ajustado a 17 claves).
+
 ## Objetivo
 
-Recorrer, con **dos comercios a la vez** (cada uno en su contexto de navegador), el ciclo de vida de un vínculo entre un proveedor y una tienda: invitación → página pública → aceptación → suspensión y reactivación → búsqueda por CUIT → cancelación → nueva solicitud → aprobación. Con el vínculo aprobado, sigue con las **publicaciones del proveedor** (SPEC-PROV-004): el proveedor publica artículos, la tienda los ve en Marketplace, el proveedor pausa uno y la tienda deja de verlo, y la página del proveedor muestra su catálogo. La spec 9 (pedidos) va a sumar tests a esta misma fase.
+Recorrer, con **dos comercios a la vez** (cada uno en su contexto de navegador), el ciclo de vida de un vínculo entre un proveedor y una tienda: invitación → página pública → aceptación → suspensión y reactivación → búsqueda por CUIT → cancelación → nueva solicitud → aprobación. Con el vínculo aprobado, sigue con las **publicaciones del proveedor** (SPEC-PROV-004): el proveedor publica artículos, la tienda los ve en Marketplace, el proveedor pausa uno y la tienda deja de verlo, y la página del proveedor muestra su catálogo. Con SPEC-PROV-005, la fase suma los **pedidos con reserva** (14.15 a 14.19): la tienda pide desde el carrito, cancela, el proveedor acepta o rechaza desde la bandeja y el POS no vende lo reservado. La spec 9 (facturar y entregar) va a sumar tests a esta misma fase.
 
 ## Archivos
 
@@ -58,9 +60,23 @@ Si no se puede usar el SuperAdmin, el comercio se puede crear a mano en `/admin/
 ### Publicaciones del proveedor (SPEC-PROV-004, D16)
 
 - [x] **14.11** El proveedor abre `/portal-proveedor/publicaciones` → "Publicar artículos": busca y elige **E2E Pub Alfajor Triple** y lo publica como "Caja", 12 unidades, mínimo 2, múltiplo 2 (se verifica el cuerpo del POST, la respuesta `{ publicadas: 1, yaPublicadas: 0, rechazadas: [] }`, el toast "1 publicado" y que el modal se cierra). Después publica **E2E Pub Galletitas Dulces** con la configuración por defecto ("Unidad", mínimo 1, múltiplo 1); la configuración del modal es común a los elegidos, por eso van en dos tandas. En la tabla aparecen los dos: "Caja x 12" y "Mín. 2 · De a 2", "Para clientes".
-- [x] **14.12** La tienda entra a `/compras/marketplace` y busca "E2E Pub": el catálogo trae 2 artículos y cada item tiene exactamente las 16 claves de la lista cerrada (R1), sin nada de costo (`/costo/i` no aparece en el JSON). La tarjeta del alfajor dice "Caja x 12", "$14.400 la caja", "($1.200 por unidad)", "Mínimo 2 cajas · De a 2", el nombre del proveedor y "Disponible"; la de las galletitas, "$9.600 la unidad" y sin mínimo. El buscador del catálogo achica la grilla al artículo buscado.
+- [x] **14.12** La tienda entra a `/compras/marketplace` y busca "E2E Pub": el catálogo trae 2 artículos y cada item tiene exactamente las 17 claves de la lista cerrada (R1; `articuloId` se sumó con SPEC-PROV-005), sin nada de costo (`/costo/i` no aparece en el JSON). La tarjeta del alfajor dice "Caja x 12", "$14.400 la caja", "($1.200 por unidad)", "Mínimo 2 cajas · De a 2", el nombre del proveedor y "Disponible"; la de las galletitas, "$9.600 la unidad" y sin mínimo. El buscador del catálogo achica la grilla al artículo buscado.
 - [x] **14.13** El proveedor selecciona el alfajor en la tabla → "Más opciones" → **Pausar** (acción masiva) → "Publicaciones pausadas" y el chip "Pausada"; el otro sigue "Para clientes". La tienda, al buscar de nuevo, ve un solo artículo (`total` 1): el pausado ya no está.
 - [x] **14.14** La tienda abre "Mis proveedores" → "Ver catálogo" y llega a `/compras/marketplace/proveedores/{id}`: ve el nombre del proveedor, "Vinculado" y su catálogo con las galletitas (activas) y sin el alfajor (pausado).
+
+### Pedidos con reserva (SPEC-PROV-005, D27)
+
+Todos con "E2E Pub Galletitas Dulces" (las únicas publicadas al final de 14.14), la tienda en `/compras/marketplace` y el proveedor en `/portal-proveedor`. Los pedidos de la corrida se identifican por el número que devuelve la pantalla (`PED-000123`), nunca por conteos: la bandeja se filtra buscando ese número. Lo reservado se verifica con la API del POS del proveedor (`GET /api/ventas/productos` con el `x-sucursal-id` de su depósito de pedidos: `Stock`, `CantidadReservada` y `Disponible`), siempre **relativo al stock de partida** que mide la preparación.
+
+- [x] **Preparación de pedidos** (sin número): la tienda cancela por la API los pedidos abiertos que haya dejado una corrida cortada, el proveedor apaga "Revisar todos los pedidos" si quedó prendido y se mide el stock de partida (sin reservas; hacen falta al menos 3 unidades).
+- [x] **14.15** La tienda busca las galletitas en el catálogo, toca "Agregar" (el ícono "Carrito" cuenta 1), va al carrito, ve su sección y toca "Enviar pedido" → `PED-…` **Pendiente** (no pasa por revisión) con 1 reservada, "Enviaste el pedido" en la línea de tiempo; el disponible del proveedor baja 1 y el stock físico no se toca.
+- [x] **14.16** La tienda abre el pedido → "Cancelar pedido" → confirma en el modal → "Pedido cancelado", chip **Cancelado**, reservado "—", sin botón de cancelar, "Cancelaste el pedido" y la fila de "Mis pedidos" dice "Cancelado". El disponible vuelve al de partida y el proveedor lo ve en su pestaña **Cancelados**.
+- [x] **14.17** El proveedor prende "Revisar todos los pedidos" en su perfil (sección "Pedidos" → "Guardar"). La tienda envía un pedido de casi todo el disponible (deja 1) → **En revisión** (`REVISION_MANUAL`), sin reserva (el disponible no cambia); la tienda ve "El proveedor tiene que revisar el pedido…" y el motivo en su línea de tiempo. El proveedor lo ve en **En revisión** con "Revisión manual", abre "Revisar" ("En revisión: Revisión manual") y lo **acepta** → "Pedido aceptado", **Pendiente** con todo reservado; el disponible baja lo reservado y el pedido figura en "Pendientes".
+- [x] **14.18** La tienda envía otro pedido (1 unidad) → **En revisión**. El proveedor lo abre, toca "Rechazar": el botón del modal está deshabilitado sin motivo; con "Sin reparto esa semana" → "Pedido rechazado", pestaña **Rechazados**. La tienda ve "Rechazado: Sin reparto esa semana" en el detalle y en "Mis pedidos"; nunca reservó: el disponible no se movió.
+- [x] **14.19** POS del proveedor (`/ventas`) con el pedido de 14.17 reservando: al buscar "E2E Pub", la tarjeta de las galletitas dice "Disponible: 1 (49 reservadas)" y la del alfajor (sin reservas) "Stock: N". Agregar 1 unidad entra; agregar otra se frena con "no tiene suficiente stock disponible… (Disponible: 1, hay 49 reservadas para pedidos)". La venta se vacía antes y después (se guarda en el navegador).
+- [x] **Limpieza** (sin número): la tienda cancela el pedido pendiente de 14.17 (se libera la reserva), no queda ningún otro abierto, el proveedor apaga "Revisar todos los pedidos" y el stock queda como al empezar. Además, el `afterAll` de la fase hace la misma limpieza por la API si algún paso falló a mitad.
+
+> El control del POS se verifica en la pantalla (el aviso al agregar). El rechazo del servidor al **cobrar** más que el disponible ("Stock insuficiente para …") no se prueba acá porque la fase no abre caja en el comercio proveedor; lo cubren los tests unitarios de `comprobantes`.
 
 ## Hallazgos de la corrida
 
@@ -71,12 +87,13 @@ Si no se puede usar el SuperAdmin, el comercio se puede crear a mano en `/admin/
 
 - **Proveedor E2E:** el cliente `Tienda E2E Vinculada` (mail `tienda.vinculada.e2e@test.com`, CUIT de la tienda) y el vínculo, que **termina `APROBADO`** (la corrida siguiente lo cancela al empezar). Queda además un historial de invitaciones.
 - **Tienda E2E:** el CUIT `30-71500001-2` en su Configuración, el proveedor local `Proveedor E2E S.R.L.` (asociado al comercio en PuntoX; aparece en `/proveedores`) y el vínculo con el proveedor.
+- **Por SPEC-PROV-005 (pedidos):** la fase **no deja pedidos abiertos**: al terminar, los pedidos de la corrida quedan `CANCELADO` (14.16 y la limpieza) o `RECHAZADO` (14.18), el stock de las galletitas queda como estaba (50, sin reservas) y "Revisar todos los pedidos" queda **apagado**. Se acumulan, eso sí, los pedidos cancelados y rechazados (3 por corrida: aparecen en las pestañas "Cancelados" y "Rechazados" del proveedor y en "Mis pedidos" de la tienda), con su historial. El carrito de la tienda (en su navegador) queda vacío.
 - **Proveedor E2E, por SPEC-PROV-004:**
   - Maestros: marca `Marca E2E Pub`, rubro `Rubro E2E Pub` y unidad de medida `Unidad E2E Pub`.
   - Lista de precios `Lista E2E Pub` (por defecto), **solo si el proveedor no tenía ninguna lista**; si ya tenía, se usa la de su cliente / la por defecto / la primera por nombre y no se crea nada.
   - Dos artículos con IVA 21 %, stock 50 en su depósito de pedidos y precio en esa lista: `E2E Pub Alfajor Triple` (código de barras `E2EPUB0001`, $14.400) y `E2E Pub Galletitas Dulces` (`E2EPUB0002`, $9.600).
   - Sus publicaciones: al terminar quedan el alfajor **pausado** y las galletitas **para clientes**; la corrida siguiente las quita (baja lógica) al empezar y las vuelve a publicar desde la UI, que las reactiva con la configuración nueva.
-- La spec 9 (pedidos) puede apoyarse en ese vínculo aprobado, en su cliente y en esas publicaciones.
+- Los pedidos de SPEC-PROV-005 se apoyan en ese vínculo aprobado, en su cliente y en esas publicaciones. La spec 9 (facturar y entregar) puede seguir sumando tests acá.
 
 ## Detalles que conviene saber
 

@@ -8,6 +8,47 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Pedidos B2B con reserva de stock (16/12/2026)
+Spec [SPEC-PROV-005](../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5; plan aprobado el 16/12/2026), implementada y cerrada el 16/12/2026. Es la spec 8 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 7). Módulo: [pedidos-b2b.md](modules/pedidos-b2b.md).
+- **Estado:** ✅ **cerrada el 16/12/2026**, pendiente del commit.
+  - Migración `20261216120000_pedidos_b2b` aplicada **solo en la base de prueba** con autorización de Albano (16/12/2026). Es aditiva y deja `CantidadReservada` en 0: para un comercio sin pedidos no cambia nada.
+- **Qué cambia para el usuario:**
+  - **La tienda pide desde el catálogo.** Cada tarjeta de Marketplace suma la cantidad (desde el mínimo, de a múltiplo) y **"Agregar"**; el ícono **Carrito** cuenta los renglones.
+    - Pantalla nueva **Carrito** (`/compras/marketplace/carrito`): una sección por proveedor, validada en el servidor en cada cambio, con errores por renglón ("Se vende de a 2 cajas", "Quedan 3 cajas de Coca-Cola"), total con IVA, la **barra hacia el monto mínimo** ("Te faltan $12.400 para el mínimo de $100.000"), lo que debe "Según {proveedor}", condición de pago, sucursal de entrega, "¿Cómo lo recibís?" (si el proveedor ofrece retiro) y notas. **"Enviar pedido"** queda deshabilitado con el motivo mientras no llegue al mínimo o haya errores.
+    - Pantalla nueva **"Mis pedidos"** (`/compras/marketplace/pedidos` y el detalle): estado, renglones con lo reservado y lo "a reponer", "Rechazado: {motivo}", línea de tiempo, **"Cancelar pedido"** y **"Repetir pedido"** (vuelve a armar el carrito con los precios y el stock de hoy; pregunta si sumar o reemplazar).
+  - **El pedido reserva el stock** en el depósito de pedidos del proveedor: otra tienda ve menos disponible y el cajero del proveedor no puede venderlo. Con un motivo (vínculo suspendido, deuda vencida, supera el crédito o "Revisar todos los pedidos") entra **en revisión** y reserva cuando el proveedor lo acepta. Cada pedido tiene su número (`PED-000123`).
+  - **El proveedor recibe los pedidos.** Pantalla nueva **"Pedidos"** (`/portal-proveedor/pedidos`, permiso nuevo `pedidos_b2b`), con el número de pedidos en revisión en el menú.
+    - Bandeja con pestañas **En revisión** (destacada, con el motivo), **Pendientes**, **Rechazados** y **Cancelados**; búsqueda por número o cliente y filtros por origen y cliente.
+    - Detalle con renglones (pedido, reservado, a reponer), la revisión, la línea de tiempo completa, **"Aceptar"**, **"Rechazar"** (con motivo) y "Cambiar a retiro" / "Cambiar a reparto".
+    - **"Nuevo pedido"** (`/portal-proveedor/pedidos/new`): el pedido **interno** que llega por teléfono o WhatsApp, para cualquier cliente, use o no PuntoX; avisa la deuda vencida o el crédito antes de guardar ("Guardar igual").
+    - **Perfil comercial**, sección **"Pedidos"**: monto mínimo, condiciones de pago que acepta, días de tolerancia de deuda vencida, "Revisar todos los pedidos" y "Los clientes pueden retirar en el local".
+  - **Avisos in-app:** al proveedor, pedido nuevo (o en revisión, con el motivo) y cancelado; a la tienda, aceptado (con lo que quedó sin reserva), rechazado, cargado a su nombre y cambio de la entrega.
+  - **Cambios en el núcleo (para todos los comercios, visibles solo con reservas):**
+    - **POS:** controla contra el **disponible** (`Stock − reservado`) y la tarjeta dice "Disponible: 1 (49 reservadas)". Un artículo que permite stock negativo se sigue vendiendo, con el aviso amarillo "Stock comprometido" después de cobrar.
+    - **Artículos:** "Reservado: N" bajo el stock; bajar el stock por debajo de lo reservado pide confirmación ("Hay 8 reservadas para pedidos: el stock quedaría por debajo").
+    - **Depósito en uso:** el depósito de pedidos no se cambia en el perfil con pedidos abiertos ("Hay 3 pedidos sin entregar en Casa Central…") y su sucursal no se desactiva en Sucursales ("Es el depósito de pedidos: cambialo antes en el perfil").
+  - **Error al cobrar en el POS:** el toast mostraba "[object Object]" cuando el servidor respondía `{ message }`; ahora muestra el texto real (`extractErrorMessage` en `VentaFooter`).
+  - **Decisiones de Albano:**
+    - **Plan aprobado (16/12/2026)** con PQ1 a PQ6 como se propusieron (D22 a D27): el carrito no muestra percepción mientras la spec 4 esté pospuesta (`percepcionEstimada: null`); con stock por rango, "No hay stock suficiente de X para esa cantidad", sin número; test de concurrencia contra la base de prueba; aviso `avisosStock` en el POS; carrito en el navegador por comercio y usuario; la fase 14 suma pedir, cancelar, aceptar, rechazar y el POS.
+    - **16/12/2026 (spec 1.7.3):** el 409 de una transición inválida usa el texto de pantalla ("El pedido está facturado: no se puede cancelar"); la cancelación y el pedido interno se ven en la línea de tiempo de la tienda; una acción del otro lado responde 403.
+    - **16/12/2026 (spec 1.7.4):** la tienda ve en su línea de tiempo el motivo de la revisión ("Debe $85.000 vencidos hace 12 días"); con el vínculo suspendido la página del proveedor dice "Podés ver el catálogo y pedir: tus pedidos van a revisión del proveedor antes de reservar".
+- **Qué cambia por dentro:**
+  - **`src/lib/stock/disponible.ts`:** el único lugar del disponible; `reservar()`, `reservarHasta()` y `liberar()` con SQL condicional dentro de la transacción del pedido (nunca negativo); `comprometido()` para el aviso de D15.
+  - **`src/lib/pedidos/`:**
+    - `estado.ts`: la **tabla única de estados** (hoy T1, T2, T5, T6 y T7), `transicionarPedido()` con actualización condicional y el historial `PedidoB2BEvento` en la misma transacción. Es el único que escribe `PedidoB2B.Estado`: un test recorre `src/` y falla si hay otra escritura.
+    - `revision.ts` (motivos de D7), `carrito.ts` (validación, precio, mínimo, condiciones), `crearPedido.ts` (enviar, interno, aceptar, rechazar, cancelar, cambiar la entrega) y `numero.ts` (`PED-`).
+  - **`src/lib/marketplace/precioTienda.ts`:** la lista y el precio de cada tienda, compartidos por el catálogo y el carrito. El catálogo resta lo reservado y cada item suma `articuloId`.
+  - **`src/lib/proveedor/depositoEnUso.ts`** (D16) y **`src/store/useCarritoB2BStore.ts`** (carrito en `localStorage`).
+  - **POS:** `crearVenta()` controla contra el disponible y arma `avisosStock`; el descuento atómico de `createBaseComprobante()` pasó a un `UPDATE` SQL con `"Stock" - "CantidadReservada" >= cantidad`. Sin reservas, todo da igual que antes (tests de caracterización).
+  - **Datos:** `ArticuloStock.CantidadReservada`, los campos de pedidos de `PerfilProveedor`, `PedidoB2B`, `DetallePedidoB2B` y `PedidoB2BEvento`, con sus enums.
+  - **API:** 4 rutas nuevas ([API.md](API.md), 125 rutas y 211 operaciones): `marketplace/carrito/validar`, `marketplace/pedidos`, `portal-proveedor/pedidos` y `portal-proveedor/pedidos/resumen`. Cambian `PATCH /api/productos` (`STOCK_BAJO_COMPROMETIDO`), `POST /api/comprobantes` (`avisosStock`), `GET /api/ventas/productos` (`CantidadReservada` y `Disponible`), `/api/sucursales` y `/api/sucursales/[id]` (D16) y `/api/portal-proveedor/perfil` (campos de pedidos y D16).
+  - **Permisos:** módulo `pedidos_b2b` (solo proveedores). El proveedor ve 19 módulos y 54 claves en el editor de roles; la tienda sigue con 17 y 48 y pide con `marketplace:get` / `marketplace:set`.
+- **Pruebas:**
+  - Unitarios: 413 archivos, **7206 pasaron** (más 115 salteados); `tsc` y ESLint sin errores.
+  - **Concurrencia contra la base de prueba** (`src/lib/pedidos/pedidos.concurrent.test.ts`, `PEDIDOS_DB_TESTS=1`), corrida el 16/12/2026 con autorización: **17/17 en 264 s** (último stock con dos pedidos a la vez, venta del POS contra un pedido, cancelar y rechazar liberan, aceptar y cancelar a la vez, reserva nunca negativa). Crea los comercios "PROV-005 concurrencia" (proveedor y tienda) y el usuario `prov005conc_admin`, que quedan para reutilizar. Enviar un pedido tardó ~3,3 s contra Supabase (anotado en el ROADMAP).
+  - E2E: la **fase 14** suma 7 tests (14.15 a 14.19, la preparación y la limpieza) y pasó dos veces seguidas, **26/26**; `e2e/journey/` tiene 205 tests.
+  - Corrida completa de cierre: 🟢 219 pasaron, 1 salteado, 0 fallaron (49,8 min), sin repeticiones.
+
 ### Publicaciones del proveedor y catálogo para sus clientes (15/12/2026)
 Spec [SPEC-PROV-004](../Specs/portal-proveedores/publicaciones-proveedor/spec.md) (v1.2.3; plan y tareas aprobados el 15/12/2026), implementada y cerrada el 15/12/2026. Es la spec 7 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 6). Módulo: [publicaciones-proveedor.md](modules/publicaciones-proveedor.md).
 - **Estado:** ✅ **cerrada el 15/12/2026**.

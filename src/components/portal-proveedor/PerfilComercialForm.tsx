@@ -4,7 +4,8 @@
  * Formulario del perfil comercial del proveedor (SPEC-PROV-002, D9 y D10).
  * Lo usan la pantalla `/portal-proveedor/perfil` y el paso "Perfil comercial"
  * del onboarding. Muestra de solo lectura los datos de Configuración y deja
- * editar la descripción y el depósito de pedidos.
+ * editar la descripción, el depósito de pedidos y la sección "Pedidos"
+ * (SPEC-PROV-005: mínimo, condiciones, tolerancia, revisión y retiro).
  */
 
 import { useState } from "react";
@@ -13,6 +14,12 @@ import { Button, Select, SelectItem, Textarea, addToast } from "@heroui/react";
 import { Building2, Save, Warehouse } from "lucide-react";
 import { SectionPanel } from "@/components/configuracion/SectionPanel";
 import { useReportDirty } from "@/components/configuracion/OnboardingDirtyContext";
+import {
+  SeccionPedidosPerfil,
+  cambiosDePedidos,
+  erroresDePedidos,
+  type BorradorPedidos,
+} from "./pedidos/SeccionPedidosPerfil";
 import {
   usePerfilProveedor,
   type CambiosPerfilProveedor,
@@ -95,6 +102,7 @@ export function PerfilComercialForm() {
   // Borradores: `null` = sin tocar, se muestra lo guardado
   const [descripcionBorrador, setDescripcionBorrador] = useState<string | null>(null);
   const [depositoBorrador, setDepositoBorrador] = useState<number | null>(null);
+  const [pedidosBorrador, setPedidosBorrador] = useState<BorradorPedidos>({});
 
   const descripcionGuardada = data?.perfil.descripcion ?? "";
   const descripcion = descripcionBorrador ?? descripcionGuardada;
@@ -105,7 +113,10 @@ export function PerfilComercialForm() {
     descripcionBorrador !== null && descripcionBorrador !== descripcionGuardada;
   const depositoCambio =
     depositoBorrador !== null && depositoBorrador !== depositoGuardado;
-  const hayCambios = descripcionCambio || depositoCambio;
+  const cambiosPedidos = data ? cambiosDePedidos(data.perfil, pedidosBorrador) : {};
+  const pedidosCambio = Object.keys(cambiosPedidos).length > 0;
+  const pedidosConErrores = Object.keys(erroresDePedidos(pedidosBorrador)).length > 0;
+  const hayCambios = descripcionCambio || depositoCambio || pedidosCambio;
 
   // En el onboarding, avisa al asistente que hay cambios sin guardar
   useReportDirty("perfil-comercial", hayCambios);
@@ -160,10 +171,12 @@ export function PerfilComercialForm() {
     if (depositoCambio && depositoBorrador !== null) {
       cambios.depositoPedidosId = depositoBorrador;
     }
+    Object.assign(cambios, cambiosPedidos);
     guardar.mutate(cambios, {
       onSuccess: () => {
         setDescripcionBorrador(null);
         setDepositoBorrador(null);
+        setPedidosBorrador({});
         addToast({
           title: "Perfil comercial guardado",
           description: "Los cambios se guardaron correctamente.",
@@ -240,11 +253,17 @@ export function PerfilComercialForm() {
         </Select>
       </SectionPanel>
 
+      <SeccionPedidosPerfil
+        perfil={data.perfil}
+        borrador={pedidosBorrador}
+        onChange={(cambio) => setPedidosBorrador((previo) => ({ ...previo, ...cambio }))}
+      />
+
       <div className="flex justify-end pb-6">
         <Button
           onPress={handleGuardar}
           isLoading={guardar.isPending}
-          isDisabled={!hayCambios}
+          isDisabled={!hayCambios || pedidosConErrores}
           className="bg-linear-to-r from-[#0066ff] to-[#0050cb] text-white font-bold px-8 h-11 shadow-lg shadow-[#0066ff]/30 rounded-xl transform transition-all active:scale-95 hover:shadow-xl gap-2"
           startContent={!guardar.isPending && <Save size={16} />}
         >

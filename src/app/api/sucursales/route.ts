@@ -7,6 +7,7 @@
  *
  * GET    /api/sucursales           - Listar sucursales del tenant
  * POST   /api/sucursales           - Crear nueva sucursal
+ * DELETE /api/sucursales?Id=        - Baja lógica (no el depósito de pedidos, D16)
  *
  * =====================================================
  */
@@ -21,6 +22,7 @@ import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/fea
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { bloquearClave } from "@/lib/db/lock";
+import { MENSAJE_DEPOSITO_NO_SE_DESACTIVA } from "@/lib/proveedor/depositoEnUso";
 import {
   modalidadCajaSchema,
   obtenerModalidadPredeterminada,
@@ -273,6 +275,16 @@ export async function DELETE(req: NextRequest) {
         { error: "No se puede eliminar la sucursal principal" },
         { status: 400 }
       );
+    }
+
+    // D16 (SPEC-PROV-005): la sucursal que es el depósito de pedidos del proveedor
+    // no se desactiva, haya o no pedidos abiertos: primero se cambia en el perfil.
+    const esDepositoDePedidos = await prisma.perfilProveedor.findFirst({
+      where: { TenantId: BigInt(tenantId), DepositoPedidosId: sucursalId },
+      select: { TenantId: true },
+    });
+    if (esDepositoDePedidos) {
+      throw createError.validation(MENSAJE_DEPOSITO_NO_SE_DESACTIVA);
     }
 
     // Baja lógica dentro de una transacción: con los locks de configuración y de

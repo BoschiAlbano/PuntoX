@@ -1,0 +1,216 @@
+/**
+ * "Mis pedidos" de la tienda: filas, filtros por estado y proveedor, y repetir (SPEC-PROV-005, §5.4).
+ * @vitest-environment jsdom
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import MisPedidos from "./MisPedidos";
+import { useCarritoB2BStore } from "@/store/useCarritoB2BStore";
+import { renderConQuery, respuestaError, respuestaJson, simularApi } from "../test-utils";
+import { pedidoFila } from "../fixtures-pedidos";
+
+const { addToast, push, sesion } = vi.hoisted(() => ({
+  addToast: vi.fn(),
+  push: vi.fn(),
+  sesion: { user: { Id: 7 }, tenant: { Id: 1 }, roles: [], permissions: ["marketplace:set"] },
+}));
+
+vi.mock("@heroui/react", async () => {
+  const actual = await vi.importActual<typeof import("@heroui/react")>("@heroui/react");
+  return { ...actual, addToast };
+});
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("@/store/useUserStore", () => ({ useUserStore: () => sesion }));
+
+// Tabla de prueba: una fila por pedido y una tarjeta por pedido
+vi.mock("@/components/shared/GenericTable", () => ({
+  default: (props: any) => (
+    <div data-testid="generic-table">
+      <input
+        aria-label="buscar"
+        value={props.search}
+        onChange={(e) => props.onSearchChange(e.target.value)}
+      />
+      <p>{props.emptyText}</p>
+      {props.extraRightContent}
+      {props.data.map((item: any) => (
+        <div key={item.Id} data-testid={`fila-${item.Id}`}>
+          {props.columns.map((c: any) => (
+            <div key={c.uid} data-testid={`celda-${item.Id}-${c.uid}`}>
+              {props.renderCell(item, c.uid)}
+            </div>
+          ))}
+          <button onClick={() => props.onRowClick?.(item)}>{`abrir-${item.Id}`}</button>
+        </div>
+      ))}
+      <button onClick={() => props.onPageChange(2)}>página 2</button>
+    </div>
+  ),
+}));
+
+const lista = (data: unknown[], extra: Record<string, unknown> = {}) => ({
+  data,
+  pagination: { total: data.length, page: 1, limit: 10, totalPages: 1 },
+  ...extra,
+});
+
+const rutaPedidos = (cuerpo: unknown) => (url: string, init?: RequestInit) =>
+  url.startsWith("/api/marketplace/pedidos?") && !init?.method ? respuestaJson(cuerpo) : undefined;
+
+const VINCULOS = {
+  data: [
+    {
+      id: 1,
+      estado: "APROBADO",
+      proveedor: { tenantId: 100, razonSocial: "Norte S.R.L.", nombreFantasia: "Distribuidora Norte" },
+    },
+    {
+      id: 2,
+      estado: "APROBADO",
+      proveedor: { tenantId: 200, razonSocial: "Sur S.A.", nombreFantasia: null },
+    },
+  ],
+};
+const rutaVinculos = (url: string) =>
+  url.startsWith("/api/marketplace/vinculos") ? respuestaJson(VINCULOS) : undefined;
+
+const urlsDePedidos = (fetchMock: ReturnType<typeof vi.fn>) =>
+  fetchMock.mock.calls
+    .map(([url]) => String(url))
+    .filter((url) => url.startsWith("/api/marketplace/pedidos?"));
+
+describe("MisPedidos", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useCarritoB2BStore.setState({ porCuenta: {}, avisosRepetir: null });
+  });
+
+  it("muestra una fila por pedido con número, proveedor, estado, entrega y total", async () => {
+    simularApi(
+      rutaPedidos(
+        lista([
+          pedidoFila(1, { estado: "EN_REVISION", estadoTexto: "En revisión del proveedor" }),
+          pedidoFila(2, { formaEntrega: "RETIRO", total: 1500.5 }),
+        ]),
+      ),
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+
+    const fila1 = await screen.findByTestId("fila-1");
+    expect(within(fila1).getByText("PED-000001")).toBeInTheDocument();
+    expect(within(fila1).getByText("2 artículos")).toBeInTheDocument();
+    expect(within(fila1).getByText("Distribuidora Norte")).toBeInTheDocument();
+    expect(within(fila1).getByText("En revisión del proveedor")).toBeInTheDocument();
+    expect(within(fila1).getByText("Reparto")).toBeInTheDocument();
+    expect(within(fila1).getByText("$28.800")).toBeInTheDocument();
+
+    const fila2 = screen.getByTestId("fila-2");
+    expect(within(fila2).getByText("Retiro en el local")).toBeInTheDocument();
+    expect(within(fila2).getByText("$1.500,50")).toBeInTheDocument();
+  });
+
+  it("un pedido rechazado muestra el motivo y uno con artículos a reponer lo avisa", async () => {
+    simularApi(
+      rutaPedidos(
+        lista([
+          pedidoFila(1, {
+            estado: "RECHAZADO",
+            estadoTexto: "Rechazado",
+            motivoRechazo: "Sin cobertura en tu zona",
+          }),
+          pedidoFila(2, { hayAReponer: true }),
+        ]),
+      ),
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+    expect(await screen.findByText("Rechazado: Sin cobertura en tu zona")).toBeInTheDocument();
+    expect(screen.getByText("Con artículos a reponer")).toBeInTheDocument();
+  });
+
+  it("filtra por estado en el servidor y vuelve a la página 1", async () => {
+    const fetchMock = simularApi(rutaPedidos(lista([pedidoFila(1)])), rutaVinculos);
+    renderConQuery(<MisPedidos />);
+    await screen.findByTestId("fila-1");
+    expect(urlsDePedidos(fetchMock)[0]).not.toContain("estado=");
+
+    fireEvent.click(screen.getByRole("button", { name: /filtrar por estado/i }));
+    fireEvent.click(await screen.findByRole("option", { name: "Rechazado" }));
+    await waitFor(() =>
+      expect(urlsDePedidos(fetchMock).some((u) => u.includes("estado=RECHAZADO") && u.includes("page=1"))).toBe(
+        true,
+      ),
+    );
+  });
+
+  it("filtra por proveedor con los proveedores vinculados", async () => {
+    const fetchMock = simularApi(rutaPedidos(lista([pedidoFila(1)])), rutaVinculos);
+    renderConQuery(<MisPedidos />);
+    await screen.findByTestId("fila-1");
+
+    fireEvent.click(screen.getByRole("button", { name: /filtrar por proveedor/i }));
+    expect(await screen.findByRole("option", { name: "Sur S.A." })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "Distribuidora Norte" }));
+    await waitFor(() =>
+      expect(urlsDePedidos(fetchMock).some((u) => u.includes("proveedorId=100"))).toBe(true),
+    );
+  });
+
+  it("cambiar de página lo pide al servidor", async () => {
+    const fetchMock = simularApi(rutaPedidos(lista([pedidoFila(1)])), rutaVinculos);
+    renderConQuery(<MisPedidos />);
+    await screen.findByTestId("fila-1");
+    fireEvent.click(screen.getByRole("button", { name: "página 2" }));
+    await waitFor(() => expect(urlsDePedidos(fetchMock).some((u) => u.includes("page=2"))).toBe(true));
+  });
+
+  it("buscar filtra los pedidos de la página por número o proveedor", async () => {
+    simularApi(
+      rutaPedidos(
+        lista([
+          pedidoFila(1),
+          pedidoFila(2, { proveedor: { id: 200, nombre: "Mayorista Sur" } }),
+        ]),
+      ),
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+    await screen.findByTestId("fila-1");
+    fireEvent.change(screen.getByLabelText("buscar"), { target: { value: "sur" } });
+    expect(screen.queryByTestId("fila-1")).toBeNull();
+    expect(screen.getByTestId("fila-2")).toBeInTheDocument();
+  });
+
+  it("tocar una fila abre el detalle y cada fila tiene 'Ver' y 'Repetir pedido'", async () => {
+    simularApi(rutaPedidos(lista([pedidoFila(7)])), rutaVinculos);
+    renderConQuery(<MisPedidos />);
+    const fila = await screen.findByTestId("fila-7");
+    expect(within(fila).getByRole("button", { name: "Ver el pedido PED-000007" })).toHaveAttribute(
+      "href",
+      "/compras/marketplace/pedidos/7",
+    );
+    expect(within(fila).getByRole("button", { name: "Repetir el pedido PED-000007" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "abrir-7" }));
+    expect(push).toHaveBeenCalledWith("/compras/marketplace/pedidos/7");
+  });
+
+  it("sin pedidos explica cómo hacer el primero", async () => {
+    simularApi(rutaPedidos(lista([])), rutaVinculos);
+    renderConQuery(<MisPedidos />);
+    expect(await screen.findByText(/todavía no hiciste pedidos/i)).toBeInTheDocument();
+  });
+
+  it("si falla la carga muestra el mensaje", async () => {
+    simularApi(
+      (url, init) =>
+        url.startsWith("/api/marketplace/pedidos?") && !init?.method
+          ? respuestaError(500, "No se pudieron cargar tus pedidos")
+          : undefined,
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+    expect(await screen.findByText("No se pudieron cargar tus pedidos")).toBeInTheDocument();
+  });
+});

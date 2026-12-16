@@ -435,8 +435,11 @@ async function createBaseComprobante(
 
   /**
    * Descuenta stock de forma atómica. Si el artículo no permite stock negativo,
-   * el `updateMany` con `Stock >= cantidad` evita que dos ventas simultáneas
-   * dejen el stock en negativo; sin filas afectadas se revierte la transacción (INV-01).
+   * el `UPDATE` condicional exige que alcance el **disponible** (`Stock -
+   * CantidadReservada >= cantidad`, SPEC-PROV-005 PD2): dos ventas simultáneas no
+   * dejan el stock en negativo ni se llevan lo reservado por un pedido. Sin
+   * reservas es lo mismo que `Stock >= cantidad`. Sin filas afectadas se revierte
+   * la transacción (INV-01).
    */
   const descontarStock = async (
     articuloId: bigint,
@@ -445,15 +448,14 @@ async function createBaseComprobante(
     descripcion: string,
   ) => {
     if (!permiteNegativo) {
-      const r = await tx.articuloStock.updateMany({
-        where: {
-          ArticuloId: articuloId,
-          SucursalId: sucursalId,
-          Stock: { gte: cantidad },
-        },
-        data: { Stock: { decrement: cantidad } },
-      });
-      if (r.count === 0) {
+      const filas = await tx.$executeRaw`
+        UPDATE "ArticuloStock"
+        SET "Stock" = "Stock" - ${cantidad}::numeric, "FechaActualizacion" = now()
+        WHERE "TenantId" = ${tenantId}
+          AND "ArticuloId" = ${articuloId}
+          AND "SucursalId" = ${sucursalId}
+          AND "Stock" - "CantidadReservada" >= ${cantidad}::numeric`;
+      if (filas === 0) {
         throw createError.validation(`Stock insuficiente para ${descripcion}`);
       }
       return;

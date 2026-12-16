@@ -13,6 +13,13 @@ export type { PerfilProveedorCompletoDto, PerfilProveedorDto };
 export interface CambiosPerfilProveedor {
   descripcion?: string | null;
   depositoPedidosId?: number;
+  // Pedidos (SPEC-PROV-005): monto mínimo (D5), condiciones (D6), tolerancia y revisión (D7), retiro (D17)
+  montoMinimoPedido?: number;
+  aceptaContraEntrega?: boolean;
+  aceptaAnticipado?: boolean;
+  diasToleranciaDeudaVencida?: number;
+  revisarTodosLosPedidos?: boolean;
+  permiteRetiro?: boolean;
 }
 
 export const PERFIL_PROVEEDOR_QUERY_KEY = ["portal-proveedor", "perfil"] as const;

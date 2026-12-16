@@ -26,6 +26,20 @@ describe("disponibleEnDeposito", () => {
   it("deja pasar un stock negativo (la regla de 'sin stock' la aplica estadoStock)", () => {
     expect(disponibleEnDeposito({ Stock: -3 })).toBe(-3);
   });
+
+  it("resta lo reservado (Stock - CantidadReservada, PROV-005 R6)", () => {
+    expect(disponibleEnDeposito({ Stock: 38, CantidadReservada: 30 })).toBe(8);
+    expect(disponibleEnDeposito({ Stock: "12.50", CantidadReservada: "2.50" })).toBe(10);
+  });
+
+  it("sin CantidadReservada (o en 0) es el Stock, como antes", () => {
+    expect(disponibleEnDeposito({ Stock: 38, CantidadReservada: 0 })).toBe(38);
+    expect(disponibleEnDeposito({ Stock: 38, CantidadReservada: null })).toBe(38);
+  });
+
+  it("reservado de más da negativo (la regla de 'sin stock' la aplica estadoStock)", () => {
+    expect(disponibleEnDeposito({ Stock: 5, CantidadReservada: 8 })).toBe(-3);
+  });
 });
 
 describe("estadoStock con RANGO", () => {

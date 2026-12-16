@@ -40,6 +40,7 @@ import {
   type RespuestaFiscal,
 } from "@/lib/facturacion/respuestaFiscal";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
+import { disponible } from "@/lib/stock/disponible";
 import {
   comprobanteDescuentaStock,
   errorClienteFacturaA,
@@ -253,8 +254,19 @@ export async function crearVenta({
     opciones?.descuentaStock ??
     comprobanteDescuentaStock(data.tipoComprobante, configuracion);
 
-  // Validar stock si corresponde (acumulado)
-  const stockRequerido = new Map<number, { required: number; available: number; permitsNegative: boolean; name: string; comboNames: string[] }>();
+  // Validar stock si corresponde (acumulado). Se controla contra el disponible
+  // (Stock - CantidadReservada, SPEC-PROV-005 D2): sin reservas es igual al stock.
+  const stockRequerido = new Map<
+    number,
+    {
+      required: number;
+      available: number;
+      reserved: number;
+      permitsNegative: boolean;
+      name: string;
+      comboNames: string[];
+    }
+  >();
 
   for (const detalle of data.detalles) {
     if (!descuentaStock) break;
@@ -268,10 +280,18 @@ export async function crearVenta({
 
         const compId = Number(componente.Id);
         const reqQty = detalle.cantidad * Number(item.CantidadRequerida);
-        const available = componente.ArticuloStock[0]?.Stock ? Number(componente.ArticuloStock[0].Stock) : 0;
+        const fila = componente.ArticuloStock[0];
+        const available = disponible(fila);
 
         if (!stockRequerido.has(compId)) {
-          stockRequerido.set(compId, { required: 0, available, permitsNegative: componente.PermiteStockNegativo, name: componente.Descripcion, comboNames: [] });
+          stockRequerido.set(compId, {
+            required: 0,
+            available,
+            reserved: Number(fila?.CantidadReservada ?? 0),
+            permitsNegative: componente.PermiteStockNegativo,
+            name: componente.Descripcion,
+            comboNames: [],
+          });
         }
 
         const entry = stockRequerido.get(compId)!;
@@ -281,10 +301,18 @@ export async function crearVenta({
     } else {
       const artId = Number(articulo.Id);
       const reqQty = detalle.cantidad;
-      const available = articulo.ArticuloStock[0]?.Stock ? Number(articulo.ArticuloStock[0].Stock) : 0;
+      const fila = articulo.ArticuloStock[0];
+      const available = disponible(fila);
 
       if (!stockRequerido.has(artId)) {
-        stockRequerido.set(artId, { required: 0, available, permitsNegative: articulo.PermiteStockNegativo, name: articulo.Descripcion, comboNames: [] });
+        stockRequerido.set(artId, {
+          required: 0,
+          available,
+          reserved: Number(fila?.CantidadReservada ?? 0),
+          permitsNegative: articulo.PermiteStockNegativo,
+          name: articulo.Descripcion,
+          comboNames: [],
+        });
       }
 
       const entry = stockRequerido.get(artId)!;
@@ -292,7 +320,9 @@ export async function crearVenta({
     }
   }
 
-  // Ejecutar la validación real con los totales consolidados
+  // Ejecutar la validación real con los totales consolidados. Con stock negativo
+  // permitido la venta pasa, pero si se come lo reservado avisa (D25).
+  const avisosStock: string[] = [];
   for (const [_, req] of stockRequerido.entries()) {
     if (req.available < req.required && !req.permitsNegative) {
       // Formatear mensaje para que sea claro si el componente es parte de un combo
@@ -303,6 +333,9 @@ export async function crearVenta({
       throw createError.validation(
         `Stock insuficiente para ${req.name}${comboContext}. Requerido: ${req.required}, Disponible: ${req.available}`,
       );
+    }
+    if (req.permitsNegative && req.reserved > 0 && req.available < req.required) {
+      avisosStock.push(`Hay ${req.reserved} reservadas para pedidos de ${req.name}`);
     }
   }
 
@@ -653,5 +686,7 @@ export async function crearVenta({
     fiscal: respuesta.fiscal,
     /** Campos de siempre (`arcaStatus`, `arcaErrores`…) calculados desde el estado real. */
     arcaCompat: respuesta.compat,
+    /** Avisos de stock negativo permitido con reservas (SPEC-PROV-005 D25); `[]` si no hay. */
+    avisosStock,
   };
 }

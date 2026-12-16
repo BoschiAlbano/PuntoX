@@ -1,0 +1,332 @@
+/**
+ * /api/marketplace/pedidos — Mis pedidos de la tienda (SPEC-PROV-005, §5.2, D3 a D9,
+ * D11, D12, D17, D19, D20, R2, R4).
+ *
+ * - GET: pedidos de la tienda, paginados (`?estado=&proveedorId=&page=&limit=`).
+ *   Con `?Id=` devuelve el detalle: renglones (pedido, reservado, a reponer), estado y
+ *   la línea de tiempo con solo los eventos `VisibleTienda`, sin nombres de empleados.
+ * - POST: envía el pedido (`enviarPedido`).
+ * - PATCH: `{ id, accion: "CANCELAR" }` cancela un pedido de la tienda (`cancelarPedido`).
+ *
+ * Solo para tiendas. El comercio sale siempre de la sesión: toda lectura filtra por
+ * `TiendaTenantId` (incluye los pedidos internos cargados a nombre de la tienda) y uno
+ * ajeno responde 404. El body nunca trae precios, totales ni disponible (R2): el
+ * esquema es estricto y los rechaza; todo lo calcula `enviarPedido`.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import prisma from "@/DB/prisma";
+import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/permissions";
+import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
+import { createPaginationResponse } from "@/lib/pagination";
+import { nombreDelProveedor } from "@/lib/pedidos/carrito";
+import { cancelarPedido, enviarPedido } from "@/lib/pedidos/crearPedido";
+import { resumenPedido, textoEstado } from "@/lib/pedidos/estado";
+import { formatearNumeroPedido } from "@/lib/pedidos/numero";
+import {
+  enviarPedidoSchema,
+  listarPedidosTiendaQuerySchema,
+  modificarPedidoTiendaSchema,
+} from "@/lib/validations/pedido.schema";
+import type {
+  AccionPedidoB2B,
+  EstadoPedidoB2B,
+  OrigenPedidoB2B,
+} from "../../../../../prisma/generated/prisma";
+
+const redondear = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** Renglón tal como lo guarda el pedido, con el artículo para saber si descuenta stock. */
+interface DetalleGuardado {
+  CantidadPedida: unknown;
+  CantidadReservada: unknown;
+  Articulo: { DescuentaStock: boolean };
+}
+
+/**
+ * Lo reservado y lo que queda "a reponer" de un renglón (D4). Solo un pedido `PENDIENTE`
+ * tiene reserva; en revisión, rechazado o cancelado no hay nada reservado ni a reponer.
+ * Un artículo que no descuenta stock nunca queda a reponer (`STOCK-11`).
+ */
+function reservaDelRenglon(estado: EstadoPedidoB2B, d: DetalleGuardado) {
+  const cantidad = Number(d.CantidadPedida);
+  const reservada = estado === "PENDIENTE" ? Number(d.CantidadReservada) : 0;
+  const aReponer =
+    estado === "PENDIENTE" && d.Articulo.DescuentaStock
+      ? Math.max(redondear(cantidad - reservada), 0)
+      : 0;
+  return { cantidad, reservada, aReponer };
+}
+
+/** Texto de la línea de tiempo: la tienda ve al proveedor por su nombre, nunca a un empleado (D19). */
+function textoEvento(accion: AccionPedidoB2B, origen: OrigenPedidoB2B, proveedor: string): string {
+  switch (accion) {
+    case "ENVIAR":
+      return origen === "MARKETPLACE" ? "Enviaste el pedido" : `${proveedor} cargó el pedido`;
+    case "CREAR_INTERNO":
+      return `${proveedor} cargó el pedido a tu nombre`;
+    case "ACEPTAR":
+      return `${proveedor} aceptó el pedido`;
+    case "RECHAZAR":
+      return `${proveedor} rechazó el pedido`;
+    case "CANCELAR":
+      return "Cancelaste el pedido";
+    default:
+      return `${proveedor}: ${accion.toLowerCase().replace(/_/g, " ")}`;
+  }
+}
+
+/** Nombre de cada proveedor distinto (una consulta por comercio, no por pedido). */
+async function nombresDeProveedores(ids: bigint[]): Promise<Map<string, string>> {
+  const unicos = [...new Set(ids.map(String))];
+  const nombres = await Promise.all(unicos.map((id) => nombreDelProveedor(prisma, BigInt(id))));
+  return new Map(unicos.map((id, i) => [id, nombres[i]] as const));
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.MARKETPLACE,
+      tipoComercio: "TIENDA",
+    });
+
+    const params = req.nextUrl.searchParams;
+    const { Id, estado, proveedorId, page, limit } = listarPedidosTiendaQuerySchema.parse({
+      Id: params.get("Id") || undefined,
+      estado: params.get("estado") || undefined,
+      proveedorId: params.get("proveedorId") || undefined,
+      page: params.get("page") || undefined,
+      limit: params.get("limit") || undefined,
+    });
+    const TiendaTenantId = BigInt(tenantId);
+
+    // Detalle de un pedido (R4: uno de otra tienda es igual que uno inexistente)
+    if (Id !== undefined) {
+      const pedido = await prisma.pedidoB2B.findFirst({
+        where: { Id: BigInt(Id), TiendaTenantId },
+        select: {
+          Id: true,
+          NumeroPedido: true,
+          ProveedorTenantId: true,
+          Origen: true,
+          Estado: true,
+          CondicionPago: true,
+          FormaEntrega: true,
+          Total: true,
+          MontoMinimoAplicado: true,
+          NotasTienda: true,
+          MotivoRechazo: true,
+          FechaCreacion: true,
+          FechaAceptacion: true,
+          SucursalEntrega: { select: { Id: true, Nombre: true, Direccion: true } },
+          Deposito: { select: { Id: true, Nombre: true, Direccion: true } },
+          Detalles: {
+            orderBy: { Id: "asc" },
+            select: {
+              Id: true,
+              ArticuloId: true,
+              CodigoSnapshot: true,
+              DescripcionSnapshot: true,
+              NombreUnidadVentaSnapshot: true,
+              UnidadesPorBultoSnapshot: true,
+              CantidadPedida: true,
+              CantidadReservada: true,
+              PrecioUnitario: true,
+              Subtotal: true,
+              Articulo: { select: { DescuentaStock: true } },
+            },
+          },
+          // D19: solo lo visible para la tienda; sin usuario ni comprobante
+          Eventos: {
+            where: { VisibleTienda: true },
+            orderBy: [{ Fecha: "asc" }, { Id: "asc" }],
+            select: {
+              Id: true,
+              Fecha: true,
+              Accion: true,
+              EstadoNuevo: true,
+              Detalle: true,
+            },
+          },
+        },
+      });
+      if (!pedido) throw createError.notFound("Pedido no encontrado");
+
+      const proveedor = await nombreDelProveedor(prisma, pedido.ProveedorTenantId);
+      const renglones = pedido.Detalles.map((d) => ({
+        id: Number(d.Id),
+        articuloId: Number(d.ArticuloId),
+        codigo: d.CodigoSnapshot,
+        descripcion: d.DescripcionSnapshot,
+        unidadVenta: { nombre: d.NombreUnidadVentaSnapshot, unidades: d.UnidadesPorBultoSnapshot },
+        ...reservaDelRenglon(pedido.Estado, d),
+        precioUnitario: Number(d.PrecioUnitario),
+        subtotal: Number(d.Subtotal),
+      }));
+
+      return NextResponse.json({
+        id: Number(pedido.Id),
+        numero: pedido.NumeroPedido,
+        numeroTexto: formatearNumeroPedido(pedido.NumeroPedido),
+        proveedor: { id: Number(pedido.ProveedorTenantId), nombre: proveedor },
+        origen: pedido.Origen,
+        estado: pedido.Estado,
+        estadoTexto: textoEstado(pedido.Estado),
+        resumen: resumenPedido(pedido),
+        motivoRechazo: pedido.Estado === "RECHAZADO" ? pedido.MotivoRechazo : null,
+        condicionPago: pedido.CondicionPago,
+        formaEntrega: pedido.FormaEntrega,
+        total: Number(pedido.Total),
+        montoMinimo: Number(pedido.MontoMinimoAplicado),
+        notas: pedido.NotasTienda,
+        fechaCreacion: pedido.FechaCreacion,
+        fechaAceptacion: pedido.FechaAceptacion,
+        sucursalEntrega: pedido.SucursalEntrega
+          ? {
+              id: Number(pedido.SucursalEntrega.Id),
+              nombre: pedido.SucursalEntrega.Nombre,
+              direccion: pedido.SucursalEntrega.Direccion,
+            }
+          : null,
+        // Dónde retirar: solo si el pedido es de retiro (D17)
+        depositoRetiro:
+          pedido.FormaEntrega === "RETIRO"
+            ? {
+                id: Number(pedido.Deposito.Id),
+                nombre: pedido.Deposito.Nombre,
+                direccion: pedido.Deposito.Direccion,
+              }
+            : null,
+        renglones,
+        hayAReponer: renglones.some((r) => r.aReponer > 0),
+        lineaDeTiempo: pedido.Eventos.map((e) => ({
+          id: Number(e.Id),
+          fecha: e.Fecha,
+          accion: e.Accion,
+          texto: textoEvento(e.Accion, pedido.Origen, proveedor),
+          estadoNuevo: e.EstadoNuevo,
+          estadoNuevoTexto: e.EstadoNuevo ? textoEstado(e.EstadoNuevo) : null,
+          // La tienda ve el motivo de la revisión en el envío (decisión de Albano, spec 1.7.4);
+          // el alta interna no lleva detalle para la tienda
+          detalle: e.Accion === "CREAR_INTERNO" ? null : e.Detalle,
+        })),
+      });
+    }
+
+    // Lista paginada: siempre por la tienda de la sesión
+    const where = {
+      TiendaTenantId,
+      ...(estado && estado.length > 0 ? { Estado: { in: estado } } : {}),
+      ...(proveedorId !== undefined ? { ProveedorTenantId: BigInt(proveedorId) } : {}),
+    };
+    const [total, filas] = await Promise.all([
+      prisma.pedidoB2B.count({ where }),
+      prisma.pedidoB2B.findMany({
+        where,
+        orderBy: [{ FechaCreacion: "desc" }, { Id: "desc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          Id: true,
+          NumeroPedido: true,
+          ProveedorTenantId: true,
+          Origen: true,
+          Estado: true,
+          CondicionPago: true,
+          FormaEntrega: true,
+          Total: true,
+          MotivoRechazo: true,
+          FechaCreacion: true,
+          Detalles: {
+            select: {
+              CantidadPedida: true,
+              CantidadReservada: true,
+              Articulo: { select: { DescuentaStock: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const nombres = await nombresDeProveedores(filas.map((f) => f.ProveedorTenantId));
+    const data = filas.map((f) => ({
+      id: Number(f.Id),
+      numero: f.NumeroPedido,
+      numeroTexto: formatearNumeroPedido(f.NumeroPedido),
+      proveedor: {
+        id: Number(f.ProveedorTenantId),
+        nombre: nombres.get(String(f.ProveedorTenantId)) ?? "Tu proveedor",
+      },
+      origen: f.Origen,
+      estado: f.Estado,
+      estadoTexto: textoEstado(f.Estado),
+      resumen: resumenPedido(f),
+      motivoRechazo: f.Estado === "RECHAZADO" ? f.MotivoRechazo : null,
+      condicionPago: f.CondicionPago,
+      formaEntrega: f.FormaEntrega,
+      total: Number(f.Total),
+      cantidadRenglones: f.Detalles.length,
+      hayAReponer: f.Detalles.some((d) => reservaDelRenglon(f.Estado, d).aReponer > 0),
+      fechaCreacion: f.FechaCreacion,
+    }));
+
+    return NextResponse.json(createPaginationResponse(data, total, { page, limit }));
+  } catch (error) {
+    return handleError(error);
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const { tenantId, usuarioId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.MARKETPLACE,
+      tipoComercio: "TIENDA",
+    });
+
+    const body = await req.json().catch(() => null);
+    const datos = enviarPedidoSchema.parse(body);
+
+    // R2: precios, total, mínimo y motivos los calcula `enviarPedido`
+    const pedido = await enviarPedido(prisma, {
+      tiendaTenantId: tenantId,
+      usuarioId,
+      proveedorId: datos.proveedorId,
+      renglones: datos.renglones,
+      condicionPago: datos.condicionPago,
+      sucursalEntregaId: datos.sucursalEntregaId,
+      notas: datos.notas,
+      formaEntrega: datos.formaEntrega,
+    });
+
+    return NextResponse.json({ pedido }, { status: 201 });
+  } catch (error) {
+    return handleError(error);
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const { tenantId, usuarioId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.MARKETPLACE,
+      tipoComercio: "TIENDA",
+    });
+
+    const body = await req.json().catch(() => null);
+    const datos = modificarPedidoTiendaSchema.parse(body);
+
+    // R4: `cancelarPedido` busca el pedido por `TiendaTenantId`; uno ajeno es 404
+    const pedido = await cancelarPedido(prisma, {
+      pedidoId: datos.id,
+      tiendaTenantId: tenantId,
+      usuarioId,
+    });
+
+    return NextResponse.json({ pedido });
+  } catch (error) {
+    return handleError(error);
+  }
+}

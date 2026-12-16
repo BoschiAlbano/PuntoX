@@ -1,6 +1,7 @@
 import prisma from "@/DB/prisma";
 import { createError } from "@/lib/errors/types";
 import { assertSucursalActivaDelTenant } from "@/lib/tenant/pertenencia";
+import { depositoEnUso } from "@/lib/proveedor/depositoEnUso";
 import type { PerfilProveedorInput } from "@/lib/validations/perfilProveedor.schema";
 
 /** Perfil comercial del proveedor tal como lo usa la pantalla. */
@@ -10,6 +11,18 @@ export interface PerfilProveedorDto {
   depositoPedidosId: number | null;
   depositoPedidosNombre: string | null;
   fechaActualizacion: string | null;
+  /** Monto mínimo del pedido, con IVA y sin percepciones; 0 = sin mínimo (SPEC-PROV-005 D5). */
+  montoMinimoPedido: number;
+  /** Acepta contra entrega (D6); por defecto sí. */
+  aceptaContraEntrega: boolean;
+  /** Acepta pago anticipado (D6); por defecto no. */
+  aceptaAnticipado: boolean;
+  /** Días de atraso que se toleran antes de revisar un pedido (D7). */
+  diasToleranciaDeudaVencida: number;
+  /** Todos los pedidos de las tiendas pasan por revisión (D7). */
+  revisarTodosLosPedidos: boolean;
+  /** Los clientes pueden retirar en el local (D17). */
+  permiteRetiro: boolean;
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -42,6 +55,12 @@ const SELECT_PERFIL = {
   Descripcion: true,
   DepositoPedidosId: true,
   FechaActualizacion: true,
+  MontoMinimoPedido: true,
+  AceptaContraEntrega: true,
+  AceptaAnticipado: true,
+  DiasToleranciaDeudaVencida: true,
+  RevisarTodosLosPedidos: true,
+  PermiteRetiro: true,
   DepositoPedidos: { select: { Nombre: true } },
 } as const;
 
@@ -49,8 +68,24 @@ type FilaPerfil = {
   Descripcion: string | null;
   DepositoPedidosId: bigint;
   FechaActualizacion: Date;
+  MontoMinimoPedido: { toString(): string } | number | string;
+  AceptaContraEntrega: boolean;
+  AceptaAnticipado: boolean;
+  DiasToleranciaDeudaVencida: number;
+  RevisarTodosLosPedidos: boolean;
+  PermiteRetiro: boolean;
   DepositoPedidos: { Nombre: string };
 };
+
+/** Valores de los campos de pedidos cuando todavía no hay perfil (los del esquema). */
+const PEDIDOS_POR_DEFECTO = {
+  montoMinimoPedido: 0,
+  aceptaContraEntrega: true,
+  aceptaAnticipado: false,
+  diasToleranciaDeudaVencida: 0,
+  revisarTodosLosPedidos: false,
+  permiteRetiro: false,
+} as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
   if (!fila) {
@@ -59,6 +94,7 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
       depositoPedidosId: null,
       depositoPedidosNombre: null,
       fechaActualizacion: null,
+      ...PEDIDOS_POR_DEFECTO,
     };
   }
   return {
@@ -66,6 +102,12 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     depositoPedidosId: Number(fila.DepositoPedidosId),
     depositoPedidosNombre: fila.DepositoPedidos.Nombre,
     fechaActualizacion: fila.FechaActualizacion.toISOString(),
+    montoMinimoPedido: Number(fila.MontoMinimoPedido),
+    aceptaContraEntrega: fila.AceptaContraEntrega,
+    aceptaAnticipado: fila.AceptaAnticipado,
+    diasToleranciaDeudaVencida: fila.DiasToleranciaDeudaVencida,
+    revisarTodosLosPedidos: fila.RevisarTodosLosPedidos,
+    permiteRetiro: fila.PermiteRetiro,
   };
 }
 
@@ -119,11 +161,37 @@ export async function leerPerfilProveedor(
   };
 }
 
+/** Campos de pedidos del perfil que llegan del body, listos para Prisma (solo lo que vino). */
+function datosDePedidos(datos: PerfilProveedorInput) {
+  return {
+    ...(datos.montoMinimoPedido !== undefined
+      ? { MontoMinimoPedido: datos.montoMinimoPedido }
+      : {}),
+    ...(datos.aceptaContraEntrega !== undefined
+      ? { AceptaContraEntrega: datos.aceptaContraEntrega }
+      : {}),
+    ...(datos.aceptaAnticipado !== undefined
+      ? { AceptaAnticipado: datos.aceptaAnticipado }
+      : {}),
+    ...(datos.diasToleranciaDeudaVencida !== undefined
+      ? { DiasToleranciaDeudaVencida: datos.diasToleranciaDeudaVencida }
+      : {}),
+    ...(datos.revisarTodosLosPedidos !== undefined
+      ? { RevisarTodosLosPedidos: datos.revisarTodosLosPedidos }
+      : {}),
+    ...(datos.permiteRetiro !== undefined ? { PermiteRetiro: datos.permiteRetiro } : {}),
+  };
+}
+
 /**
- * Guarda la descripción y/o el depósito de pedidos del proveedor.
+ * Guarda la descripción, el depósito de pedidos y la configuración de pedidos
+ * del proveedor (monto mínimo, condiciones, tolerancia, revisión y retiro).
+ * `UltimoNumeroPedido` no se edita: lo mueve solo el envío de pedidos.
  *
  * - R6: el depósito tiene que ser una sucursal activa del comercio; se valida
  *   antes de escribir y, si no cumple, el perfil no cambia (400).
+ * - D16 (PROV-005): el depósito no se cambia mientras tenga pedidos abiertos (400
+ *   con el texto de `depositoEnUso`). Volver a guardar el mismo depósito no cuenta.
  * - R7: se escribe siempre con el `tenantId` de la sesión.
  * - Un proveedor viejo sin perfil lo recibe acá: se crea con el depósito pedido
  *   o, si no vino, con Casa Central (la sucursal principal activa).
@@ -141,10 +209,21 @@ export async function guardarPerfilProveedor(
 
     const actual = await tx.perfilProveedor.findUnique({
       where: { TenantId },
-      select: { TenantId: true },
+      select: { TenantId: true, DepositoPedidosId: true },
     });
 
     if (actual) {
+      const cambiaDeposito =
+        datos.depositoPedidosId !== undefined &&
+        BigInt(datos.depositoPedidosId) !== actual.DepositoPedidosId;
+      if (cambiaDeposito) {
+        // Se toma la fila del perfil antes de contar: el envío de un pedido la
+        // actualiza (número), así no se cuela un pedido entre el conteo y el cambio.
+        await tx.$queryRaw`SELECT "TenantId" FROM "PerfilProveedor" WHERE "TenantId" = ${TenantId} FOR UPDATE`;
+        const uso = await depositoEnUso(tx, TenantId, actual.DepositoPedidosId);
+        if (uso.enUso) throw createError.validation(uso.mensaje!);
+      }
+
       return tx.perfilProveedor.update({
         where: { TenantId },
         data: {
@@ -152,6 +231,7 @@ export async function guardarPerfilProveedor(
           ...(datos.depositoPedidosId !== undefined
             ? { DepositoPedidosId: BigInt(datos.depositoPedidosId) }
             : {}),
+          ...datosDePedidos(datos),
         },
         select: SELECT_PERFIL,
       });
@@ -180,6 +260,7 @@ export async function guardarPerfilProveedor(
         TenantId,
         Descripcion: datos.descripcion ?? null,
         DepositoPedidosId: depositoId,
+        ...datosDePedidos(datos),
       },
       select: SELECT_PERFIL,
     });

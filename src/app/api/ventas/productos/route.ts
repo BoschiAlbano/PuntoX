@@ -3,6 +3,7 @@ import { GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { handleError } from "@/lib/errors/handler";
+import { disponible } from "@/lib/stock/disponible";
 
 export async function GET(req: NextRequest) {
   try {
@@ -88,7 +89,7 @@ export async function GET(req: NextRequest) {
                   ArticuloStock: {
                     where: { SucursalId: BigInt(sucursalId) },
                     take: 1,
-                    select: { Stock: true },
+                    select: { Stock: true, CantidadReservada: true },
                   },
                 },
               },
@@ -121,7 +122,12 @@ export async function GET(req: NextRequest) {
           Rubro: { select: { Descripcion: true } },
           ArticuloStock: {
             where: { SucursalId: BigInt(sucursalId) },
-            select: { Stock: true, StockMinimo: true, Ubicacion: true },
+            select: {
+              Stock: true,
+              CantidadReservada: true,
+              StockMinimo: true,
+              Ubicacion: true,
+            },
             take: 1,
           },
         },
@@ -168,7 +174,7 @@ export async function GET(req: NextRequest) {
                   ArticuloStock: {
                     where: { SucursalId: BigInt(sucursalId) },
                     take: 1,
-                    select: { Stock: true },
+                    select: { Stock: true, CantidadReservada: true },
                   },
                 },
               },
@@ -201,7 +207,12 @@ export async function GET(req: NextRequest) {
           Rubro: { select: { Descripcion: true } },
           ArticuloStock: {
             where: { SucursalId: BigInt(sucursalId) },
-            select: { Stock: true, StockMinimo: true, Ubicacion: true },
+            select: {
+              Stock: true,
+              CantidadReservada: true,
+              StockMinimo: true,
+              Ubicacion: true,
+            },
             take: 1,
           },
         },
@@ -218,25 +229,38 @@ export async function GET(req: NextRequest) {
     const data = productos.map((p) => {
       const stockSucursal = p.ArticuloStock[0];
       let stockReal = stockSucursal ? Number(stockSucursal.Stock) : 0;
+      // Disponible = Stock - CantidadReservada (SPEC-PROV-005 D2): lo que el POS puede vender
+      let disponibleReal = disponible(stockSucursal);
 
       // Si es combo, calcular el stock dinámico en base a los componentes
       if (p.EsCombo && p.ArticulosCombo && p.ArticulosCombo.length > 0) {
         let minStock = Infinity;
+        let minDisponible = Infinity;
         for (const item of p.ArticulosCombo) {
-          const compStock = item.Componente?.ArticuloStock?.[0]?.Stock
-            ? Number(item.Componente.ArticuloStock[0].Stock)
-            : 0;
+          const compFila = item.Componente?.ArticuloStock?.[0];
+          const compStock = compFila?.Stock ? Number(compFila.Stock) : 0;
+          const compDisponible = disponible(compFila);
           const req = Number(item.CantidadRequerida);
           if (req > 0) {
             const possible = Math.floor(compStock / req);
             if (possible < minStock) {
               minStock = possible;
             }
+            const possibleLibre = Math.floor(compDisponible / req);
+            if (possibleLibre < minDisponible) {
+              minDisponible = possibleLibre;
+            }
           }
         }
         if (minStock === Infinity) minStock = 0;
+        if (minDisponible === Infinity) minDisponible = 0;
         stockReal = minStock;
+        disponibleReal = minDisponible;
       }
+      // Reservadas: en un combo, cuántos combos se pierden por lo reservado de sus componentes
+      const reservadaReal = p.EsCombo
+        ? Math.max(stockReal - disponibleReal, 0)
+        : Number(stockSucursal?.CantidadReservada ?? 0);
 
       return {
         Id: Number(p.Id),
@@ -247,6 +271,8 @@ export async function GET(req: NextRequest) {
         Marca: p.Marca ? { Descripcion: p.Marca.Descripcion } : null,
         Rubro: p.Rubro ? { Descripcion: p.Rubro.Descripcion } : null,
         Stock: stockReal,
+        CantidadReservada: reservadaReal,
+        Disponible: disponibleReal,
         EsCombo: p.EsCombo,
 
         DescuentaStock: p.DescuentaStock,

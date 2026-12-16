@@ -2,8 +2,8 @@
  * Tarjeta del catálogo de la tienda (SPEC-PROV-004, §5.4).
  * @vitest-environment jsdom
  */
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { TarjetaCatalogo, formatearPrecio, type ItemTarjetaCatalogo } from "./TarjetaCatalogo";
 
 const item = (extra: Partial<ItemTarjetaCatalogo> = {}): ItemTarjetaCatalogo => ({
@@ -86,6 +86,65 @@ describe("TarjetaCatalogo", () => {
     expect(screen.queryByText(/Distribuidora Norte/)).toBeNull();
     expect(screen.getByText("Coca-Cola")).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("TarjetaCatalogo: cantidad y 'Agregar' (SPEC-PROV-005, D3, D4)", () => {
+  const cantidad = () => screen.getByRole("spinbutton") as HTMLInputElement;
+
+  it("sin 'onAgregar' no hay cantidad ni botón (la vista previa del proveedor)", () => {
+    render(<TarjetaCatalogo item={item()} />);
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(screen.queryByRole("button", { name: /agregar/i })).toBeNull();
+  });
+
+  it("agrega la cantidad elegida; arranca en 1", () => {
+    const onAgregar = vi.fn();
+    render(<TarjetaCatalogo item={item()} onAgregar={onAgregar} />);
+    expect(cantidad().value).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Coca-Cola 500 ml: una más" }));
+    fireEvent.click(screen.getByRole("button", { name: /agregar coca-cola 500 ml al carrito/i }));
+    expect(onAgregar).toHaveBeenCalledWith(2);
+  });
+
+  it("arranca en el mínimo y se mueve de a múltiplo", () => {
+    const onAgregar = vi.fn();
+    render(<TarjetaCatalogo item={item({ cantidadMinima: 12, multiploVenta: 6 })} onAgregar={onAgregar} />);
+    expect(cantidad().value).toBe("12");
+    // No baja del mínimo
+    expect(screen.getByRole("button", { name: "Coca-Cola 500 ml: una menos" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Coca-Cola 500 ml: una más" }));
+    expect(cantidad().value).toBe("18");
+    fireEvent.click(screen.getByRole("button", { name: /agregar/i }));
+    expect(onAgregar).toHaveBeenCalledWith(18);
+  });
+
+  it("el mínimo se ajusta al múltiplo cuando no coinciden", () => {
+    render(<TarjetaCatalogo item={item({ cantidadMinima: 5, multiploVenta: 4 })} onAgregar={vi.fn()} />);
+    expect(cantidad().value).toBe("8");
+  });
+
+  it("una cantidad escrita que no es de a múltiplo no se puede agregar y explica por qué", () => {
+    const onAgregar = vi.fn();
+    render(<TarjetaCatalogo item={item({ multiploVenta: 6 })} onAgregar={onAgregar} />);
+    fireEvent.change(cantidad(), { target: { value: "7" } });
+    expect(screen.getByRole("button", { name: /agregar/i })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Tiene que ser de a 6");
+    expect(onAgregar).not.toHaveBeenCalled();
+  });
+
+  it("una cantidad escrita por debajo del mínimo no se puede agregar", () => {
+    render(<TarjetaCatalogo item={item({ cantidadMinima: 10 })} onAgregar={vi.fn()} />);
+    fireEvent.change(cantidad(), { target: { value: "3" } });
+    expect(screen.getByRole("button", { name: /agregar/i })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("El mínimo es de 10");
+  });
+
+  it("muestra cuánto hay ya en el carrito", () => {
+    const { rerender } = render(<TarjetaCatalogo item={item()} onAgregar={vi.fn()} />);
+    expect(screen.queryByTestId("en-carrito")).toBeNull();
+    rerender(<TarjetaCatalogo item={item()} onAgregar={vi.fn()} enCarrito={4} />);
+    expect(screen.getByTestId("en-carrito")).toHaveTextContent("En tu carrito: 4");
   });
 });
 

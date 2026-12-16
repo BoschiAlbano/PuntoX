@@ -18,13 +18,22 @@ enum TipoTenant {
 /// Perfil comercial del proveedor (SPEC-PROV-002). Razón social, CUIT, logo,
 /// dirección y contacto están en Configuracion: no se repiten acá.
 model PerfilProveedor {
-  TenantId           BigInt   @id
-  Descripcion        String?  @db.VarChar(1000)
+  TenantId                   BigInt   @id
+  Descripcion                String?  @db.VarChar(1000)
   /// Sucursal desde la que se reservan y facturan los pedidos B2B
-  DepositoPedidosId  BigInt
-  FechaActualizacion DateTime @updatedAt
-  Tenant             Tenant   @relation(fields: [TenantId], references: [Id])
-  DepositoPedidos    Sucursal @relation(fields: [DepositoPedidosId], references: [Id])
+  DepositoPedidosId          BigInt
+  /// Pedidos B2B (SPEC-PROV-005)
+  MontoMinimoPedido          Decimal  @default(0) @db.Decimal(18, 2)
+  AceptaContraEntrega        Boolean  @default(true)
+  AceptaAnticipado           Boolean  @default(false)
+  DiasToleranciaDeudaVencida Int      @default(0)
+  RevisarTodosLosPedidos     Boolean  @default(false)
+  UltimoNumeroPedido         Int      @default(0)
+  /// Los clientes pueden retirar en el local (D17)
+  PermiteRetiro              Boolean  @default(false)
+  FechaActualizacion         DateTime @updatedAt
+  Tenant                     Tenant   @relation(fields: [TenantId], references: [Id])
+  DepositoPedidos            Sucursal @relation(fields: [DepositoPedidosId], references: [Id])
 }
 
 /// Estado del vínculo proveedor-tienda (SPEC-PROV-003 D2).
@@ -219,6 +228,10 @@ model Tenant {
   ProveedoresLocales    Proveedor[]                 @relation("ProveedorEnPuntoX")
   /// Artículos publicados para sus clientes (SPEC-PROV-004)
   Publicaciones         PublicacionArticulo[]
+  /// Pedidos B2B recibidos como proveedor (SPEC-PROV-005)
+  PedidosB2BProveedor   PedidoB2B[]                 @relation("PedidoB2BProveedor")
+  /// Pedidos B2B hechos como tienda (SPEC-PROV-005)
+  PedidosB2BTienda      PedidoB2B[]                 @relation("PedidoB2BTienda")
 
   @@index([PlanId])
 }
@@ -265,6 +278,8 @@ model Sucursal {
   ModalidadCaja             ModalidadCaja?
   PerfilesProveedorDeposito PerfilProveedor[]
   VinculosEntrega           VinculoComercial[]   @relation("VinculoSucursalEntrega")
+  PedidosB2BEntrega         PedidoB2B[]          @relation("PedidoB2BSucursalEntrega")
+  PedidosB2BDeposito        PedidoB2B[]          @relation("PedidoB2BDeposito")
 
   // Ã ndices y constraints
   @@unique([TenantId, Nombre]) // No puede haber dos sucursales con el mismo nombre en un tenant
@@ -301,6 +316,9 @@ model ArticuloStock {
   TenantId           BigInt
   /// Cantidad actual en stock
   Stock              Decimal  @default(0) @db.Decimal(18, 2)
+  /// Comprometido por pedidos B2B pendientes de facturar (SPEC-PROV-005 D1).
+  /// Disponible = Stock - CantidadReservada
+  CantidadReservada  Decimal  @default(0) @db.Decimal(18, 2)
   /// Stock mÃ­nimo para alertas (hereda de Articulo si es null)
   StockMinimo        Decimal? @db.Decimal(18, 2)
   /// UbicaciÃ³n fÃ­sica dentro de la sucursal
@@ -380,6 +398,7 @@ model Articulo {
   ArticulosCombo       ArticuloComboItem[]  @relation("ComboParent")
   Publicacion          PublicacionArticulo?
   CombosQueIntegra     ArticuloComboItem[]  @relation("ComboComponent")
+  DetallesPedidoB2B    DetallePedidoB2B[]
 
   @@index([TenantId])
   @@index([TenantId, Codigo])
@@ -1276,6 +1295,7 @@ model Persona_Cliente {
   /// Vínculo con la tienda en PuntoX, si lo tiene (SPEC-PROV-003)
   Vinculo                     VinculoComercial?
   InvitacionesVinculo         InvitacionVinculo[]
+  PedidosB2B                  PedidoB2B[]
 
   @@index([CondicionIvaId])
   @@index([Id])
@@ -2051,4 +2071,162 @@ model RateLimit {
   Clave         String   @id @db.VarChar(200)
   VentanaInicio DateTime
   Conteo        Int
+}
+
+/// Estados del pedido B2B (SPEC-PROV-005; tabla única de flujo-y-reglas §4.1).
+/// FACTURADO llega con la spec 9; EN_REPARTO, ENTREGADO, ENTREGADO_PARCIAL, NO_ENTREGADO y ANULADO, con la 11.
+enum EstadoPedidoB2B {
+  EN_REVISION
+  PENDIENTE
+  CANCELADO
+  RECHAZADO
+}
+
+/// Lo que puede pasarle a un pedido (SPEC-PROV-005 D19)
+enum AccionPedidoB2B {
+  ENVIAR
+  CREAR_INTERNO
+  AUTOVENTA
+  ENVIAR_A_ENTREGAS
+  ACEPTAR
+  RECHAZAR
+  CANCELAR
+  FACTURAR
+  DESHACER_ENTREGA
+  ARMAR_CARGA
+  QUITAR_DE_CARGA
+  ENTREGAR
+  ENTREGAR_PARCIAL
+  NO_ENTREGAR
+  ENTREGAR_EN_LOCAL
+  ANULAR
+  ENTREGAR_SIN_SENAL
+  ENTREGADO_EN_CALLE
+  AGREGAR
+  CAMBIAR_FORMA_ENTREGA
+  FECHA_ENTREGA
+  RESERVA_VENCIDA
+  VOLVER_A_RESERVAR
+  AVISO_FACTURA
+  COBRO_REGISTRADO
+  NC_POR_EMITIR
+  NC_EMITIDA
+  PAPELES_ENTREGADOS
+  RECEPCION_CONFIRMADA
+}
+
+enum OrigenPedidoB2B {
+  MARKETPLACE
+  INTERNO
+  PREVENTISTA
+  AUTOVENTA
+}
+
+enum FormaEntregaPedido {
+  REPARTO
+  RETIRO
+}
+
+enum CondicionPagoPedido {
+  CTA_CTE
+  CONTRA_ENTREGA
+  ANTICIPADO
+}
+
+enum MotivoRevisionPedido {
+  VINCULO_SUSPENDIDO
+  DEUDA_VENCIDA
+  SUPERA_CREDITO
+  REVISION_MANUAL
+}
+
+/// Pedido de una tienda a un proveedor (SPEC-PROV-005). El Estado solo se escribe en src/lib/pedidos/estado.ts.
+model PedidoB2B {
+  Id                  BigInt                @id @default(autoincrement())
+  ProveedorTenantId   BigInt
+  /// Cliente en el proveedor (siempre)
+  PersonaClienteId    BigInt
+  /// Vacío si el cliente no usa PuntoX
+  TiendaTenantId      BigInt?
+  /// Sucursal de la tienda
+  SucursalEntregaId   BigInt?
+  NumeroPedido        Int
+  Origen              OrigenPedidoB2B
+  Estado              EstadoPedidoB2B
+  /// Sucursal del proveedor donde reserva (y factura, spec 9)
+  DepositoId          BigInt
+  CondicionPago       CondicionPagoPedido
+  FormaEntrega        FormaEntregaPedido    @default(REPARTO)
+  /// Con IVA, sin percepciones
+  Total               Decimal               @db.Decimal(18, 2)
+  MontoMinimoAplicado Decimal               @db.Decimal(18, 2)
+  NotasTienda         String?               @db.VarChar(500)
+  NotasProveedor      String?               @db.VarChar(500)
+  MotivoRevision      MotivoRevisionPedido?
+  DetalleRevision     String?               @db.VarChar(500)
+  MotivoRechazo       String?               @db.VarChar(500)
+  FechaReserva        DateTime?
+  FechaAceptacion     DateTime?
+  UsuarioAceptacionId BigInt?
+  /// De la tienda o del proveedor, según el origen
+  UsuarioCreadorId    BigInt
+  FechaCreacion       DateTime              @default(now())
+  FechaActualizacion  DateTime              @updatedAt
+  Proveedor           Tenant                @relation("PedidoB2BProveedor", fields: [ProveedorTenantId], references: [Id], onDelete: Restrict)
+  Tienda              Tenant?               @relation("PedidoB2BTienda", fields: [TiendaTenantId], references: [Id], onDelete: Restrict)
+  PersonaCliente      Persona_Cliente       @relation(fields: [PersonaClienteId], references: [Id], onDelete: Restrict)
+  SucursalEntrega     Sucursal?             @relation("PedidoB2BSucursalEntrega", fields: [SucursalEntregaId], references: [Id], onDelete: Restrict)
+  Deposito            Sucursal              @relation("PedidoB2BDeposito", fields: [DepositoId], references: [Id], onDelete: Restrict)
+  Detalles            DetallePedidoB2B[]
+  Eventos             PedidoB2BEvento[]
+
+  @@unique([ProveedorTenantId, NumeroPedido])
+  @@index([ProveedorTenantId, Estado])
+  @@index([TiendaTenantId, Estado])
+  @@index([PersonaClienteId])
+}
+
+model DetallePedidoB2B {
+  Id                        BigInt    @id @default(autoincrement())
+  PedidoId                  BigInt
+  /// Del proveedor
+  ArticuloId                BigInt
+  CodigoSnapshot            Int
+  DescripcionSnapshot       String    @db.VarChar(250)
+  CodigoBarraSnapshot       String    @db.VarChar(100)
+  NombreUnidadVentaSnapshot String    @db.VarChar(30)
+  UnidadesPorBultoSnapshot  Int
+  /// En la unidad de venta
+  CantidadPedida            Decimal   @db.Decimal(18, 2)
+  CantidadReservada         Decimal   @default(0) @db.Decimal(18, 2)
+  /// Con IVA
+  PrecioUnitario            Decimal   @db.Decimal(18, 2)
+  Subtotal                  Decimal   @db.Decimal(18, 2)
+  Pedido                    PedidoB2B @relation(fields: [PedidoId], references: [Id], onDelete: Restrict)
+  Articulo                  Articulo  @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
+
+  @@index([PedidoId])
+}
+
+/// Historial del pedido (SPEC-PROV-005 D19). No se edita ni se borra.
+model PedidoB2BEvento {
+  Id             BigInt           @id @default(autoincrement())
+  /// El proveedor
+  TenantId       BigInt
+  PedidoId       BigInt
+  Fecha          DateTime         @default(now())
+  Accion         AccionPedidoB2B
+  EstadoAnterior EstadoPedidoB2B?
+  EstadoNuevo    EstadoPedidoB2B?
+  /// Vacío: tarea automática
+  UsuarioId      BigInt?
+  /// Factura, NC, devolución, remito o recibo
+  ComprobanteId  BigInt?
+  /// La carga (spec 11) o CargaPreventistaId (spec 19)
+  RepartoId      BigInt?
+  Detalle        String?          @db.VarChar(300)
+  VisibleTienda  Boolean          @default(false)
+  Pedido         PedidoB2B        @relation(fields: [PedidoId], references: [Id], onDelete: Restrict)
+
+  @@index([TenantId, PedidoId, Fecha])
 }

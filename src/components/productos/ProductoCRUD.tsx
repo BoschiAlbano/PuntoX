@@ -100,6 +100,11 @@ function ProductoPreviewContent({ item }: { item: Producto }) {
             Mínimo: {p?.StockMinimo ?? 0}
             {p?.SucursalNombre && ` · ${p.SucursalNombre}`}
           </p>
+          {(item.CantidadReservada ?? 0) > 0 && (
+            <p className="text-amber-600 text-xs font-medium">
+              Reservado por pedidos: {item.CantidadReservada}
+            </p>
+          )}
         </div>
         <div>
           <p className="text-slate-500 text-xs mb-0.5">Ubicación</p>
@@ -560,6 +565,14 @@ export default function ProductoCRUD() {
                       {fmt(stockMinimo)} / {fmt(stock)}
                     </span>
                   </Tooltip>
+                  {(item.CantidadReservada ?? 0) > 0 && (
+                    <span
+                      className="text-[10px] font-semibold text-amber-600"
+                      title="Reservado por pedidos de clientes"
+                    >
+                      Reservado: {fmt(item.CantidadReservada ?? 0)}
+                    </span>
+                  )}
                   {item.SucursalNombre && (
                     <span className="text-[10px] text-slate-400">
                       {item.SucursalNombre}

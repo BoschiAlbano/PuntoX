@@ -5,10 +5,23 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import Catalogo from "./Catalogo";
+import { useCarritoB2BStore } from "@/store/useCarritoB2BStore";
 import { renderConQuery, respuestaError, respuestaJson, simularApi } from "./test-utils";
+
+const { addToast, sesion } = vi.hoisted(() => ({
+  addToast: vi.fn(),
+  sesion: { user: { Id: 7 }, tenant: { Id: 1 }, roles: [], permissions: [] as string[] },
+}));
+
+vi.mock("@heroui/react", async () => {
+  const actual = await vi.importActual<typeof import("@heroui/react")>("@heroui/react");
+  return { ...actual, addToast };
+});
+vi.mock("@/store/useUserStore", () => ({ useUserStore: () => sesion }));
 
 const item = (id: number, extra: Record<string, unknown> = {}) => ({
   publicacionId: id,
+  articuloId: id + 1000,
   proveedor: { id: 100, nombre: "Distribuidora Norte" },
   descripcion: `Artículo ${id}`,
   descripcionLarga: null,
@@ -56,7 +69,46 @@ const pedidosCatalogo = (fetchMock: ReturnType<typeof vi.fn>) =>
     .filter((url) => url.startsWith("/api/marketplace/catalogo"));
 
 describe("Catalogo", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useCarritoB2BStore.setState({ porCuenta: {}, avisosRepetir: null });
+  });
+
+  it("'Agregar' suma el artículo al carrito del proveedor (con su artículo, no la publicación)", async () => {
+    simularApi(ruta(catalogo([item(1, { multiploVenta: 6, cantidadMinima: 6 })])));
+    renderConQuery(<Catalogo />);
+    await screen.findByText("Artículo 1");
+
+    fireEvent.click(screen.getByRole("button", { name: /agregar artículo 1 al carrito/i }));
+    expect(useCarritoB2BStore.getState().porCuenta["1:7"]).toEqual([
+      { proveedorId: 100, articuloId: 1001, cantidad: 6 },
+    ]);
+    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Agregado al carrito" }));
+    // La tarjeta muestra lo que ya hay en el carrito y el ícono, la cantidad de artículos
+    expect(await screen.findByTestId("en-carrito")).toHaveTextContent("En tu carrito: 6");
+    expect(await screen.findByTestId("cantidad-carrito")).toHaveTextContent("1");
+  });
+
+  it("agregar dos veces el mismo artículo suma la cantidad", async () => {
+    simularApi(ruta(catalogo([item(1)])));
+    renderConQuery(<Catalogo />);
+    await screen.findByText("Artículo 1");
+    const agregar = screen.getByRole("button", { name: /agregar artículo 1 al carrito/i });
+    fireEvent.click(agregar);
+    fireEvent.click(agregar);
+    expect(useCarritoB2BStore.getState().porCuenta["1:7"][0].cantidad).toBe(2);
+  });
+
+  it("hay un acceso al carrito", async () => {
+    simularApi(ruta(catalogo()));
+    renderConQuery(<Catalogo />);
+    await screen.findByText("Artículo 1");
+    expect(screen.getByRole("button", { name: /ir al carrito/i })).toHaveAttribute(
+      "href",
+      "/compras/marketplace/carrito",
+    );
+  });
 
   it("muestra una tarjeta por artículo, con el proveedor", async () => {
     simularApi(ruta(catalogo()));

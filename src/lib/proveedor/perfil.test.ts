@@ -8,6 +8,8 @@ vi.mock("@/DB/prisma", () => {
     perfilProveedor: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
     configuracion: { findFirst: vi.fn() },
     sucursal: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
+    pedidoB2B: { count: vi.fn() },
+    $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   };
   // La transacción de prueba usa el mismo objeto
@@ -19,6 +21,12 @@ const filaPerfil = {
   Descripcion: "Distribuidora mayorista",
   DepositoPedidosId: 5n,
   FechaActualizacion: new Date("2026-12-14T12:00:00.000Z"),
+  MontoMinimoPedido: "25000.50",
+  AceptaContraEntrega: true,
+  AceptaAnticipado: true,
+  DiasToleranciaDeudaVencida: 2,
+  RevisarTodosLosPedidos: true,
+  PermiteRetiro: false,
   DepositoPedidos: { Nombre: "Casa Central" },
 };
 
@@ -50,6 +58,12 @@ describe("leerPerfilProveedor", () => {
         depositoPedidosId: 5,
         depositoPedidosNombre: "Casa Central",
         fechaActualizacion: "2026-12-14T12:00:00.000Z",
+        montoMinimoPedido: 25000.5,
+        aceptaContraEntrega: true,
+        aceptaAnticipado: true,
+        diasToleranciaDeudaVencida: 2,
+        revisarTodosLosPedidos: true,
+        permiteRetiro: false,
       },
       comercio: {
         razonSocial: "Distribuidora SA",
@@ -88,6 +102,13 @@ describe("leerPerfilProveedor", () => {
         depositoPedidosId: null,
         depositoPedidosNombre: null,
         fechaActualizacion: null,
+        // Sin perfil: los valores por defecto del esquema
+        montoMinimoPedido: 0,
+        aceptaContraEntrega: true,
+        aceptaAnticipado: false,
+        diasToleranciaDeudaVencida: 0,
+        revisarTodosLosPedidos: false,
+        permiteRetiro: false,
       },
       comercio: null,
       sucursales: [],
@@ -98,7 +119,11 @@ describe("leerPerfilProveedor", () => {
 describe("guardarPerfilProveedor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({ TenantId: 3n } as never);
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
+      TenantId: 3n,
+      DepositoPedidosId: 5n,
+    } as never);
+    vi.mocked(prisma.pedidoB2B.count).mockResolvedValue(0);
     vi.mocked(prisma.perfilProveedor.update).mockResolvedValue(filaPerfil as never);
     vi.mocked(prisma.perfilProveedor.create).mockResolvedValue(filaPerfil as never);
     vi.mocked(prisma.sucursal.count).mockResolvedValue(1);
@@ -185,5 +210,109 @@ describe("guardarPerfilProveedor", () => {
     expect(error).toBeInstanceOf(AppErrorClass);
     expect(error.statusCode).toBe(400);
     expect(prisma.perfilProveedor.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("guardarPerfilProveedor: depósito en uso (D16) y campos de pedidos (PROV-005)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
+      TenantId: 3n,
+      DepositoPedidosId: 5n,
+    } as never);
+    vi.mocked(prisma.perfilProveedor.update).mockResolvedValue(filaPerfil as never);
+    vi.mocked(prisma.perfilProveedor.create).mockResolvedValue(filaPerfil as never);
+    vi.mocked(prisma.sucursal.count).mockResolvedValue(1);
+    vi.mocked(prisma.pedidoB2B.count).mockResolvedValue(0);
+  });
+
+  it("D16: con pedidos abiertos en el depósito actual no lo cambia (400 con el texto)", async () => {
+    vi.mocked(prisma.pedidoB2B.count).mockResolvedValue(1);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({ Nombre: "Casa Central" } as never);
+
+    const error = await guardarPerfilProveedor(3, { depositoPedidosId: 7 }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(AppErrorClass);
+    expect(error.statusCode).toBe(400);
+    expect(error.message).toBe(
+      "Hay 1 pedido sin entregar en Casa Central: terminalos antes de cambiar el depósito",
+    );
+    expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
+  });
+
+  it("D16: toma la fila del perfil (FOR UPDATE) antes de contar los pedidos", async () => {
+    await guardarPerfilProveedor(3, { depositoPedidosId: 7 });
+    const sql = (vi.mocked(prisma.$queryRaw).mock.calls[0][0] as unknown as string[]).join("?");
+    expect(sql).toContain("FOR UPDATE");
+    expect(vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(prisma.pedidoB2B.count).mock.invocationCallOrder[0],
+    );
+  });
+
+  it("D16: cuenta los pedidos del depósito ACTUAL y del tenant de la sesión", async () => {
+    await guardarPerfilProveedor(3, { depositoPedidosId: 7 });
+    expect(prisma.pedidoB2B.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ ProveedorTenantId: 3n, DepositoId: 5n }),
+    });
+  });
+
+  it("D16: el mismo depósito no consulta pedidos ni toma el lock", async () => {
+    await guardarPerfilProveedor(3, { depositoPedidosId: 5 });
+    expect(prisma.pedidoB2B.count).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("sin cambio de depósito no consulta pedidos", async () => {
+    await guardarPerfilProveedor(3, { descripcion: "x", permiteRetiro: true });
+    expect(prisma.pedidoB2B.count).not.toHaveBeenCalled();
+  });
+
+  it("escribe solo los campos de pedidos que llegan, sin tocar UltimoNumeroPedido", async () => {
+    await guardarPerfilProveedor(3, {
+      montoMinimoPedido: 80000,
+      aceptaAnticipado: true,
+      revisarTodosLosPedidos: true,
+    });
+    const arg = vi.mocked(prisma.perfilProveedor.update).mock.calls[0][0];
+    expect(arg.data).toEqual({
+      MontoMinimoPedido: 80000,
+      AceptaAnticipado: true,
+      RevisarTodosLosPedidos: true,
+    });
+    expect(arg.data).not.toHaveProperty("UltimoNumeroPedido");
+  });
+
+  it("un false y un 0 se guardan (no se confunden con 'no vino')", async () => {
+    await guardarPerfilProveedor(3, {
+      aceptaContraEntrega: false,
+      permiteRetiro: false,
+      montoMinimoPedido: 0,
+      diasToleranciaDeudaVencida: 0,
+    });
+    expect(vi.mocked(prisma.perfilProveedor.update).mock.calls[0][0].data).toEqual({
+      AceptaContraEntrega: false,
+      PermiteRetiro: false,
+      MontoMinimoPedido: 0,
+      DiasToleranciaDeudaVencida: 0,
+    });
+  });
+
+  it("proveedor sin perfil: los campos de pedidos van en el create", async () => {
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({ Id: 4n } as never);
+
+    await guardarPerfilProveedor(3, { montoMinimoPedido: 1000, permiteRetiro: true });
+
+    expect(prisma.perfilProveedor.create).toHaveBeenCalledWith({
+      data: {
+        TenantId: 3n,
+        Descripcion: null,
+        DepositoPedidosId: 4n,
+        MontoMinimoPedido: 1000,
+        PermiteRetiro: true,
+      },
+      select: expect.any(Object),
+    });
+    expect(prisma.pedidoB2B.count).not.toHaveBeenCalled();
   });
 });

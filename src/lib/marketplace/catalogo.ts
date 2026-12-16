@@ -15,6 +15,7 @@ import { estadoSuscripcion, suscripcionBloqueada } from "@/lib/suscripcion/venci
 import { perfilPublicoProveedor, type PerfilPublicoProveedor } from "@/lib/vinculos/perfiles";
 import { precioPorUnidad, precioSinIva, esResponsableInscripto, redondear2 } from "./importes";
 import { listaParaCliente } from "./publicacion";
+import { precioDeFila } from "./precioTienda";
 import {
   disponibleEnDeposito,
   estadoStock,
@@ -81,6 +82,8 @@ export interface FiltrosCatalogo {
 /** Un artículo del catálogo tal como lo ve la tienda: lista cerrada de campos (R1). */
 export interface ItemCatalogo {
   publicacionId: number;
+  /** Id del artículo del proveedor: lo usa el carrito (SPEC-PROV-005) */
+  articuloId: number;
   proveedor: { id: number; nombre: string };
   descripcion: string;
   /** `DescripcionLarga` de la publicación o, si no hay, `Articulo.Detalle`. */
@@ -412,7 +415,13 @@ export async function armarCatalogo(
           TenantId: pub.TenantId,
         })),
       },
-      select: { ArticuloId: true, SucursalId: true, Stock: true, StockMinimo: true },
+      select: {
+        ArticuloId: true,
+        SucursalId: true,
+        Stock: true,
+        CantidadReservada: true,
+        StockMinimo: true,
+      },
     }),
     db.configuracion.findFirst({
       where: { TenantId: BigInt(params.tiendaTenantId), EstaEliminado: false },
@@ -433,10 +442,11 @@ export async function armarCatalogo(
     const stockFila = stocks.find((s) => s.ArticuloId === pub.ArticuloId && s.SucursalId === depositoId);
 
     const articulo = pub.Articulo;
-    const precio = redondear2(Number(precioFila.PrecioFinal));
+    const precio = precioDeFila(precioFila);
     const alicuota = Number(articulo.Iva.Porcentaje);
     const estado = estadoStock({
       descuentaStock: articulo.DescuentaStock,
+      // R6: Stock - CantidadReservada (lo reservado por otros pedidos no se ofrece)
       disponible: disponibleEnDeposito(stockFila),
       // D13: el mínimo del depósito y, si no tiene, el del artículo
       stockMinimo: Number(stockFila?.StockMinimo ?? articulo.StockMinimo),
@@ -445,6 +455,7 @@ export async function armarCatalogo(
 
     data.push({
       publicacionId: Number(pub.Id),
+      articuloId: Number(pub.ArticuloId),
       proveedor: { id: proveedor.proveedorTenantId, nombre: proveedor.nombre },
       descripcion: articulo.Descripcion,
       descripcionLarga: texto(pub.DescripcionLarga) ?? texto(articulo.Detalle),

@@ -4,6 +4,7 @@
  * El número que se muestra es siempre el del depósito de pedidos del proveedor
  * (R6), nunca la suma de sucursales.
  */
+import { disponible } from "@/lib/stock/disponible";
 import type { Importe } from "./importes";
 
 /** Estados que ve la tienda con `MostrarStock = RANGO`. */
@@ -19,16 +20,18 @@ export type EstadoStock = {
 };
 
 /**
- * Disponible en el depósito de pedidos. Hoy es el `Stock` de su `ArticuloStock`
- * (0 si no hay fila). Es el único lugar donde la spec 8 resta lo reservado y la
- * spec 19 lo que está en la calle (`STOCK-1`).
+ * Disponible en el depósito de pedidos: `Stock - CantidadReservada` (0 si no hay
+ * fila). Resta lo que reservan los pedidos de otras tiendas (SPEC-PROV-005 R6) y
+ * delega en `disponible()`, el único lugar de la cuenta (`STOCK-1`; la spec 19 le
+ * resta además lo que está en la calle). Sin reservas es el `Stock`.
  */
 export function disponibleEnDeposito(
-  fila: { Stock: Importe | null | undefined } | null | undefined,
+  fila:
+    | { Stock: Importe | null | undefined; CantidadReservada?: Importe | null }
+    | null
+    | undefined,
 ): number {
-  if (!fila || fila.Stock === null || fila.Stock === undefined) return 0;
-  const n = Number(fila.Stock);
-  return Number.isFinite(n) ? n : 0;
+  return disponible(fila);
 }
 
 /**

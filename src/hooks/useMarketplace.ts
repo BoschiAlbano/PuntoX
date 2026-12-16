@@ -13,6 +13,10 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
+import { useDebounce } from "@/hooks/useDebounce";
+import { useCarritoB2B, useCarritoB2BStore } from "@/store/useCarritoB2BStore";
+import { useUserStore } from "@/store/useUserStore";
+import { ajustarRepeticion, mezclarRenglones } from "@/components/marketplace/pedidos/repetirPedido";
 
 export type EstadoVinculo =
   | "PENDIENTE"
@@ -333,6 +337,8 @@ export type TipoStockCatalogo = "DISPONIBLE" | "POCAS" | "SIN_STOCK";
 /** Un artículo publicado por un proveedor, como lo ve la tienda (`ItemCatalogo` de la API). */
 export interface ItemCatalogoDto {
   publicacionId: number;
+  /** Id del artículo del proveedor: es lo que va al carrito (SPEC-PROV-005, D3). */
+  articuloId: number;
   proveedor: { id: number; nombre: string };
   descripcion: string;
   descripcionLarga: string | null;
@@ -433,4 +439,340 @@ export function usePerfilProveedorMarketplace(id: number) {
       return leer<PerfilProveedorMarketplaceDto>(res, "No se pudo cargar el proveedor");
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Carrito y pedidos de la tienda (SPEC-PROV-005, D3, D13, D17, D19, D21 a D23)
+// ---------------------------------------------------------------------------
+
+export type CondicionPagoDto = "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";
+export type FormaEntregaDto = "REPARTO" | "RETIRO";
+export type EstadoPedidoDto = "EN_REVISION" | "PENDIENTE" | "CANCELADO" | "RECHAZADO";
+
+const CARRITO_QUERY_KEY = ["marketplace", "carrito"] as const;
+export const PEDIDOS_TIENDA_QUERY_KEY = ["marketplace", "pedidos"] as const;
+
+/** Cuánto se espera sin cambios para pedir la validación del carrito (D3). */
+export const DEBOUNCE_CARRITO_MS = 400;
+
+/** Renglón del carrito validado por el servidor (`RenglonValidado` de la API). */
+export interface RenglonCarritoValidadoDto {
+  articuloId: number;
+  descripcion: string;
+  foto: string | null;
+  cantidad: number;
+  unidadVenta: { nombre: string; unidades: number } | null;
+  cantidadMinima: number;
+  multiploVenta: number;
+  precioUnitario: number | null;
+  subtotal: number;
+  /** Solo si la publicación muestra el stock exacto (D23). */
+  disponible: number | null;
+  aReponer: boolean;
+  cantidadAReponer: number | null;
+  error: { codigo: string; texto: string } | null;
+}
+
+/** Respuesta de `POST /api/marketplace/carrito/validar` (`ResultadoCarrito`). */
+export interface CarritoValidadoDto {
+  proveedor: { id: number; nombre: string };
+  renglones: RenglonCarritoValidadoDto[];
+  /** Con IVA y sin percepciones (D5, D22). */
+  total: number;
+  percepcionEstimada: null;
+  montoMinimo: number;
+  faltante: number;
+  puedeEnviar: boolean;
+  motivoNoEnviar: string | null;
+  /** D13: la cuenta de la tienda con este proveedor, "Según {proveedor}". */
+  deuda: {
+    etiqueta: string;
+    saldo: number;
+    vencido: number;
+    diasAtraso: number;
+    aCuentaDePedidos: number;
+  };
+  condicionesPago: CondicionPagoDto[];
+  ofreceRetiro: boolean;
+  deposito: { id: number; nombre: string; direccion: string | null } | null;
+  sucursalEntregaId: number | null;
+}
+
+/** Pide la validación del carrito de un proveedor (no guarda nada). */
+async function validarEnServidor(
+  proveedorId: number,
+  renglones: ReadonlyArray<{ articuloId: number; cantidad: number }>,
+): Promise<CarritoValidadoDto> {
+  const res = await enviar("/api/marketplace/carrito/validar", "POST", {
+    proveedorId,
+    renglones: renglones.map((r) => ({ articuloId: r.articuloId, cantidad: r.cantidad })),
+  });
+  return leer<CarritoValidadoDto>(res, "No se pudo validar el carrito");
+}
+
+/**
+ * Valida en el servidor el carrito de un proveedor, con debounce en cada cambio (D3).
+ * `validando` es verdadero mientras hay un cambio sin validar o una consulta en curso: la
+ * pantalla no deja enviar hasta que el servidor confirme lo que se ve.
+ */
+export function useValidarCarrito(
+  proveedorId: number,
+  renglones: ReadonlyArray<{ articuloId: number; cantidad: number }>,
+) {
+  const clave = JSON.stringify(renglones.map((r) => [r.articuloId, r.cantidad]));
+  const claveEstable = useDebounce(clave, DEBOUNCE_CARRITO_MS);
+
+  const consulta = useQuery<CarritoValidadoDto, ErrorApi>({
+    queryKey: [...CARRITO_QUERY_KEY, proveedorId, claveEstable],
+    enabled: renglones.length > 0,
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: 0,
+    queryFn: () => {
+      const pares = JSON.parse(claveEstable) as Array<[number, number]>;
+      return validarEnServidor(
+        proveedorId,
+        pares.map(([articuloId, cantidad]) => ({ articuloId, cantidad })),
+      );
+    },
+  });
+
+  return { ...consulta, validando: clave !== claveEstable || consulta.isFetching };
+}
+
+/** Lo que manda la tienda al enviar el pedido (el servidor calcula todo lo demás, R2). */
+export interface EnvioPedido {
+  proveedorId: number;
+  renglones: Array<{ articuloId: number; cantidad: number }>;
+  condicionPago: CondicionPagoDto;
+  sucursalEntregaId: number;
+  notas?: string;
+  formaEntrega?: FormaEntregaDto;
+}
+
+/** Pedido recién creado (`PedidoCreado` de la API). */
+export interface PedidoCreadoDto {
+  id: number;
+  numero: number;
+  numeroTexto: string;
+  estado: EstadoPedidoDto;
+  enRevision: boolean;
+  motivoRevision: string | null;
+  detalleRevision: string | null;
+  total: number;
+  montoMinimo: number;
+  hayAReponer: boolean;
+}
+
+/** Envía el pedido de un proveedor (D4 a D7). */
+export function useEnviarPedido() {
+  const queryClient = useQueryClient();
+  return useMutation<{ pedido: PedidoCreadoDto }, ErrorApi, EnvioPedido>({
+    mutationFn: async (datos) => {
+      const res = await enviar("/api/marketplace/pedidos", "POST", datos);
+      return leer(res, "No se pudo enviar el pedido");
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: PEDIDOS_TIENDA_QUERY_KEY });
+      // La reserva baja lo que se ve disponible en el catálogo
+      void queryClient.invalidateQueries({ queryKey: CATALOGO_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: CARRITO_QUERY_KEY });
+    },
+  });
+}
+
+/** Resumen de los tres estados del pedido (D20). */
+export interface ResumenPedidoDto {
+  mercaderia: { estado: EstadoPedidoDto; texto: string };
+  pago: { codigo: string; texto: string };
+  rendicion: { codigo: string; texto: string } | null;
+  texto: string;
+}
+
+/** Fila de "Mis pedidos". */
+export interface PedidoTiendaDto {
+  id: number;
+  numero: number;
+  numeroTexto: string;
+  proveedor: { id: number; nombre: string };
+  origen: "MARKETPLACE" | "INTERNO" | "PREVENTISTA" | "AUTOVENTA";
+  estado: EstadoPedidoDto;
+  estadoTexto: string;
+  resumen: ResumenPedidoDto;
+  motivoRechazo: string | null;
+  condicionPago: CondicionPagoDto;
+  formaEntrega: FormaEntregaDto;
+  total: number;
+  cantidadRenglones: number;
+  hayAReponer: boolean;
+  fechaCreacion: string;
+}
+
+export interface RenglonPedidoTiendaDto {
+  id: number;
+  articuloId: number;
+  codigo: string;
+  descripcion: string;
+  unidadVenta: { nombre: string; unidades: number };
+  cantidad: number;
+  reservada: number;
+  aReponer: number;
+  precioUnitario: number;
+  subtotal: number;
+}
+
+export interface EventoPedidoTiendaDto {
+  id: number;
+  fecha: string;
+  accion: string;
+  texto: string;
+  estadoNuevo: EstadoPedidoDto | null;
+  estadoNuevoTexto: string | null;
+  detalle: string | null;
+}
+
+/** Detalle de un pedido (`GET /api/marketplace/pedidos?Id=`). */
+export interface PedidoTiendaDetalleDto
+  extends Omit<PedidoTiendaDto, "cantidadRenglones"> {
+  montoMinimo: number;
+  notas: string | null;
+  fechaAceptacion: string | null;
+  sucursalEntrega: { id: number; nombre: string; direccion: string | null } | null;
+  depositoRetiro: { id: number; nombre: string; direccion: string | null } | null;
+  renglones: RenglonPedidoTiendaDto[];
+  lineaDeTiempo: EventoPedidoTiendaDto[];
+}
+
+export interface ConsultaPedidosTienda {
+  estado?: EstadoPedidoDto[];
+  proveedorId?: number;
+  page?: number;
+  limit?: number;
+}
+
+export interface RespuestaPedidosTienda {
+  data: PedidoTiendaDto[];
+  pagination: { total: number; page: number; limit: number; totalPages: number };
+}
+
+/** Mis pedidos, paginados y filtrados en el servidor; mantiene la página anterior mientras carga. */
+export function useMisPedidos(consulta: ConsultaPedidosTienda) {
+  return useQuery<RespuestaPedidosTienda, ErrorApi>({
+    queryKey: [...PEDIDOS_TIENDA_QUERY_KEY, "lista", consulta],
+    placeholderData: keepPreviousData,
+    retry: false,
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (consulta.estado && consulta.estado.length > 0) params.set("estado", consulta.estado.join(","));
+      if (consulta.proveedorId) params.set("proveedorId", String(consulta.proveedorId));
+      params.set("page", String(consulta.page ?? 1));
+      params.set("limit", String(consulta.limit ?? 10));
+      const res = await fetch(`/api/marketplace/pedidos?${params.toString()}`, {
+        credentials: "include",
+      });
+      return leer<RespuestaPedidosTienda>(res, "No se pudieron cargar tus pedidos");
+    },
+  });
+}
+
+/** Detalle de un pedido de la tienda; uno ajeno o inexistente responde 404. */
+export function usePedidoTienda(id: number) {
+  return useQuery<PedidoTiendaDetalleDto, ErrorApi>({
+    queryKey: [...PEDIDOS_TIENDA_QUERY_KEY, "detalle", id],
+    enabled: Number.isInteger(id) && id > 0,
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch(`/api/marketplace/pedidos?Id=${id}`, { credentials: "include" });
+      return leer<PedidoTiendaDetalleDto>(res, "No se pudo cargar el pedido");
+    },
+  });
+}
+
+/** Cancela un pedido `EN_REVISION` o `PENDIENTE` y libera lo reservado (D9). */
+export function useCancelarPedidoTienda() {
+  const queryClient = useQueryClient();
+  return useMutation<unknown, ErrorApi, number>({
+    mutationFn: async (id) => {
+      const res = await enviar("/api/marketplace/pedidos", "PATCH", { id, accion: "CANCELAR" });
+      return leer(res, "No se pudo cancelar el pedido");
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: PEDIDOS_TIENDA_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: CATALOGO_QUERY_KEY });
+    },
+  });
+}
+
+export type ModoRepetir = "SUMAR" | "REEMPLAZAR";
+
+export interface ResultadoRepetir {
+  proveedorId: number;
+  proveedorNombre: string;
+  /** Renglones que quedaron en el carrito del proveedor. */
+  renglones: number;
+  ajustes: string[];
+  noDisponibles: string[];
+}
+
+/**
+ * "Repetir pedido" (D21): arma el carrito del proveedor con lo pedido en un pedido anterior.
+ * No copia precios: valida con el servidor (valen precio, disponible, mínimo y múltiplo de
+ * hoy), sube a la cantidad válida lo que ya no cumple y saca lo que no está disponible. No
+ * envía nada. Con un vínculo que ya no deja pedir, el servidor responde 409 y no se toca el carrito.
+ */
+export function useRepetirPedido() {
+  const carrito = useCarritoB2B();
+  const { de, reemplazarProveedor, cuenta } = carrito;
+
+  return useMutation<ResultadoRepetir, ErrorApi, { pedidoId: number; modo: ModoRepetir }>({
+    mutationFn: async ({ pedidoId, modo }) => {
+      if (!cuenta) throw new ErrorApi("No pudimos identificar tu sesión", 401);
+
+      const res = await fetch(`/api/marketplace/pedidos?Id=${pedidoId}`, { credentials: "include" });
+      const pedido = await leer<PedidoTiendaDetalleDto>(res, "No se pudo cargar el pedido");
+      const proveedorId = pedido.proveedor.id;
+      const delPedido = pedido.renglones.map((r) => ({
+        articuloId: r.articuloId,
+        cantidad: r.cantidad,
+      }));
+
+      const base = modo === "SUMAR" ? de(proveedorId) : [];
+      const propuesta = mezclarRenglones(base, delPedido);
+      const validado = await validarEnServidor(proveedorId, propuesta);
+
+      const { renglones, ajustes, noDisponibles } = ajustarRepeticion(
+        validado.renglones,
+        new Set(delPedido.map((r) => r.articuloId)),
+      );
+
+      // Si nada del pedido se puede volver a pedir, no se pisa el carrito
+      const idsDelPedido = new Set(delPedido.map((r) => r.articuloId));
+      if (!renglones.some((r) => idsDelPedido.has(r.articuloId))) {
+        throw new ErrorApi(
+          `Ningún artículo de este pedido se puede volver a pedir: ${noDisponibles.join(", ")}`,
+          409,
+          "SIN_ARTICULOS",
+        );
+      }
+
+      reemplazarProveedor(proveedorId, renglones);
+      useCarritoB2BStore.getState().setAvisosRepetir({ cuenta, proveedorId, ajustes, noDisponibles });
+      return {
+        proveedorId,
+        proveedorNombre: pedido.proveedor.nombre,
+        renglones: renglones.length,
+        ajustes,
+        noDisponibles,
+      };
+    },
+  });
+}
+
+/** `true` si el usuario puede enviar y cancelar pedidos (`marketplace:set`; el administrador siempre). */
+export function usePuedeEscribirMarketplace(): boolean {
+  const { permissions, roles } = useUserStore();
+  return (
+    roles.some((r) => r.Tipo === "ADMINISTRADOR" || r.Tipo === "SUPERADMIN") ||
+    permissions.includes("marketplace:set")
+  );
 }

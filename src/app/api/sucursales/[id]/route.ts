@@ -26,6 +26,7 @@ import {
 } from "@/lib/caja/configuracionModalidad";
 import { assertDentroDeLimite } from "@/lib/planes/features";
 import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
+import { MENSAJE_DEPOSITO_NO_SE_DESACTIVA } from "@/lib/proveedor/depositoEnUso";
 
 // Schema de validación para actualizar sucursal
 const actualizarSucursalSchema = z.object({
@@ -145,6 +146,15 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
  * PATCH /api/sucursales/[id]
  * Actualiza una sucursal
  */
+/** Si la sucursal es el depósito de pedidos B2B del comercio (SPEC-PROV-005 D16). */
+async function esDepositoDePedidos(tenantId: bigint, sucursalId: bigint): Promise<boolean> {
+  const perfil = await prisma.perfilProveedor.findFirst({
+    where: { TenantId: tenantId, DepositoPedidosId: sucursalId },
+    select: { TenantId: true },
+  });
+  return Boolean(perfil);
+}
+
 export async function PATCH(req: NextRequest, { params }: RouteParams) {
   try {
     const { tenantId } = await getAuthContext({
@@ -200,6 +210,9 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
         { error: "No se puede desactivar la sucursal principal" },
         { status: 400 },
       );
+    }
+    if (desactivando && (await esDepositoDePedidos(BigInt(tenantId), sucursalId))) {
+      throw createError.validation(MENSAJE_DEPOSITO_NO_SE_DESACTIVA);
     }
 
     // Reactivar vuelve a ocupar un lugar del plan
@@ -356,6 +369,10 @@ export async function DELETE(req: NextRequest, { params }: RouteParams) {
         { error: "No se puede eliminar la sucursal principal" },
         { status: 400 },
       );
+    }
+    // El depósito de pedidos no se desactiva: primero se cambia en el perfil (SPEC-PROV-005 D16)
+    if (await esDepositoDePedidos(BigInt(tenantId), sucursalId)) {
+      throw createError.validation(MENSAJE_DEPOSITO_NO_SE_DESACTIVA);
     }
 
     // Baja lógica dentro de una transacción: con los locks de configuración y de

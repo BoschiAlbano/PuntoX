@@ -176,6 +176,19 @@ export const PERMISSION_DEFINITIONS = {
     tipos: ["PROVEEDOR"],
   },
   /**
+   * Pedidos B2B recibidos por el proveedor (SPEC-PROV-005, PD10): bandeja, aceptar,
+   * rechazar y pedidos internos. Solo existe para comercios `PROVEEDOR`; la tienda
+   * usa `marketplace:get` / `marketplace:set`.
+   */
+  PEDIDOS_B2B: {
+    module: "pedidos_b2b",
+    label: "Pedidos",
+    page: "pedidos_b2b:page",
+    get: "pedidos_b2b:get",
+    set: "pedidos_b2b:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
    * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
    * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.
    */

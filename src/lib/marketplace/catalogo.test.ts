@@ -97,7 +97,13 @@ type Opciones = {
   publicaciones?: ReturnType<typeof publicacion>[];
   total?: number;
   precios?: { ArticuloId: bigint; ListaPrecioId: bigint; PrecioFinal: string }[];
-  stocks?: { ArticuloId: bigint; SucursalId: bigint; Stock: string; StockMinimo: string | null }[];
+  stocks?: {
+    ArticuloId: bigint;
+    SucursalId: bigint;
+    Stock: string;
+    CantidadReservada?: string;
+    StockMinimo: string | null;
+  }[];
   condicionIvaTienda?: string | null;
   marcas?: { Id: bigint; Descripcion: string }[];
   rubros?: { Id: bigint; Descripcion: string }[];
@@ -518,6 +524,7 @@ describe("armarCatalogo: el item (R1)", () => {
         "precioSinIva",
         "proveedor",
         "publicacionId",
+        "articuloId",
         "rubro",
         "stock",
         "unidadVenta",
@@ -535,6 +542,7 @@ describe("armarCatalogo: el item (R1)", () => {
     const res = await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A });
     expect(res.data[0]).toEqual({
       publicacionId: 1,
+      articuloId: 500,
       proveedor: { id: 7, nombre: "Dist. Norte" },
       descripcion: "Coca-Cola 500 ml",
       descripcionLarga: "Gaseosa cola en botella",
@@ -670,7 +678,13 @@ describe("armarCatalogo: stock del depósito de pedidos (D5, D13, R6)", () => {
         { ArticuloId: 600n, SucursalId: DEPOSITO_SUR, TenantId: SUR },
       ],
     });
-    expect(args.select).toEqual({ ArticuloId: true, SucursalId: true, Stock: true, StockMinimo: true });
+    expect(args.select).toEqual({
+      ArticuloId: true,
+      SucursalId: true,
+      Stock: true,
+      CantidadReservada: true,
+      StockMinimo: true,
+    });
   });
 
   it("EXACTO muestra las cajas del depósito y no suma otras sucursales", async () => {
@@ -683,6 +697,59 @@ describe("armarCatalogo: stock del depósito de pedidos (D5, D13, R6)", () => {
     });
     const [item] = (await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A })).data;
     expect(item.stock).toEqual({ tipo: "DISPONIBLE", cantidad: 38, texto: "38 cajas" });
+  });
+
+  it("resta lo reservado por pedidos (R6): 38 de stock y 30 reservadas muestran 8 cajas", async () => {
+    const db = crearDb({
+      stocks: [
+        { ArticuloId: 500n, SucursalId: DEPOSITO_NORTE, Stock: "38", CantidadReservada: "30", StockMinimo: null },
+      ],
+    });
+    const [item] = (await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A })).data;
+    expect(item.stock).toEqual({ tipo: "DISPONIBLE", cantidad: 8, texto: "8 cajas" });
+  });
+
+  it("todo reservado: Sin stock", async () => {
+    const db = crearDb({
+      stocks: [
+        { ArticuloId: 500n, SucursalId: DEPOSITO_NORTE, Stock: "38", CantidadReservada: "38", StockMinimo: null },
+      ],
+    });
+    const [item] = (await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A })).data;
+    expect(item.stock).toEqual({ tipo: "SIN_STOCK", texto: "Sin stock" });
+  });
+
+  it("reservado de más (stock bajado a mano, D15): Sin stock, nunca un número negativo", async () => {
+    const db = crearDb({
+      stocks: [
+        { ArticuloId: 500n, SucursalId: DEPOSITO_NORTE, Stock: "5", CantidadReservada: "8", StockMinimo: null },
+      ],
+    });
+    const [item] = (await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A })).data;
+    expect(item.stock).toEqual({ tipo: "SIN_STOCK", texto: "Sin stock" });
+  });
+
+  it("RANGO: lo reservado hace que queden pocas unidades", async () => {
+    const db = crearDb({
+      publicaciones: [publicacion({ MostrarStock: "RANGO" })],
+      stocks: [
+        { ArticuloId: 500n, SucursalId: DEPOSITO_NORTE, Stock: "20", CantidadReservada: "16", StockMinimo: null },
+      ],
+    });
+    const [item] = (await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A })).data;
+    expect(item.stock).toEqual({ tipo: "POCAS", texto: "Pocas unidades" });
+  });
+
+  it("artículo que no descuenta stock: lo reservado no cuenta (STOCK-11)", async () => {
+    const base = publicacion();
+    const db = crearDb({
+      publicaciones: [publicacion({ Articulo: { ...base.Articulo, DescuentaStock: false } })],
+      stocks: [
+        { ArticuloId: 500n, SucursalId: DEPOSITO_NORTE, Stock: "0", CantidadReservada: "4", StockMinimo: null },
+      ],
+    });
+    const [item] = (await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A })).data;
+    expect(item.stock).toEqual({ tipo: "DISPONIBLE", texto: "Disponible" });
   });
 
   it("RANGO: 3 cajas con mínimo 5 del artículo: Pocas unidades, sin cantidad", async () => {

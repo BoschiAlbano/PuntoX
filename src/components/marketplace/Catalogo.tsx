@@ -3,7 +3,8 @@
 /**
  * Catálogo de la tienda (SPEC-PROV-004, §5.4, D10, D14): buscador con debounce,
  * orden, filtros de proveedor, marca y rubro, y una grilla de tarjetas paginada.
- * Con `proveedorFijo` muestra solo el catálogo de ese proveedor. Sin botón de pedido.
+ * Con `proveedorFijo` muestra solo el catálogo de ese proveedor. Cada tarjeta suma
+ * cantidad y "Agregar" al carrito (SPEC-PROV-005, D3), y hay un acceso al carrito.
  */
 import { useState } from "react";
 import Link from "next/link";
@@ -14,11 +15,15 @@ import {
   Select,
   SelectItem,
   Skeleton,
+  addToast,
 } from "@heroui/react";
 import { AlertTriangle, PackageSearch, Search, SlidersHorizontal } from "lucide-react";
-import { useCatalogo } from "@/hooks/useMarketplace";
+import { useCatalogo, type ItemCatalogoDto } from "@/hooks/useMarketplace";
+import { useCarritoB2B } from "@/store/useCarritoB2BStore";
+import { pluralUnidad } from "@/lib/marketplace/stock";
 import { useDebounce } from "@/hooks/useDebounce";
 import { CatalogoFiltros, type SeleccionFiltros } from "./CatalogoFiltros";
+import { IconoCarrito } from "./carrito/IconoCarrito";
 import { TarjetaCatalogo } from "./TarjetaCatalogo";
 
 const POR_PAGINA = 12;
@@ -36,6 +41,19 @@ export default function Catalogo({ proveedorFijo }: Props) {
   const [seleccion, setSeleccion] = useState<SeleccionFiltros>({});
   const [page, setPage] = useState(1);
   const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
+
+  const { renglones, agregar } = useCarritoB2B();
+
+  /** Suma al carrito del proveedor y avisa (D3). */
+  const agregarAlCarrito = (item: ItemCatalogoDto, cantidad: number) => {
+    agregar(item.proveedor.id, item.articuloId, cantidad);
+    const unidad = cantidad === 1 ? item.unidadVenta.nombre.trim().toLowerCase() : pluralUnidad(item.unidadVenta.nombre);
+    addToast({
+      title: "Agregado al carrito",
+      description: `${cantidad} ${unidad} de ${item.descripcion}`,
+      color: "success",
+    });
+  };
 
   const q = useDebounce(texto, 300);
   const proveedorId = proveedorFijo ?? seleccion.proveedorId;
@@ -115,6 +133,7 @@ export default function Catalogo({ proveedorFijo }: Props) {
         >
           Filtros
         </Button>
+        <IconoCarrito />
       </div>
 
       {isError && (
@@ -170,6 +189,12 @@ export default function Catalogo({ proveedorFijo }: Props) {
                     key={item.publicacionId}
                     item={item}
                     mostrarProveedor={proveedorFijo === undefined}
+                    onAgregar={(cantidad) => agregarAlCarrito(item, cantidad)}
+                    enCarrito={
+                      renglones.find(
+                        (r) => r.proveedorId === item.proveedor.id && r.articuloId === item.articuloId,
+                      )?.cantidad ?? 0
+                    }
                   />
                 ))}
               </div>

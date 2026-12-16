@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { comprobante: resultado, esDiferido, fiscal, arcaCompat } = await crearVenta({
+    const { comprobante: resultado, esDiferido, fiscal, arcaCompat, avisosStock } = await crearVenta({
       tenantId,
       usuarioId: usuario.Id,
       empleadoId: usuario.EmpleadoId,
@@ -111,6 +111,9 @@ export async function POST(req: NextRequest) {
           // la retomada al autorizar (null si falla: la pantalla usa lo actual)
           datosImpresion: await datosImpresionDeComprobanteONulo(resultado.Id, BigInt(tenantId)),
         },
+        // Se vendió por encima del disponible con stock negativo permitido (SPEC-PROV-005 D25);
+        // sin avisos la respuesta queda igual que antes (R9)
+        ...(avisosStock && avisosStock.length > 0 && { avisosStock }),
       },
       { status: 201 },
     );

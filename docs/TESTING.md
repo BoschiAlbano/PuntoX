@@ -1,14 +1,15 @@
 # 🧪 Testing — PuntoX
 
-**Actualizado:** 14 de diciembre de 2026
+**Actualizado:** 17 de diciembre de 2026
 
 PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código) y **Playwright** (E2E del viaje completo del usuario).
 
 | Suite | Estado | Dónde |
 |---|---|---|
-| Vitest | 🟢 **6126 verdes** (15/12/2026, cierre de SPEC-PROV-003; 5497 al cierre de SPEC-CTA-001), más 98 salteados | `src/**/*.test.ts(x)` |
-| Playwright — fases 0 a 14 | 🟢 **Última corrida completa (15/12/2026, cierre de SPEC-PROV-004, 47,2 min): 203 pasaron, 1 salteado, 1 falló y 8 no corrieron** por la serie: el 4.5 no pasó del login del fixture en 25 s (demora de carga); **repetida la fase 4 completa: 13/13**. La fase 14 suma 5 tests de publicaciones y catálogo (19 en total). **Corrida anterior (15/12/2026, cierre de SPEC-PROV-003, 44,5 min): 196 pasaron, 1 salteado, 2 fallaron y 9 no corrieron** por la serie: el 10.18 esperaba 16 módulos y la tienda ahora ve "Marketplace" (cambio esperado) y el 12.5c repetía un GET sin el header `x-sucursal-id` (fragilidad del test); corregidos los dos, **las fases 10 y 12 completas pasaron 27/27**. La **fase 14** (`13-portal-proveedores.spec.ts`, 14 tests) es nueva: usa el segundo comercio de prueba "Proveedor E2E PuntoX" (tipo proveedor, usuario `admin_prov_e2e`), que el `global-setup` crea si no existe (necesita `SA_PASSWORD` real en `.env.e2e`), y deja la tienda E2E con el CUIT `30-71500001-2` y el vínculo aprobado; la spec 9 la completa con los pedidos. Antes: 153 pasaron, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14). **Corrida del 14/12/2026 (cierre de SPEC-CTA-001): 173 pasaron, 1 salteado y 2 fallaron por tiempo de carga** (7.12 `/caja` tardó más de 30 s y el "Corrige a" de la ND más de 5 s), **18 no corrieron** por la serie de la fase 7; repetidas las fases 7 y 8 completas: 36/36 (la fase 5 y la 8 en la corrida focal: 26 pasaron). La anterior, del cierre de SPEC-PROV-002, fue de 187 pasaron, 1 salteado (41,6 min), y la de SPEC-FISC-003, de 183 pasaron, 1 salteado (40,2 min). La fase 2 tiene 17 tests (+2: 2.16 y 2.17), la fase 5, 17 (+3: 5.12 a 5.14), la fase 7, 26, la fase 8, 10 (+3: 8.21 a 8.23) y la fase 10, 13 (+1: 10.18); la fase 14, 19: **198 tests** en `e2e/journey/` (incluye `auth/login-completo.spec.ts`) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
+| Vitest | 🟢 **7206 verdes** en 413 archivos, más 115 salteados (16/12/2026, cierre de SPEC-PROV-005; 6519 al cierre de SPEC-PROV-004, 6126 al de SPEC-PROV-003 y 5497 al de SPEC-CTA-001) | `src/**/*.test.ts(x)` |
+| Playwright — fases 0 a 14 | **Corrida completa de cierre de SPEC-PROV-005 (16/12/2026): 🟢 219 pasaron, 1 salteado, 0 fallaron (49,8 min), sin repeticiones.** La fase 14 suma 7 tests de pedidos con reserva (14.15 a 14.19, la preparación y la limpieza; 26 en total) y pasó **26/26 dos veces seguidas** (7,4 y 7,5 min, 16/12/2026); `e2e/journey/` pasa a **205 tests**. 🟢 **Corrida completa anterior (15/12/2026, cierre de SPEC-PROV-004, 47,2 min): 203 pasaron, 1 salteado, 1 falló y 8 no corrieron** por la serie: el 4.5 no pasó del login del fixture en 25 s (demora de carga); **repetida la fase 4 completa: 13/13**. La fase 14 suma 5 tests de publicaciones y catálogo (19 en total). **Corrida anterior (15/12/2026, cierre de SPEC-PROV-003, 44,5 min): 196 pasaron, 1 salteado, 2 fallaron y 9 no corrieron** por la serie: el 10.18 esperaba 16 módulos y la tienda ahora ve "Marketplace" (cambio esperado) y el 12.5c repetía un GET sin el header `x-sucursal-id` (fragilidad del test); corregidos los dos, **las fases 10 y 12 completas pasaron 27/27**. La **fase 14** (`13-portal-proveedores.spec.ts`, 14 tests) es nueva: usa el segundo comercio de prueba "Proveedor E2E PuntoX" (tipo proveedor, usuario `admin_prov_e2e`), que el `global-setup` crea si no existe (necesita `SA_PASSWORD` real en `.env.e2e`), y deja la tienda E2E con el CUIT `30-71500001-2` y el vínculo aprobado; la spec 9 la completa con los pedidos. Antes: 153 pasaron, 1 salteado, 0 fallaron (33,6 min, 03/12/2026). Desde SPEC-CAJA-002 (11/12/2026) la fase 7 tiene 25 tests (+14). **Corrida del 14/12/2026 (cierre de SPEC-CTA-001): 173 pasaron, 1 salteado y 2 fallaron por tiempo de carga** (7.12 `/caja` tardó más de 30 s y el "Corrige a" de la ND más de 5 s), **18 no corrieron** por la serie de la fase 7; repetidas las fases 7 y 8 completas: 36/36 (la fase 5 y la 8 en la corrida focal: 26 pasaron). La anterior, del cierre de SPEC-PROV-002, fue de 187 pasaron, 1 salteado (41,6 min), y la de SPEC-FISC-003, de 183 pasaron, 1 salteado (40,2 min). La fase 2 tiene 17 tests (+2: 2.16 y 2.17), la fase 5, 17 (+3: 5.12 a 5.14), la fase 7, 26, la fase 8, 10 (+3: 8.21 a 8.23) y la fase 10, 13 (+1: 10.18); la fase 14, 26 (+7 de SPEC-PROV-005): **205 tests** en `e2e/journey/` (incluye `auth/login-completo.spec.ts`) | `e2e/journey/`, `e2e/auth/login-completo.spec.ts`, `e2e/global-setup.ts` |
 | Concurrencia PostgreSQL (caja) | 🟢 **58 escenarios** (32 de SPEC-CAJA-001 y 26 de SPEC-CAJA-002); salteados sin `CAJA_DB_TESTS=1` | `src/lib/caja/caja.concurrent.test.ts` |
+| Concurrencia PostgreSQL (pedidos B2B) | 🟢 **17/17 en 264 s** (16/12/2026, base de prueba, con autorización de Albano; SPEC-PROV-005 D24): último stock con dos pedidos a la vez, venta del POS contra un pedido, cancelar y rechazar liberan, aceptar y cancelar a la vez, reserva nunca negativa. Salteados sin `PEDIDOS_DB_TESTS=1`. Usa los comercios propios "PROV-005 concurrencia" (proveedor y tienda) y el usuario `prov005conc_admin`, que se crean la primera vez y se reutilizan; borra sus pedidos al empezar y al terminar | `src/lib/pedidos/pedidos.concurrent.test.ts` |
 
 ---
 
@@ -26,6 +27,9 @@ pnpm test:e2e -- e2e/journey/03-productos.spec.ts --project=chromium
 
 # Concurrencia real de caja en PostgreSQL (solo contra una base de prueba aislada, con el .env cargado)
 CAJA_DB_TESTS=1 npx vitest run src/lib/caja/caja.concurrent.test.ts
+# Concurrencia real de pedidos B2B (idem; con autorización para usar la base de prueba).
+# Opcionales: PEDIDOS_DB_INFORME=<archivo> deja el informe completo; PEDIDOS_DB_CONSERVAR=1 no borra los pedidos al terminar
+PEDIDOS_DB_TESTS=1 npx vitest run src/lib/pedidos/pedidos.concurrent.test.ts
 pnpm test:e2e:ui          # Interfaz visual
 npx playwright show-report
 ```
@@ -51,7 +55,7 @@ Los E2E corren contra la base de Supabase, sobre el comercio de prueba **"Tienda
 | Documento | Para qué |
 |---|---|
 | [e2e/journey/README.md](../e2e/journey/README.md) | **Estado de las 14 fases**, comercio de prueba y cómo correrlas |
-| `e2e/journey/README-fase-00.md` a `README-fase-13.md` | Checklist de cada fase y errores de la app que encontró |
+| `e2e/journey/README-fase-00.md` a `README-fase-14.md` | Checklist de cada fase y errores de la app que encontró |
 | [testing/PLAN-E2E-USUARIO-COMPLETO.md](../testing/PLAN-E2E-USUARIO-COMPLETO.md) | Plan original de las fases (cumplido) |
 
 | Fase | Spec | Tests |
@@ -70,6 +74,7 @@ Los E2E corren contra la base de Supabase, sobre el comercio de prueba **"Tienda
 | 11 Sucursales | `10-sucursales.spec.ts` | 11 |
 | 12 Dashboard y analíticas | `11-analiticas.spec.ts` | 14 |
 | 13 Viaje completo | `12-viaje-completo.spec.ts` | 18 |
+| 14 Portal de proveedores (vínculos 14.1–14.10, publicaciones 14.11–14.14 y pedidos con reserva 14.15–14.19, más 7 de preparación y limpieza; usa el segundo comercio "Proveedor E2E PuntoX") | `13-portal-proveedores.spec.ts` | 26 |
 
 Los specs sueltos fuera de `e2e/journey/` son smoke tests anteriores a las fases y no forman parte de la verificación.
 

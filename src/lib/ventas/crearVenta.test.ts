@@ -176,6 +176,8 @@ let log: string[];
 let confirmado: string[];
 let tx: Tx;
 let stock: Map<bigint, number>;
+/** Reservado por pedidos B2B por sucursal (PROV-005); vacío = sin reservas. */
+let reservado: Map<bigint, number>;
 let articulosEnBase: ArticuloBase[];
 let comprobanteDevuelto: Record<string, unknown>;
 
@@ -210,6 +212,7 @@ function prepararCaminoFeliz() {
     [CENTRO, 10],
     [NORTE, 0],
   ]);
+  reservado = new Map();
   articulosEnBase = [articuloBase()];
 
   vi.mocked(prisma.persona.findFirst).mockResolvedValue(receptorConCuit as never);
@@ -232,7 +235,14 @@ function prepararCaminoFeliz() {
     return articulosEnBase.map((a) => ({
       ...a,
       ArticuloStock: stock.has(sucursal)
-        ? [{ ArticuloId: a.Id, SucursalId: sucursal, Stock: stock.get(sucursal) }]
+        ? [
+            {
+              ArticuloId: a.Id,
+              SucursalId: sucursal,
+              Stock: stock.get(sucursal),
+              CantidadReservada: reservado.get(sucursal) ?? 0,
+            },
+          ]
         : [],
     }));
   }) as never);
@@ -2439,5 +2449,272 @@ describe("crearVenta — vencimiento de pago y cuenta corriente activa (SPEC-CTA
       expect(createFacturaB).toHaveBeenCalledTimes(1);
       expect(tx.persona_Cliente.findFirst).not.toHaveBeenCalled();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Caracterización del control de stock sin reservas (SPEC-PROV-005, R9 / PD2).
+// Se escribieron contra el código anterior al disponible y tienen que seguir
+// en verde: sin pedidos, el POS se comporta igual que antes.
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — control de stock sin reservas (R9, caracterización)", () => {
+  const comboDe = (
+    componente: Record<string, unknown>,
+    cantidadRequerida = "2",
+    extra: Record<string, unknown> = {},
+  ) =>
+    articuloBase({
+      Descripcion: "Combo Kiosco",
+      EsCombo: true,
+      ArticulosCombo: [{ CantidadRequerida: cantidadRequerida, Componente: componente }],
+      ...extra,
+    });
+
+  it("el stock justo alcanza: vende", async () => {
+    stock.set(CENTRO, 2);
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("una unidad menos que lo pedido rechaza con Requerido y Disponible", async () => {
+    stock.set(CENTRO, 1);
+    const e = await rechazo(parametros());
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Yerba 1kg. Requerido: 2, Disponible: 1",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+    expectSinEfectos();
+  });
+
+  it("el mismo artículo en dos renglones se acumula", async () => {
+    stock.set(CENTRO, 3);
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 }],
+    });
+    const e = await rechazo(parametros({ datos }));
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Yerba 1kg. Requerido: 4, Disponible: 3",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+  });
+
+  it("la cantidad decimal (peso) se controla exacta", async () => {
+    stock.set(CENTRO, 0.5);
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 0.75, precio: 100, iva: 21, subtotal: 75 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 75 }],
+    });
+    const e = await rechazo(parametros({ datos }));
+    expect((e as Error).message).toBe(
+      "Stock insuficiente para Yerba 1kg. Requerido: 0.75, Disponible: 0.5",
+    );
+  });
+
+  it("un artículo que no descuenta stock no se controla", async () => {
+    articulosEnBase = [articuloBase({ DescuentaStock: false })];
+    stock.set(CENTRO, 0);
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("un combo alcanza con el stock justo de su componente", async () => {
+    articulosEnBase = [
+      comboDe({
+        Id: 60n,
+        Descripcion: "Gaseosa",
+        PermiteStockNegativo: false,
+        ArticuloStock: [{ SucursalId: CENTRO, Stock: 4 }],
+      }),
+    ];
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("un combo y un renglón suelto del mismo componente se acumulan", async () => {
+    articulosEnBase = [
+      comboDe({
+        Id: 60n,
+        Descripcion: "Gaseosa",
+        PermiteStockNegativo: false,
+        ArticuloStock: [{ SucursalId: CENTRO, Stock: 5 }],
+      }),
+      articuloBase({
+        Id: 60n,
+        Descripcion: "Gaseosa",
+        ArticuloStock: undefined,
+      }),
+    ];
+    // el artículo suelto 60 trae su propia fila de stock: la arma el mock por sucursal
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "C", descripcion: "Combo Kiosco", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+        { articuloId: 60, codigo: "G", descripcion: "Gaseosa", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 }],
+    });
+    stock.set(CENTRO, 5); // el mock le da Stock 5 al artículo suelto
+    const e = await rechazo(parametros({ datos }));
+    expect((e as Error).message).toBe(
+      "Stock insuficiente para Gaseosa (requerido por: Combo Kiosco). Requerido: 6, Disponible: 5",
+    );
+  });
+
+  it("un artículo con stock negativo permitido se vende sin avisos si no hay reservas", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 0);
+    const r = await crearVenta(parametros());
+    expect(r.comprobante).toBe(comprobanteDevuelto);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Control contra el disponible: Stock - CantidadReservada (SPEC-PROV-005, PD2)
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — control contra el disponible (PROV-005 PD2, R7)", () => {
+  it("no vende lo reservado: con 10 de stock y 9 reservadas, 2 unidades rechazan con el disponible", async () => {
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 9);
+    const e = await rechazo(parametros());
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Yerba 1kg. Requerido: 2, Disponible: 1",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+    expectSinEfectos();
+  });
+
+  it("vende justo lo que queda libre", async () => {
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 8);
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+      avisosStock: [],
+    });
+  });
+
+  it("stock todo reservado: el disponible es 0", async () => {
+    stock.set(CENTRO, 5);
+    reservado.set(CENTRO, 5);
+    const e = await rechazo(parametros());
+    expect((e as Error).message).toBe(MSG_STOCK);
+  });
+
+  it("una reserva de otra sucursal no cuenta", async () => {
+    stock.set(CENTRO, 10);
+    reservado.set(NORTE, 10);
+    await expect(crearVenta(parametros({ sucursalId: CENTRO }))).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("un combo controla el disponible de sus componentes", async () => {
+    articulosEnBase = [
+      articuloBase({
+        Descripcion: "Combo Kiosco",
+        EsCombo: true,
+        ArticulosCombo: [
+          {
+            CantidadRequerida: "2",
+            Componente: {
+              Id: 60n,
+              Descripcion: "Gaseosa",
+              PermiteStockNegativo: false,
+              ArticuloStock: [{ SucursalId: CENTRO, Stock: 10, CantidadReservada: 7 }],
+            },
+          },
+        ],
+      }),
+    ];
+    const e = await rechazo(parametros());
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Gaseosa (requerido por: Combo Kiosco). Requerido: 4, Disponible: 3",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+  });
+
+  it("stock negativo permitido con reservas: vende y devuelve el aviso (D25)", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 9);
+    const r = await crearVenta(parametros());
+    expect(r.comprobante).toBe(comprobanteDevuelto);
+    expect(r.avisosStock).toEqual(["Hay 9 reservadas para pedidos de Yerba 1kg"]);
+  });
+
+  it("stock negativo permitido con reservas pero sin comerse lo reservado: sin aviso", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 8);
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 200 }],
+    });
+    const r = await crearVenta(parametros({ datos }));
+    expect(r.avisosStock).toEqual([]);
+  });
+
+  it("stock negativo permitido sin reservas: nunca avisa", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 0);
+    const r = await crearVenta(parametros());
+    expect(r.avisosStock).toEqual([]);
+  });
+
+  it("un artículo que no descuenta stock no avisa ni se controla aunque haya reservas", async () => {
+    articulosEnBase = [articuloBase({ DescuentaStock: false, PermiteStockNegativo: true })];
+    stock.set(CENTRO, 0);
+    reservado.set(CENTRO, 5);
+    const r = await crearVenta(parametros());
+    expect(r.avisosStock).toEqual([]);
+  });
+
+  it("combo con componente de stock negativo permitido y reservas: aviso con el componente", async () => {
+    articulosEnBase = [
+      articuloBase({
+        Descripcion: "Combo Kiosco",
+        EsCombo: true,
+        ArticulosCombo: [
+          {
+            CantidadRequerida: "2",
+            Componente: {
+              Id: 60n,
+              Descripcion: "Gaseosa",
+              PermiteStockNegativo: true,
+              ArticuloStock: [{ SucursalId: CENTRO, Stock: 5, CantidadReservada: 4 }],
+            },
+          },
+        ],
+      }),
+    ];
+    const r = await crearVenta(parametros());
+    expect(r.avisosStock).toEqual(["Hay 4 reservadas para pedidos de Gaseosa"]);
   });
 });

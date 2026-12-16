@@ -154,7 +154,7 @@ function selectPublicacion(tenantId: bigint, ctx: ContextoProveedor) {
             TenantId: tenantId,
             SucursalId: { in: ctx.depositoId !== null ? [ctx.depositoId] : [] },
           },
-          select: { Stock: true },
+          select: { Stock: true, CantidadReservada: true },
         },
       },
     },

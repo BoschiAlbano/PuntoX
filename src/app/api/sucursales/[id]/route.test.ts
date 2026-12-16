@@ -41,6 +41,7 @@ vi.mock("@/DB/prisma", () => ({
     },
     configuracion: { findFirst: vi.fn() },
     caja: { count: vi.fn() },
+    perfilProveedor: { findFirst: vi.fn() },
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   },
 }));
@@ -987,5 +988,56 @@ describe("DELETE /api/sucursales/[id] — orden y límites (T5B)", () => {
     expect(res.status).toBe(403);
     expect(prisma.sucursal.findFirst).not.toHaveBeenCalled();
     expect(ordenLocks).toEqual([]);
+  });
+});
+
+describe("sucursales/[id]: el depósito de pedidos no se desactiva (SPEC-PROV-005 D16)", () => {
+  const params = { params: Promise.resolve({ id: "2" }) };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue(auth as any);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      Id: 2n, Nombre: "Norte", EsPrincipal: false, EstaActiva: true, ModalidadCaja: null,
+    } as any);
+    tx.caja.count.mockResolvedValue(0);
+    tx.sucursal.update.mockResolvedValue({});
+    vi.mocked(prisma.perfilProveedor.findFirst).mockResolvedValue({ TenantId: 1n } as any);
+  });
+
+  it("PATCH estaActiva false: 400 con el mensaje y sin escribir", async () => {
+    const res = await PATCH(
+      new NextRequest("http://localhost:3000/api/sucursales/2", {
+        method: "PATCH",
+        body: JSON.stringify({ estaActiva: false }),
+      }),
+      params,
+    );
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain("Es el depósito de pedidos: cambialo antes en el perfil");
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+    expect(prisma.perfilProveedor.findFirst).toHaveBeenCalledWith({
+      where: { TenantId: 1n, DepositoPedidosId: 2n },
+      select: { TenantId: true },
+    });
+  });
+
+  it("DELETE: 400 con el mensaje y sin dar de baja", async () => {
+    const res = await DELETE(
+      new NextRequest("http://localhost:3000/api/sucursales/2", { method: "DELETE" }),
+      params,
+    );
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).toContain("Es el depósito de pedidos");
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+  });
+
+  it("si no es el depósito, la baja sigue como siempre", async () => {
+    vi.mocked(prisma.perfilProveedor.findFirst).mockResolvedValue(null);
+    const res = await DELETE(
+      new NextRequest("http://localhost:3000/api/sucursales/2", { method: "DELETE" }),
+      params,
+    );
+    expect(res.status).toBe(200);
   });
 });

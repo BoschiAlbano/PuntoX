@@ -13,6 +13,7 @@ import PriceListSelector from "./PriceListSelector";
 import { Producto } from "@/lib/validations/producto.schema";
 import { useVentaStore, Item, OrigenPrecio } from "@/store/ventaStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
+import { disponiblePos, reservadasPos } from "@/lib/ventas/disponiblePos";
 
 type MobileTab = "productos" | "pago";
 type InnerTab = "carrito" | "buscar";
@@ -58,9 +59,14 @@ export default function VentasScreen() {
   const checkProductRules = (product: Producto | Item, newQuantity: number) => {
     // 1. Stock Check
     if (product.DescuentaStock && !product.PermiteStockNegativo) {
-      if (product.Stock < newQuantity) {
+      // Se controla contra el disponible (stock menos lo reservado por pedidos, D2)
+      const disponible = disponiblePos(product);
+      if (disponible < newQuantity) {
+        const reservadas = reservadasPos(product);
         throw new Error(
-          `"${product.Descripcion || "El artículo"}" no tiene suficiente stock disponible. (Stock actual: ${product.Stock})`,
+          reservadas > 0
+            ? `"${product.Descripcion || "El artículo"}" no tiene suficiente stock disponible. (Disponible: ${disponible}, hay ${reservadas} reservadas para pedidos)`
+            : `"${product.Descripcion || "El artículo"}" no tiene suficiente stock disponible. (Stock actual: ${product.Stock})`,
         );
       }
     }

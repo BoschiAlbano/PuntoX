@@ -155,7 +155,8 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
         (d) =>
           d.module !== "ficticio" &&
           d.module !== "vinculos" &&
-          d.module !== "publicaciones",
+          d.module !== "publicaciones" &&
+          d.module !== "pedidos_b2b",
       )
       .map((d) => d.label);
     expect(modulosMostrados()).toEqual(esperados);
@@ -164,6 +165,7 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
     expect(screen.queryByText("Módulo ficticio")).not.toBeInTheDocument();
     expect(screen.queryByText("Vínculos comerciales")).not.toBeInTheDocument();
     expect(screen.queryByText("Publicaciones")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pedidos")).not.toBeInTheDocument();
   });
 
   it("sin tipo en la sesión (o desconocido) se comporta como una tienda", () => {
@@ -183,6 +185,7 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
     expect(screen.getByText("Supervisión de caja")).toBeInTheDocument();
     expect(screen.getByText("Vínculos comerciales")).toBeInTheDocument();
     expect(screen.getByText("Publicaciones")).toBeInTheDocument();
+    expect(screen.getByText("Pedidos")).toBeInTheDocument();
     expect(screen.queryByText("Marketplace")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Módulo ficticio: Escribir" }));
     fireEvent.click(screen.getByRole("button", { name: "Guardar cambios" }));

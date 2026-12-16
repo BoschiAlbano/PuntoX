@@ -13,6 +13,7 @@ import { useUserStore } from "@/store/useUserStore";
 import { useQuery } from "@tanstack/react-query";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { PEDIDOS_RESUMEN_QUERY_KEY } from "@/components/portal-proveedor/pedidos/claves";
 import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 type MenuSection = SidebarMenuSection;
@@ -113,6 +114,27 @@ const menuSections: MenuSection[] = [
         ),
         label: "Publicaciones",
         href: "/portal-proveedor/publicaciones",
+      },
+      {
+        // Con su propio permiso de página `pedidos_b2b:page` (SPEC-PROV-005, PD10)
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25ZM6.75 12h.008v.008H6.75V12Zm0 3h.008v.008H6.75V15Zm0 3h.008v.008H6.75V18Z"
+            />
+          </svg>
+        ),
+        label: "Pedidos",
+        href: "/portal-proveedor/pedidos",
       },
     ],
   },
@@ -440,6 +462,27 @@ const menuSections: MenuSection[] = [
         ),
         label: "Mis proveedores",
         href: "/compras/marketplace/proveedores",
+      },
+      {
+        // Solo tiendas (SPEC-PROV-005): pedidos B2B enviados; pide `marketplace:page`
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25ZM6.75 12h.008v.008H6.75V12Zm0 3h.008v.008H6.75V15Zm0 3h.008v.008H6.75V18Z"
+            />
+          </svg>
+        ),
+        label: "Mis pedidos",
+        href: "/compras/marketplace/pedidos",
       },
     ],
   },
@@ -797,6 +840,26 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   // Qué pantallas ofrece el menú según el tipo de comercio (vacío = tienda)
   const tipoComercio = tipoComercioDe(tenant?.Tipo);
 
+  // Número de pedidos en revisión junto a "Pedidos": solo un proveedor con acceso a la pantalla
+  // (SPEC-PROV-005, PD8). Si la API no lo da (sin permiso de lectura), no se muestra nada.
+  const verPedidosEnRevision =
+    tipoComercio === "PROVEEDOR" && canAccessRoute("/portal-proveedor/pedidos");
+  const { data: pedidosData } = useQuery({
+    queryKey: PEDIDOS_RESUMEN_QUERY_KEY,
+    queryFn: async () => {
+      const res = await fetch("/api/portal-proveedor/pedidos/resumen", {
+        credentials: "include",
+      });
+      if (!res.ok) return { enRevision: 0 };
+      return res.json() as Promise<{ enRevision: number }>;
+    },
+    enabled: verPedidosEnRevision,
+    refetchInterval: verPedidosEnRevision ? 30000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 10000,
+  });
+  const pedidosEnRevision = verPedidosEnRevision ? (pedidosData?.enRevision ?? 0) : 0;
+
   const toggleSection = useCallback((title: string) => {
     setOpenSection((prev) => (prev === title ? null : title));
   }, []);
@@ -846,6 +909,12 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
                 badge: cobrosCount > 99 ? "99+" : String(cobrosCount),
               };
             }
+            if (item.href === "/portal-proveedor/pedidos" && pedidosEnRevision > 0) {
+              return {
+                ...item,
+                badge: pedidosEnRevision > 99 ? "99+" : String(pedidosEnRevision),
+              };
+            }
             return item;
           }),
       }))
@@ -854,6 +923,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
     canAccessRoute,
     permissions,
     cobrosCount,
+    pedidosEnRevision,
     isSuperAdmin,
     isAdministrador,
     tipoComercio,

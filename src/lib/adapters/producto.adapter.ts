@@ -37,6 +37,11 @@ export const productoAdapter = (data: any): Producto => {
       ListaPrecio: pl.ListaPrecio
     })) : [],
     Stock: Number(data.Stock || 0),
+    // Solo si la API los manda (SPEC-PROV-005): sin ellos el objeto queda como siempre (R9)
+    ...(data.CantidadReservada != null && {
+      CantidadReservada: Number(data.CantidadReservada),
+    }),
+    ...(data.Disponible != null && { Disponible: Number(data.Disponible) }),
     SucursalNombre: data.SucursalNombre || null,
     FechaActualizacion: data.FechaActualizacion || undefined,
     Marca: data.Marca ?? null,

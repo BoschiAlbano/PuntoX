@@ -1,5 +1,6 @@
 "use client";
 
+import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import React, { useState, useEffect, ReactNode, useMemo } from "react";
 import {
   Button,
@@ -302,11 +303,23 @@ export default function VentaFooter({
       });
       if (!res.ok) {
         const err = await res.json();
-        throw new Error(err.error || "Error al crear venta");
+        // El error puede venir como texto o como { message } (handleError)
+        throw new Error(extractErrorMessage(err, "Error al crear venta"));
       }
       return res.json();
     },
     onSuccess: (data) => {
+      // Se vendió por encima del disponible con stock negativo permitido (D25):
+      // la venta ya está hecha, solo se avisa
+      if (Array.isArray(data.avisosStock) && data.avisosStock.length > 0) {
+        addToast({
+          title: "Stock comprometido",
+          description: data.avisosStock.join(". "),
+          color: "warning",
+          timeout: 12000,
+        });
+      }
+
       // Modo diferido: no imprimir, invalidar cobros-pendientes
       if (data.comprobante.esDiferido) {
         addToast({

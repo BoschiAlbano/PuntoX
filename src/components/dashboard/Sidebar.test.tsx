@@ -12,8 +12,14 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-  // Badge de cobros pendientes (solo activo con cobro diferido)
-  useQuery: () => ({ data: undefined }),
+  // Badge de cobros pendientes (solo activo con cobro diferido) y de pedidos en revisión
+  useQuery: (opts: { queryKey: readonly unknown[]; enabled?: boolean }) => {
+    if (opts.queryKey[0] === "pedidos-proveedor-resumen") {
+      consultasPedidos.push(opts.enabled);
+      return { data: resumenPedidos.valor };
+    }
+    return { data: undefined };
+  },
 }));
 vi.mock("@/hooks/useConfiguracion", () => {
   const value = { configuracion: { puestoCajaSeparado: false } };
@@ -27,6 +33,11 @@ vi.mock("@/lib/permissions/routePermissions", () => ({
 }));
 vi.mock("@/components/sucursal", () => ({
   SucursalSelector: () => <div data-testid="sucursal-selector">Sucursal</div>,
+}));
+// Lo que responde el resumen de pedidos y los `enabled` con que el menú lo pidió
+const { resumenPedidos, consultasPedidos } = vi.hoisted(() => ({
+  resumenPedidos: { valor: undefined as { enRevision: number } | undefined },
+  consultasPedidos: [] as Array<boolean | undefined>,
 }));
 // Permisos de página del usuario simulado; `null` = acceso a todas las rutas.
 const { estado } = vi.hoisted(() => ({
@@ -53,9 +64,11 @@ vi.mock("@/store/useUserStore", () => ({
           ? estado.permisos.includes("vinculos:page")
           : ruta.startsWith("/portal-proveedor/publicaciones")
             ? estado.permisos.includes("publicaciones:page")
-            : ruta.startsWith("/compras/marketplace")
-              ? estado.permisos.includes("marketplace:page")
-              : estado.permisos.includes("ventas:page")),
+            : ruta.startsWith("/portal-proveedor/pedidos")
+              ? estado.permisos.includes("pedidos_b2b:page")
+              : ruta.startsWith("/compras/marketplace")
+                ? estado.permisos.includes("marketplace:page")
+                : estado.permisos.includes("ventas:page")),
     tenant: { OnboardingCompleto: true, Tipo: estado.tipo }, // sin esto los links apuntan a "#"
     isSuperAdmin: estado.superAdmin,
     // `permisos = null` simula un ADMINISTRADOR (acceso a todo)
@@ -76,6 +89,8 @@ describe("Sidebar", () => {
     estado.tipo = undefined;
     estado.admin = null;
     estado.superAdmin = false;
+    resumenPedidos.valor = undefined;
+    consultasPedidos.length = 0;
   });
 
   it("renderiza sin crash y muestra enlace Ventas", () => {
@@ -306,6 +321,120 @@ describe("Sidebar", () => {
         await screen.findByRole("link", { name: /^publicaciones$/i }),
       ).toBeInTheDocument();
       expect(screen.queryByText(/tiendas vinculadas/i)).toBeNull();
+    });
+
+    it("un proveedor ve 'Pedidos' después de 'Publicaciones' y no 'Mis pedidos' (PROV-005)", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      const pedidos = await screen.findByRole("link", { name: /^pedidos$/i });
+      expect(pedidos).toHaveAttribute("href", "/portal-proveedor/pedidos");
+      const publicaciones = screen.getByRole("link", { name: /^publicaciones$/i });
+      expect(
+        publicaciones.compareDocumentPosition(pedidos) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      expect(await screen.findByRole("link", { name: /^compras$/i })).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /^mis pedidos$/i })).toBeNull();
+    }, 20_000);
+
+    it("una tienda ve 'Mis pedidos' después de 'Mis proveedores' y no 'Pedidos' (PROV-005)", async () => {
+      estado.tipo = "TIENDA";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      const misPedidos = await screen.findByRole("link", { name: /^mis pedidos$/i });
+      expect(misPedidos).toHaveAttribute("href", "/compras/marketplace/pedidos");
+      const misProveedores = screen.getByRole("link", { name: /mis proveedores/i });
+      expect(
+        misProveedores.compareDocumentPosition(misPedidos) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.queryByText(/^pedidos$/i)).toBeNull();
+    });
+
+    it("un empleado de un proveedor con solo pedidos_b2b:page ve 'Pedidos' y no 'Publicaciones'", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = ["pedidos_b2b:page"];
+      estado.admin = false;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      expect(await screen.findByRole("link", { name: /^pedidos$/i })).toBeInTheDocument();
+      expect(screen.queryByText(/^publicaciones$/i)).toBeNull();
+    });
+
+    describe("pedidos en revisión junto a 'Pedidos' (PROV-005, T11)", () => {
+      /** El link "Pedidos" del menú (con el número, si lo hay). */
+      const linkPedidos = async () => {
+        fireEvent.click(seccionProveedor()!);
+        return screen.findByRole("link", { name: /^(\d+\+?\s*)?pedidos$/i });
+      };
+
+      it("un proveedor con acceso ve cuántos pedidos esperan revisión", async () => {
+        estado.tipo = "PROVEEDOR";
+        estado.permisos = null; // administrador
+        resumenPedidos.valor = { enRevision: 3 };
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        const link = await linkPedidos();
+        expect(link).toHaveAttribute("href", "/portal-proveedor/pedidos");
+        expect(link).toHaveTextContent("3");
+        // Pide el número solo porque es proveedor y tiene acceso
+        expect(consultasPedidos).toContain(true);
+      });
+
+      it("con 99 o más muestra '99+'", async () => {
+        estado.tipo = "PROVEEDOR";
+        estado.permisos = null;
+        resumenPedidos.valor = { enRevision: 140 };
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        expect(await linkPedidos()).toHaveTextContent("99+");
+      });
+
+      it("sin pedidos en revisión no muestra ningún número", async () => {
+        estado.tipo = "PROVEEDOR";
+        estado.permisos = null;
+        resumenPedidos.valor = { enRevision: 0 };
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        expect((await linkPedidos()).textContent).toBe("Pedidos");
+      });
+
+      it("si todavía no llegó el resumen no muestra ningún número", async () => {
+        estado.tipo = "PROVEEDOR";
+        estado.permisos = null;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        expect((await linkPedidos()).textContent).toBe("Pedidos");
+      });
+
+      it("sin pedidos_b2b:page no consulta el resumen y no hay 'Pedidos'", async () => {
+        estado.tipo = "PROVEEDOR";
+        estado.permisos = ["publicaciones:page"];
+        estado.admin = false;
+        resumenPedidos.valor = { enRevision: 5 };
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        fireEvent.click(seccionProveedor()!);
+        expect(await screen.findByRole("link", { name: /^publicaciones$/i })).toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: /^(\d+\+?\s*)?pedidos$/i })).toBeNull();
+        expect(consultasPedidos.every((enabled) => enabled === false)).toBe(true);
+      });
+
+      it("una tienda no consulta el resumen ni ve el número en 'Mis pedidos'", async () => {
+        estado.tipo = "TIENDA";
+        estado.permisos = null;
+        resumenPedidos.valor = { enRevision: 5 };
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+        const misPedidos = await screen.findByRole("link", { name: /^mis pedidos$/i });
+        expect(misPedidos.textContent).toBe("Mis pedidos");
+        expect(consultasPedidos.every((enabled) => enabled === false)).toBe(true);
+      });
     });
 
     it("un empleado de un proveedor no ve la sección Proveedor", () => {

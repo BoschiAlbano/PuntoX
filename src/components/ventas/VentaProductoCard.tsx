@@ -4,6 +4,11 @@ import { useEffect, useRef } from "react";
 import { Producto } from "@/lib/validations/producto.schema";
 import { Plus } from "lucide-react";
 import { useVentaStore } from "@/store/ventaStore";
+import {
+  disponiblePos,
+  reservadasPos,
+  textoReservadas,
+} from "@/lib/ventas/disponiblePos";
 
 const PLACEHOLDER_IMG = "/producto-placeholder.svg";
 
@@ -36,7 +41,9 @@ export function VentaProductoCard({
     item.PrecioCosto ||
     0;
 
-  const stock = item.Stock ?? 0;
+  // El POS muestra y controla el disponible; sin reservas es el stock de siempre (R9)
+  const stock = disponiblePos(item);
+  const reservadas = reservadasPos(item);
   const stockMinimo = item.StockMinimo ?? 0;
   const isLowStock = stockMinimo > 0 && stock <= stockMinimo;
   const sinStock = stock <= 0;
@@ -73,7 +80,9 @@ export function VentaProductoCard({
                   : "bg-emerald-50 text-emerald-600"
             }`}
           >
-            Stock: {stock}
+            {reservadas > 0
+              ? `Disponible: ${stock} (${textoReservadas(reservadas)})`
+              : `Stock: ${stock}`}
           </span>
         </div>
         {/* Botón agregar overlay */}

@@ -31,6 +31,13 @@ const respuestaBase = {
     depositoPedidosId: 1,
     depositoPedidosNombre: "Casa Central",
     fechaActualizacion: "2026-12-14T10:00:00.000Z",
+    // Pedidos (SPEC-PROV-005)
+    montoMinimoPedido: 100000,
+    aceptaContraEntrega: true,
+    aceptaAnticipado: false,
+    diasToleranciaDeudaVencida: 0,
+    revisarTodosLosPedidos: false,
+    permiteRetiro: false,
   },
   comercio,
   sucursales: [
@@ -234,5 +241,137 @@ describe("PerfilComercialForm", () => {
     expect(
       await screen.findByText("Esta función es solo para proveedores"),
     ).toBeInTheDocument();
+  });
+
+  describe("sección Pedidos (SPEC-PROV-005)", () => {
+    const campoMonto = () => screen.getByLabelText(/monto mínimo del pedido/i);
+    const campoDias = () => screen.getByLabelText(/días de tolerancia/i);
+    const interruptor = (nombre: RegExp) => screen.getByRole("switch", { name: nombre });
+
+    it("muestra lo guardado: mínimo, tolerancia, condiciones, revisión y retiro", async () => {
+      montar({
+        ...respuestaBase,
+        perfil: {
+          ...respuestaBase.perfil,
+          montoMinimoPedido: 85000.5,
+          diasToleranciaDeudaVencida: 7,
+          aceptaContraEntrega: false,
+          aceptaAnticipado: true,
+          revisarTodosLosPedidos: true,
+          permiteRetiro: true,
+        },
+      });
+      await screen.findByDisplayValue("Mayorista de almacén");
+
+      expect(campoMonto()).toHaveValue(85000.5);
+      expect(campoDias()).toHaveValue(7);
+      expect(interruptor(/contra entrega/i)).not.toBeChecked();
+      expect(interruptor(/pago anticipado/i)).toBeChecked();
+      expect(interruptor(/revisar todos los pedidos/i)).toBeChecked();
+      expect(interruptor(/pueden retirar en el local/i)).toBeChecked();
+      expect(screen.getByText(/la cuenta corriente depende de cada cliente/i)).toBeInTheDocument();
+    });
+
+    it("sin tocar nada no manda nada de pedidos y 'Guardar' sigue deshabilitado", async () => {
+      montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+      expect(botonGuardar()).toBeDisabled();
+    });
+
+    it("manda solo lo que cambió: el monto mínimo", async () => {
+      const fetchMock = montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+
+      fireEvent.change(campoMonto(), { target: { value: "150000" } });
+      fireEvent.click(botonGuardar());
+
+      await waitFor(() => expect(patchs(fetchMock)).toHaveLength(1));
+      expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ montoMinimoPedido: 150000 });
+    });
+
+    it("manda solo lo que cambió: los interruptores y la tolerancia, junto con la descripción", async () => {
+      const fetchMock = montar();
+      const descripcion = await screen.findByLabelText(/descripción/i);
+
+      fireEvent.change(descripcion, { target: { value: "Nueva" } });
+      fireEvent.change(campoDias(), { target: { value: "5" } });
+      fireEvent.click(interruptor(/pago anticipado/i));
+      fireEvent.click(interruptor(/revisar todos los pedidos/i));
+      fireEvent.click(interruptor(/pueden retirar en el local/i));
+      fireEvent.click(botonGuardar());
+
+      await waitFor(() => expect(patchs(fetchMock)).toHaveLength(1));
+      expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({
+        descripcion: "Nueva",
+        diasToleranciaDeudaVencida: 5,
+        aceptaAnticipado: true,
+        revisarTodosLosPedidos: true,
+        permiteRetiro: true,
+      });
+    });
+
+    it("volver a lo guardado deja sin cambios el formulario", async () => {
+      montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+
+      fireEvent.click(interruptor(/revisar todos los pedidos/i));
+      expect(botonGuardar()).toBeEnabled();
+      fireEvent.click(interruptor(/revisar todos los pedidos/i));
+      await waitFor(() => expect(botonGuardar()).toBeDisabled());
+    });
+
+    it("un monto negativo se marca y bloquea el guardado", async () => {
+      const fetchMock = montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+
+      fireEvent.change(campoMonto(), { target: { value: "-5" } });
+
+      expect(await screen.findByText("El monto mínimo no puede ser negativo")).toBeInTheDocument();
+      expect(botonGuardar()).toBeDisabled();
+      expect(patchs(fetchMock)).toHaveLength(0);
+    });
+
+    it("unos días con decimales se marcan y bloquean el guardado", async () => {
+      montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+
+      fireEvent.change(campoDias(), { target: { value: "2.5" } });
+
+      expect(await screen.findByText("Ingresá un número entero de días")).toBeInTheDocument();
+      expect(botonGuardar()).toBeDisabled();
+    });
+
+    it("si la API rechaza el cambio de depósito con pedidos abiertos (D16) muestra su mensaje", async () => {
+      const mensaje =
+        "Hay 3 pedidos sin entregar en Casa Central: terminalos antes de cambiar el depósito";
+      const fetchMock = montar(respuestaBase, () =>
+        respuestaJson({ error: { code: "VALIDATION_ERROR", message: mensaje } }, 400),
+      );
+      await screen.findByDisplayValue("Mayorista de almacén");
+      fireEvent.click(screen.getByRole("button", { name: /depósito de pedidos/i }));
+      fireEvent.click(within(screen.getByRole("listbox")).getByText("Depósito Sur"));
+      fireEvent.click(botonGuardar());
+
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith(
+          expect.objectContaining({ color: "danger", description: mensaje }),
+        ),
+      );
+      expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ depositoPedidosId: 2 });
+      // El cambio queda para corregirlo y reintentar
+      expect(botonGuardar()).not.toBeDisabled();
+    });
+
+    it("después de guardar los campos de pedidos quedan sin cambios pendientes", async () => {
+      montar();
+      await screen.findByDisplayValue("Mayorista de almacén");
+      fireEvent.change(campoMonto(), { target: { value: "90000" } });
+      fireEvent.click(botonGuardar());
+
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ color: "success" })),
+      );
+      await waitFor(() => expect(botonGuardar()).toBeDisabled());
+    });
   });
 });

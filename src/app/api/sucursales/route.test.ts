@@ -38,6 +38,7 @@ vi.mock("@/DB/prisma", () => ({
       count: vi.fn(),
     },
     configuracion: { findFirst: vi.fn() },
+    perfilProveedor: { findFirst: vi.fn() },
     tenant: {
       findUnique: vi.fn(),
     },
@@ -307,6 +308,33 @@ describe("DELETE /api/sucursales?Id=", () => {
     } as any);
     tx.caja.count.mockResolvedValue(0);
     tx.sucursal.update.mockResolvedValue({} as any);
+    // No es el depósito de pedidos de nadie
+    vi.mocked(prisma.perfilProveedor.findFirst).mockResolvedValue(null);
+  });
+
+  it("D16: la sucursal que es el depósito de pedidos no se da de baja (400, sin locks)", async () => {
+    vi.mocked(prisma.perfilProveedor.findFirst).mockResolvedValue({ TenantId: 1n } as any);
+    const res = await baja();
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe(
+      "Es el depósito de pedidos: cambialo antes en el perfil",
+    );
+    expect(ordenLocks).toEqual([]);
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+  });
+
+  it("D16: pregunta por el depósito del comercio de la sesión y de esa sucursal", async () => {
+    await baja();
+    expect(prisma.perfilProveedor.findFirst).toHaveBeenCalledWith({
+      where: { TenantId: 1n, DepositoPedidosId: 2n },
+      select: { TenantId: true },
+    });
+  });
+
+  it("D16: una sucursal que no es el depósito se da de baja como siempre", async () => {
+    const res = await baja();
+    expect(res.status).toBe(200);
+    expect(tx.sucursal.update).toHaveBeenCalled();
   });
 
   it("con la caja abierta responde 409 y no da de baja", async () => {

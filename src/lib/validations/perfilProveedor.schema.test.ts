@@ -38,4 +38,46 @@ describe("perfilProveedorSchema", () => {
     expect(perfilProveedorSchema.safeParse(null).success).toBe(false);
     expect(perfilProveedorSchema.safeParse("x").success).toBe(false);
   });
+
+  describe("campos de pedidos (PROV-005)", () => {
+    it("acepta cada campo por separado", () => {
+      expect(perfilProveedorSchema.parse({ montoMinimoPedido: 50000 })).toEqual({ montoMinimoPedido: 50000 });
+      expect(perfilProveedorSchema.parse({ aceptaContraEntrega: false })).toEqual({ aceptaContraEntrega: false });
+      expect(perfilProveedorSchema.parse({ aceptaAnticipado: true })).toEqual({ aceptaAnticipado: true });
+      expect(perfilProveedorSchema.parse({ diasToleranciaDeudaVencida: 5 })).toEqual({ diasToleranciaDeudaVencida: 5 });
+      expect(perfilProveedorSchema.parse({ revisarTodosLosPedidos: true })).toEqual({ revisarTodosLosPedidos: true });
+      expect(perfilProveedorSchema.parse({ permiteRetiro: true })).toEqual({ permiteRetiro: true });
+    });
+
+    it("un false o un 0 cuentan como dato (no es 'sin campos')", () => {
+      expect(perfilProveedorSchema.safeParse({ permiteRetiro: false }).success).toBe(true);
+      expect(perfilProveedorSchema.safeParse({ montoMinimoPedido: 0 }).success).toBe(true);
+      expect(perfilProveedorSchema.safeParse({ diasToleranciaDeudaVencida: 0 }).success).toBe(true);
+    });
+
+    it("el monto mínimo se redondea a 2 decimales y rechaza negativos, texto y excesos", () => {
+      expect(perfilProveedorSchema.parse({ montoMinimoPedido: 1234.567 })).toEqual({ montoMinimoPedido: 1234.57 });
+      expect(perfilProveedorSchema.safeParse({ montoMinimoPedido: -1 }).success).toBe(false);
+      expect(perfilProveedorSchema.safeParse({ montoMinimoPedido: "100" }).success).toBe(false);
+      expect(perfilProveedorSchema.safeParse({ montoMinimoPedido: 1e15 }).success).toBe(false);
+      expect(perfilProveedorSchema.safeParse({ montoMinimoPedido: Number.NaN }).success).toBe(false);
+    });
+
+    it.each([-1, 1.5, 366, "3", null])("rechaza días de tolerancia inválidos (%s)", (valor) => {
+      expect(perfilProveedorSchema.safeParse({ diasToleranciaDeudaVencida: valor }).success).toBe(false);
+    });
+
+    it.each(["aceptaContraEntrega", "aceptaAnticipado", "revisarTodosLosPedidos", "permiteRetiro"])(
+      "%s solo acepta booleanos",
+      (campo) => {
+        expect(perfilProveedorSchema.safeParse({ [campo]: "true" }).success).toBe(false);
+        expect(perfilProveedorSchema.safeParse({ [campo]: 1 }).success).toBe(false);
+      },
+    );
+
+    it("el último número de pedido no se edita: rechazado por el modo estricto", () => {
+      expect(perfilProveedorSchema.safeParse({ ultimoNumeroPedido: 0 }).success).toBe(false);
+      expect(perfilProveedorSchema.safeParse({ permiteRetiro: true, UltimoNumeroPedido: 5 }).success).toBe(false);
+    });
+  });
 });

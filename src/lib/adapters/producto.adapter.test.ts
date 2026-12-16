@@ -57,3 +57,22 @@ describe("productoListAdapter", () => {
     expect(productoListAdapter({} as any)).toEqual([]);
   });
 });
+
+describe("productoAdapter: reservas (SPEC-PROV-005)", () => {
+  it("pasa CantidadReservada y Disponible cuando la API los manda", () => {
+    const result = productoAdapter({
+      Id: 1,
+      Stock: 10,
+      CantidadReservada: "3",
+      Disponible: 7,
+    });
+    expect(result.CantidadReservada).toBe(3);
+    expect(result.Disponible).toBe(7);
+  });
+
+  it("sin esos campos no los agrega (R9)", () => {
+    const result = productoAdapter({ Id: 1, Stock: 10 });
+    expect("CantidadReservada" in result).toBe(false);
+    expect("Disponible" in result).toBe(false);
+  });
+});

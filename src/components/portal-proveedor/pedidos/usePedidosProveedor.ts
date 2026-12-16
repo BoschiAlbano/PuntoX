@@ -1,0 +1,176 @@
+"use client";
+
+/**
+ * Hooks de la pantalla de pedidos del proveedor (SPEC-PROV-005, T11, §5.2).
+ * El comercio sale de la sesión en el servidor: acá nunca se manda.
+ */
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useUserStore } from "@/store/useUserStore";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
+import {
+  PEDIDOS_QUERY_KEY,
+  PEDIDOS_RESUMEN_QUERY_KEY,
+  PEDIDO_DETALLE_QUERY_KEY,
+} from "./claves";
+import type {
+  CuerpoPedidoInterno,
+  FormaEntrega,
+  PedidoCreadoInterno,
+  PedidoDetalle,
+  ValidacionInterna,
+} from "./tipos";
+
+export { PEDIDOS_QUERY_KEY, PEDIDOS_RESUMEN_QUERY_KEY, PEDIDO_DETALLE_QUERY_KEY };
+
+const URL_PEDIDOS = "/api/portal-proveedor/pedidos";
+
+/** Arma el error con el mensaje de la API; en un 400 de Zod, el de la primera validación. */
+async function errorDeRespuesta(res: Response, porDefecto: string): Promise<Error> {
+  const payload = await res.json().catch(() => null);
+  const error = payload && typeof payload === "object" ? payload.error : null;
+  const detalle = error?.details?.issues?.[0]?.message;
+  const mensaje =
+    (typeof detalle === "string" && detalle) ||
+    (typeof error?.message === "string" && error.message) ||
+    (typeof error === "string" && error) ||
+    porDefecto;
+  return new Error(mensaje);
+}
+
+/** Qué puede hacer el usuario con los pedidos: `puedeEscribir` si es administrador o tiene `pedidos_b2b:set`. */
+export function usePermisoPedidos() {
+  const esProveedor = useUserStore((s) => tipoComercioDe(s.tenant?.Tipo) === "PROVEEDOR");
+  const puedeEscribir = useUserStore(
+    (s) =>
+      s.roles.some((r) => r.Tipo === "ADMINISTRADOR" || r.Tipo === "SUPERADMIN") ||
+      s.permissions.includes("pedidos_b2b:set"),
+  );
+  return { esProveedor, puedeEscribir };
+}
+
+/** Cuántos pedidos esperan revisión (`GET .../pedidos/resumen`). */
+export function useResumenPedidos() {
+  return useQuery<{ enRevision: number }>({
+    queryKey: PEDIDOS_RESUMEN_QUERY_KEY,
+    queryFn: async () => {
+      const res = await fetch(`${URL_PEDIDOS}/resumen`, { credentials: "include" });
+      if (!res.ok) return { enRevision: 0 };
+      return res.json();
+    },
+    staleTime: 10_000,
+  });
+}
+
+/** Detalle de un pedido con su línea de tiempo (`GET ?Id=`). */
+export function usePedidoDetalle(id: number | null) {
+  return useQuery<PedidoDetalle>({
+    queryKey: [PEDIDO_DETALLE_QUERY_KEY, id],
+    queryFn: async () => {
+      const res = await fetch(`${URL_PEDIDOS}?Id=${id}`, { credentials: "include" });
+      if (!res.ok) throw await errorDeRespuesta(res, "No se pudo cargar el pedido");
+      return res.json();
+    },
+    enabled: id !== null,
+  });
+}
+
+/** Refresca la bandeja, el detalle y el número del menú. */
+function useRefrescar() {
+  const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: [PEDIDOS_QUERY_KEY] }),
+      queryClient.invalidateQueries({ queryKey: [PEDIDO_DETALLE_QUERY_KEY] }),
+      queryClient.invalidateQueries({ queryKey: PEDIDOS_RESUMEN_QUERY_KEY }),
+    ]);
+}
+
+async function patch<T>(cuerpo: unknown, mensajeError: string): Promise<T> {
+  const res = await fetch(URL_PEDIDOS, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cuerpo),
+  });
+  if (!res.ok) throw await errorDeRespuesta(res, mensajeError);
+  return res.json();
+}
+
+/** Respuesta de aceptar: lo que quedó reservado y si algo está "a reponer". */
+export interface ResultadoAceptarPedido {
+  id: number;
+  numeroTexto: string;
+  estado: string;
+  hayAReponer: boolean;
+}
+
+/** PATCH `{ id, accion: "ACEPTAR" }`. */
+export function useAceptarPedido() {
+  const refrescar = useRefrescar();
+  return useMutation({
+    mutationFn: (id: number) =>
+      patch<ResultadoAceptarPedido>({ id, accion: "ACEPTAR" }, "No se pudo aceptar el pedido"),
+    onSuccess: refrescar,
+  });
+}
+
+/** PATCH `{ id, accion: "RECHAZAR", motivo }`. */
+export function useRechazarPedido() {
+  const refrescar = useRefrescar();
+  return useMutation({
+    mutationFn: (datos: { id: number; motivo: string }) =>
+      patch<{ id: number; numeroTexto: string }>(
+        { id: datos.id, accion: "RECHAZAR", motivo: datos.motivo },
+        "No se pudo rechazar el pedido",
+      ),
+    onSuccess: refrescar,
+  });
+}
+
+/** PATCH `{ id, accion: "CAMBIAR_FORMA_ENTREGA", formaEntrega }`. */
+export function useCambiarFormaEntrega() {
+  const refrescar = useRefrescar();
+  return useMutation({
+    mutationFn: (datos: { id: number; formaEntrega: FormaEntrega }) =>
+      patch<{ id: number; formaEntrega: FormaEntrega }>(
+        { id: datos.id, accion: "CAMBIAR_FORMA_ENTREGA", formaEntrega: datos.formaEntrega },
+        "No se pudo cambiar la forma de entrega",
+      ),
+    onSuccess: refrescar,
+  });
+}
+
+/** POST `?validar=true`: errores y avisos del pedido interno, sin guardar nada. */
+export function useValidarPedidoInterno() {
+  return useMutation({
+    mutationFn: async (cuerpo: CuerpoPedidoInterno): Promise<ValidacionInterna> => {
+      const res = await fetch(`${URL_PEDIDOS}?validar=true`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cuerpo),
+      });
+      if (!res.ok) throw await errorDeRespuesta(res, "No se pudo revisar el pedido");
+      const body = (await res.json()) as { validacion: ValidacionInterna };
+      return body.validacion;
+    },
+  });
+}
+
+/** POST: guarda el pedido interno (queda `PENDIENTE` y reserva). */
+export function useCrearPedidoInterno() {
+  const refrescar = useRefrescar();
+  return useMutation({
+    mutationFn: async (cuerpo: CuerpoPedidoInterno) => {
+      const res = await fetch(URL_PEDIDOS, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cuerpo),
+      });
+      if (!res.ok) throw await errorDeRespuesta(res, "No se pudo guardar el pedido");
+      return (await res.json()) as { guardado: true; pedido: PedidoCreadoInterno };
+    },
+    onSuccess: refrescar,
+  });
+}

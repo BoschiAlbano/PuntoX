@@ -229,3 +229,32 @@ describe("SucursalForm — modalidad de caja", () => {
     ).toBeInTheDocument();
   });
 });
+
+// SPEC-PROV-005 D16: el mensaje del servidor al desactivar el depósito de pedidos
+describe("SucursalForm — depósito de pedidos (D16)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    config.configuracion = { modalidadCajaPredeterminada: "COMPARTIDA" };
+  });
+
+  it("muestra tal cual el 400 de desactivar el depósito de pedidos y no cierra", async () => {
+    const mensaje = "Es el depósito de pedidos: cambialo antes en el perfil";
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: () =>
+        Promise.resolve({ error: { code: "VALIDATION_ERROR", message: mensaje } }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { onSuccess } = montar(sucursalHereda);
+
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar Cambios" }));
+
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ description: mensaje, color: "danger" }),
+      ),
+    );
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+});

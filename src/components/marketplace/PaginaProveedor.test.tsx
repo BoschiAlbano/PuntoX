@@ -41,7 +41,7 @@ describe("PaginaProveedor", () => {
     expect(screen.getByText("Córdoba")).toBeInTheDocument();
     expect(screen.getByText("Bebidas y almacén al por mayor")).toBeInTheDocument();
     expect(screen.getByText("catalogo-del-proveedor-100")).toBeInTheDocument();
-    expect(screen.queryByText(/pedidos están suspendidos/i)).toBeNull();
+    expect(screen.queryByText(/van a revisión del proveedor/i)).toBeNull();
     expect(screen.getByRole("button", { name: /volver a mis proveedores/i })).toHaveAttribute(
       "href",
       "/compras/marketplace/proveedores",
@@ -56,7 +56,7 @@ describe("PaginaProveedor", () => {
     );
     renderConQuery(<PaginaProveedor id={100} />);
     expect(await screen.findByText("Suspendido: Deuda vencida")).toBeInTheDocument();
-    expect(screen.getByText(/podés ver el catálogo; los pedidos están suspendidos/i)).toBeInTheDocument();
+    expect(screen.getByText(/podés ver el catálogo y pedir: tus pedidos van a revisión del proveedor/i)).toBeInTheDocument();
     expect(screen.getByText("catalogo-del-proveedor-100")).toBeInTheDocument();
   });
 

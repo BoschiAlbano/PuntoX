@@ -149,6 +149,44 @@ describe("ProductoCRUD", () => {
     });
   });
 
+  // SPEC-PROV-005 (T12): indicador de lo reservado por pedidos, solo si hay reservas
+  describe("stock reservado por pedidos", () => {
+    const fila = (extra: Record<string, unknown>) => ({
+      Id: 5,
+      Codigo: 5,
+      CodigoBarra: "555",
+      Descripcion: "Gaseosa",
+      Stock: 20,
+      StockMinimo: 0,
+      EstaEliminado: false,
+      PreciosLista: [],
+      ...extra,
+    });
+
+    it("con reservas muestra \"Reservado: N\" en la columna de stock", async () => {
+      mocks.filas = [fila({ CantidadReservada: 8 })];
+      renderWithProviders(<ProductoCRUD />);
+
+      expect((await screen.findAllByText("Reservado: 8")).length).toBeGreaterThan(0);
+    });
+
+    it("sin reservas no muestra nada (R9)", async () => {
+      mocks.filas = [fila({ CantidadReservada: 0 })];
+      renderWithProviders(<ProductoCRUD />);
+
+      await screen.findAllByText("Gaseosa");
+      expect(screen.queryByText(/Reservado:/)).not.toBeInTheDocument();
+    });
+
+    it("si la API no manda el campo tampoco muestra nada", async () => {
+      mocks.filas = [fila({})];
+      renderWithProviders(<ProductoCRUD />);
+
+      await screen.findAllByText("Gaseosa");
+      expect(screen.queryByText(/Reservado:/)).not.toBeInTheDocument();
+    });
+  });
+
   // SPEC-PROV-004 (T07): "Publicar para clientes" solo para proveedores con `publicaciones:set`
   describe("acción masiva \"Publicar para clientes\"", () => {
     const FILAS = [

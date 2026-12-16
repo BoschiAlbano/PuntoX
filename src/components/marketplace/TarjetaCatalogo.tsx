@@ -1,11 +1,18 @@
+"use client";
+
 /**
  * Tarjeta de un artículo publicado, como la ve la tienda (SPEC-PROV-004, §5.4).
- * Presentacional y pura: no pide datos ni tiene botón de pedido. La reutiliza la
- * vista previa del proveedor al editar una publicación.
+ * No pide datos: con `onAgregar` suma la cantidad (de a múltiplo, desde el mínimo) y el
+ * botón "Agregar" al carrito (SPEC-PROV-005, D3, D4); sin `onAgregar` es de solo lectura,
+ * como la usa la vista previa del proveedor al editar una publicación.
  */
-import { Package } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@heroui/react";
+import { Package, ShoppingCart } from "lucide-react";
 import type { ItemCatalogoDto, TipoStockCatalogo } from "@/hooks/useMarketplace";
 import { pluralUnidad } from "@/lib/marketplace/stock";
+import { ControlCantidad, cantidadValida } from "./carrito/ControlCantidad";
+import { cantidadAjustada } from "./pedidos/repetirPedido";
 
 /** Lo que necesita la tarjeta de un `ItemCatalogoDto` (la vista previa puede no tener todo). */
 export type ItemTarjetaCatalogo = Pick<
@@ -26,6 +33,10 @@ interface Props {
   item: ItemTarjetaCatalogo;
   /** Muestra el nombre del proveedor (por defecto sí; se oculta en la página del proveedor). */
   mostrarProveedor?: boolean;
+  /** Agrega esa cantidad al carrito. Sin esto, la tarjeta no tiene cantidad ni botón. */
+  onAgregar?: (cantidad: number) => void;
+  /** Cuánto de este artículo hay ya en el carrito (en unidades de venta). */
+  enCarrito?: number;
 }
 
 /** "$14.400" (sin decimales si el importe es entero, con dos si no). */
@@ -54,10 +65,16 @@ const COLOR_STOCK: Record<TipoStockCatalogo, string> = {
   SIN_STOCK: "text-rose-600",
 };
 
-export function TarjetaCatalogo({ item, mostrarProveedor = true }: Props) {
+export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCarrito = 0 }: Props) {
   const { unidadVenta } = item;
   const nombreCaja = unidadVenta.nombre.trim().toLowerCase();
   const porUnidad = unidadVenta.unidades > 1;
+
+  // La cantidad arranca en la primera válida: el mínimo, ajustado al múltiplo
+  const [cantidad, setCantidad] = useState(() =>
+    cantidadAjustada(1, item.cantidadMinima, item.multiploVenta),
+  );
+  const valida = cantidadValida(cantidad, item.cantidadMinima, item.multiploVenta);
 
   return (
     <article
@@ -128,6 +145,42 @@ export function TarjetaCatalogo({ item, mostrarProveedor = true }: Props) {
         >
           {item.stock.texto}
         </p>
+
+        {onAgregar && (
+          <div className="flex flex-col gap-2 border-t border-slate-100 pt-2">
+            <div className="flex items-center justify-between gap-2">
+              <ControlCantidad
+                valor={cantidad}
+                minimo={item.cantidadMinima}
+                multiplo={item.multiploVenta}
+                onChange={setCantidad}
+                etiqueta={item.descripcion}
+              />
+              <Button
+                size="sm"
+                color="primary"
+                isDisabled={!valida}
+                startContent={<ShoppingCart size={14} aria-hidden />}
+                aria-label={`Agregar ${item.descripcion} al carrito`}
+                onPress={() => onAgregar(cantidad)}
+              >
+                Agregar
+              </Button>
+            </div>
+            {!valida && (
+              <p role="alert" className="text-xs text-rose-600">
+                {cantidad < item.cantidadMinima
+                  ? `El mínimo es de ${item.cantidadMinima}`
+                  : `Tiene que ser de a ${item.multiploVenta}`}
+              </p>
+            )}
+            {enCarrito > 0 && (
+              <p data-testid="en-carrito" className="text-xs font-bold text-[#0066FF]">
+                En tu carrito: {enCarrito}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </article>
   );

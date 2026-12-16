@@ -1,6 +1,6 @@
 # Módulo: el proveedor como tipo de comercio
 
-**Actualizado:** 14 de diciembre de 2026
+**Actualizado:** 17 de diciembre de 2026 (sección "Pedidos" del perfil, depósito en uso y menú "Pedidos", por SPEC-PROV-005)
 
 PuntoX tiene dos tipos de comercio: la **tienda** (lo de siempre) y el **proveedor** (distribuidora, mayorista o fabricante). El proveedor usa la misma aplicación que una tienda, con todos sus módulos, y suma los suyos. Esta spec ([SPEC-PROV-002](../../Specs/portal-proveedores/tenant-proveedor/spec.md), cerrada el 14/12/2026) arma la base, sin funciones de negocio nuevas: el tipo, el Plan Proveedor, un único lugar que dice qué tiene cada tipo y el perfil comercial básico. Las pantallas del proveedor (vínculos, publicaciones, pedidos…) las suman las specs siguientes del [Portal de Proveedores](../../Specs/portal-proveedores/README.md).
 
@@ -16,11 +16,12 @@ PuntoX tiene dos tipos de comercio: la **tienda** (lo de siempre) y el **proveed
 4. **Un solo lugar pregunta por el tipo** (R2): en el servidor, `getAuthContext`; en el frontend, `src/lib/tenant/modulos.ts`. El resto del código recibe la respuesta ("¿esta ruta es para este tipo?") y nunca compara `tipo === "PROVEEDOR"`.
 5. **La seguridad está en la API** (R3): el menú y `ProtectRoute` solo ocultan. Toda ruta de `/api/portal-proveedor/*` pide `tipoComercio: "PROVEEDOR"` y toda ruta de `/api/marketplace/*` pide `"TIENDA"`; un test recorre las carpetas y falla si falta.
 6. **El tipo no se saltea con el superadmin:** si su sesión está en una tienda, `/api/portal-proveedor/*` también le responde 403 "Esta función es solo para proveedores". No es un permiso, es lo que el comercio es. Las rutas `/api/admin/*` no piden tipo.
-7. **Permisos coherentes con el tipo** (R5): el rol de un comercio solo guarda claves de módulos de su tipo. `POST` y `PATCH /api/roles` responden 400 si llega una clave de un módulo de otro tipo, y el rol no cambia. Las claves que no existen se siguen descartando en silencio, como siempre. Desde SPEC-PROV-003 y SPEC-PROV-004, `vinculos` y `publicaciones` son solo de proveedores y `marketplace` solo de tiendas; los otros 16 sirven a los dos.
+7. **Permisos coherentes con el tipo** (R5): el rol de un comercio solo guarda claves de módulos de su tipo. `POST` y `PATCH /api/roles` responden 400 si llega una clave de un módulo de otro tipo, y el rol no cambia. Las claves que no existen se siguen descartando en silencio, como siempre. Desde SPEC-PROV-003, SPEC-PROV-004 y SPEC-PROV-005, `vinculos`, `publicaciones` y `pedidos_b2b` son solo de proveedores y `marketplace` solo de tiendas; los otros 16 sirven a los dos.
 8. **Perfil comercial:** descripción (hasta 1.000 caracteres) y depósito de pedidos. **No repite** lo que ya está en `Configuracion` (razón social, nombre de fantasía, CUIT, logo, dirección y contacto): la pantalla los muestra de solo lectura con un enlace a Configuración.
-9. **El depósito de pedidos tiene que ser una sucursal activa del mismo comercio** (R6): existente, no eliminada, activa y del comercio de la sesión. Si no, 400 "La sucursal elegida no existe o no está activa en este comercio" (el mismo mensaje para los cuatro casos, para no revelar si el id existe en otro comercio) y el perfil no cambia. Cuando existan los pedidos (spec 8), el depósito no se podrá cambiar ni desactivar mientras tenga pedidos sin facturar o sin entregar.
-10. **Solo el administrador (o el superadmin) del comercio ve y edita el perfil** (D9). No hay permiso de módulo nuevo: el empleado recibe 403 en la API y no ve la pantalla ni el menú.
-11. **Multi-tenant:** el perfil se lee y se guarda con el `tenantId` de la sesión (R7). El body es estricto (`.strict()`): un `tenantId` de más se rechaza.
+9. **El depósito de pedidos tiene que ser una sucursal activa del mismo comercio** (R6): existente, no eliminada, activa y del comercio de la sesión. Si no, 400 "La sucursal elegida no existe o no está activa en este comercio" (el mismo mensaje para los cuatro casos, para no revelar si el id existe en otro comercio) y el perfil no cambia. **Depósito en uso** ([SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md), D16, `STOCK-12`; cierra esta R6): el depósito no se cambia mientras tenga pedidos abiertos (cualquier estado salvo `CANCELADO` y `RECHAZADO`): 400 "Hay 3 pedidos sin entregar en Casa Central: terminalos antes de cambiar el depósito". Volver a guardar el mismo depósito no cuenta. La sucursal que es el depósito tampoco se desactiva ni se da de baja en Sucursales: "Es el depósito de pedidos: cambialo antes en el perfil". Una sola función, `depositoEnUso()` (`src/lib/proveedor/depositoEnUso.ts`). Ver [pedidos-b2b.md](pedidos-b2b.md).
+10. **Configuración de pedidos** (SPEC-PROV-005, D5, D6, D7, D17): monto mínimo del pedido (con IVA y sin percepciones; 0 = sin mínimo), condiciones de pago que acepta (contra entrega, por defecto sí; anticipado, por defecto no), días de tolerancia de deuda vencida (0 a 365, por defecto 0), "Revisar todos los pedidos" (apagado) y "Los clientes pueden retirar en el local" (apagado). `UltimoNumeroPedido` no se edita: lo mueve solo el envío de pedidos.
+11. **Solo el administrador (o el superadmin) del comercio ve y edita el perfil** (D9). No hay permiso de módulo nuevo: el empleado recibe 403 en la API y no ve la pantalla ni el menú.
+12. **Multi-tenant:** el perfil se lee y se guarda con el `tenantId` de la sesión (R7). El body es estricto (`.strict()`): un `tenantId` de más se rechaza.
 
 ## 2. Cómo se da de alta un proveedor
 
@@ -40,7 +41,7 @@ Migración `20261214120000_tenant_proveedor` (aditiva, sin backfill; aplicada so
 | `enum TipoTenant` | `TIENDA`, `PROVEEDOR` |
 | `Tenant` | `Tipo TipoTenant @default(TIENDA)`; relación `PerfilProveedor?` |
 | `PlanSaaS` | `TipoComercio TipoTenant?` (nulo = para los dos tipos) |
-| `PerfilProveedor` | `TenantId` (PK, 1:1 con `Tenant`), `Descripcion VarChar(1000)?`, `DepositoPedidosId` (FK a `Sucursal`), `FechaActualizacion`. Ambas FK con `RESTRICT`; sin índice en `DepositoPedidosId` (se consulta por `TenantId`) |
+| `PerfilProveedor` | `TenantId` (PK, 1:1 con `Tenant`), `Descripcion VarChar(1000)?`, `DepositoPedidosId` (FK a `Sucursal`), `FechaActualizacion`. Ambas FK con `RESTRICT`; sin índice en `DepositoPedidosId` (se consulta por `TenantId`). Desde SPEC-PROV-005 (migración `20261216120000_pedidos_b2b`): `MontoMinimoPedido`, `AceptaContraEntrega`, `AceptaAnticipado`, `DiasToleranciaDeudaVencida`, `RevisarTodosLosPedidos`, `PermiteRetiro` y `UltimoNumeroPedido` |
 
 `Tipo` llega al frontend sin cambios de código: `/api/auth/me` ya devuelve el tenant completo y queda en `useUserStore.tenant.Tipo`.
 
@@ -50,7 +51,7 @@ Detalle y permisos en [API.md](../API.md#portal-del-proveedor-apiportal-proveedo
 
 | Ruta | Métodos | Acceso | Qué hace |
 |---|---|---|---|
-| `/api/portal-proveedor/perfil` | GET · PATCH | Comercio `PROVEEDOR`; ADMINISTRADOR o SUPERADMIN | `GET` devuelve `{ perfil, comercio, sucursales }`; `PATCH { descripcion?, depositoPedidosId? }` guarda lo que llega y responde `{ perfil }` |
+| `/api/portal-proveedor/perfil` | GET · PATCH | Comercio `PROVEEDOR`; ADMINISTRADOR o SUPERADMIN | `GET` devuelve `{ perfil, comercio, sucursales }`; `PATCH { descripcion?, depositoPedidosId?, montoMinimoPedido?, aceptaContraEntrega?, aceptaAnticipado?, diasToleranciaDeudaVencida?, revisarTodosLosPedidos?, permiteRetiro? }` guarda lo que llega y responde `{ perfil }` |
 | `/api/admin/tenants` | GET · PATCH · DELETE | Superadmin | `GET` suma `tipo` y el filtro `?tipo=TIENDA\|PROVEEDOR` (en el `where`, antes de paginar: el total cuenta bien; otro valor, 400); `PATCH changePlan` rechaza un plan de otro tipo (400) y ninguna acción cambia el tipo |
 | `/api/admin/tenants/[id]` | GET | Superadmin | Suma `tipo` |
 | `/api/admin/planes` | GET · POST · PATCH · DELETE | Superadmin | Suma `TipoComercio`; `GET ?tipo=` devuelve los del tipo o sin tipo; `PATCH` responde 409 si el plan queda solo para un tipo y lo usan comercios del otro |
@@ -58,13 +59,13 @@ Detalle y permisos en [API.md](../API.md#portal-del-proveedor-apiportal-proveedo
 | `registerTenant` (acción de servidor) | — | Superadmin | Recibe `tipo` (por defecto `TIENDA`); valida que el plan exista y sea del tipo o sin tipo, antes de crear la cuenta de Auth y de nuevo dentro de la transacción |
 
 **Respuesta de `GET /api/portal-proveedor/perfil`:**
-- `perfil`: `descripcion`, `depositoPedidosId`, `depositoPedidosNombre` (el nombre del depósito aunque después se haya desactivado) y `fechaActualizacion`. Un proveedor sin perfil (que no debería existir) recibe todo en `null`.
+- `perfil`: `descripcion`, `depositoPedidosId`, `depositoPedidosNombre` (el nombre del depósito aunque después se haya desactivado), `fechaActualizacion` y, desde SPEC-PROV-005, `montoMinimoPedido`, `aceptaContraEntrega`, `aceptaAnticipado`, `diasToleranciaDeudaVencida`, `revisarTodosLosPedidos` y `permiteRetiro` (con sus valores por defecto si no hay perfil). Un proveedor sin perfil (que no debería existir) recibe todo en `null`.
 - `comercio`: `razonSocial`, `nombreFantasia`, `cuit`, `logo`, `direccion`, `telefono`, `celular`, `email` (de `Configuracion`; `null` si todavía no la cargó).
 - `sucursales`: `[{ id, nombre }]` de las activas, para el selector.
 
-**`PATCH`:** al menos un campo; `descripcion` hasta 1.000 caracteres, recortada, vacía o `null` = sin descripción; `depositoPedidosId` entero positivo. Un proveedor que no tiene perfil lo recibe al guardar (con el depósito pedido o la sucursal principal activa).
+**`PATCH`:** al menos un campo; `descripcion` hasta 1.000 caracteres, recortada, vacía o `null` = sin descripción; `depositoPedidosId` entero positivo; `montoMinimoPedido` de 0 a 999.999.999.999 (redondeado a centavos); `diasToleranciaDeudaVencida` entero de 0 a 365; los demás, booleanos. Un proveedor que no tiene perfil lo recibe al guardar (con el depósito pedido o la sucursal principal activa).
 
-**Errores:** 403 "Esta función es solo para proveedores" (tienda) o "Solo el administrador del comercio puede ver y editar el perfil comercial" (empleado); 400 por el depósito (R6) o por el body.
+**Errores:** 403 "Esta función es solo para proveedores" (tienda) o "Solo el administrador del comercio puede ver y editar el perfil comercial" (empleado); 400 por el depósito (R6 o D16) o por el body.
 
 ## 5. Un solo lugar para los módulos (`modulos.ts`)
 
@@ -89,16 +90,17 @@ Los permisos por tipo (`tipos`) y los nombres de los módulos que vienen están 
 | `/onboarding` (paso "Perfil comercial") | reutiliza `PerfilComercialForm` | Proveedor |
 | `/admin/tenants/new`, `/admin/tenants`, `/admin/tenants/[id]`, `/admin/planes` | campo "Tipo de comercio", columna y filtro, tipo de solo lectura y campo "Para" | Superadmin |
 
-- **Menú:** sección **Proveedor** con "Perfil comercial" (`/portal-proveedor/perfil`), solo para un proveedor y solo para el administrador o el superadmin, "Tiendas vinculadas" (`/portal-proveedor/vinculos`, SPEC-PROV-003) y "Publicaciones" (`/portal-proveedor/publicaciones`, SPEC-PROV-004). La tienda tiene "Marketplace" (`/compras/marketplace`, el catálogo) y "Mis proveedores" (`/compras/marketplace/proveedores`) después de "Compras". Ver [vinculos-comerciales.md](vinculos-comerciales.md) y [publicaciones-proveedor.md](publicaciones-proveedor.md).
+- **Menú:** sección **Proveedor** con "Perfil comercial" (`/portal-proveedor/perfil`), solo para un proveedor y solo para el administrador o el superadmin, "Tiendas vinculadas" (`/portal-proveedor/vinculos`, SPEC-PROV-003), "Publicaciones" (`/portal-proveedor/publicaciones`, SPEC-PROV-004) y "Pedidos" (`/portal-proveedor/pedidos`, SPEC-PROV-005), con el **número de pedidos en revisión** al lado (`GET /api/portal-proveedor/pedidos/resumen`, cada 30 s; 99+ si pasa de 99). La tienda tiene "Marketplace" (`/compras/marketplace`, el catálogo), "Mis proveedores" (`/compras/marketplace/proveedores`) y "Mis pedidos" (`/compras/marketplace/pedidos`) después de "Compras". Ver [vinculos-comerciales.md](vinculos-comerciales.md), [publicaciones-proveedor.md](publicaciones-proveedor.md) y [pedidos-b2b.md](pedidos-b2b.md).
 - **`ProtectRoute`:** vuelve a `/dashboard` en una pantalla de otro tipo de comercio y, en `/portal-proveedor/perfil`, para un empleado. Como esa ruta no tiene permiso de módulo, la lista de pantallas "solo administrador" está en `components/portal-proveedor/rutasSoloAdministrador.ts` (la usan el menú y `ProtectRoute`; la API lo valida igual).
-- **Pantalla del perfil:** tarjeta "Datos del comercio" de solo lectura (razón social, nombre de fantasía, CUIT, logo, dirección y contacto) con el enlace "Editar en Configuración"; "Perfil comercial" con la descripción (contador `n/1000`) y el selector "Depósito de pedidos" con las sucursales activas (un depósito que ya no está activo se muestra con su nombre, deshabilitado); botón **Guardar** azul, como Configuración. Hook `usePerfilProveedor`.
+- **Pantalla del perfil:** tarjeta "Datos del comercio" de solo lectura (razón social, nombre de fantasía, CUIT, logo, dirección y contacto) con el enlace "Editar en Configuración"; "Perfil comercial" con la descripción (contador `n/1000`) y el selector "Depósito de pedidos" con las sucursales activas (un depósito que ya no está activo se muestra con su nombre, deshabilitado); desde SPEC-PROV-005, la sección **"Pedidos"** (`SeccionPedidosPerfil`): "Monto mínimo del pedido", "Condiciones de pago que aceptás", "Días de tolerancia de deuda vencida", "Revisar todos los pedidos" y "Los clientes pueden retirar en el local"; botón **Guardar** azul, como Configuración. Hook `usePerfilProveedor`.
 - **Onboarding:** los pasos salen de `pasosOnboarding(tipo)`. El del proveedor tiene 6: Perfil de Negocio, **Perfil comercial**, Facturación (AFIP), Preferencias, Seguridad y Notificaciones.
-- **Editor de roles:** `RolForm` recorre `modulosDePermisos(tipo)`; el proveedor ve 18 módulos (los 16 comunes, `vinculos` y `publicaciones`) y la tienda 17 (los 16 comunes y `marketplace`).
+- **Editor de roles:** `RolForm` recorre `modulosDePermisos(tipo)`; el proveedor ve 19 módulos (los 16 comunes, `vinculos`, `publicaciones` y `pedidos_b2b`) y la tienda 17 (los 16 comunes y `marketplace`).
 
 ## 7. Limitaciones y pendientes
 
-- **Módulos de permisos del proveedor:** cada spec agrega el suyo con su pantalla (`vinculos`, desde SPEC-PROV-003; `publicaciones`, desde SPEC-PROV-004).
-- **Sin otros campos del perfil** (monto mínimo, vigencia de la reserva, condiciones de pago, horario de corte, verificación): los agrega la spec que los usa.
+- **Módulos de permisos del proveedor:** cada spec agrega el suyo con su pantalla (`vinculos`, desde SPEC-PROV-003; `publicaciones`, desde SPEC-PROV-004; `pedidos_b2b`, desde SPEC-PROV-005).
+- **Sin otros campos del perfil** (vigencia de la reserva, horario de corte, verificación): los agrega la spec que los usa. El monto mínimo, las condiciones de pago, la tolerancia, la revisión y el retiro llegaron con SPEC-PROV-005.
+- **Empleados y el pedido interno:** como el perfil es solo del administrador, un empleado con `pedidos_b2b:set` no lee `permiteRetiro` ni las condiciones aceptadas, y la pantalla del pedido interno le ofrece todas (la API las rechaza igual). Ver el [ROADMAP](../ROADMAP.md).
 - **Sin cambio de tipo:** si un comercio se dio de alta con el tipo equivocado, hay que crear otro.
 - **Sin registro público:** el alta de proveedores es solo del superadmin.
 - **Textos del onboarding:** el banner dice "Guardar cambios" y el paso "Perfil comercial" tiene el botón "Guardar"; unificarlos queda en el [ROADMAP](../ROADMAP.md).

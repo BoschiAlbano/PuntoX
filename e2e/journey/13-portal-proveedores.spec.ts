@@ -20,6 +20,13 @@
  * Marketplace con el precio de su lista → el proveedor pausa uno y la tienda deja
  * de verlo → la página del proveedor muestra su catálogo.
  *
+ * Con las publicaciones armadas, la fase sigue con SPEC-PROV-005 (pedidos con
+ * reserva, 14.15 a 14.19): la tienda pide las galletitas desde el carrito y
+ * reserva → cancela y se libera → con "Revisar todos los pedidos" prendido el
+ * proveedor acepta uno desde la bandeja (pasa a Pendiente con reserva) → rechaza
+ * otro con motivo → el POS del proveedor no vende lo reservado. Al final deja el
+ * entorno limpio (sin pedidos abiertos y con la revisión apagada).
+ *
  * Es repetible: al empezar, la tienda cancela el vínculo que haya quedado de una
  * corrida anterior. Un solo login por comercio para toda la fase (el límite de
  * logins es por IP y lo comparten las otras fases); el login de "Ya uso PuntoX:
@@ -78,9 +85,10 @@ const LISTA_PUB = "Lista E2E Pub";
 const MARCA_PUB = "Marca E2E Pub";
 const RUBRO_PUB = "Rubro E2E Pub";
 const UNIDAD_PUB = "Unidad E2E Pub";
-/** Las 16 claves del item del catálogo (R1): nunca el costo ni otras listas. */
+/** Las 17 claves del item del catálogo (R1): nunca el costo ni otras listas (`articuloId` la suma SPEC-PROV-005). */
 const CLAVES_ITEM_CATALOGO = [
   "alicuotaIva",
+  "articuloId",
   "cantidadMinima",
   "codigoBarra",
   "descripcion",
@@ -448,6 +456,233 @@ async function publicarDesdeLaUI(
   return r;
 }
 
+// ── Helpers de los pedidos (SPEC-PROV-005) ───────────────────────────────────
+
+const MOTIVO_RECHAZO = "Sin reparto esa semana";
+
+/** Lo que devuelve `POST /api/marketplace/pedidos` (`PedidoCreado`). */
+type PedidoEnviado = {
+  id: number;
+  numeroTexto: string;
+  estado: string;
+  enRevision: boolean;
+  motivoRevision: string | null;
+  detalleRevision: string | null;
+  hayAReponer: boolean;
+};
+
+/** El detalle de un pedido que ve la tienda (`GET /api/marketplace/pedidos?Id=`). */
+type PedidoDeLaTienda = {
+  id: number;
+  numeroTexto: string;
+  estado: string;
+  motivoRechazo: string | null;
+  renglones: {
+    articuloId: number;
+    descripcion: string;
+    cantidad: number;
+    reservada: number;
+    aReponer: number;
+  }[];
+  lineaDeTiempo: { texto: string; detalle: string | null }[];
+};
+
+/** Stock de las galletitas en el depósito de pedidos, como lo ve el POS del proveedor. */
+type StockPos = { stock: number; reservadas: number; disponible: number };
+
+/** Depósito de pedidos del proveedor (se lee una vez). */
+let depositoPedidosId: number | null = null;
+/** Stock de las galletitas al empezar los pedidos, ya sin pedidos de corridas anteriores. */
+let stockInicial: StockPos | null = null;
+/** Los pedidos de esta corrida, para encadenar los pasos. */
+let pedidoPendiente: PedidoEnviado | null = null;
+let pedidoAceptado: PedidoEnviado | null = null;
+/** Cantidad de galletitas del pedido aceptado (deja 1 disponible). */
+let cantidadAceptada = 0;
+
+/** El perfil comercial del proveedor, por la API. */
+async function perfilDelProveedor() {
+  const { perfil } = await jsonOk<{
+    perfil: { depositoPedidosId: number | null; revisarTodosLosPedidos: boolean };
+  }>(await proveedor.request.get("/api/portal-proveedor/perfil"));
+  return perfil;
+}
+
+/** Stock, reservadas y disponible de las galletitas, por la API del POS del proveedor. */
+async function stockDeLasGalletitas(): Promise<StockPos> {
+  if (depositoPedidosId === null) {
+    depositoPedidosId = (await perfilDelProveedor()).depositoPedidosId;
+  }
+  expect(depositoPedidosId, "el proveedor necesita su depósito de pedidos").not.toBeNull();
+  const { data } = await jsonOk<{
+    data: {
+      CodigoBarra: string;
+      Stock: number;
+      CantidadReservada: number;
+      Disponible: number;
+    }[];
+  }>(
+    await proveedor.request.get(
+      `/api/ventas/productos?q=${encodeURIComponent(GALLETITAS.barras)}&limit=5`,
+      { headers: { "x-sucursal-id": String(depositoPedidosId) } },
+    ),
+  );
+  const a = data.find((x) => x.CodigoBarra === GALLETITAS.barras);
+  expect(a, "falta el artículo de las galletitas").toBeTruthy();
+  return {
+    stock: Number(a!.Stock),
+    reservadas: Number(a!.CantidadReservada),
+    disponible: Number(a!.Disponible),
+  };
+}
+
+/** El detalle del pedido para la tienda, por la API. */
+async function detalleDelPedido(id: number): Promise<PedidoDeLaTienda> {
+  return jsonOk<PedidoDeLaTienda>(await tienda.request.get(`/api/marketplace/pedidos?Id=${id}`));
+}
+
+/** Cancela, con la sesión de la tienda, todos los pedidos que sigan en revisión o pendientes. */
+async function cancelarPedidosAbiertos(): Promise<number> {
+  const { data } = await jsonOk<{ data: { id: number }[] }>(
+    await tienda.request.get("/api/marketplace/pedidos?estado=EN_REVISION,PENDIENTE&limit=100"),
+  );
+  for (const p of data) {
+    const r = await tienda.request.patch("/api/marketplace/pedidos", {
+      data: { id: p.id, accion: "CANCELAR" },
+    });
+    expect(r.status(), await r.text()).toBe(200);
+  }
+  return data.length;
+}
+
+/** Sin pedidos abiertos de la tienda y con "Revisar todos los pedidos" apagado (por la API). */
+async function restaurarEntornoDePedidos() {
+  await cancelarPedidosAbiertos();
+  if ((await perfilDelProveedor()).revisarTodosLosPedidos) {
+    const r = await proveedor.request.patch("/api/portal-proveedor/perfil", {
+      data: { revisarTodosLosPedidos: false },
+    });
+    expect(r.status(), await r.text()).toBe(200);
+  }
+}
+
+/**
+ * Prende o apaga "Revisar todos los pedidos" desde el perfil comercial del proveedor
+ * (la sección "Pedidos" y el botón "Guardar") y verifica que quedó guardado.
+ */
+async function fijarRevisarTodos(activo: boolean) {
+  await proveedor.goto("/portal-proveedor/perfil");
+  const interruptor = proveedor.getByRole("switch", { name: "Revisar todos los pedidos" });
+  await expect(interruptor).toBeVisible({ timeout: 30000 });
+  if ((await interruptor.isChecked()) !== activo) {
+    await interruptor.click();
+    const guardado = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/perfil");
+    await proveedor.getByRole("button", { name: "Guardar", exact: true }).click();
+    const r = await guardado;
+    expect(r.status(), await r.text()).toBe(200);
+    await expect(interruptor).toBeChecked({ checked: activo });
+  }
+  expect((await perfilDelProveedor()).revisarTodosLosPedidos).toBe(activo);
+}
+
+/** Vacía el carrito de la tienda (vive en su navegador: puede venir con restos). */
+async function vaciarCarrito() {
+  await tienda.goto("/compras/marketplace/carrito");
+  const vacio = tienda.getByText("Tu carrito está vacío");
+  await expect(
+    vacio.or(tienda.getByRole("button", { name: /^Vaciar el carrito de/ }).first()),
+  ).toBeVisible({ timeout: 30000 });
+  for (let i = 0; i < 5; i++) {
+    const vaciar = tienda.getByRole("button", { name: /^Vaciar el carrito de/ }).first();
+    if (!(await vaciar.count())) break;
+    await vaciar.click();
+    await tienda.waitForTimeout(300);
+  }
+  await expect(vacio).toBeVisible({ timeout: 15000 });
+}
+
+/** Desde el catálogo, la tienda busca las galletitas, pone la cantidad y toca "Agregar". */
+async function agregarGalletitasAlCarrito(cantidad: number) {
+  await buscarEnCatalogo(tienda, GALLETITAS.descripcion);
+  const tarjeta = tarjetas(tienda, GALLETITAS.descripcion);
+  await expect(tarjeta).toHaveCount(1, { timeout: 30000 });
+  await tarjeta.getByLabel(`Cantidad de ${GALLETITAS.descripcion}`).fill(String(cantidad));
+  await tarjeta
+    .getByRole("button", { name: `Agregar ${GALLETITAS.descripcion} al carrito` })
+    .click();
+  await expect(tienda.getByText("Agregado al carrito").first()).toBeVisible({ timeout: 15000 });
+  await expect(tarjeta.getByTestId("en-carrito")).toContainText(`En tu carrito: ${cantidad}`);
+}
+
+/** En la pantalla del carrito, espera la validación y envía el pedido; devuelve el pedido creado. */
+async function enviarPedidoDelCarrito(): Promise<PedidoEnviado> {
+  const enviar = tienda.getByRole("button", { name: "Enviar pedido" });
+  await expect(enviar).toBeEnabled({ timeout: 30000 });
+  const post = esperarMetodo(tienda, "POST", "/api/marketplace/pedidos");
+  await enviar.click();
+  const { pedido } = await jsonOk<{ pedido: PedidoEnviado }>(await post);
+  expect(pedido.numeroTexto).toMatch(/^PED-\d{6}$/);
+  await tienda.waitForURL(`**/compras/marketplace/pedidos/${pedido.id}`, { timeout: 30000 });
+  await expect(tienda.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+    timeout: 30000,
+  });
+  return pedido;
+}
+
+/** Agrega las galletitas al carrito y envía el pedido (el carrito arranca vacío). */
+async function pedirGalletitas(cantidad: number): Promise<PedidoEnviado> {
+  await vaciarCarrito();
+  await agregarGalletitasAlCarrito(cantidad);
+  await tienda.goto("/compras/marketplace/carrito");
+  const seccion = tienda.getByRole("region", { name: `Carrito de ${NOMBRE_PROVEEDOR}` });
+  await expect(seccion).toContainText(GALLETITAS.descripcion, { timeout: 30000 });
+  return enviarPedidoDelCarrito();
+}
+
+/** La celda de una columna del renglón de las galletitas en el detalle de un pedido. */
+const celdaDelRenglon = (p: Page, columna: number) =>
+  p
+    .getByRole("row")
+    .filter({ hasText: GALLETITAS.descripcion })
+    .first()
+    .getByRole("cell")
+    .nth(columna);
+
+/**
+ * Abre la bandeja del proveedor en esa pestaña, busca el pedido por su número y devuelve
+ * su fila. No depende de cuántos pedidos haya de otras corridas.
+ */
+async function filaEnLaBandeja(
+  pestana: "En revisión" | "Pendientes" | "Rechazados" | "Cancelados",
+  numeroTexto: string,
+) {
+  await proveedor.goto("/portal-proveedor/pedidos");
+  const tab = proveedor.getByRole("tab", { name: new RegExp(`^${pestana}`) });
+  await expect(tab).toBeVisible({ timeout: 30000 });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  const buscador = proveedor
+    .getByPlaceholder(/Buscar por número/)
+    .filter({ visible: true })
+    .first();
+  await expect(buscador).toBeVisible({ timeout: 30000 });
+  const respuesta = esperarGet(proveedor, "/api/portal-proveedor/pedidos", numeroTexto);
+  await buscador.fill(numeroTexto);
+  await respuesta;
+  const f = fila(proveedor, numeroTexto);
+  await expect(f).toBeVisible({ timeout: 30000 });
+  return f;
+}
+
+/** Desde la fila de la bandeja, abre el detalle del pedido. */
+async function abrirDetalleDelProveedor(f: ReturnType<typeof fila>, pedido: PedidoEnviado) {
+  await f.getByRole("button", { name: `Ver pedido ${pedido.numeroTexto}` }).click();
+  await proveedor.waitForURL(`**/portal-proveedor/pedidos/${pedido.id}`, { timeout: 30000 });
+  await expect(proveedor.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+    timeout: 30000,
+  });
+}
+
 // ── La fase ──────────────────────────────────────────────────────────────────
 
 test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
@@ -466,7 +701,11 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     await entrarConReintento(proveedor, loginAsE2EProveedor);
   });
 
-  test.afterAll(async () => {
+  test.afterAll(async ({}, testInfo) => {
+    testInfo.setTimeout(120_000);
+    // Red de seguridad (SPEC-PROV-005): aunque un paso haya fallado a mitad, no quedan
+    // pedidos abiertos reservando stock ni la revisión de todos los pedidos prendida
+    await restaurarEntornoDePedidos().catch(() => {});
     await ctxAnonimo?.close();
     await ctxTienda?.close();
     await ctxProveedor?.close();
@@ -1404,5 +1643,350 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
       /\$\s?9\.600 la unidad/,
     );
     await expect(tarjetas(tienda, ALFAJOR.descripcion)).toHaveCount(0);
+  });
+
+  // ── Pedidos con reserva (SPEC-PROV-005, D27) ───────────────────────────────
+
+  test("preparación de pedidos: sin pedidos abiertos de corridas anteriores, con la revisión apagada y stock para pedir", async () => {
+    test.setTimeout(180_000);
+
+    // Lo que dejó una corrida cortada: pedidos abiertos que reservan y la revisión prendida
+    await restaurarEntornoDePedidos();
+    expect((await perfilDelProveedor()).revisarTodosLosPedidos).toBe(false);
+
+    stockInicial = await stockDeLasGalletitas();
+    // La cuenta del disponible es la del servidor: sin pedidos abiertos, lo reservado es 0
+    expect(stockInicial.reservadas).toBe(0);
+    expect(stockInicial.disponible).toBe(stockInicial.stock);
+    expect(
+      stockInicial.disponible,
+      "las galletitas necesitan al menos 3 unidades (el stock de la fase es 50)",
+    ).toBeGreaterThanOrEqual(3);
+    cantidadAceptada = Math.floor(stockInicial.disponible) - 1;
+    pedidoPendiente = null;
+    pedidoAceptado = null;
+  });
+
+  test("14.15 la tienda agrega las galletitas al carrito y envía el pedido → queda Pendiente con reserva y baja el disponible", async () => {
+    test.setTimeout(240_000);
+    expect(stockInicial, "la preparación de pedidos tiene que haber corrido").not.toBeNull();
+
+    await vaciarCarrito();
+    await agregarGalletitasAlCarrito(1);
+    // El ícono del carrito cuenta el artículo y lleva a la pantalla del carrito
+    await expect(tienda.getByTestId("cantidad-carrito")).toHaveText("1");
+    await tienda.getByLabel(/^Ir al carrito/).click();
+    await tienda.waitForURL(/\/compras\/marketplace\/carrito$/, { timeout: 30000 });
+    const seccion = tienda.getByRole("region", { name: `Carrito de ${NOMBRE_PROVEEDOR}` });
+    await expect(seccion).toContainText(GALLETITAS.descripcion, { timeout: 30000 });
+
+    const pedido = await enviarPedidoDelCarrito();
+    pedidoPendiente = pedido;
+    // Sin revisión y sin problemas: queda pendiente y reserva
+    expect(pedido.estado).toBe("PENDIENTE");
+    expect(pedido.enRevision).toBe(false);
+    expect(pedido.hayAReponer).toBe(false);
+
+    // El detalle muestra el estado, lo pedido, lo reservado y el primer hecho de la línea de tiempo
+    await expect(tienda.getByText("Pendiente", { exact: true }).first()).toBeVisible();
+    await expect(celdaDelRenglon(tienda, 1)).toHaveText("1");
+    await expect(celdaDelRenglon(tienda, 2)).toHaveText("1"); // reservado
+    await expect(tienda.getByTestId("linea-de-tiempo")).toContainText("Enviaste el pedido");
+    const detalle = await detalleDelPedido(pedido.id);
+    expect(detalle.estado).toBe("PENDIENTE");
+    expect(detalle.renglones).toHaveLength(1);
+    expect(detalle.renglones[0]).toMatchObject({ cantidad: 1, reservada: 1, aReponer: 0 });
+
+    // Lo reservado sale del disponible del proveedor (el stock físico no se toca)
+    const ahora = await stockDeLasGalletitas();
+    expect(ahora.stock).toBe(stockInicial!.stock);
+    expect(ahora.reservadas).toBe(stockInicial!.reservadas + 1);
+    expect(ahora.disponible).toBe(stockInicial!.disponible - 1);
+  });
+
+  test("14.16 la tienda cancela ese pedido → queda Cancelado y se libera lo reservado", async () => {
+    test.setTimeout(240_000);
+    expect(pedidoPendiente, "14.15 tiene que haber enviado el pedido").not.toBeNull();
+    const pedido = pedidoPendiente!;
+
+    await tienda.goto(`/compras/marketplace/pedidos/${pedido.id}`);
+    await expect(tienda.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+      timeout: 30000,
+    });
+    await tienda.getByRole("button", { name: "Cancelar pedido", exact: true }).click();
+    const modal = tienda.getByRole("dialog");
+    await expect(modal.getByText("Cancelar el pedido", { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(modal).toContainText(pedido.numeroTexto);
+    const patch = esperarMetodo(tienda, "PATCH", "/api/marketplace/pedidos");
+    await modal.getByRole("button", { name: "Cancelar pedido", exact: true }).click();
+    expect((await patch).status()).toBe(200);
+    await expect(tienda.getByText("Pedido cancelado", { exact: true }).first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(tienda.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+
+    // Cancelado: sin reserva, sin el botón de cancelar y con el hecho en la línea de tiempo
+    await expect(tienda.getByText("Cancelado", { exact: true }).first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(tienda.getByRole("button", { name: "Cancelar pedido", exact: true })).toHaveCount(0);
+    await expect(celdaDelRenglon(tienda, 2)).toHaveText("—");
+    await expect(tienda.getByTestId("linea-de-tiempo")).toContainText("Cancelaste el pedido");
+    expect((await detalleDelPedido(pedido.id)).estado).toBe("CANCELADO");
+
+    // "Mis pedidos" lo muestra cancelado
+    await tienda.goto("/compras/marketplace/pedidos");
+    await tienda
+      .getByPlaceholder(/Buscar en esta página/)
+      .filter({ visible: true })
+      .first()
+      .fill(pedido.numeroTexto);
+    await expect(fila(tienda, pedido.numeroTexto)).toContainText("Cancelado", {
+      timeout: 30000,
+    });
+
+    // Se liberó: el disponible vuelve a ser el de antes
+    const ahora = await stockDeLasGalletitas();
+    expect(ahora.reservadas).toBe(stockInicial!.reservadas);
+    expect(ahora.disponible).toBe(stockInicial!.disponible);
+
+    // El proveedor lo ve en "Cancelados"
+    await filaEnLaBandeja("Cancelados", pedido.numeroTexto);
+    pedidoPendiente = null;
+  });
+
+  test("14.17 con 'Revisar todos los pedidos' prendido, el pedido va a revisión sin reservar; el proveedor lo acepta → Pendiente con reserva", async () => {
+    test.setTimeout(300_000);
+    expect(stockInicial, "la preparación de pedidos tiene que haber corrido").not.toBeNull();
+
+    // El proveedor prende la revisión desde el perfil comercial (sección "Pedidos")
+    await fijarRevisarTodos(true);
+
+    // La tienda pide casi todo el disponible: queda uno solo para el POS (14.19)
+    const pedido = await pedirGalletitas(cantidadAceptada);
+    pedidoAceptado = pedido;
+    expect(pedido.estado).toBe("EN_REVISION");
+    expect(pedido.enRevision).toBe(true);
+    expect(pedido.motivoRevision).toBe("REVISION_MANUAL");
+
+    // La tienda ve que el proveedor tiene que revisarlo y el motivo en la línea de tiempo
+    await expect(
+      tienda.getByText(/El proveedor tiene que revisar el pedido antes de aceptarlo/),
+    ).toBeVisible();
+    await expect(tienda.getByTestId("linea-de-tiempo")).toContainText("Enviaste el pedido");
+    await expect(tienda.getByTestId("linea-de-tiempo")).toContainText(
+      "El proveedor revisa todos los pedidos",
+    );
+    await expect(celdaDelRenglon(tienda, 2)).toHaveText("—"); // todavía sin reserva
+
+    // En revisión no reserva: el disponible sigue igual
+    const enRevision = await stockDeLasGalletitas();
+    expect(enRevision.reservadas).toBe(stockInicial!.reservadas);
+    expect(enRevision.disponible).toBe(stockInicial!.disponible);
+
+    // El proveedor lo ve en "En revisión" con el motivo
+    const filaPedido = await filaEnLaBandeja("En revisión", pedido.numeroTexto);
+    await expect(filaPedido).toContainText("Revisión manual");
+    await abrirDetalleDelProveedor(filaPedido, pedido);
+    await expect(proveedor.getByText("En revisión: Revisión manual")).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(
+      proveedor.getByRole("status").getByText("El proveedor revisa todos los pedidos"),
+    ).toBeVisible();
+
+    // Lo acepta: pasa a Pendiente y reserva lo pedido
+    const aceptar = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/pedidos");
+    await proveedor.getByRole("button", { name: "Aceptar", exact: true }).click();
+    expect((await aceptar).status()).toBe(200);
+    await expect(proveedor.getByText("Pedido aceptado").first()).toBeVisible({ timeout: 15000 });
+    await expect(proveedor.getByText("Pendiente", { exact: true }).first()).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(proveedor.getByRole("button", { name: "Aceptar", exact: true })).toHaveCount(0);
+    await expect(celdaDelRenglon(proveedor, 2)).toHaveText(String(cantidadAceptada));
+
+    // La tienda lo ve pendiente, con la reserva completa
+    const detalle = await detalleDelPedido(pedido.id);
+    expect(detalle.estado).toBe("PENDIENTE");
+    expect(detalle.renglones[0]).toMatchObject({
+      cantidad: cantidadAceptada,
+      reservada: cantidadAceptada,
+      aReponer: 0,
+    });
+    expect(detalle.lineaDeTiempo.map((e) => e.texto).join(" | ")).toContain("aceptó el pedido");
+
+    // Y el disponible del proveedor bajó lo reservado
+    const ahora = await stockDeLasGalletitas();
+    expect(ahora.stock).toBe(stockInicial!.stock);
+    expect(ahora.reservadas).toBe(stockInicial!.reservadas + cantidadAceptada);
+    expect(ahora.disponible).toBe(stockInicial!.disponible - cantidadAceptada);
+
+    // Ya no está en "En revisión": ahora figura en "Pendientes"
+    await filaEnLaBandeja("Pendientes", pedido.numeroTexto);
+  });
+
+  test("14.18 otro pedido en revisión se rechaza con motivo → la tienda lo ve Rechazado con el motivo", async () => {
+    test.setTimeout(300_000);
+    expect(pedidoAceptado, "14.17 tiene que haber aceptado el pedido").not.toBeNull();
+    const antes = await stockDeLasGalletitas();
+
+    // La revisión sigue prendida: el pedido de la tienda queda en revisión
+    const pedido = await pedirGalletitas(1);
+    expect(pedido.estado).toBe("EN_REVISION");
+
+    // El proveedor lo abre desde "En revisión" y toca "Rechazar": el motivo es obligatorio
+    const filaPedido = await filaEnLaBandeja("En revisión", pedido.numeroTexto);
+    await abrirDetalleDelProveedor(filaPedido, pedido);
+    await proveedor.getByRole("button", { name: "Rechazar", exact: true }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Rechazar pedido").first()).toBeVisible({ timeout: 15000 });
+    const confirmar = modal.getByRole("button", { name: "Rechazar pedido", exact: true });
+    await expect(confirmar).toBeDisabled();
+    await modal.getByLabel(/Motivo/).fill(MOTIVO_RECHAZO);
+    await expect(confirmar).toBeEnabled();
+    const patch = esperarMetodo(proveedor, "PATCH", "/api/portal-proveedor/pedidos");
+    await confirmar.click();
+    expect((await patch).status()).toBe(200);
+    await expect(proveedor.getByText("Pedido rechazado").first()).toBeVisible({ timeout: 15000 });
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+    await expect(proveedor.getByText(MOTIVO_RECHAZO).first()).toBeVisible({ timeout: 15000 });
+
+    // Quedó en "Rechazados"
+    await filaEnLaBandeja("Rechazados", pedido.numeroTexto);
+
+    // La tienda lo ve Rechazado con el motivo, en el detalle y en "Mis pedidos"
+    await tienda.goto(`/compras/marketplace/pedidos/${pedido.id}`);
+    await expect(tienda.getByText(`Rechazado: ${MOTIVO_RECHAZO}`, { exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(tienda.getByRole("button", { name: "Cancelar pedido", exact: true })).toHaveCount(0);
+    const detalle = await detalleDelPedido(pedido.id);
+    expect(detalle.estado).toBe("RECHAZADO");
+    expect(detalle.motivoRechazo).toBe(MOTIVO_RECHAZO);
+    await tienda.goto("/compras/marketplace/pedidos");
+    await tienda
+      .getByPlaceholder(/Buscar en esta página/)
+      .filter({ visible: true })
+      .first()
+      .fill(pedido.numeroTexto);
+    await expect(fila(tienda, pedido.numeroTexto)).toContainText(
+      `Rechazado: ${MOTIVO_RECHAZO}`,
+      { timeout: 30000 },
+    );
+
+    // Nunca reservó: el disponible no se movió
+    const ahora = await stockDeLasGalletitas();
+    expect(ahora.reservadas).toBe(antes.reservadas);
+    expect(ahora.disponible).toBe(antes.disponible);
+  });
+
+  test("14.19 el POS del proveedor no vende lo reservado: la tarjeta muestra las reservadas y vender más que el disponible se frena", async () => {
+    test.setTimeout(240_000);
+    expect(pedidoAceptado, "14.17 tiene que haber aceptado el pedido").not.toBeNull();
+    const stock = await stockDeLasGalletitas();
+    expect(stock.reservadas).toBe(stockInicial!.reservadas + cantidadAceptada);
+    expect(stock.disponible).toBe(1);
+
+    await proveedor.goto("/ventas");
+    const buscador = proveedor.locator("#product-search-input");
+    await expect(buscador).toBeVisible({ timeout: 30000 });
+
+    /** Saca de la venta lo que haya quedado de otra corrida (la venta se guarda en el navegador). */
+    const vaciarVenta = async () => {
+      const quitar = proveedor
+        .getByRole("button", { name: /^Eliminar E2E Pub/ })
+        .filter({ visible: true });
+      for (let i = 0; i < 5 && (await quitar.count()); i++) {
+        await quitar.first().click();
+        await proveedor.waitForTimeout(300);
+      }
+      await expect(quitar).toHaveCount(0);
+    };
+    /** Busca por texto en el POS: el panel muestra las tarjetas de los artículos. */
+    const buscarEnElPos = async (texto: string) => {
+      await buscador.fill(texto);
+      await buscador.press("Enter");
+    };
+    const tarjetaDelPos = (descripcion: string) =>
+      proveedor
+        .getByRole("button")
+        .filter({ hasText: descripcion })
+        .filter({ hasText: /Stock:|Disponible:/ })
+        .filter({ visible: true })
+        .first();
+
+    await vaciarVenta();
+    await buscarEnElPos(PREFIJO_PUB);
+
+    // La tarjeta de las galletitas muestra el disponible y las reservadas por pedidos
+    const tarjeta = tarjetaDelPos(GALLETITAS.descripcion);
+    await expect(tarjeta).toBeVisible({ timeout: 30000 });
+    await expect(tarjeta).toContainText(
+      `Disponible: ${stock.disponible} (${stock.reservadas} reservadas)`,
+    );
+    // El alfajor no tiene reservas: se ve como siempre
+    const tarjetaAlfajor = tarjetaDelPos(ALFAJOR.descripcion);
+    await expect(tarjetaAlfajor).toContainText(/Stock: \d+/);
+    await expect(tarjetaAlfajor).not.toContainText("reservada");
+
+    // Una unidad entra (es el único disponible)...
+    await tarjeta.click();
+    await expect(
+      proveedor
+        .getByRole("button", { name: `Eliminar ${GALLETITAS.descripcion}`, exact: true })
+        .first(),
+    ).toBeAttached({ timeout: 20000 });
+
+    // ...la segunda no: vender más que el disponible lo frena, con las reservadas en el aviso
+    await buscarEnElPos(GALLETITAS.barras);
+    const otraVez = tarjetaDelPos(GALLETITAS.descripcion);
+    await expect(otraVez).toBeVisible({ timeout: 30000 });
+    await otraVez.click();
+    await expect(
+      proveedor.getByText(/no tiene suficiente stock disponible/).first(),
+    ).toBeVisible({ timeout: 15000 });
+    await expect(
+      proveedor.getByText(`hay ${stock.reservadas} reservadas para pedidos`, { exact: false }).first(),
+    ).toBeVisible();
+
+    // La venta no se ensució: sigue con una sola unidad. Se deja limpia para la próxima corrida
+    await vaciarVenta();
+  });
+
+  test("limpieza: se cancela lo que quedó pendiente y se apaga 'Revisar todos los pedidos' (el entorno queda como estaba)", async () => {
+    test.setTimeout(240_000);
+    expect(pedidoAceptado, "14.17 tiene que haber aceptado el pedido").not.toBeNull();
+    const pedido = pedidoAceptado!;
+
+    // La tienda cancela el pedido aceptado desde su detalle: se libera la reserva
+    await tienda.goto(`/compras/marketplace/pedidos/${pedido.id}`);
+    await expect(tienda.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({
+      timeout: 30000,
+    });
+    await tienda.getByRole("button", { name: "Cancelar pedido", exact: true }).click();
+    const modal = tienda.getByRole("dialog");
+    const patch = esperarMetodo(tienda, "PATCH", "/api/marketplace/pedidos");
+    await modal.getByRole("button", { name: "Cancelar pedido", exact: true }).click();
+    expect((await patch).status()).toBe(200);
+    await expect(tienda.getByText("Cancelado", { exact: true }).first()).toBeVisible({
+      timeout: 15000,
+    });
+    expect((await detalleDelPedido(pedido.id)).estado).toBe("CANCELADO");
+
+    // No quedó ningún otro pedido abierto de esta corrida
+    expect(await cancelarPedidosAbiertos()).toBe(0);
+
+    // El proveedor apaga la revisión de todos los pedidos
+    await fijarRevisarTodos(false);
+
+    // Y el stock quedó como estaba: sin reservas y con el mismo disponible
+    const final = await stockDeLasGalletitas();
+    expect(final.stock).toBe(stockInicial!.stock);
+    expect(final.reservadas).toBe(stockInicial!.reservadas);
+    expect(final.disponible).toBe(stockInicial!.disponible);
+    await vaciarCarrito();
   });
 });

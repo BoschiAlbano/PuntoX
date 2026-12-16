@@ -1,0 +1,623 @@
+/**
+ * Tests de GET/POST/PATCH /api/marketplace/pedidos (SPEC-PROV-005, §5.2, D9, D19, R2, R4).
+ * getAuthContext, Prisma, `enviarPedido`/`cancelarPedido` y el nombre del proveedor se
+ * mockean; el estado, el número, Zod y handleError son reales.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { nombreDelProveedor } from "@/lib/pedidos/carrito";
+import { cancelarPedido, enviarPedido } from "@/lib/pedidos/crearPedido";
+import { createError } from "@/lib/errors/types";
+import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/permissions";
+import prisma from "@/DB/prisma";
+import { GET, PATCH, POST } from "./route";
+
+vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
+vi.mock("@/DB/prisma", () => ({
+  default: { pedidoB2B: { count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() } },
+}));
+vi.mock("@/lib/pedidos/carrito", () => ({ nombreDelProveedor: vi.fn() }));
+vi.mock("@/lib/pedidos/crearPedido", () => ({
+  enviarPedido: vi.fn(),
+  cancelarPedido: vi.fn(),
+}));
+
+const URL = "http://localhost/api/marketplace/pedidos";
+const TIENDA = 7;
+const USUARIO = 3;
+
+const getReq = (qs = "") => new NextRequest(`${URL}${qs}`);
+const enviar = (metodo: "POST" | "PATCH", body: unknown) =>
+  new NextRequest(URL, {
+    method: metodo,
+    headers: { "content-type": "application/json" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+const FECHA = new Date("2026-12-16T12:00:00Z");
+
+/** Fila de la lista, con un renglón que descuenta stock (pedido 10, reservado 6). */
+const fila = (extra: Record<string, unknown> = {}) => ({
+  Id: 100n,
+  NumeroPedido: 12,
+  ProveedorTenantId: 9n,
+  Origen: "MARKETPLACE",
+  Estado: "PENDIENTE",
+  CondicionPago: "CONTRA_ENTREGA",
+  FormaEntrega: "REPARTO",
+  Total: "24000.50",
+  MotivoRechazo: null,
+  FechaCreacion: FECHA,
+  Detalles: [
+    { CantidadPedida: "10", CantidadReservada: "6", Articulo: { DescuentaStock: true } },
+    { CantidadPedida: "4", CantidadReservada: "0", Articulo: { DescuentaStock: false } },
+  ],
+  ...extra,
+});
+
+const detalleGuardado = (extra: Record<string, unknown> = {}) => ({
+  Id: 100n,
+  NumeroPedido: 12,
+  ProveedorTenantId: 9n,
+  Origen: "MARKETPLACE",
+  Estado: "PENDIENTE",
+  CondicionPago: "CONTRA_ENTREGA",
+  FormaEntrega: "REPARTO",
+  Total: "24000.50",
+  MontoMinimoAplicado: "10000",
+  NotasTienda: "Tocar timbre",
+  MotivoRechazo: null,
+  FechaCreacion: FECHA,
+  FechaAceptacion: null,
+  SucursalEntrega: { Id: 5n, Nombre: "Casa Central", Direccion: "Calle 1" },
+  Deposito: { Id: 40n, Nombre: "Depósito Norte", Direccion: "Ruta 9" },
+  Detalles: [
+    {
+      Id: 1n,
+      ArticuloId: 20n,
+      CodigoSnapshot: 77,
+      DescripcionSnapshot: "Yerba 1kg",
+      NombreUnidadVentaSnapshot: "Caja",
+      UnidadesPorBultoSnapshot: 12,
+      CantidadPedida: "10",
+      CantidadReservada: "6",
+      PrecioUnitario: "2000",
+      Subtotal: "20000",
+      Articulo: { DescuentaStock: true },
+    },
+    {
+      Id: 2n,
+      ArticuloId: 21n,
+      CodigoSnapshot: 78,
+      DescripcionSnapshot: "Servicio",
+      NombreUnidadVentaSnapshot: "Unidad",
+      UnidadesPorBultoSnapshot: 1,
+      CantidadPedida: "2",
+      CantidadReservada: "0",
+      PrecioUnitario: "2000",
+      Subtotal: "4000.50",
+      Articulo: { DescuentaStock: false },
+    },
+  ],
+  Eventos: [
+    { Id: 1n, Fecha: FECHA, Accion: "ENVIAR", EstadoNuevo: "EN_REVISION", Detalle: "Debe $5.000 vencido" },
+    { Id: 2n, Fecha: FECHA, Accion: "ACEPTAR", EstadoNuevo: "PENDIENTE", Detalle: "Sin reserva (a reponer): 4 de Yerba" },
+  ],
+  ...extra,
+});
+
+const PEDIDO_CREADO = {
+  id: 100,
+  numero: 12,
+  numeroTexto: "PED-000012",
+  estado: "PENDIENTE",
+  enRevision: false,
+  motivoRevision: null,
+  detalleRevision: null,
+  total: 24000.5,
+  montoMinimo: 10000,
+  renglones: [],
+  hayAReponer: false,
+};
+
+const CUERPO = {
+  proveedorId: 9,
+  renglones: [{ articuloId: 20, cantidad: 10 }],
+  condicionPago: "CONTRA_ENTREGA",
+  sucursalEntregaId: 5,
+  notas: "Tocar timbre",
+  formaEntrega: "RETIRO",
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getAuthContext).mockResolvedValue({ tenantId: TIENDA, usuarioId: USUARIO } as never);
+  vi.mocked(nombreDelProveedor).mockResolvedValue("Distribuidora Norte");
+  vi.mocked(prisma.pedidoB2B.count).mockResolvedValue(1);
+  vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([fila()] as never);
+  vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(detalleGuardado() as never);
+  vi.mocked(enviarPedido).mockResolvedValue(PEDIDO_CREADO as never);
+  vi.mocked(cancelarPedido).mockResolvedValue({
+    id: 100,
+    numeroTexto: "PED-000012",
+    estado: "CANCELADO",
+  });
+});
+
+describe("permisos y tipo de comercio", () => {
+  it("GET pide marketplace:get y tipo TIENDA", async () => {
+    await GET(getReq());
+
+    expect(vi.mocked(getAuthContext).mock.calls[0][0]).toMatchObject({
+      permission: GET_PERMISSIONS.MARKETPLACE,
+      tipoComercio: "TIENDA",
+    });
+  });
+
+  it.each([
+    ["POST", () => POST(enviar("POST", CUERPO))],
+    ["PATCH", () => PATCH(enviar("PATCH", { id: 100, accion: "CANCELAR" }))],
+  ])("%s pide marketplace:set y tipo TIENDA", async (_metodo, llamar) => {
+    await llamar();
+
+    expect(vi.mocked(getAuthContext).mock.calls[0][0]).toMatchObject({
+      permission: SET_PERMISSIONS.MARKETPLACE,
+      tipoComercio: "TIENDA",
+    });
+  });
+
+  it("un proveedor recibe 403 en los tres métodos y no se toca nada", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(
+      createError.forbidden("Esta función es solo para tiendas"),
+    );
+
+    const respuestas = await Promise.all([
+      GET(getReq()),
+      POST(enviar("POST", CUERPO)),
+      PATCH(enviar("PATCH", { id: 100, accion: "CANCELAR" })),
+    ]);
+
+    expect(respuestas.map((r) => r.status)).toEqual([403, 403, 403]);
+    expect(prisma.pedidoB2B.findMany).not.toHaveBeenCalled();
+    expect(enviarPedido).not.toHaveBeenCalled();
+    expect(cancelarPedido).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET lista", () => {
+  it("filtra siempre por la tienda de la sesión y pagina con los valores por defecto", async () => {
+    const res = await GET(getReq());
+
+    expect(res.status).toBe(200);
+    const esperado = { TiendaTenantId: 7n };
+    expect(prisma.pedidoB2B.count).toHaveBeenCalledWith({ where: esperado });
+    expect(vi.mocked(prisma.pedidoB2B.findMany).mock.calls[0][0]).toMatchObject({
+      where: esperado,
+      skip: 0,
+      take: 10,
+      orderBy: [{ FechaCreacion: "desc" }, { Id: "desc" }],
+    });
+    const json = await res.json();
+    expect(json.pagination).toMatchObject({ total: 1, page: 1, limit: 10, totalPages: 1 });
+  });
+
+  it("devuelve cada pedido con su número, proveedor, estado y reponer", async () => {
+    const res = await GET(getReq());
+    const { data } = await res.json();
+
+    expect(data).toHaveLength(1);
+    expect(data[0]).toMatchObject({
+      id: 100,
+      numero: 12,
+      numeroTexto: "PED-000012",
+      proveedor: { id: 9, nombre: "Distribuidora Norte" },
+      estado: "PENDIENTE",
+      estadoTexto: "Pendiente",
+      resumen: { texto: "Pendiente · Sin factura" },
+      total: 24000.5,
+      cantidadRenglones: 2,
+      // 10 pedidos y 6 reservados de un artículo que descuenta stock: 4 a reponer
+      hayAReponer: true,
+      condicionPago: "CONTRA_ENTREGA",
+      formaEntrega: "REPARTO",
+    });
+  });
+
+  it("un pedido en revisión no tiene nada a reponer y uno rechazado trae el motivo", async () => {
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([
+      fila({ Id: 101n, Estado: "EN_REVISION" }),
+      fila({ Id: 102n, Estado: "RECHAZADO", MotivoRechazo: "Sin stock de la línea" }),
+      fila({ Id: 103n, Estado: "PENDIENTE", MotivoRechazo: "no se muestra" }),
+    ] as never);
+
+    const { data } = await (await GET(getReq())).json();
+
+    expect(data[0]).toMatchObject({ estado: "EN_REVISION", hayAReponer: false, motivoRechazo: null });
+    expect(data[1]).toMatchObject({
+      estado: "RECHAZADO",
+      estadoTexto: "Rechazado",
+      hayAReponer: false,
+      motivoRechazo: "Sin stock de la línea",
+    });
+    expect(data[2].motivoRechazo).toBeNull();
+  });
+
+  it("filtra por estado (uno o varios) y por proveedor, sin perder la tienda", async () => {
+    await GET(getReq("?estado=en_revision,PENDIENTE&proveedorId=9&page=2&limit=5"));
+
+    const where = {
+      TiendaTenantId: 7n,
+      Estado: { in: ["EN_REVISION", "PENDIENTE"] },
+      ProveedorTenantId: 9n,
+    };
+    expect(prisma.pedidoB2B.count).toHaveBeenCalledWith({ where });
+    expect(vi.mocked(prisma.pedidoB2B.findMany).mock.calls[0][0]).toMatchObject({
+      where,
+      skip: 5,
+      take: 5,
+    });
+  });
+
+  it("pide el nombre de cada proveedor una sola vez", async () => {
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([
+      fila({ Id: 101n }),
+      fila({ Id: 102n }),
+      fila({ Id: 103n, ProveedorTenantId: 11n }),
+    ] as never);
+
+    await GET(getReq());
+
+    expect(nombreDelProveedor).toHaveBeenCalledTimes(2);
+  });
+
+  it("el comercio sale de la sesión: un tiendaTenantId en la query se ignora", async () => {
+    await GET(getReq("?tiendaTenantId=99&tenantId=99"));
+
+    expect(vi.mocked(prisma.pedidoB2B.findMany).mock.calls[0][0]).toMatchObject({
+      where: { TiendaTenantId: 7n },
+    });
+  });
+
+  it("sin pedidos responde una lista vacía", async () => {
+    vi.mocked(prisma.pedidoB2B.count).mockResolvedValue(0);
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([]);
+
+    const json = await (await GET(getReq())).json();
+
+    expect(json.data).toEqual([]);
+    expect(json.pagination.total).toBe(0);
+  });
+
+  it.each([
+    ["estado inválido", "?estado=FACTURADO"],
+    ["id no numérico", "?proveedorId=abc"],
+    ["límite mayor al máximo", "?limit=1000"],
+    ["página en cero", "?page=0"],
+    ["Id inválido", "?Id=abc"],
+  ])("%s responde 400 sin consultar", async (_nombre, query) => {
+    const res = await GET(getReq(query));
+
+    expect(res.status).toBe(400);
+    expect(prisma.pedidoB2B.findMany).not.toHaveBeenCalled();
+    expect(prisma.pedidoB2B.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET ?Id= (detalle)", () => {
+  it("busca el pedido por Id y por la tienda de la sesión", async () => {
+    await GET(getReq("?Id=100"));
+
+    expect(vi.mocked(prisma.pedidoB2B.findFirst).mock.calls[0][0]).toMatchObject({
+      where: { Id: 100n, TiendaTenantId: 7n },
+    });
+  });
+
+  it("un pedido de otra tienda (o inexistente) responde 404", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(null);
+
+    const res = await GET(getReq("?Id=555"));
+
+    expect(res.status).toBe(404);
+    expect(nombreDelProveedor).not.toHaveBeenCalled();
+  });
+
+  it("devuelve el número, el proveedor por su nombre y el estado con su texto", async () => {
+    const json = await (await GET(getReq("?Id=100"))).json();
+
+    expect(json).toMatchObject({
+      id: 100,
+      numeroTexto: "PED-000012",
+      proveedor: { id: 9, nombre: "Distribuidora Norte" },
+      estado: "PENDIENTE",
+      estadoTexto: "Pendiente",
+      resumen: { mercaderia: { estado: "PENDIENTE", texto: "Pendiente" } },
+      total: 24000.5,
+      montoMinimo: 10000,
+      notas: "Tocar timbre",
+      sucursalEntrega: { id: 5, nombre: "Casa Central", direccion: "Calle 1" },
+    });
+  });
+
+  it("muestra por renglón lo pedido, lo reservado y lo que queda a reponer", async () => {
+    const { renglones, hayAReponer } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(hayAReponer).toBe(true);
+    expect(renglones[0]).toMatchObject({
+      articuloId: 20,
+      descripcion: "Yerba 1kg",
+      unidadVenta: { nombre: "Caja", unidades: 12 },
+      cantidad: 10,
+      reservada: 6,
+      aReponer: 4,
+      precioUnitario: 2000,
+      subtotal: 20000,
+    });
+    // STOCK-11: un artículo que no descuenta stock nunca queda a reponer
+    expect(renglones[1]).toMatchObject({ cantidad: 2, reservada: 0, aReponer: 0 });
+  });
+
+  it("en revisión no hay nada reservado ni a reponer", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({ Estado: "EN_REVISION" }) as never,
+    );
+
+    const json = await (await GET(getReq("?Id=100"))).json();
+
+    expect(json.estadoTexto).toBe("En revisión del proveedor");
+    expect(json.hayAReponer).toBe(false);
+    expect(json.renglones[0]).toMatchObject({ reservada: 0, aReponer: 0 });
+  });
+
+  it("rechazado muestra el motivo; cancelado no reserva nada", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({ Estado: "RECHAZADO", MotivoRechazo: "Sin stock" }) as never,
+    );
+    const rechazado = await (await GET(getReq("?Id=100"))).json();
+    expect(rechazado).toMatchObject({ estadoTexto: "Rechazado", motivoRechazo: "Sin stock" });
+
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({ Estado: "CANCELADO", MotivoRechazo: "no va" }) as never,
+    );
+    const cancelado = await (await GET(getReq("?Id=100"))).json();
+    expect(cancelado.motivoRechazo).toBeNull();
+    expect(cancelado.renglones[0]).toMatchObject({ reservada: 0, aReponer: 0 });
+  });
+
+  it("la línea de tiempo trae solo eventos visibles, sin usuarios y con el nombre del proveedor", async () => {
+    const json = await (await GET(getReq("?Id=100"))).json();
+
+    // Solo se piden los eventos VisibleTienda y no se selecciona ningún usuario
+    const select = vi.mocked(prisma.pedidoB2B.findFirst).mock.calls[0][0]?.select as {
+      Eventos: { where: unknown; select: Record<string, unknown> };
+    };
+    expect(select.Eventos.where).toEqual({ VisibleTienda: true });
+    expect(Object.keys(select.Eventos.select)).not.toContain("UsuarioId");
+    expect(Object.keys(select.Eventos.select)).not.toContain("ComprobanteId");
+
+    expect(json.lineaDeTiempo.map((e: { texto: string }) => e.texto)).toEqual([
+      "Enviaste el pedido",
+      "Distribuidora Norte aceptó el pedido",
+    ]);
+    expect(JSON.stringify(json)).not.toMatch(/usuario/i);
+  });
+
+  it("muestra el motivo de la revisión en el envío (1.7.4) y el detalle de la aceptación", async () => {
+    const { lineaDeTiempo } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(lineaDeTiempo[0]).toMatchObject({ accion: "ENVIAR", detalle: "Debe $5.000 vencido" });
+    expect(lineaDeTiempo[1]).toMatchObject({
+      accion: "ACEPTAR",
+      estadoNuevoTexto: "Pendiente",
+      detalle: "Sin reserva (a reponer): 4 de Yerba",
+    });
+  });
+
+  it("un pedido interno se ve en la línea de tiempo como cargado por el proveedor", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({
+        Origen: "INTERNO",
+        Eventos: [
+          { Id: 1n, Fecha: FECHA, Accion: "CREAR_INTERNO", EstadoNuevo: "PENDIENTE", Detalle: null },
+          { Id: 2n, Fecha: FECHA, Accion: "CANCELAR", EstadoNuevo: "CANCELADO", Detalle: null },
+        ],
+      }) as never,
+    );
+
+    const { lineaDeTiempo, origen } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(origen).toBe("INTERNO");
+    expect(lineaDeTiempo.map((e: { texto: string }) => e.texto)).toEqual([
+      "Distribuidora Norte cargó el pedido a tu nombre",
+      "Cancelaste el pedido",
+    ]);
+  });
+
+  it("el depósito solo se muestra si el pedido es de retiro", async () => {
+    const reparto = await (await GET(getReq("?Id=100"))).json();
+    expect(reparto.depositoRetiro).toBeNull();
+
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({ FormaEntrega: "RETIRO" }) as never,
+    );
+    const retiro = await (await GET(getReq("?Id=100"))).json();
+    expect(retiro).toMatchObject({
+      formaEntrega: "RETIRO",
+      depositoRetiro: { id: 40, nombre: "Depósito Norte", direccion: "Ruta 9" },
+    });
+  });
+});
+
+describe("POST (enviar)", () => {
+  it("envía con la tienda y el usuario de la sesión y responde 201", async () => {
+    const res = await POST(enviar("POST", CUERPO));
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ pedido: PEDIDO_CREADO });
+    expect(enviarPedido).toHaveBeenCalledWith(prisma, {
+      tiendaTenantId: 7,
+      usuarioId: 3,
+      proveedorId: 9,
+      renglones: [{ articuloId: 20, cantidad: 10 }],
+      condicionPago: "CONTRA_ENTREGA",
+      sucursalEntregaId: 5,
+      notas: "Tocar timbre",
+      formaEntrega: "RETIRO",
+    });
+  });
+
+  it("la forma de entrega por defecto es REPARTO y las notas son opcionales", async () => {
+    await POST(
+      enviar("POST", {
+        proveedorId: "9",
+        renglones: [{ articuloId: "20", cantidad: 1 }],
+        condicionPago: "CTA_CTE",
+        sucursalEntregaId: "5",
+      }),
+    );
+
+    expect(enviarPedido).toHaveBeenCalledWith(
+      prisma,
+      expect.objectContaining({
+        proveedorId: 9,
+        sucursalEntregaId: 5,
+        notas: undefined,
+        formaEntrega: "REPARTO",
+        renglones: [{ articuloId: 20, cantidad: 1 }],
+      }),
+    );
+  });
+
+  it("R2: precios, totales, disponible o tenantId en el body se rechazan y no se envía", async () => {
+    const extras = [
+      { total: 1 },
+      { precioUnitario: 1 },
+      { disponible: 999 },
+      { tiendaTenantId: 99 },
+      { tenantId: 99 },
+      { estado: "PENDIENTE" },
+    ];
+    for (const extra of extras) {
+      const res = await POST(enviar("POST", { ...CUERPO, ...extra }));
+      expect(res.status).toBe(400);
+    }
+    const conPrecioEnRenglon = await POST(
+      enviar("POST", {
+        ...CUERPO,
+        renglones: [{ articuloId: 20, cantidad: 1, precioUnitario: 1 }],
+      }),
+    );
+    expect(conPrecioEnRenglon.status).toBe(400);
+    expect(enviarPedido).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sin renglones", { renglones: [] }],
+    ["sin condición de pago", { condicionPago: undefined }],
+    ["condición inválida", { condicionPago: "FIADO" }],
+    ["sin sucursal de entrega", { sucursalEntregaId: undefined }],
+    ["forma de entrega inválida", { formaEntrega: "DRON" }],
+    ["notas demasiado largas", { notas: "x".repeat(501) }],
+    ["cantidad en cero", { renglones: [{ articuloId: 20, cantidad: 0 }] }],
+  ])("%s responde 400 y no envía", async (_nombre, extra) => {
+    const res = await POST(enviar("POST", { ...CUERPO, ...extra }));
+
+    expect(res.status).toBe(400);
+    expect(enviarPedido).not.toHaveBeenCalled();
+  });
+
+  it("un body que no es JSON responde 400", async () => {
+    const res = await POST(enviar("POST", "no es json"));
+
+    expect(res.status).toBe(400);
+    expect(enviarPedido).not.toHaveBeenCalled();
+  });
+
+  it("el error de enviarPedido sube con su código: monto mínimo o stock, 400", async () => {
+    vi.mocked(enviarPedido).mockRejectedValue(
+      createError.validation("Te faltan $12.400 para el mínimo de $100.000"),
+    );
+
+    const res = await POST(enviar("POST", CUERPO));
+
+    expect(res.status).toBe(400);
+  });
+
+  it("un vínculo que no deja pedir responde 409", async () => {
+    vi.mocked(enviarPedido).mockRejectedValue(createError.conflict("El vínculo está suspendido"));
+
+    const res = await POST(enviar("POST", CUERPO));
+
+    expect(res.status).toBe(409);
+  });
+
+  it("un proveedor sin vínculo responde 404", async () => {
+    vi.mocked(enviarPedido).mockRejectedValue(createError.notFound("Proveedor no encontrado"));
+
+    const res = await POST(enviar("POST", CUERPO));
+
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("PATCH (cancelar)", () => {
+  it("cancela con la tienda y el usuario de la sesión", async () => {
+    const res = await PATCH(enviar("PATCH", { id: 100, accion: "CANCELAR" }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      pedido: { id: 100, numeroTexto: "PED-000012", estado: "CANCELADO" },
+    });
+    expect(cancelarPedido).toHaveBeenCalledWith(prisma, {
+      pedidoId: 100,
+      tiendaTenantId: 7,
+      usuarioId: 3,
+    });
+  });
+
+  it("acepta el id como texto", async () => {
+    await PATCH(enviar("PATCH", { id: "100", accion: "CANCELAR" }));
+
+    expect(vi.mocked(cancelarPedido).mock.calls[0][1].pedidoId).toBe(100);
+  });
+
+  it("un pedido de otra tienda responde 404", async () => {
+    vi.mocked(cancelarPedido).mockRejectedValue(createError.notFound("Pedido no encontrado"));
+
+    const res = await PATCH(enviar("PATCH", { id: 555, accion: "CANCELAR" }));
+
+    expect(res.status).toBe(404);
+  });
+
+  it("un pedido que ya no se puede cancelar responde 409", async () => {
+    vi.mocked(cancelarPedido).mockRejectedValue(
+      createError.conflict("El pedido está rechazado: no se puede cancelar"),
+    );
+
+    const res = await PATCH(enviar("PATCH", { id: 100, accion: "CANCELAR" }));
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error?.message ?? "").toContain("no se puede cancelar");
+  });
+
+  it.each([
+    ["una acción de la otra parte", { id: 100, accion: "ACEPTAR" }],
+    ["rechazar con motivo", { id: 100, accion: "RECHAZAR", motivo: "no" }],
+    ["sin acción", { id: 100 }],
+    ["sin id", { accion: "CANCELAR" }],
+    ["id inválido", { id: "abc", accion: "CANCELAR" }],
+    ["un campo de más", { id: 100, accion: "CANCELAR", tenantId: 99 }],
+  ])("%s responde 400 y no cancela", async (_nombre, body) => {
+    const res = await PATCH(enviar("PATCH", body));
+
+    expect(res.status).toBe(400);
+    expect(cancelarPedido).not.toHaveBeenCalled();
+  });
+
+  it("un body que no es JSON responde 400", async () => {
+    const res = await PATCH(enviar("PATCH", "no es json"));
+
+    expect(res.status).toBe(400);
+    expect(cancelarPedido).not.toHaveBeenCalled();
+  });
+});

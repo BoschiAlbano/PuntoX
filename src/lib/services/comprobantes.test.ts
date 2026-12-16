@@ -188,6 +188,8 @@ function createMockTx() {
       upsert: vi.fn().mockResolvedValue({}),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
+    // Descuento atómico contra el disponible (PROV-005 PD2): filas afectadas
+    $executeRaw: vi.fn().mockResolvedValue(1),
     formaPago_CtaCte: { create: vi.fn().mockResolvedValue({}) },
     persona_Cliente: { findFirst: vi.fn().mockResolvedValue({ DiasPlazoPago: null }) },
   } as unknown as TransactionClient;
@@ -1186,6 +1188,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
   const mk = (tx: TransactionClient) => tx as unknown as {
     articulo: { findMany: Mock };
     articuloStock: { updateMany: Mock; upsert: Mock };
+    $executeRaw: Mock;
     comprobante: { create: Mock };
     detalleComprobante: { create: Mock };
     formaPago: { create: Mock };
@@ -1241,14 +1244,35 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       })),
     });
 
-  /** tx con los artículos dados y, opcionalmente, resultados de updateMany en orden. */
+  /** tx con los artículos dados y, opcionalmente, filas afectadas del descuento en orden. */
   function crearTx(articulos: unknown[], counts: number[] = []) {
     const tx = createMockTx();
     const m = mk(tx);
     m.articulo.findMany.mockResolvedValue(articulos);
-    for (const count of counts) m.articuloStock.updateMany.mockResolvedValueOnce({ count });
+    for (const count of counts) m.$executeRaw.mockResolvedValueOnce(count);
     return tx;
   }
+
+  /** Descuentos atómicos (SQL condicional) que hizo la venta, en orden. */
+  const descuentos = (tx: TransactionClient) =>
+    mk(tx).$executeRaw.mock.calls.map((c) => ({
+      sql: (c[0] as string[]).join("?").replace(/\s+/g, " ").trim(),
+      cantidad: c[1] as number,
+      tenantId: c[2] as bigint,
+      articuloId: c[3] as bigint,
+      sucursalId: c[4] as bigint,
+      cantidadCondicion: c[5] as number,
+    }));
+
+  /** Lo que se espera de un descuento condicional de `cantidad` de un artículo. */
+  const descuento = (articuloId: bigint, cantidad: number, sucursalId: bigint = SUCURSAL) =>
+    expect.objectContaining({
+      cantidad,
+      cantidadCondicion: cantidad,
+      tenantId: TENANT,
+      articuloId,
+      sucursalId,
+    });
 
   const factura = (tx: TransactionClient, detalles: ReturnType<typeof detalle>[], descuenta = true) =>
     createFacturaB(
@@ -1289,16 +1313,29 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
   });
 
   describe("artículo simple que NO permite stock negativo", () => {
-    it("alcanza el stock: updateMany con Stock >= cantidad, decrement y sin upsert", async () => {
+    it("alcanza el stock: UPDATE condicional contra el disponible y sin upsert", async () => {
       const tx = crearTx([articulo(1n, "Yerba", false)], [1]);
       await factura(tx, [detalle(1, 3)]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).toHaveBeenCalledTimes(1);
-      expect(m.articuloStock.updateMany).toHaveBeenCalledWith({
-        where: { ArticuloId: 1n, SucursalId: SUCURSAL, Stock: { gte: 3 } },
-        data: { Stock: { decrement: 3 } },
-      });
+      expect(descuentos(tx)).toEqual([descuento(1n, 3)]);
+      expect(m.articuloStock.updateMany).not.toHaveBeenCalled();
       expect(m.articuloStock.upsert).not.toHaveBeenCalled();
+    });
+
+    it("la condición es Stock - CantidadReservada >= cantidad (no se lleva lo reservado) y filtra por tenant", async () => {
+      const tx = crearTx([articulo(1n, "Yerba", false)]);
+      await factura(tx, [detalle(1, 3)]);
+      const [{ sql }] = descuentos(tx);
+      expect(sql).toContain('UPDATE "ArticuloStock"');
+      expect(sql).toContain('SET "Stock" = "Stock" - ?::numeric');
+      expect(sql).toContain('"TenantId" = ?');
+      expect(sql).toContain('"Stock" - "CantidadReservada" >= ?::numeric');
+    });
+
+    it("con lo reservado sin disponible el UPDATE no afecta filas: rechaza con 'Stock insuficiente'", async () => {
+      // Stock 10, 9 reservadas, vende 3: la base devuelve 0 filas
+      const tx = crearTx([articulo(1n, "Yerba", false)], [0]);
+      await expect(factura(tx, [detalle(1, 3)])).rejects.toThrow("Stock insuficiente para Yerba");
     });
 
     it("count 0: rechaza con 'Stock insuficiente para <artículo>' (validación 400, mensaje legible)", async () => {
@@ -1325,29 +1362,19 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
         tx, dataCon(TIPO_COMPROBANTE_VENTA.FACTURA_B, [detalle(1, 1)]),
         TENANT, 1n, 1n, 1, 1, 0, 0, true, 99n, 10n,
       );
-      expect(mk(tx).articuloStock.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({ SucursalId: 99n }),
-        }),
-      );
+      expect(descuentos(tx)).toEqual([descuento(1n, 1, 99n)]);
     });
 
     it("cantidad decimal (peso): usa la cantidad exacta en la condición y el decrement", async () => {
       const tx = crearTx([articulo(1n, "Queso", false)]);
       await factura(tx, [detalle(1, 0.75)]);
-      expect(mk(tx).articuloStock.updateMany).toHaveBeenCalledWith({
-        where: { ArticuloId: 1n, SucursalId: SUCURSAL, Stock: { gte: 0.75 } },
-        data: { Stock: { decrement: 0.75 } },
-      });
+      expect(descuentos(tx)).toEqual([descuento(1n, 0.75)]);
     });
 
-    it("remito: misma regla (updateMany condicional y rechazo con count 0)", async () => {
+    it("remito: misma regla (UPDATE condicional y rechazo sin filas afectadas)", async () => {
       const ok = crearTx([articulo(1n, "Yerba", false)]);
       await remito(ok, [detalle(1, 2)]);
-      expect(mk(ok).articuloStock.updateMany).toHaveBeenCalledWith({
-        where: { ArticuloId: 1n, SucursalId: SUCURSAL, Stock: { gte: 2 } },
-        data: { Stock: { decrement: 2 } },
-      });
+      expect(descuentos(ok)).toEqual([descuento(1n, 2)]);
 
       const sinStock = crearTx([articulo(1n, "Yerba", false)], [0]);
       await expect(remito(sinStock, [detalle(1, 2)])).rejects.toThrow("Stock insuficiente para Yerba");
@@ -1360,7 +1387,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       const tx = crearTx([articulo(1n, "Gaseosa", true)]);
       await factura(tx, [detalle(1, 4)]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).not.toHaveBeenCalled();
+      expect(m.$executeRaw).not.toHaveBeenCalled();
       expect(m.articuloStock.upsert).toHaveBeenCalledTimes(1);
       expect(m.articuloStock.upsert).toHaveBeenCalledWith({
         where: { ArticuloId_SucursalId: { ArticuloId: 1n, SucursalId: SUCURSAL } },
@@ -1403,15 +1430,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       ]);
       await factura(tx, [detalle(10, 3)]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).toHaveBeenCalledTimes(2);
-      expect(m.articuloStock.updateMany).toHaveBeenNthCalledWith(1, {
-        where: { ArticuloId: 21n, SucursalId: SUCURSAL, Stock: { gte: 3 } },
-        data: { Stock: { decrement: 3 } },
-      });
-      expect(m.articuloStock.updateMany).toHaveBeenNthCalledWith(2, {
-        where: { ArticuloId: 22n, SucursalId: SUCURSAL, Stock: { gte: 6 } },
-        data: { Stock: { decrement: 6 } },
-      });
+      expect(descuentos(tx)).toEqual([descuento(21n, 3), descuento(22n, 6)]);
       expect(m.articuloStock.upsert).not.toHaveBeenCalled();
     });
 
@@ -1430,11 +1449,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
         update: { Stock: { decrement: 10 } },
         create: { ArticuloId: 21n, SucursalId: SUCURSAL, TenantId: TENANT, Stock: -10 },
       });
-      expect(m.articuloStock.updateMany).toHaveBeenCalledTimes(1);
-      expect(m.articuloStock.updateMany).toHaveBeenCalledWith({
-        where: { ArticuloId: 22n, SucursalId: SUCURSAL, Stock: { gte: 5 } },
-        data: { Stock: { decrement: 5 } },
-      });
+      expect(descuentos(tx)).toEqual([descuento(22n, 5)]);
     });
 
     it("combo mixto: el componente sin negativo sin stock rechaza aunque el otro permita negativo", async () => {
@@ -1456,7 +1471,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
         combo(10n, "Pack", [{ id: 21n, desc: "Cafe", negativo: false, cant: 1 }]),
       ]);
       await factura(tx, [detalle(10, 1)]);
-      const ids = mk(tx).articuloStock.updateMany.mock.calls.map((c) => c[0].where.ArticuloId);
+      const ids = descuentos(tx).map((d) => d.articuloId);
       expect(ids).toEqual([21n]);
     });
   });
@@ -1466,7 +1481,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       const tx = crearTx([articulo(1n, "Yerba", false)]);
       await notaCredito(tx, [detalle(1, 3)]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).not.toHaveBeenCalled();
+      expect(m.$executeRaw).not.toHaveBeenCalled();
       expect(m.articuloStock.upsert).toHaveBeenCalledTimes(1);
       expect(m.articuloStock.upsert).toHaveBeenCalledWith({
         where: { ArticuloId_SucursalId: { ArticuloId: 1n, SucursalId: SUCURSAL } },
@@ -1481,7 +1496,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       ]);
       await notaCredito(tx, [detalle(10, 3)]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).not.toHaveBeenCalled();
+      expect(m.$executeRaw).not.toHaveBeenCalled();
       expect(m.articuloStock.upsert).toHaveBeenCalledWith({
         where: { ArticuloId_SucursalId: { ArticuloId: 21n, SucursalId: SUCURSAL } },
         update: { Stock: { increment: 6 } },
@@ -1495,7 +1510,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       const tx = crearTx([articulo(1n, "Yerba", false)]);
       await factura(tx, [detalle(1, 3)], false);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).not.toHaveBeenCalled();
+      expect(m.$executeRaw).not.toHaveBeenCalled();
       expect(m.articuloStock.upsert).not.toHaveBeenCalled();
     });
 
@@ -1503,7 +1518,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       const tx = crearTx([articulo(1n, "Servicio", false, { DescuentaStock: false })]);
       await factura(tx, [detalle(1, 1)]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).not.toHaveBeenCalled();
+      expect(m.$executeRaw).not.toHaveBeenCalled();
       expect(m.articuloStock.upsert).not.toHaveBeenCalled();
     });
 
@@ -1511,25 +1526,16 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       const tx = crearTx([]);
       await factura(tx, [{ ...detalle(1, 1), articuloId: null as unknown as number }]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).not.toHaveBeenCalled();
+      expect(m.$executeRaw).not.toHaveBeenCalled();
       expect(m.articuloStock.upsert).not.toHaveBeenCalled();
     });
   });
 
   describe("varios renglones", () => {
-    it("dos renglones del mismo artículo: dos updateMany condicionales, uno por renglón", async () => {
+    it("dos renglones del mismo artículo: dos UPDATE condicionales, uno por renglón", async () => {
       const tx = crearTx([articulo(1n, "Yerba", false)]);
       await factura(tx, [detalle(1, 2), detalle(1, 3)]);
-      const m = mk(tx);
-      expect(m.articuloStock.updateMany).toHaveBeenCalledTimes(2);
-      expect(m.articuloStock.updateMany).toHaveBeenNthCalledWith(1, {
-        where: { ArticuloId: 1n, SucursalId: SUCURSAL, Stock: { gte: 2 } },
-        data: { Stock: { decrement: 2 } },
-      });
-      expect(m.articuloStock.updateMany).toHaveBeenNthCalledWith(2, {
-        where: { ArticuloId: 1n, SucursalId: SUCURSAL, Stock: { gte: 3 } },
-        data: { Stock: { decrement: 3 } },
-      });
+      expect(descuentos(tx)).toEqual([descuento(1n, 2), descuento(1n, 3)]);
     });
 
     it("el segundo renglón sin stock rechaza la venta entera", async () => {
@@ -1540,11 +1546,11 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       for (const fn of escriturasPosteriores(tx)) expect(fn).not.toHaveBeenCalled();
     });
 
-    it("artículos mixtos en la misma venta: uno por updateMany y otro por upsert", async () => {
+    it("artículos mixtos en la misma venta: uno por UPDATE condicional y otro por upsert", async () => {
       const tx = crearTx([articulo(1n, "Yerba", false), articulo(2n, "Gaseosa", true)]);
       await factura(tx, [detalle(1, 1), detalle(2, 2)]);
       const m = mk(tx);
-      expect(m.articuloStock.updateMany).toHaveBeenCalledTimes(1);
+      expect(descuentos(tx)).toHaveLength(1);
       expect(m.articuloStock.upsert).toHaveBeenCalledTimes(1);
     });
   });
