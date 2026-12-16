@@ -1,6 +1,6 @@
 # 🧪 Testing — PuntoX
 
-**Actualizado:** 17 de diciembre de 2026
+**Actualizado:** 16 de diciembre de 2026
 
 PuntoX tiene dos suites: **Vitest** (unitarios e integración, junto al código) y **Playwright** (E2E del viaje completo del usuario).
 

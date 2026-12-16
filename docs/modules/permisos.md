@@ -1,6 +1,6 @@
 # Módulo: Permisos y roles
 
-**Actualizado:** 17 de diciembre de 2026 (módulo `pedidos_b2b`, SPEC-PROV-005; permisos por tipo de comercio desde SPEC-PROV-002)
+**Actualizado:** 16 de diciembre de 2026 (módulo `pedidos_b2b`, SPEC-PROV-005; permisos por tipo de comercio desde SPEC-PROV-002)
 
 Quién puede ver y hacer qué. Los roles se administran desde Empleados ([empleados-roles.md](empleados-roles.md)); acá está el modelo de permisos y cómo se verifica.
 

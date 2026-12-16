@@ -1,6 +1,6 @@
 # 🔌 Inventario de la API — PuntoX
 
-**Actualizado:** 17 de diciembre de 2026 (facturación electrónica, por SPEC-FISC-003; Caja y Configuración, por SPEC-CAJA-001 y SPEC-CAJA-002; perfil del proveedor, por SPEC-PROV-002; cuenta corriente con plazo y deuda vencida, por SPEC-CTA-001; vínculos entre proveedor y tienda, por SPEC-PROV-003; publicaciones y catálogo, por SPEC-PROV-004; pedidos B2B con reserva de stock, por SPEC-PROV-005) · **125 rutas, 211 operaciones** (`src/app/api/**/route.ts`; recontadas el 16/12/2026: antes de SPEC-PROV-005 eran 121 y 203)
+**Actualizado:** 16 de diciembre de 2026 (facturación electrónica, por SPEC-FISC-003; Caja y Configuración, por SPEC-CAJA-001 y SPEC-CAJA-002; perfil del proveedor, por SPEC-PROV-002; cuenta corriente con plazo y deuda vencida, por SPEC-CTA-001; vínculos entre proveedor y tienda, por SPEC-PROV-003; publicaciones y catálogo, por SPEC-PROV-004; pedidos B2B con reserva de stock, por SPEC-PROV-005) · **125 rutas, 211 operaciones** (`src/app/api/**/route.ts`; recontadas el 16/12/2026: antes de SPEC-PROV-005 eran 121 y 203)
 
 Todas las rutas de la API, agrupadas por módulo, con el permiso que exige cada una. Sirve para ubicar un endpoint y para revisar la seguridad: si una ruta nueva no aparece acá, falta documentarla.
 

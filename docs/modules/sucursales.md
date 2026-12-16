@@ -1,6 +1,6 @@
 # 🏢 Sucursales (multi-sucursal) — PuntoX
 
-**Actualizado:** 17 de diciembre de 2026 (el depósito de pedidos no se desactiva, por SPEC-PROV-005)
+**Actualizado:** 16 de diciembre de 2026 (el depósito de pedidos no se desactiva, por SPEC-PROV-005)
 
 Un comercio puede tener varios locales. El catálogo, los clientes y los proveedores son del comercio; el **stock, la caja, los comprobantes y el punto de venta de ARCA son de cada sucursal**. La historia de la implementación inicial está en [archivo/](../archivo/README.md).
 

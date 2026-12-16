@@ -1,6 +1,6 @@
 # 📚 Documentación — PuntoX
 
-**Actualizado:** 17 de diciembre de 2026
+**Actualizado:** 16 de diciembre de 2026
 
 Punto de entrada a toda la documentación. Si es la primera vez: leer **Estado actual → Arquitectura → AGENTS.md**, y después el módulo en el que vayas a trabajar.
 

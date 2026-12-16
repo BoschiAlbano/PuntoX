@@ -10,7 +10,7 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ### Pedidos B2B con reserva de stock (16/12/2026)
 Spec [SPEC-PROV-005](../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5; plan aprobado el 16/12/2026), implementada y cerrada el 16/12/2026. Es la spec 8 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 7). Módulo: [pedidos-b2b.md](modules/pedidos-b2b.md).
-- **Estado:** ✅ **cerrada el 16/12/2026**, pendiente del commit.
+- **Estado:** ✅ **cerrada el 16/12/2026** (commit `5e2ead2` en master).
   - Migración `20261216120000_pedidos_b2b` aplicada **solo en la base de prueba** con autorización de Albano (16/12/2026). Es aditiva y deja `CantidadReservada` en 0: para un comercio sin pedidos no cambia nada.
 - **Qué cambia para el usuario:**
   - **La tienda pide desde el catálogo.** Cada tarjeta de Marketplace suma la cantidad (desde el mínimo, de a múltiplo) y **"Agregar"**; el ícono **Carrito** cuenta los renglones.

@@ -1,6 +1,6 @@
 # Módulo: Ventas (punto de venta) y comprobantes
 
-**Actualizado:** 17 de diciembre de 2026 (el POS controla contra el disponible, por SPEC-PROV-005; antes, cuenta corriente con plazo y deuda vencida, por SPEC-CTA-001)
+**Actualizado:** 16 de diciembre de 2026 (el POS controla contra el disponible, por SPEC-PROV-005; antes, cuenta corriente con plazo y deuda vencida, por SPEC-CTA-001)
 
 La pantalla de venta (POS), la emisión de comprobantes y las notas que los corrigen. La autorización en ARCA está en [facturacion-afip.md](facturacion-afip.md).
 

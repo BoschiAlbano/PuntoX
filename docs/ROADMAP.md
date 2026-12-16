@@ -1,6 +1,6 @@
 # 🗺️ Roadmap — PuntoX
 
-**Actualizado:** 17 de diciembre de 2026
+**Actualizado:** 16 de diciembre de 2026
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 

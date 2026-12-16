@@ -1,6 +1,6 @@
 # Módulo: el proveedor como tipo de comercio
 
-**Actualizado:** 17 de diciembre de 2026 (sección "Pedidos" del perfil, depósito en uso y menú "Pedidos", por SPEC-PROV-005)
+**Actualizado:** 16 de diciembre de 2026 (sección "Pedidos" del perfil, depósito en uso y menú "Pedidos", por SPEC-PROV-005)
 
 PuntoX tiene dos tipos de comercio: la **tienda** (lo de siempre) y el **proveedor** (distribuidora, mayorista o fabricante). El proveedor usa la misma aplicación que una tienda, con todos sus módulos, y suma los suyos. Esta spec ([SPEC-PROV-002](../../Specs/portal-proveedores/tenant-proveedor/spec.md), cerrada el 14/12/2026) arma la base, sin funciones de negocio nuevas: el tipo, el Plan Proveedor, un único lugar que dice qué tiene cada tipo y el perfil comercial básico. Las pantallas del proveedor (vínculos, publicaciones, pedidos…) las suman las specs siguientes del [Portal de Proveedores](../../Specs/portal-proveedores/README.md).
 

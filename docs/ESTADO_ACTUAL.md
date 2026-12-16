@@ -1,6 +1,6 @@
 # 📍 Estado actual — PuntoX
 
-**Actualizado:** 17 de diciembre de 2026 (último commit: `2891c15`, 15/12/2026, SPEC-PROV-004; SPEC-PROV-005 cerrada el 16/12/2026, pendiente del commit)
+**Actualizado:** 16 de diciembre de 2026 (último commit: `5e2ead2`, 16/12/2026, SPEC-PROV-005)
 **Versión:** `0.1.0` — pre-producción
 
 La foto de hoy: qué está terminado, cómo está la calidad y qué falta. Lo pendiente, ordenado por prioridad, está en [ROADMAP.md](ROADMAP.md); lo ya hecho, con fecha, en [CHANGELOG.md](CHANGELOG.md).

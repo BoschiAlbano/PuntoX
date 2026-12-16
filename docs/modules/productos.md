@@ -1,6 +1,6 @@
 # 🏷️ Catálogo, productos y stock — PuntoX
 
-**Actualizado:** 17 de diciembre de 2026 (lo reservado por pedidos B2B y el aviso de D15, por SPEC-PROV-005)
+**Actualizado:** 16 de diciembre de 2026 (lo reservado por pedidos B2B y el aviso de D15, por SPEC-PROV-005)
 
 Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precios, stock por sucursal y fotos.
 
