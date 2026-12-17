@@ -38,6 +38,7 @@ vi.mock("@/DB/prisma", () => ({
       count: vi.fn(),
     },
     configuracion: { findFirst: vi.fn() },
+    localidad: { findFirst: vi.fn() },
     perfilProveedor: { findFirst: vi.fn() },
     tenant: {
       findUnique: vi.fn(),
@@ -288,6 +289,113 @@ describe("POST /api/sucursales — modalidad de caja", () => {
     await crear({ nombre: "Nueva", tenantId: 99 });
     const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
     expect(arg.data.TenantId).toBe(1n);
+  });
+});
+
+describe("GET y POST /api/sucursales — localidad (SPEC-PROV-007 D3)", () => {
+  const crear = (body: object) =>
+    POST(
+      new NextRequest("http://localhost:3000/api/sucursales", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    );
+  const localidad = {
+    Id: 55n,
+    Descripcion: "Quilmes",
+    Departamento: { Descripcion: "Quilmes", Provincia: { Descripcion: "Buenos Aires" } },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({
+      Plan: { Caracteristicas: null },
+    } as any);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.localidad.findFirst).mockResolvedValue({ Id: 55n } as any);
+    vi.mocked(prisma.sucursal.create).mockResolvedValue({
+      Id: 4n,
+      Nombre: "Con localidad",
+      EsPrincipal: false,
+      EstaActiva: true,
+      ModalidadCaja: null,
+      LocalidadId: 55n,
+      Localidad: localidad,
+    } as any);
+  });
+
+  it("crea con localidadId, lo guarda y devuelve la localidad con su departamento y provincia", async () => {
+    const res = await crear({ nombre: "Con localidad", localidadId: 55 });
+    const data = await res.json();
+    expect(res.status).toBe(201);
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.LocalidadId).toBe(55n);
+    expect(data.sucursal.localidadId).toBe(55);
+    expect(data.sucursal.localidad).toEqual({
+      id: 55,
+      nombre: "Quilmes",
+      departamento: "Quilmes",
+      provincia: "Buenos Aires",
+    });
+  });
+
+  it("valida la localidad contra el catálogo (no eliminada, sin TenantId)", async () => {
+    await crear({ nombre: "Con localidad", localidadId: 55 });
+    const arg = vi.mocked(prisma.localidad.findFirst).mock.calls[0][0] as any;
+    expect(arg.where).toEqual({ Id: 55n, EstaEliminado: false });
+  });
+
+  it("una localidad inexistente o eliminada da 400 y no crea", async () => {
+    vi.mocked(prisma.localidad.findFirst).mockResolvedValue(null);
+    const res = await crear({ nombre: "Con localidad", localidadId: 999 });
+    const data = await res.json();
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(data)).toContain("La localidad no existe");
+    expect(prisma.sucursal.create).not.toHaveBeenCalled();
+  });
+
+  it("rechaza un localidadId que no es un número positivo", async () => {
+    for (const localidadId of [0, -3, 1.5, "55"]) {
+      const res = await crear({ nombre: "Nueva", localidadId });
+      expect(res.status).toBe(400);
+    }
+    expect(prisma.sucursal.create).not.toHaveBeenCalled();
+  });
+
+  it("sin localidadId queda como hoy: sin localidad y sin consultar el catálogo", async () => {
+    vi.mocked(prisma.sucursal.create).mockResolvedValue({
+      Id: 4n, Nombre: "Nueva", EsPrincipal: false, EstaActiva: true, ModalidadCaja: null,
+    } as any);
+    const res = await crear({ nombre: "Nueva" });
+    const data = await res.json();
+    expect(res.status).toBe(201);
+    const arg = vi.mocked(prisma.sucursal.create).mock.calls[0][0] as any;
+    expect(arg.data.LocalidadId).toBeNull();
+    expect(prisma.localidad.findFirst).not.toHaveBeenCalled();
+    expect(data.sucursal.localidadId).toBeNull();
+    expect(data.sucursal.localidad).toBeNull();
+  });
+
+  it("GET devuelve localidadId y la localidad de cada sucursal", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
+      Id: 1n,
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    } as any);
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([
+      { Id: 1n, Nombre: "A", EsPrincipal: true, EstaActiva: true, ModalidadCaja: null, LocalidadId: 55n, Localidad: localidad, FechaCreacion: new Date(), _count: { UsuariosSucursales: 1 } },
+      { Id: 2n, Nombre: "B", EsPrincipal: false, EstaActiva: true, ModalidadCaja: null, LocalidadId: null, Localidad: null, FechaCreacion: new Date(), _count: { UsuariosSucursales: 1 } },
+    ] as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/sucursales"));
+    const { data } = await res.json();
+    expect(data[0].localidadId).toBe(55);
+    expect(data[0].localidad).toMatchObject({ nombre: "Quilmes", provincia: "Buenos Aires" });
+    expect(data[1].localidadId).toBeNull();
+    expect(data[1].localidad).toBeNull();
+    const arg = vi.mocked(prisma.sucursal.findMany).mock.calls[0][0] as any;
+    expect(arg.select.LocalidadId).toBe(true);
+    expect(arg.select.Localidad).toBeDefined();
   });
 });
 

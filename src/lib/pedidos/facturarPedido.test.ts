@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { liberar } = vi.hoisted(() => ({ liberar: vi.fn() }));
 const { crearOReutilizarEnlace } = vi.hoisted(() => ({ crearOReutilizarEnlace: vi.fn() }));
@@ -13,6 +13,7 @@ import {
   avisarFactura,
   datosParaVenta,
   facturaLista,
+  huboCorrimientoAlFacturar,
   prepararVentaPedido,
   textoAvisoFactura,
   textoCambiosFactura,
@@ -91,7 +92,18 @@ function ventaBase(cambios: Partial<CreateComprobanteData> = {}): CreateComproba
  * Base falsa: hace de `db` y de `tx` a la vez. `pedidoB2B.findFirst` devuelve el pedido
  * (sirve para el control inicial y para `transicionarPedido`, que lee `Estado`).
  */
-function crearDb(opts: { pedido?: ReturnType<typeof pedidoBase> | null; estadoEnLock?: string } = {}) {
+function crearDb(
+  opts: {
+    pedido?: ReturnType<typeof pedidoBase> | null;
+    estadoEnLock?: string;
+    /** Zonas activas del proveedor (SPEC-PROV-007); sin ellas, el pedido no tiene fecha (R6). */
+    zonas?: Array<{ Id: bigint; Nombre: string; DiasReparto: number[]; LocalidadIds: bigint[] }>;
+    /** Configuración de reparto del perfil. */
+    reparto?: { HorarioCorte?: string | null; DiasPreparacion?: number; DiasEntregaFueraZona?: number | null };
+    /** Historial del pedido que lee el aviso (`FACTURAR` y `FECHA_ENTREGA`). */
+    eventos?: Array<{ Id: bigint; Accion: string }>;
+  } = {},
+) {
   const pedido = opts.pedido === undefined ? pedidoBase() : opts.pedido;
   const db = {
     pedidoB2B: {
@@ -99,7 +111,32 @@ function crearDb(opts: { pedido?: ReturnType<typeof pedidoBase> | null; estadoEn
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       count: vi.fn().mockResolvedValue(1),
     },
-    pedidoB2BEvento: { create: vi.fn().mockResolvedValue({}) },
+    pedidoB2BEvento: {
+      create: vi.fn().mockResolvedValue({}),
+      findMany: vi.fn().mockResolvedValue(opts.eventos ?? []),
+    },
+    // Lo que lee la fecha de entrega (SPEC-PROV-007)
+    sucursal: { findFirst: vi.fn().mockResolvedValue({ LocalidadId: null }) },
+    persona: { findFirst: vi.fn().mockResolvedValue({ LocalidadId: 100n }) },
+    perfilProveedor: {
+      findUnique: vi.fn().mockResolvedValue({
+        HorarioCorte: null,
+        DiasPreparacion: 1,
+        DiasEntregaFueraZona: null,
+        ...opts.reparto,
+      }),
+    },
+    zonaReparto: {
+      findMany: vi.fn().mockResolvedValue(
+        (opts.zonas ?? []).map((z) => ({
+          Id: z.Id,
+          Nombre: z.Nombre,
+          DiasReparto: z.DiasReparto,
+          Localidades: z.LocalidadIds.map((LocalidadId) => ({ LocalidadId })),
+        })),
+      ),
+    },
+    fechaSinReparto: { findMany: vi.fn().mockResolvedValue([]) },
     detallePedidoB2B: {
       findMany: vi.fn().mockResolvedValue([
         { Id: 100n, ArticuloId: 10n, CantidadReservada: "5" },
@@ -1059,5 +1096,255 @@ describe("datosParaVenta", () => {
     await expect(datosParaVenta(db as never, { tenantId: TENANT, pedidoId: 55 })).rejects.toMatchObject({
       statusCode: 404,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fecha de entrega (SPEC-PROV-007)
+// ---------------------------------------------------------------------------
+
+/** Zona "Centro": martes y viernes, con la localidad 100 (la del cliente de la base falsa). */
+const ZONA_CENTRO = { Id: 7n, Nombre: "Centro", DiasReparto: [2, 5], LocalidadIds: [100n] };
+/** Corte a las 18 h y un día de preparación. */
+const CORTE_18 = { HorarioCorte: "18:00", DiasPreparacion: 1 };
+/** viernes 11/12/2026 19 h en Argentina (22 h UTC): ya pasó el corte. */
+const VIERNES_19H = new Date("2026-12-11T22:00:00.000Z");
+/** jueves 10/12/2026 11 h en Argentina (14 h UTC): antes del corte. */
+const JUEVES_11H = new Date("2026-12-10T14:00:00.000Z");
+const dia = (texto: string) => new Date(`${texto}T00:00:00.000Z`);
+
+describe("alConfirmar: fecha de entrega (SPEC-PROV-007 D8, R5)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("al facturar después del corte la fecha se corre para adelante y queda el hecho FECHA_ENTREGA", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(VIERNES_19H);
+    const db = crearDb({
+      pedido: pedidoBase({ FechaEntregaEstimada: dia("2026-12-11"), ZonaRepartoId: 7n }),
+      zonas: [ZONA_CENTRO],
+      reparto: CORTE_18,
+    });
+
+    await confirmar(db);
+
+    // 1.ª actualización: el estado; 2.ª: la fecha y la zona
+    expect(db.pedidoB2B.updateMany.mock.calls[0][0].data).toMatchObject({ Estado: "FACTURADO" });
+    expect(db.pedidoB2B.updateMany.mock.calls[1][0]).toEqual({
+      where: { Id: 55n, ProveedorTenantId: 7n },
+      data: { FechaEntregaEstimada: dia("2026-12-15"), ZonaRepartoId: 7n },
+    });
+    const eventos = db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data);
+    expect(eventos.map((e) => e.Accion)).toEqual(["FACTURAR", "FECHA_ENTREGA"]);
+    expect(eventos[1]).toMatchObject({
+      PedidoId: 55n,
+      TenantId: 7n,
+      UsuarioId: 20n,
+      Detalle: "Del viernes 11/12 al martes 15/12",
+    });
+  });
+
+  it("R5: si la fecha nueva sería anterior a la guardada, queda la guardada y no hay hecho", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(JUEVES_11H);
+    const db = crearDb({
+      pedido: pedidoBase({ FechaEntregaEstimada: dia("2026-12-15"), ZonaRepartoId: 7n }),
+      zonas: [ZONA_CENTRO],
+      reparto: CORTE_18,
+    });
+
+    await confirmar(db);
+
+    expect(db.pedidoB2B.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data.Accion)).toEqual(["FACTURAR"]);
+  });
+
+  it("si da el mismo día, no toca nada", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(JUEVES_11H);
+    const db = crearDb({
+      pedido: pedidoBase({ FechaEntregaEstimada: dia("2026-12-11"), ZonaRepartoId: 7n }),
+      zonas: [ZONA_CENTRO],
+      reparto: CORTE_18,
+    });
+
+    await confirmar(db);
+
+    expect(db.pedidoB2B.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.pedidoB2BEvento.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("R6: un proveedor sin zonas factura igual que antes (sin fecha ni hecho)", async () => {
+    const db = crearDb();
+
+    await confirmar(db);
+
+    expect(db.pedidoB2B.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data.Accion)).toEqual(["FACTURAR"]);
+  });
+
+  it("un pedido para retirar toma la fecha de retiro aunque no haya zonas (D11)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(VIERNES_19H);
+    const db = crearDb({
+      pedido: pedidoBase({ FormaEntrega: "RETIRO", FechaEntregaEstimada: dia("2026-12-12") }),
+      reparto: CORTE_18,
+    });
+
+    await confirmar(db);
+
+    // viernes 19 h: base sábado 12 + 1 día de preparación = domingo 13
+    expect(db.pedidoB2B.updateMany.mock.calls[1][0].data).toEqual({
+      FechaEntregaEstimada: dia("2026-12-13"),
+      ZonaRepartoId: null,
+    });
+    expect(db.pedidoB2BEvento.create.mock.calls[1][0].data).toMatchObject({
+      Accion: "FECHA_ENTREGA",
+      Detalle: "Del sábado 12/12 al domingo 13/12",
+    });
+  });
+});
+
+describe("avisarFactura: día de entrega (SPEC-PROV-007 D8, corrección 2)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  const mensaje = () => notificarAdministradores.mock.calls[0][1].mensaje as string;
+
+  it("reparto con fecha: 'Llega el martes 15/12'", async () => {
+    const db = dbAviso(pedidoFacturado({ FechaEntregaEstimada: dia("2026-12-15") }));
+    db.pedidoB2BEvento.findMany.mockResolvedValue([{ Id: 10n, Accion: "FACTURAR" }]);
+
+    await avisar(db);
+
+    expect(mensaje()).toContain("Tu pedido PED-000123 fue facturado. Llega el martes 15/12.");
+    expect(mensaje()).not.toContain("Te avisamos");
+    expect(db.pedidoB2BEvento.findMany.mock.calls[0][0].where).toEqual({
+      TenantId: 7n,
+      PedidoId: 55n,
+      Accion: { in: ["FACTURAR", "FECHA_ENTREGA"] },
+    });
+  });
+
+  it("si la fecha se corrió al facturar, lo cuenta", async () => {
+    const db = dbAviso(pedidoFacturado({ FechaEntregaEstimada: dia("2026-12-17") }));
+    db.pedidoB2BEvento.findMany.mockResolvedValue([
+      { Id: 10n, Accion: "FACTURAR" },
+      { Id: 11n, Accion: "FECHA_ENTREGA" },
+    ]);
+
+    await avisar(db);
+
+    expect(mensaje()).toContain(
+      "Tu pedido PED-000123 fue facturado. Cambió la fecha de entrega: ahora llega el jueves 17/12.",
+    );
+  });
+
+  it("retiro con fecha: 'Listo para retirar en Depósito Central desde el martes 15/12'", async () => {
+    const db = dbAviso(pedidoFacturado({ FormaEntrega: "RETIRO", FechaEntregaEstimada: dia("2026-12-15") }));
+
+    await avisar(db);
+
+    expect(mensaje()).toContain(
+      "Tu pedido PED-000123 fue facturado. Listo para retirar en Depósito Central desde el martes 15/12.",
+    );
+  });
+
+  it("R6: sin fecha, los textos de siempre y sin leer el historial", async () => {
+    const reparto = dbAviso();
+    await avisar(reparto);
+    expect(mensaje()).toContain("fue facturado. Te avisamos el día de entrega.");
+    expect(reparto.pedidoB2BEvento.findMany).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    notificarAdministradores.mockResolvedValue(undefined);
+    crearOReutilizarEnlace.mockResolvedValue({ token: "TOKEN22CARACTERES_AAAA", creado: true });
+    const retiro = dbAviso(pedidoFacturado({ FormaEntrega: "RETIRO" }));
+    await avisar(retiro);
+    expect(mensaje()).toContain("fue facturado. Listo para retirar en Depósito Central.");
+  });
+});
+
+describe("textoAvisoFactura con fecha de entrega", () => {
+  const base = { numeroTexto: "PED-000123" };
+
+  it("reparto: llega el día; con cambio, ahora llega", () => {
+    expect(textoAvisoFactura({ ...base, formaEntrega: "REPARTO", fechaEntrega: "2026-12-15", fechaCambio: false })).toBe(
+      "Tu pedido PED-000123 fue facturado. Llega el martes 15/12",
+    );
+    expect(textoAvisoFactura({ ...base, formaEntrega: "REPARTO", fechaEntrega: "2026-12-17", fechaCambio: true })).toBe(
+      "Tu pedido PED-000123 fue facturado. Cambió la fecha de entrega: ahora llega el jueves 17/12",
+    );
+  });
+
+  it("retiro: desde el día, con el nombre de la sucursal", () => {
+    expect(
+      textoAvisoFactura({ ...base, formaEntrega: "RETIRO", sucursalNombre: "Casa Central", fechaEntrega: "2026-12-15" }),
+    ).toBe("Tu pedido PED-000123 fue facturado. Listo para retirar en Casa Central desde el martes 15/12");
+    expect(
+      textoAvisoFactura({
+        ...base,
+        formaEntrega: "RETIRO",
+        sucursalNombre: "Casa Central",
+        fechaEntrega: "2026-12-17",
+        fechaCambio: true,
+      }),
+    ).toBe("Tu pedido PED-000123 fue facturado. Cambió la fecha: listo para retirar en Casa Central desde el jueves 17/12");
+  });
+
+  it("sin fecha (null) o sin cambio informado, los textos de siempre", () => {
+    expect(textoAvisoFactura({ ...base, formaEntrega: "REPARTO", fechaEntrega: null, fechaCambio: true })).toBe(
+      "Tu pedido PED-000123 fue facturado. Te avisamos el día de entrega",
+    );
+    expect(
+      textoAvisoFactura({ ...base, formaEntrega: "RETIRO", sucursalNombre: "Casa Central", fechaEntrega: null }),
+    ).toBe("Tu pedido PED-000123 fue facturado. Listo para retirar en Casa Central");
+  });
+
+  it("para compartir con un cliente sin PuntoX arranca con el comercio y dice el día", () => {
+    expect(
+      textoAvisoFactura({
+        ...base,
+        formaEntrega: "REPARTO",
+        proveedorNombre: "Distribuidora Norte",
+        fechaEntrega: "2026-12-15",
+      }),
+    ).toBe("Distribuidora Norte: tu pedido PED-000123 fue facturado. Llega el martes 15/12");
+  });
+});
+
+describe("huboCorrimientoAlFacturar", () => {
+  it("hay un FECHA_ENTREGA después del último FACTURAR", () => {
+    expect(
+      huboCorrimientoAlFacturar([
+        { Id: 12n, Accion: "FECHA_ENTREGA" },
+        { Id: 10n, Accion: "FACTURAR" },
+      ]),
+    ).toBe(true);
+  });
+
+  it("un FECHA_ENTREGA anterior a la factura (al aceptar, al cambiar la forma) no cuenta", () => {
+    expect(
+      huboCorrimientoAlFacturar([
+        { Id: 3n, Accion: "FECHA_ENTREGA" },
+        { Id: 10n, Accion: "FACTURAR" },
+      ]),
+    ).toBe(false);
+  });
+
+  it("sin factura o sin historial, no hubo corrimiento", () => {
+    expect(huboCorrimientoAlFacturar([{ Id: 3n, Accion: "FECHA_ENTREGA" }])).toBe(false);
+    expect(huboCorrimientoAlFacturar([])).toBe(false);
+  });
+
+  it("acepta ids numéricos", () => {
+    expect(
+      huboCorrimientoAlFacturar([
+        { Id: 1, Accion: "FACTURAR" },
+        { Id: 2, Accion: "FECHA_ENTREGA" },
+      ]),
+    ).toBe(true);
   });
 });

@@ -469,6 +469,167 @@ describe("validarCarrito", () => {
   });
 });
 
+describe("validarCarrito: fecha de entrega (SPEC-PROV-007 D7, R6)", () => {
+  const params = { tiendaTenantId: 3, proveedorId: 7, renglones: [{ articuloId: 10, cantidad: 5 }] };
+  /** jueves 10/12/2026, 11 h y 19 h en Argentina. */
+  const JUEVES_11H = new Date("2026-12-10T14:00:00.000Z");
+  const JUEVES_19H = new Date("2026-12-10T22:00:00.000Z");
+  const CENTRO = { Id: 7n, Nombre: "Centro", DiasReparto: [2, 5], LocalidadIds: [100n] };
+  const SUR = { Id: 8n, Nombre: "Sur", DiasReparto: [1, 3], LocalidadIds: [200n] };
+  const corte18 = { HorarioCorte: "18:00", DiasPreparacion: 1 };
+
+  it("R6: un proveedor sin zonas no muestra fecha ni texto y el resto del carrito queda igual", async () => {
+    const r = await validarCarrito(crearDbFalsa(), { ...params, ahora: JUEVES_11H });
+
+    expect(r.entrega).toEqual({ fecha: null, tipo: "SIN_ZONAS", texto: null, zonaNombre: null });
+    expect(r).toMatchObject({ total: 50_000, puedeEnviar: true, ofreceRetiro: false, sucursalEntregaId: 4 });
+  });
+
+  it("antes del corte: 'Si pedís antes de las 18 h, te llega el viernes 11/12'", async () => {
+    const db = crearDbFalsa({ zonas: [CENTRO], reparto: corte18 });
+
+    const r = await validarCarrito(db, { ...params, ahora: JUEVES_11H });
+
+    expect(r.entrega).toEqual({
+      fecha: "2026-12-11",
+      tipo: "ZONA",
+      texto: "Si pedís antes de las 18 h, te llega el viernes 11/12",
+      zonaNombre: "Centro",
+    });
+  });
+
+  it("después del corte: 'Te llega el martes 15/12'", async () => {
+    const db = crearDbFalsa({ zonas: [CENTRO], reparto: corte18 });
+
+    const r = await validarCarrito(db, { ...params, ahora: JUEVES_19H });
+
+    expect(r.entrega).toMatchObject({ fecha: "2026-12-15", texto: "Te llega el martes 15/12" });
+  });
+
+  it("una fecha sin reparto corre el día", async () => {
+    const db = crearDbFalsa({
+      zonas: [CENTRO],
+      reparto: corte18,
+      fechasSinReparto: [new Date("2026-12-11T00:00:00.000Z")],
+    });
+
+    const r = await validarCarrito(db, { ...params, ahora: JUEVES_11H });
+
+    expect(r.entrega.fecha).toBe("2026-12-15");
+  });
+
+  it("la localidad sale de la sucursal elegida si la tiene (D3)", async () => {
+    const db = crearDbFalsa({
+      zonas: [CENTRO, SUR],
+      reparto: corte18,
+      sucursal: { Id: 5n, Nombre: "Depósito", Direccion: null, LocalidadId: 200n },
+    });
+
+    const r = await validarCarrito(db, { ...params, sucursalEntregaId: 5, ahora: JUEVES_11H });
+
+    // el cliente está en el Centro (100) pero la sucursal en el Sur (lunes y miércoles)
+    expect(r.entrega).toMatchObject({ zonaNombre: "Sur", fecha: "2026-12-14" });
+    // la sucursal se valida contra la tienda de la sesión
+    expect(db.sucursal.findFirst.mock.calls[0][0].where).toEqual({
+      Id: 5n,
+      TenantId: 3n,
+      EstaEliminado: false,
+      EstaActiva: true,
+    });
+  });
+
+  it("una sucursal sin localidad usa la del cliente en el proveedor (D3)", async () => {
+    const db = crearDbFalsa({
+      zonas: [CENTRO, SUR],
+      reparto: corte18,
+      sucursal: { Id: 5n, Nombre: "Depósito", Direccion: null, LocalidadId: null },
+    });
+
+    const r = await validarCarrito(db, { ...params, sucursalEntregaId: 5, ahora: JUEVES_11H });
+
+    expect(r.entrega.zonaNombre).toBe("Centro");
+  });
+
+  it("una sucursal que no es de la tienda se rechaza (400)", async () => {
+    const db = crearDbFalsa({ sucursal: null });
+
+    await expect(validarCarrito(db, { ...params, sucursalEntregaId: 99 })).rejects.toMatchObject({
+      statusCode: 400,
+      message: "La sucursal de entrega no es válida",
+    });
+  });
+
+  it("fuera de zona con días estimados: fecha aproximada", async () => {
+    const db = crearDbFalsa({
+      zonas: [CENTRO],
+      reparto: { ...corte18, DiasEntregaFueraZona: 5 },
+      localidadCliente: 300n,
+    });
+
+    const r = await validarCarrito(db, { ...params, ahora: JUEVES_11H });
+
+    expect(r.entrega).toEqual({
+      fecha: "2026-12-15",
+      tipo: "FUERA_DE_ZONA",
+      texto: "Fuera de las zonas de reparto: fecha aproximada, martes 15/12",
+      zonaNombre: null,
+    });
+    // se puede enviar igual (Q3)
+    expect(r.puedeEnviar).toBe(true);
+  });
+
+  it("fuera de zona sin días estimados: 'consultá con el proveedor'", async () => {
+    const db = crearDbFalsa({ zonas: [CENTRO], reparto: corte18, localidadCliente: 300n });
+
+    const r = await validarCarrito(db, { ...params, ahora: JUEVES_11H });
+
+    expect(r.entrega).toMatchObject({
+      fecha: null,
+      tipo: "SIN_FECHA",
+      texto: "Fuera de las zonas de reparto: consultá con el proveedor",
+    });
+    expect(r.puedeEnviar).toBe(true);
+  });
+
+  it("retiro: fecha de retiro con el nombre del depósito, aunque no haya zonas (D11)", async () => {
+    const db = crearDbFalsa({
+      perfil: { ...PERFIL_BASE, PermiteRetiro: true },
+      reparto: corte18,
+      sucursal: { Id: 2n, Nombre: "Casa Central", Direccion: "Calle 1" },
+    });
+    // lunes 14/12 a las 10 h
+    const r = await validarCarrito(db, {
+      ...params,
+      formaEntrega: "RETIRO",
+      ahora: new Date("2026-12-14T13:00:00.000Z"),
+    });
+
+    expect(r.entrega).toEqual({
+      fecha: "2026-12-15",
+      tipo: "RETIRO",
+      texto: "Listo para retirar en Casa Central desde el martes 15/12",
+      zonaNombre: null,
+    });
+  });
+
+  it("sin forma de entrega se calcula como reparto", async () => {
+    const db = crearDbFalsa({ zonas: [CENTRO], reparto: corte18, perfil: { ...PERFIL_BASE, PermiteRetiro: true } });
+
+    const r = await validarCarrito(db, { ...params, ahora: JUEVES_11H });
+
+    expect(r.entrega.tipo).toBe("ZONA");
+  });
+
+  it("solo lee: no escribe nada", async () => {
+    const db = crearDbFalsa({ zonas: [CENTRO], reparto: corte18 });
+
+    await validarCarrito(db, { ...params, ahora: JUEVES_11H });
+
+    expect(db.pedidoB2B.updateMany).not.toHaveBeenCalled();
+    expect(db.pedidoB2BEvento.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("evaluarPedido", () => {
   async function evaluar(
     escenario: Parameters<typeof crearDbFalsa>[0],

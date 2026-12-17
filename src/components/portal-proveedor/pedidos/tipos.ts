@@ -14,6 +14,18 @@ export type MotivoRevision =
   | "SUPERA_CREDITO"
   | "REVISION_MANUAL";
 
+/**
+ * Entrega estimada de un pedido (SPEC-PROV-007, D8, D11). Sin zonas (R6) todo va en `null`.
+ * `fecha` es "AAAA-MM-DD"; `texto` sale armado del servidor ("Entrega estimada: viernes 11/12",
+ * "Para retirar desde el martes 15/12").
+ */
+export interface EntregaPedido {
+  fecha: string | null;
+  zonaId: number | null;
+  zonaNombre: string | null;
+  texto: string | null;
+}
+
 /** Fila de la bandeja (`GET /api/portal-proveedor/pedidos`). */
 export interface PedidoFila {
   id: number;
@@ -32,6 +44,8 @@ export interface PedidoFila {
   /** Hasta cuándo vale la reserva (ISO); `null` si no vence o no es un pendiente (PROV-006, D11). */
   reservaVenceEn: string | null;
   reservaVencida: boolean;
+  /** Fecha estimada y zona (SPEC-PROV-007); opcional por si la API todavía no la manda. */
+  entrega?: EntregaPedido;
 }
 
 /** Fila para `GenericCrud` (pide `Id`). */
@@ -124,6 +138,8 @@ export interface PedidoDetalle {
   creadoPor: AutorPedido;
   aceptadoPor: AutorPedido | null;
   reserva: { venceEn: string | null; vencida: boolean };
+  /** Fecha estimada de entrega y zona (SPEC-PROV-007). */
+  entrega?: EntregaPedido;
   venta: VentaDelPedido | null;
   /** Texto listo para WhatsApp; solo en un pedido facturado cuya factura no está pendiente. */
   textoAviso: string | null;
@@ -301,6 +317,17 @@ export function formatearDiaMes(valor: string | Date | null | undefined): string
     day: "2-digit",
     month: "2-digit",
   });
+}
+
+/**
+ * Texto corto de la entrega para la columna de la bandeja: "viernes 11/12" (sin el prefijo
+ * "Entrega estimada: "), "Para retirar desde el martes 15/12" o "viernes 11/12 (aproximada)".
+ * "—" si el pedido no tiene fecha (el proveedor no cargó zonas).
+ */
+export function textoEntregaCorto(entrega: EntregaPedido | null | undefined): string {
+  const texto = entrega?.texto?.trim();
+  if (!texto) return "—";
+  return texto.replace(/^Entrega estimada:\s*/, "");
 }
 
 /** Cantidad sin ceros de más ("3", "2,5"). */

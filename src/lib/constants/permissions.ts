@@ -189,6 +189,18 @@ export const PERMISSION_DEFINITIONS = {
     tipos: ["PROVEEDOR"],
   },
   /**
+   * Reparto del proveedor (SPEC-PROV-007, D10): zonas, localidades, días y fechas sin
+   * reparto, y la configuración de entrega. Solo existe para comercios `PROVEEDOR`.
+   */
+  REPARTO: {
+    module: "reparto",
+    label: "Reparto",
+    page: "reparto:page",
+    get: "reparto:get",
+    set: "reparto:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
    * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
    * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.
    */

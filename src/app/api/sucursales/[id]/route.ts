@@ -27,6 +27,12 @@ import {
 import { assertDentroDeLimite } from "@/lib/planes/features";
 import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
 import { MENSAJE_DEPOSITO_NO_SE_DESACTIVA } from "@/lib/proveedor/depositoEnUso";
+import {
+  camposLocalidad,
+  localidadIdSchema,
+  SELECT_LOCALIDAD,
+  validarLocalidad,
+} from "@/lib/sucursal/localidad";
 
 // Schema de validación para actualizar sucursal
 const actualizarSucursalSchema = z.object({
@@ -37,6 +43,8 @@ const actualizarSucursalSchema = z.object({
   estaActiva: z.boolean().optional(),
   // Override de modalidad de caja: null = hereda la del comercio; ausente = no se toca
   modalidadCaja: modalidadCajaSchema.nullable().optional(),
+  // Localidad de entrega: null la quita; ausente = no se toca
+  localidadId: localidadIdSchema,
 });
 
 /** Campos de modalidad que devuelven las respuestas de sucursal. */
@@ -75,6 +83,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
         EstaEliminado: false,
       },
       include: {
+        Localidad: SELECT_LOCALIDAD,
         UsuariosSucursales: {
           include: {
             Usuario: {
@@ -122,6 +131,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
         esPrincipal: sucursal.EsPrincipal,
         estaActiva: sucursal.EstaActiva,
         ...camposModalidad(sucursal.ModalidadCaja ?? null, predeterminada),
+        ...camposLocalidad(sucursal),
         fechaCreacion: sucursal.FechaCreacion,
         usuarios: sucursal.UsuariosSucursales.map((us) => ({
           id: Number(us.Usuario.Id),
@@ -198,6 +208,9 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
 
     // El schema ya valida la modalidad (TURNO_UNICO, COMPARTIDA o POR_USUARIO)
     const modalidadNueva = data.modalidadCaja;
+
+    // La localidad es un catálogo global: tiene que existir y no estar eliminada
+    await validarLocalidad(prisma, data.localidadId);
 
     // Desactivar: las mismas protecciones que eliminar
     const desactivando =
@@ -301,7 +314,12 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
           }),
           ...(data.estaActiva !== undefined && { EstaActiva: data.estaActiva }),
           ...(modalidadNueva !== undefined && { ModalidadCaja: modalidadNueva }),
+          ...(data.localidadId !== undefined && {
+            LocalidadId:
+              data.localidadId === null ? null : BigInt(data.localidadId),
+          }),
         },
+        include: { Localidad: SELECT_LOCALIDAD },
       });
       return { actualizada, predeterminada };
     });
@@ -320,6 +338,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
           sucursalActualizada.ModalidadCaja ?? null,
           predeterminada,
         ),
+        ...camposLocalidad(sucursalActualizada),
       },
     });
   } catch (error) {

@@ -34,6 +34,13 @@ export interface Sucursal {
   estaActiva: boolean;
   fechaCreacion: string;
   cantidadUsuarios: number;
+  localidadId?: number | null;
+  localidad?: {
+    id: number;
+    nombre: string;
+    departamento?: string | null;
+    provincia?: string | null;
+  } | null;
 }
 
 export default function SucursalesPage() {
@@ -159,6 +166,14 @@ export default function SucursalesPage() {
                           {item.direccion || "Sin dirección"}
                         </span>
                       </div>
+                      {item.localidad && (
+                        <span className="text-[11px] font-medium text-slate-400 truncate max-w-[220px]">
+                          {item.localidad.nombre}
+                          {item.localidad.provincia
+                            ? `, ${item.localidad.provincia}`
+                            : ""}
+                        </span>
+                      )}
                       {item.telefono && (
                         <div className="flex items-center gap-1.5 text-slate-400">
                           <Phone size={12} className="shrink-0" />

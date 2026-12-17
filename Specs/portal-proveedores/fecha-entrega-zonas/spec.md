@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-007` |
-| **Versión** | `1.3.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.3.3` |
+| **Estado** | ✅ **Implementada y cerrada el 17/12/2026**. Texto aprobado por el usuario el 06/12/2026; [plan](plan.md) aprobado el 16/12/2026; [tareas](task.md) ejecutadas el 16 y 17/12/2026. Módulo: [reparto.md](../../../docs/modules/reparto.md) |
+| **Fecha de actualización** | 2026-12-17 |
 | **Módulos relacionados** | Portal del proveedor (reparto), Marketplace (carrito y pedidos), Sucursales, Permisos |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 10, etapa 2 |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §3.2.2, §2.6.3 (`/portal-proveedor/reparto`), §8.2 (`ZonaReparto`; `PerfilProveedor`: `HorarioCorte`, `DiasPreparacion`, `TiempoEntregaEstimadoDias`), §10.1 y §10.3, escenarios "Fecha de entrega" · `PROV-D16` |
@@ -15,12 +15,14 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.3.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D10 propuestas y preguntas Q1 a Q5. |
 | 1.1.0 | 2026-12-04 | **Aprobada por el usuario**: D1 a D10 y Q1 a Q5 tal como se propusieron. |
 | 1.2.0 | 2026-12-06 | Cambio propuesto a pedido del usuario ([flujo-y-reglas](../flujo-y-reglas.md) 1.1.0); falta que apruebe el texto. **Fecha para retirar** (nueva D11): un pedido para retirar en el local (spec 8, D17) no usa zona ni días de reparto; está listo desde el día base más los días de preparación, salteando las fechas sin reparto. R8, interfaz, escenarios, tests y Q6 y Q7. |
 | 1.3.0 | 2026-12-06 | **Decisión del usuario (06/12/2026): el aviso de facturado dice siempre el día de entrega** (spec 9, D10), no solo cuando se corrió (D8). Si al armar la carga la fecha es otra, el pedido toma la de la carga y la tienda recibe el aviso (spec 11, D14). Cada cambio de fecha queda en el historial del pedido (spec 8, D19). Falta que el usuario apruebe el texto. |
+| 1.3.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
+| 1.3.2 | 2026-12-16 | **Plan aprobado** (16/12/2026). Correcciones del relevamiento sobre `8d88946`: relaciones que faltaban en §5.1 (zonas, localidades, `PedidoB2B.ZonaRepartoId` y `Sucursal.LocalidadId`, `Restrict`); el aviso de facturado de la spec 9 pasa a decir el día ("Llega el martes 15/12", "Listo para retirar en Casa Central desde el martes 15/12"; sin fecha, "Te avisamos el día de entrega"); la fecha aproximada fuera de zona se guarda sin zona. Decisiones de Albano D12 a D15 (PQ1 a PQ4 del plan). |
+| 1.3.3 | 2026-12-17 | **Implementada y cerrada.** Lo que se sumó en la implementación, sin cambiar las decisiones: el **nombre de una zona es único entre las zonas activas** del comercio (409 "Ya hay una zona con ese nombre", también al reactivar); **una zona desactivada no se edita** (409 "La zona está desactivada: reactivala antes de editarla"; al reactivarla vuelve sin localidades); la **configuración exige el perfil comercial** (sin perfil el GET da los valores por defecto y el PUT responde 409 "Completá primero tu perfil comercial"); el **texto del aviso de facturado de un retiro con la fecha corrida**: "Cambió la fecha: listo para retirar en Casa Central desde el …" (redacción a confirmar; ver el [ROADMAP](../../../docs/ROADMAP.md), "Retoques de SPEC-PROV-007"). También: con zona pero sin día de reparto en 60 días el carrito dice "Consultá con el proveedor la fecha de entrega", y las fechas sin reparto pasadas no se devuelven ni se reemplazan al guardar. |
 
 ---
 
@@ -88,6 +90,10 @@ Relevado el 04/12/2026:
 | D9 | Pantallas | **`/portal-proveedor/reparto`**: zonas con `GenericCrud` (nombre, días, localidades con buscador; una localidad que ya está en otra zona se marca y no se deja elegir) y la configuración de D2, con una **vista previa** ("Un pedido de Quilmes que entra hoy a las 19 h llega el martes 15/12"). La bandeja de pedidos y "Mis pedidos" suman la fecha estimada y la zona. **Sucursales** suma el campo "Localidad" (opcional). | ✅ Aprobada |
 | D10 | Permisos | Módulo `reparto` (proveedor): `:page`, `:get`, `:set`. La fecha en el carrito usa `marketplace:get`. | ✅ Aprobada |
 | D11 | Fecha para retirar (1.2.0) | Si el pedido es para **retirar en el local** (spec 8, D17), `calcularFechaEntrega()` recibe `formaEntrega: RETIRO` y no mira zonas ni días de reparto: la fecha es el **día base** (D4, con el corte) **más los días de preparación**, corrida al siguiente día que no sea una fecha sin reparto, que vale como día sin atención. No guarda zona (`ZonaRepartoId` vacío) y funciona aunque el proveedor no tenga zonas (excepción a D6) o la tienda esté fuera de ellas (D5 no aplica). Textos: en el carrito, "Listo para retirar en Casa Central desde el martes 15/12"; en Mis pedidos y en la bandeja, "Para retirar desde el martes 15/12". Se guarda en `FechaEntregaEstimada` y se recalcula al facturar como en D8, solo para adelante. Si el proveedor cambia la forma de entrega (spec 8, D17), se recalcula en ese momento. | ✅ Aprobada (06/12/2026) |
+| D12 | Al aceptar (1.3.2) | Un pedido que estuvo en revisión **recalcula la fecha al aceptarlo**, solo para adelante (R5), con el hecho `FECHA_ENTREGA` en el historial y sin notificación aparte. | ✅ Aprobada (16/12/2026) |
+| D13 | Sin zonas y con días fuera de zona (1.3.2) | Se respeta D6: sin zonas no hay fecha de reparto aunque haya días fuera de zona. La configuración avisa "Cargá al menos una zona para que tus clientes vean la fecha". El retiro tiene fecha siempre (D11). | ✅ Aprobada (16/12/2026) |
+| D14 | Página del proveedor (1.3.2) | La localidad sale de la sucursal de entrega del vínculo o, si no la tiene, del cliente (D3). Texto: "Reparte en tu zona: martes y viernes · Corte 18 h"; fuera de zona, "Tu localidad está fuera de sus zonas de reparto"; sin zonas, nada. | ✅ Aprobada (16/12/2026) |
+| D15 | E2E (1.3.2) | La fase 14 suma un paso: zona con la localidad de la tienda E2E, texto del carrito, fecha y zona guardadas en el pedido y texto del retiro; al final borra la zona y restaura la configuración, así el resto de la fase sigue sin zonas. | ✅ Aprobada (16/12/2026) |
 
 ---
 

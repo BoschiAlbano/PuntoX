@@ -72,11 +72,18 @@ const renglonesSchema = z
     message: "Hay artículos repetidos",
   });
 
-/** POST /api/marketplace/carrito/validar: no guarda nada (D3). El carrito vacío es válido. */
+/**
+ * POST /api/marketplace/carrito/validar: no guarda nada (D3). El carrito vacío es válido.
+ * `sucursalEntregaId` y `formaEntrega` (opcionales, SPEC-PROV-007 D7) son lo que la tienda
+ * está eligiendo en pantalla, para mostrarle la fecha de entrega con esos datos; sin ellos,
+ * se usa la sucursal del vínculo y el reparto. Nunca llega una fecha (R3: el estricto la rechaza).
+ */
 export const validarCarritoSchema = z
   .object({
     proveedorId: idSchema,
     renglones: renglonesSchema,
+    sucursalEntregaId: idSchema.optional(),
+    formaEntrega: formaEntregaSchema.optional(),
   })
   .strict();
 
@@ -129,10 +136,15 @@ const booleanoQuery = z
   .optional()
   .transform((valor) => valor === "true");
 
+/** Orden de la bandeja del proveedor (SPEC-PROV-007): por fecha de alta o por fecha de entrega. */
+export const ORDENES_BANDEJA = ["fechaCreacion", "fechaEntrega"] as const;
+
 /**
  * GET /api/portal-proveedor/pedidos: la bandeja (`?Id=` trae el detalle).
  * `porVencerHoy=true` (SPEC-PROV-006 D12): pendientes cuya reserva vence hoy.
  * `paraVenta=true` (con `Id`, D1): lo que el POS precarga para facturar el pedido.
+ * `zonaId` (SPEC-PROV-007): solo los pedidos de esa zona de reparto.
+ * `sortBy=fechaEntrega` (+ `sortOrder`): por fecha de entrega estimada (los que no tienen, al final).
  */
 export const listarPedidosProveedorQuerySchema = z.object({
   Id: idSchema.optional(),
@@ -142,6 +154,9 @@ export const listarPedidosProveedorQuerySchema = z.object({
   clienteId: idSchema.optional(),
   porVencerHoy: booleanoQuery,
   paraVenta: booleanoQuery,
+  zonaId: idSchema.optional(),
+  sortBy: z.enum(ORDENES_BANDEJA, { message: "Orden inválido" }).optional(),
+  sortOrder: z.enum(["asc", "desc"], { message: "Sentido de orden inválido" }).optional(),
   page: enteroQuery(100_000).default(1),
   limit: enteroQuery(100).default(10),
 });

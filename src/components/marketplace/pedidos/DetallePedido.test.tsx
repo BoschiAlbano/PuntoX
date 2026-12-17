@@ -135,6 +135,36 @@ describe("DetallePedido", () => {
     expect(await screen.findByTestId("entrega-pedido")).toHaveTextContent("Retiro en Depósito Norte, Belgrano 450");
   });
 
+  it("muestra la fecha estimada en la cabecera y no muestra nada sin fecha (SPEC-PROV-007)", async () => {
+    simularApi(
+      rutaDetalle(
+        pedidoDetalle(5, {
+          entrega: { fecha: "2026-12-11", zonaId: 4, zonaNombre: "Centro", texto: "Entrega estimada: viernes 11/12" },
+        }),
+      ),
+    );
+    const { unmount } = renderConQuery(<DetallePedido id={5} />);
+    expect(await screen.findByTestId("fecha-entrega-pedido")).toHaveTextContent("Entrega estimada: viernes 11/12");
+    unmount();
+
+    simularApi(
+      rutaDetalle(
+        pedidoDetalle(6, {
+          formaEntrega: "RETIRO",
+          entrega: { fecha: "2026-12-15", zonaId: null, zonaNombre: null, texto: "Para retirar desde el martes 15/12" },
+        }),
+      ),
+    );
+    const segundo = renderConQuery(<DetallePedido id={6} />);
+    expect(await screen.findByTestId("fecha-entrega-pedido")).toHaveTextContent("Para retirar desde el martes 15/12");
+    segundo.unmount();
+
+    simularApi(rutaDetalle(pedidoDetalle(7)));
+    renderConQuery(<DetallePedido id={7} />);
+    await screen.findByRole("heading", { name: "PED-000007" });
+    expect(screen.queryByTestId("fecha-entrega-pedido")).toBeNull();
+  });
+
   it("cancelar pide confirmación y manda la cancelación", async () => {
     const fetchMock = simularApi(
       rutaDetalle(pedidoDetalle(5)),

@@ -401,6 +401,122 @@ describe("PaginaCarrito", () => {
     });
   });
 
+  describe("fecha de entrega (SPEC-PROV-007, D7, D11)", () => {
+    const entrega = (extra: Partial<NonNullable<ReturnType<typeof carritoValidado>["entrega"]>> = {}) => ({
+      fecha: "2026-12-11",
+      tipo: "ZONA" as const,
+      texto: "Si pedís antes de las 18 h, te llega el viernes 11/12",
+      zonaNombre: "Centro",
+      ...extra,
+    });
+
+    it("muestra el texto de entrega debajo del total", async () => {
+      simularApi(rutaValidar(carritoEnviable({ entrega: entrega() })));
+      renderConQuery(<PaginaCarrito />);
+      const texto = await screen.findByTestId("entrega-carrito");
+      expect(texto).toHaveTextContent("Si pedís antes de las 18 h, te llega el viernes 11/12");
+      // Va dentro del bloque del total
+      expect(texto.parentElement).toContainElement(screen.getByTestId("total-carrito"));
+    });
+
+    it("muestra el texto de fuera de zona o de retiro tal como lo manda el servidor", async () => {
+      simularApi(
+        rutaValidar(
+          carritoEnviable({
+            entrega: entrega({
+              tipo: "FUERA_DE_ZONA",
+              texto: "Tu localidad está fuera de sus zonas: te llega aproximadamente el martes 15/12",
+              zonaNombre: null,
+            }),
+          }),
+        ),
+      );
+      renderConQuery(<PaginaCarrito />);
+      expect(await screen.findByTestId("entrega-carrito")).toHaveTextContent(
+        "fuera de sus zonas: te llega aproximadamente el martes 15/12",
+      );
+    });
+
+    it("sin zonas (texto null) no muestra nada", async () => {
+      simularApi(rutaValidar(carritoEnviable()));
+      renderConQuery(<PaginaCarrito />);
+      await screen.findByTestId("total-carrito");
+      expect(screen.queryByTestId("entrega-carrito")).toBeNull();
+    });
+
+    it("una respuesta sin el campo entrega no rompe el carrito", async () => {
+      simularApi(rutaValidar({ ...carritoEnviable(), entrega: undefined }));
+      renderConQuery(<PaginaCarrito />);
+      await screen.findByTestId("total-carrito");
+      expect(screen.queryByTestId("entrega-carrito")).toBeNull();
+    });
+
+    it("al elegir 'Lo retiro en...' vuelve a validar mandando RETIRO y muestra la fecha de retiro", async () => {
+      const fetchMock = simularApi(
+        rutaValidar((body) =>
+          carritoEnviable({
+            ofreceRetiro: true,
+            deposito: { id: 3, nombre: "Casa Central", direccion: "Belgrano 450" },
+            entrega:
+              body.formaEntrega === "RETIRO"
+                ? entrega({
+                    tipo: "RETIRO",
+                    texto: "Listo para retirar en Casa Central desde el martes 15/12",
+                    zonaNombre: null,
+                  })
+                : entrega(),
+          }),
+        ),
+      );
+      renderConQuery(<PaginaCarrito />);
+      expect(await screen.findByTestId("entrega-carrito")).toHaveTextContent("te llega el viernes 11/12");
+      // La primera validación no manda forma ni sucursal: el servidor usa reparto y la del vínculo
+      expect(bodies(fetchMock, "/api/marketplace/carrito/validar")[0]).toEqual({
+        proveedorId: 100,
+        renglones: [{ articuloId: 5, cantidad: 2 }],
+      });
+
+      fireEvent.click(screen.getByRole("radio", { name: /lo retiro en casa central/i }));
+      await waitFor(() =>
+        expect(screen.getByTestId("entrega-carrito")).toHaveTextContent(
+          "Listo para retirar en Casa Central desde el martes 15/12",
+        ),
+      );
+      expect(bodies(fetchMock, "/api/marketplace/carrito/validar").at(-1)).toEqual({
+        proveedorId: 100,
+        renglones: [{ articuloId: 5, cantidad: 2 }],
+        formaEntrega: "RETIRO",
+      });
+    });
+
+    it("al cambiar la sucursal de entrega vuelve a validar mandándola", async () => {
+      const fetchMock = simularApi(
+        rutaValidar((body) =>
+          carritoEnviable({
+            entrega:
+              body.sucursalEntregaId === 2
+                ? entrega({ texto: "Te llega el martes 15/12" })
+                : entrega(),
+          }),
+        ),
+      );
+      renderConQuery(<PaginaCarrito />);
+      await screen.findByTestId("entrega-carrito");
+
+      fireEvent.click(screen.getByRole("button", { name: /sucursal de entrega/i }));
+      fireEvent.click(await screen.findByRole("option", { name: "Sucursal Norte" }));
+
+      await waitFor(() =>
+        expect(screen.getByTestId("entrega-carrito")).toHaveTextContent("Te llega el martes 15/12"),
+      );
+      expect(bodies(fetchMock, "/api/marketplace/carrito/validar").at(-1)).toEqual({
+        proveedorId: 100,
+        renglones: [{ articuloId: 5, cantidad: 2 }],
+        sucursalEntregaId: 2,
+      });
+    });
+  });
+
   it("con un vínculo que no deja pedir, muestra el mensaje del servidor y no deja enviar", async () => {
     simularApi((url) =>
       url.startsWith("/api/marketplace/carrito/validar")

@@ -5,6 +5,11 @@
  * `[id]` es el comercio del proveedor. Solo se ve si la tienda tiene con él un
  * vínculo `APROBADO` o `SUSPENDIDO`; si no, responde 404 (igual que uno inexistente).
  * No expone el depósito de pedidos ni la lista de precios: eso es interno del catálogo.
+ *
+ * `repartoEnTuZona` (SPEC-PROV-007, D14, R7): "Reparte en tu zona: martes y viernes · Corte 18 h",
+ * "Tu localidad está fuera de sus zonas de reparto" o `null` (el proveedor no tiene zonas). Se
+ * calcula con la localidad de la sucursal de entrega del vínculo o, si no la tiene, la del
+ * cliente (D3). La tienda no ve las zonas ni la configuración: solo ese texto.
  */
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
@@ -13,6 +18,8 @@ import { GET_PERMISSIONS } from "@/lib/constants/permissions";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { proveedoresVisibles } from "@/lib/marketplace/catalogo";
+import { fechaParaPedido } from "@/lib/reparto/contexto";
+import { textoZonaTienda } from "@/lib/reparto/fechaEntrega";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -38,6 +45,23 @@ export async function GET(req: NextRequest, { params }: Params) {
     const proveedor = visibles.find((p) => p.proveedorTenantId === proveedorTenantId);
     if (!proveedor) throw createError.notFound(MENSAJE_NO_ENCONTRADO);
 
+    // D14: la localidad sale del vínculo de la tienda de la sesión con este proveedor (D3)
+    const vinculo = await prisma.vinculoComercial.findFirst({
+      where: { ProveedorTenantId: BigInt(proveedorTenantId), TiendaTenantId: BigInt(tenantId) },
+      select: { PersonaClienteId: true, SucursalEntregaId: true },
+    });
+    const repartoEnTuZona =
+      vinculo?.PersonaClienteId === null || vinculo?.PersonaClienteId === undefined
+        ? null
+        : textoZonaTienda(
+            await fechaParaPedido(prisma, {
+              proveedorTenantId,
+              sucursalEntregaId: vinculo.SucursalEntregaId,
+              personaClienteId: vinculo.PersonaClienteId,
+              formaEntrega: "REPARTO",
+            }),
+          );
+
     return NextResponse.json({
       id: proveedor.proveedorTenantId,
       nombre: proveedor.nombre,
@@ -53,6 +77,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       estadoVinculo: proveedor.estadoVinculo,
       motivoEstado: proveedor.motivoEstado,
       disponible: proveedor.disponible,
+      repartoEnTuZona,
     });
   } catch (error) {
     return handleError(error);

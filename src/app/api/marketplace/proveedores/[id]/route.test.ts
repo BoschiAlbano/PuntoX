@@ -5,11 +5,13 @@ import { proveedoresVisibles } from "@/lib/marketplace/catalogo";
 import { createError } from "@/lib/errors/types";
 import { GET_PERMISSIONS } from "@/lib/constants/permissions";
 import prisma from "@/DB/prisma";
+import { fechaParaPedido } from "@/lib/reparto/contexto";
 import { GET } from "./route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
-vi.mock("@/DB/prisma", () => ({ default: {} }));
+vi.mock("@/DB/prisma", () => ({ default: { vinculoComercial: { findFirst: vi.fn() } } }));
 vi.mock("@/lib/marketplace/catalogo", () => ({ proveedoresVisibles: vi.fn() }));
+vi.mock("@/lib/reparto/contexto", () => ({ fechaParaPedido: vi.fn() }));
 
 const req = () => new NextRequest("http://localhost/api/marketplace/proveedores/5");
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
@@ -33,6 +35,17 @@ const visible = (sobre: Record<string, unknown> = {}) => ({
   ...sobre,
 });
 
+/** Lo que devuelve `fechaParaPedido` para un proveedor sin zonas (R6). */
+const RESULTADO_SIN_ZONAS = {
+  fecha: null,
+  zonaId: null,
+  zonaNombre: null,
+  tipo: "SIN_ZONAS",
+  corte: null,
+  diasReparto: null,
+  antesDelCorte: false,
+};
+
 describe("GET /api/marketplace/proveedores/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -41,6 +54,11 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
       visible(),
       visible({ proveedorTenantId: 6, nombre: "Otro" }),
     ] as never);
+    vi.mocked(prisma.vinculoComercial.findFirst).mockResolvedValue({
+      PersonaClienteId: 9n,
+      SucursalEntregaId: 4n,
+    } as never);
+    vi.mocked(fechaParaPedido).mockResolvedValue(RESULTADO_SIN_ZONAS as never);
   });
 
   it("pide marketplace:get y tipo TIENDA, y busca entre los proveedores de la tienda de la sesión", async () => {
@@ -70,6 +88,7 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
       estadoVinculo: "APROBADO",
       motivoEstado: null,
       disponible: true,
+      repartoEnTuZona: null,
     });
   });
 
@@ -142,5 +161,87 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
 
     expect(res.status).toBe(403);
     expect(proveedoresVisibles).not.toHaveBeenCalled();
+  });
+
+  describe("reparto en tu zona (SPEC-PROV-007 D14, R7)", () => {
+    it("con zona, los días de reparto y el corte, con la sucursal de entrega del vínculo", async () => {
+      vi.mocked(fechaParaPedido).mockResolvedValue({
+        fecha: "2026-12-11",
+        zonaId: 7,
+        zonaNombre: "Centro",
+        tipo: "ZONA",
+        corte: "18:00",
+        diasReparto: [2, 5],
+        antesDelCorte: true,
+      } as never);
+
+      const res = await GET(req(), ctx("5"));
+      const body = await res.json();
+
+      expect(body.repartoEnTuZona).toBe("Reparte en tu zona: martes y viernes · Corte 18 h");
+      expect(prisma.vinculoComercial.findFirst).toHaveBeenCalledWith({
+        where: { ProveedorTenantId: 5n, TiendaTenantId: 7n },
+        select: { PersonaClienteId: true, SucursalEntregaId: true },
+      });
+      expect(fechaParaPedido).toHaveBeenCalledWith(prisma, {
+        proveedorTenantId: 5,
+        sucursalEntregaId: 4n,
+        personaClienteId: 9n,
+        formaEntrega: "REPARTO",
+      });
+      // R7: la tienda no ve ni las zonas ni la configuración, solo el texto
+      const texto = JSON.stringify(body);
+      expect(texto).not.toContain("Centro");
+      expect(texto).not.toContain("diasReparto");
+      expect(texto).not.toContain("18:00");
+    });
+
+    it("sin corte, solo los días", async () => {
+      vi.mocked(fechaParaPedido).mockResolvedValue({
+        ...RESULTADO_SIN_ZONAS,
+        tipo: "ZONA",
+        zonaId: 7,
+        diasReparto: [1, 3, 5],
+      } as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.repartoEnTuZona).toBe("Reparte en tu zona: lunes, miércoles y viernes");
+    });
+
+    it("fuera de las zonas del proveedor", async () => {
+      vi.mocked(fechaParaPedido).mockResolvedValue({ ...RESULTADO_SIN_ZONAS, tipo: "SIN_FECHA" } as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.repartoEnTuZona).toBe("Tu localidad está fuera de sus zonas de reparto");
+    });
+
+    it("R6: un proveedor sin zonas no dice nada", async () => {
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.repartoEnTuZona).toBeNull();
+    });
+
+    it("una tienda sin cliente en ese proveedor (sin vínculo) no calcula nada", async () => {
+      vi.mocked(prisma.vinculoComercial.findFirst).mockResolvedValue(null);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.repartoEnTuZona).toBeNull();
+      expect(fechaParaPedido).not.toHaveBeenCalled();
+    });
+
+    it("un vínculo todavía sin cliente tampoco", async () => {
+      vi.mocked(prisma.vinculoComercial.findFirst).mockResolvedValue({
+        PersonaClienteId: null,
+        SucursalEntregaId: 4n,
+      } as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.repartoEnTuZona).toBeNull();
+      expect(fechaParaPedido).not.toHaveBeenCalled();
+    });
   });
 });

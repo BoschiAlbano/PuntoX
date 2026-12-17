@@ -3,7 +3,7 @@
 /**
  * "Mis pedidos" de la tienda (SPEC-PROV-005, §5.4, D9, D17, D20, D21): tabla paginada en el
  * servidor con filtros por estado y proveedor, el estado ("En revisión del proveedor",
- * "Pendiente", "Facturado", "Rechazado: …"), "Reserva vencida" (SPEC-PROV-006), la forma de entrega y las acciones Ver y Repetir pedido.
+ * "Pendiente", "Facturado", "Rechazado: …"), "Reserva vencida" (SPEC-PROV-006), la forma de entrega con su fecha estimada (SPEC-PROV-007) y las acciones Ver y Repetir pedido.
  * La búsqueda de texto filtra los pedidos de la página que se está viendo.
  */
 import { useCallback, useEffect, useMemo, useState, type Key } from "react";
@@ -138,7 +138,16 @@ export default function MisPedidos() {
       case "estado":
         return chipEstado(item);
       case "entrega":
-        return textoFormaEntrega(item.formaEntrega);
+        return (
+          <div className="flex flex-col">
+            <span>{textoFormaEntrega(item.formaEntrega)}</span>
+            {item.entrega?.texto && (
+              <span data-testid={`fecha-entrega-${item.id}`} className="text-xs text-slate-500">
+                {item.entrega.texto}
+              </span>
+            )}
+          </div>
+        );
       case "total":
         return <span className="font-bold">{formatearPesos(item.total)}</span>;
       case "acciones":
@@ -171,6 +180,11 @@ export default function MisPedidos() {
         <p className="text-xs text-slate-400">
           {formatearFechaHora(item.fechaCreacion)} · {textoFormaEntrega(item.formaEntrega)}
         </p>
+        {item.entrega?.texto && (
+          <p data-testid={`fecha-entrega-${item.id}`} className="text-xs font-medium text-slate-600">
+            {item.entrega.texto}
+          </p>
+        )}
         <div className="mt-auto flex justify-end">{acciones(item)}</div>
       </article>
     ),

@@ -40,6 +40,7 @@ vi.mock("@/DB/prisma", () => ({
       updateMany: vi.fn(),
     },
     configuracion: { findFirst: vi.fn() },
+    localidad: { findFirst: vi.fn() },
     caja: { count: vi.fn() },
     perfilProveedor: { findFirst: vi.fn() },
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -199,6 +200,115 @@ describe("PATCH /api/sucursales/[id]", () => {
     expect(data.sucursal.modalidadHeredada).toBe(true);
     // Editar datos que no tocan la caja no toma locks
     expect(ordenLocks).toEqual([]);
+  });
+});
+
+describe("GET y PATCH /api/sucursales/[id] — localidad (SPEC-PROV-007 D3)", () => {
+  const pedido = (body: object) =>
+    PATCH(
+      new NextRequest("http://localhost:3000/api/sucursales/2", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ id: "2" }) },
+    );
+  const norte = {
+    Id: 2n, Nombre: "Norte", EsPrincipal: false, EstaActiva: true, ModalidadCaja: null, LocalidadId: null,
+  };
+  const localidad = {
+    Id: 55n,
+    Descripcion: "Quilmes",
+    Departamento: { Descripcion: "Quilmes", Provincia: { Descripcion: "Buenos Aires" } },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ordenLocks.length = 0;
+    vi.mocked(getAuthContext).mockResolvedValue(auth as any);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(norte as any);
+    vi.mocked(prisma.localidad.findFirst).mockResolvedValue({ Id: 55n } as any);
+    tx.configuracion.findFirst.mockResolvedValue({
+      Id: 1n,
+      ModalidadCajaPredeterminada: "TURNO_UNICO",
+    });
+    tx.sucursal.update.mockImplementation(async ({ data }: any) => ({
+      ...norte,
+      LocalidadId: data.LocalidadId === undefined ? null : data.LocalidadId,
+      Localidad: data.LocalidadId ? localidad : null,
+    }));
+  });
+
+  it("GET devuelve localidadId y la localidad con su departamento y provincia", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({
+      ...norte,
+      LocalidadId: 55n,
+      Localidad: localidad,
+      FechaCreacion: new Date(),
+      UsuariosSucursales: [],
+      _count: { Cajas: 0, Comprobantes: 0 },
+    } as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/sucursales/2"), {
+      params: Promise.resolve({ id: "2" }),
+    });
+    const data = await res.json();
+    expect(data.sucursal.localidadId).toBe(55);
+    expect(data.sucursal.localidad).toEqual({
+      id: 55,
+      nombre: "Quilmes",
+      departamento: "Quilmes",
+      provincia: "Buenos Aires",
+    });
+  });
+
+  it("asigna la localidad, la valida contra el catálogo y la devuelve", async () => {
+    const res = await pedido({ localidadId: 55 });
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    const where = (vi.mocked(prisma.localidad.findFirst).mock.calls[0][0] as any).where;
+    expect(where).toEqual({ Id: 55n, EstaEliminado: false });
+    const arg = tx.sucursal.update.mock.calls[0][0] as any;
+    expect(arg.data.LocalidadId).toBe(55n);
+    expect(data.sucursal.localidadId).toBe(55);
+    expect(data.sucursal.localidad.nombre).toBe("Quilmes");
+    // No toca la caja: sin locks
+    expect(ordenLocks).toEqual([]);
+  });
+
+  it("null quita la localidad sin consultar el catálogo", async () => {
+    const res = await pedido({ localidadId: null });
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    const arg = tx.sucursal.update.mock.calls[0][0] as any;
+    expect(arg.data.LocalidadId).toBeNull();
+    expect(prisma.localidad.findFirst).not.toHaveBeenCalled();
+    expect(data.sucursal.localidadId).toBeNull();
+    expect(data.sucursal.localidad).toBeNull();
+  });
+
+  it("sin localidadId en el body no se toca la localidad", async () => {
+    const res = await pedido({ nombre: "Norte" });
+    expect(res.status).toBe(200);
+    const arg = tx.sucursal.update.mock.calls[0][0] as any;
+    expect(arg.data).not.toHaveProperty("LocalidadId");
+    expect(prisma.localidad.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("una localidad inexistente o eliminada da 400 y no escribe", async () => {
+    vi.mocked(prisma.localidad.findFirst).mockResolvedValue(null);
+    const res = await pedido({ localidadId: 999 });
+    const data = await res.json();
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(data)).toContain("La localidad no existe");
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
+  });
+
+  it("rechaza un localidadId que no es un número positivo", async () => {
+    for (const localidadId of [0, -1, 2.5, "55"]) {
+      const res = await pedido({ localidadId });
+      expect(res.status).toBe(400);
+    }
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
   });
 });
 

@@ -38,6 +38,22 @@ export interface Escenario {
   sucursal?: Record<string, unknown> | null;
   /** Suma de los pedidos PENDIENTE a cuenta corriente. */
   enCurso?: number;
+  /** Zonas de reparto activas del proveedor (SPEC-PROV-007); sin ellas, no hay fecha (R6). */
+  zonas?: ZonaFalsa[];
+  /** Configuración de reparto del perfil; sin ella, sin corte y 1 día de preparación. */
+  reparto?: { HorarioCorte?: string | null; DiasPreparacion?: number; DiasEntregaFueraZona?: number | null } | null;
+  /** Fechas sin reparto del proveedor, como las devuelve una columna `@db.Date`. */
+  fechasSinReparto?: Date[];
+  /** Localidad del cliente en el proveedor (`Persona.LocalidadId`). */
+  localidadCliente?: bigint | null;
+}
+
+export interface ZonaFalsa {
+  Id: bigint;
+  Nombre: string;
+  /** 1 = lunes … 7 = domingo */
+  DiasReparto: number[];
+  LocalidadIds: bigint[];
 }
 
 const FUTURO = new Date("2030-01-01T00:00:00Z");
@@ -111,6 +127,30 @@ export function crearDbFalsa(e: Escenario = {}) {
     },
     perfilProveedor: {
       findFirst: vi.fn().mockResolvedValue(e.perfil === undefined ? PERFIL_BASE : e.perfil),
+      // Lo que lee la fecha de entrega (SPEC-PROV-007)
+      findUnique: vi.fn().mockResolvedValue(
+        e.reparto === null
+          ? null
+          : { HorarioCorte: null, DiasPreparacion: 1, DiasEntregaFueraZona: null, ...e.reparto },
+      ),
+    },
+    persona: {
+      findFirst: vi.fn().mockResolvedValue({
+        LocalidadId: e.localidadCliente === undefined ? 100n : e.localidadCliente,
+      }),
+    },
+    zonaReparto: {
+      findMany: vi.fn().mockResolvedValue(
+        (e.zonas ?? []).map((z) => ({
+          Id: z.Id,
+          Nombre: z.Nombre,
+          DiasReparto: z.DiasReparto,
+          Localidades: z.LocalidadIds.map((LocalidadId) => ({ LocalidadId })),
+        })),
+      ),
+    },
+    fechaSinReparto: {
+      findMany: vi.fn().mockResolvedValue((e.fechasSinReparto ?? []).map((Fecha) => ({ Fecha }))),
     },
     persona_Cliente: {
       findFirst: vi.fn().mockResolvedValue(e.cliente === undefined ? CLIENTE_BASE : e.cliente),

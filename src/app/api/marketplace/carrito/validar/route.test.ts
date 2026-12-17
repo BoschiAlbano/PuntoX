@@ -149,4 +149,63 @@ describe("POST /api/marketplace/carrito/validar", () => {
     expect(res.status).toBe(403);
     expect(validarCarrito).not.toHaveBeenCalled();
   });
+
+  describe("fecha de entrega (SPEC-PROV-007 D7, R3)", () => {
+    it("pasa la sucursal y la forma de entrega que está eligiendo la tienda", async () => {
+      const res = await POST(
+        post({ proveedorId: 9, renglones: [], sucursalEntregaId: "5", formaEntrega: "RETIRO" }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(validarCarrito).mock.calls[0][1]).toMatchObject({
+        tiendaTenantId: 7,
+        proveedorId: 9,
+        sucursalEntregaId: 5,
+        formaEntrega: "RETIRO",
+      });
+    });
+
+    it("sin ellas, no manda nada (el carrito usa la sucursal del vínculo y el reparto)", async () => {
+      await POST(post({ proveedorId: 9, renglones: [] }));
+
+      const params = vi.mocked(validarCarrito).mock.calls[0][1];
+      expect(params.sucursalEntregaId).toBeUndefined();
+      expect(params.formaEntrega).toBeUndefined();
+    });
+
+    it("devuelve la entrega que arma el carrito", async () => {
+      const entrega = {
+        fecha: "2026-12-11",
+        tipo: "ZONA",
+        texto: "Si pedís antes de las 18 h, te llega el viernes 11/12",
+        zonaNombre: "Centro",
+      };
+      vi.mocked(validarCarrito).mockResolvedValue({ ...RESULTADO, entrega } as never);
+
+      const res = await POST(post({ proveedorId: 9, renglones: [] }));
+
+      expect((await res.json()).entrega).toEqual(entrega);
+    });
+
+    it.each([
+      ["una fecha", { fechaEntrega: "2026-12-11" }],
+      ["una fecha estimada", { FechaEntregaEstimada: "2026-12-11" }],
+      ["una zona", { zonaRepartoId: 7 }],
+      ["una forma de entrega inválida", { formaEntrega: "ENVIO" }],
+      ["una sucursal inválida", { sucursalEntregaId: -1 }],
+    ])("%s en el body se rechaza (400) y no se valida", async (_nombre, extra) => {
+      const res = await POST(post({ proveedorId: 9, renglones: [], ...extra }));
+
+      expect(res.status).toBe(400);
+      expect(validarCarrito).not.toHaveBeenCalled();
+    });
+
+    it("una sucursal que no es de la tienda responde 400 (lo resuelve el carrito)", async () => {
+      vi.mocked(validarCarrito).mockRejectedValue(createError.validation("La sucursal de entrega no es válida"));
+
+      const res = await POST(post({ proveedorId: 9, renglones: [], sucursalEntregaId: 99 }));
+
+      expect(res.status).toBe(400);
+    });
+  });
 });

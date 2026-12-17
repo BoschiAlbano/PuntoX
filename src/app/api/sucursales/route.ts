@@ -24,6 +24,12 @@ import { createError } from "@/lib/errors/types";
 import { bloquearClave } from "@/lib/db/lock";
 import { MENSAJE_DEPOSITO_NO_SE_DESACTIVA } from "@/lib/proveedor/depositoEnUso";
 import {
+  camposLocalidad,
+  localidadIdSchema,
+  SELECT_LOCALIDAD,
+  validarLocalidad,
+} from "@/lib/sucursal/localidad";
+import {
   modalidadCajaSchema,
   obtenerModalidadPredeterminada,
   resolverModalidadEfectiva,
@@ -42,6 +48,8 @@ const crearSucursalSchema = z.object({
   esPrincipal: z.boolean().optional().default(false),
   // Override de modalidad de caja: null (o ausente) = hereda la del comercio
   modalidadCaja: modalidadCajaSchema.nullable().optional(),
+  // Localidad de entrega (opcional): la usan los proveedores para la fecha de entrega
+  localidadId: localidadIdSchema,
 });
 
 /** Campos de modalidad que devuelven las respuestas de sucursal. */
@@ -114,6 +122,8 @@ export async function GET(req: NextRequest) {
         EsPrincipal: true,
         EstaActiva: true,
         ModalidadCaja: true,
+        LocalidadId: true,
+        Localidad: SELECT_LOCALIDAD,
         FechaCreacion: true,
         _count: {
           select: {
@@ -131,6 +141,7 @@ export async function GET(req: NextRequest) {
       esPrincipal: s.EsPrincipal,
       estaActiva: s.EstaActiva,
       ...camposModalidad(s.ModalidadCaja ?? null, predeterminada),
+      ...camposLocalidad(s),
       fechaCreacion: s.FechaCreacion,
       cantidadUsuarios: s._count.UsuariosSucursales,
     }));
@@ -166,6 +177,9 @@ export async function POST(req: NextRequest) {
     // El schema ya valida la modalidad (TURNO_UNICO, COMPARTIDA o POR_USUARIO)
     const modalidadNueva = data.modalidadCaja ?? null;
 
+    // La localidad es un catálogo global: tiene que existir y no estar eliminada
+    await validarLocalidad(prisma, data.localidadId);
+
     // Verificar que no exista una sucursal con el mismo nombre
     const duplicado = await avisoNombreDuplicado(BigInt(tenantId), data.nombre);
     if (duplicado) {
@@ -196,6 +210,10 @@ export async function POST(req: NextRequest) {
         EstaActiva: true,
         EstaEliminado: false,
         ModalidadCaja: modalidadNueva,
+        LocalidadId:
+          data.localidadId !== null && data.localidadId !== undefined
+            ? BigInt(data.localidadId)
+            : null,
         // Crear relación automática con el usuario creador
         UsuariosSucursales: {
           create: {
@@ -205,6 +223,7 @@ export async function POST(req: NextRequest) {
           },
         },
       },
+      include: { Localidad: SELECT_LOCALIDAD },
     });
 
     await notificarSiAlcanzoLimite(tenantId, "sucursales");
@@ -221,6 +240,7 @@ export async function POST(req: NextRequest) {
           esPrincipal: nuevaSucursal.EsPrincipal,
           estaActiva: nuevaSucursal.EstaActiva,
           ...camposModalidad(nuevaSucursal.ModalidadCaja ?? null, predeterminada),
+          ...camposLocalidad(nuevaSucursal),
         },
       },
       { status: 201 },

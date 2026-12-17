@@ -8,6 +8,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PedidosBandeja } from "./PedidosBandeja";
+import { textoEntregaCorto } from "./tipos";
 
 const { push, useGenericApi, datos, usuario } = vi.hoisted(() => ({
   push: vi.fn(),
@@ -47,10 +48,12 @@ const fila = (id: number, extra = {}) => ({
   fecha: "2026-12-15T15:30:00.000Z",
   reservaVenceEn: null,
   reservaVencida: false,
+  entrega: { fecha: "2026-12-11", zonaId: 5, zonaNombre: "Centro", texto: "Entrega estimada: viernes 11/12" },
   ...extra,
 });
 
 const fetchMock = vi.fn();
+let zonasActivas: { id: number; nombre: string }[] = [];
 
 function renderPantalla() {
   const queryClient = new QueryClient({
@@ -72,6 +75,10 @@ describe("PedidosBandeja", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     usuario.puedeEscribir = true;
+    zonasActivas = [
+      { id: 5, nombre: "Centro" },
+      { id: 6, nombre: "Zona sur" },
+    ];
     datos.porEstado = {
       EN_REVISION: [
         fila(1, {
@@ -79,11 +86,21 @@ describe("PedidosBandeja", () => {
           estadoTexto: "En revisión del proveedor",
           motivoRevision: "DEUDA_VENCIDA",
           formaEntrega: "RETIRO",
+          entrega: { fecha: "2026-12-15", zonaId: null, zonaNombre: null, texto: "Para retirar desde el martes 15/12" },
         }),
       ],
       PENDIENTE: [
-        fila(2, { reservaVenceEn: "2026-12-06T02:59:00.000Z" }),
-        fila(3, { origen: "INTERNO", tienda: null, reservaVencida: true, reservaVenceEn: "2026-12-01T02:59:00.000Z" }),
+        fila(2, {
+          reservaVenceEn: "2026-12-06T02:59:00.000Z",
+          entrega: { fecha: "2026-12-11", zonaId: 5, zonaNombre: "Centro", texto: "Entrega estimada: viernes 11/12" },
+        }),
+        fila(3, {
+          origen: "INTERNO",
+          tienda: null,
+          reservaVencida: true,
+          reservaVenceEn: "2026-12-01T02:59:00.000Z",
+          entrega: { fecha: null, zonaId: null, zonaNombre: null, texto: null },
+        }),
         fila(6),
       ],
       FACTURADO: [fila(7, { estado: "FACTURADO", estadoTexto: "Facturado" })],
@@ -109,6 +126,7 @@ describe("PedidosBandeja", () => {
     );
     fetchMock.mockImplementation(async (url: string) => {
       if (url.startsWith("/api/portal-proveedor/pedidos/resumen")) return respuesta({ enRevision: 2 });
+      if (url.startsWith("/api/portal-proveedor/reparto/zonas")) return respuesta({ data: zonasActivas });
       if (url.startsWith("/api/clientes")) {
         return respuesta({
           data: [{ Id: 77, Nombre: "Ana", Apellido: "Gómez", Dni: "30111222", Persona_Cliente: {} }],
@@ -276,6 +294,89 @@ describe("PedidosBandeja", () => {
     );
   });
 
+  it("muestra 'Entrega estimada' sin el prefijo, la fecha de retiro y la zona; sin fecha, un guion", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+    let t = tabla();
+    expect(t.getByText("ENTREGA ESTIMADA")).toBeInTheDocument();
+    expect(t.getByText("ZONA")).toBeInTheDocument();
+    expect(t.getByText("Para retirar desde el martes 15/12")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /pendientes/i }));
+    t = tabla();
+    const fila2 = (await t.findByText("PED-000002")).closest("tr") as HTMLElement;
+    expect(within(fila2).getByText("viernes 11/12")).toBeInTheDocument();
+    expect(within(fila2).queryByText(/Entrega estimada:/)).not.toBeInTheDocument();
+    expect(within(fila2).getByText("Centro")).toBeInTheDocument();
+    // Sin fecha ni zona (proveedor sin zonas): guiones en las dos columnas (la reserva ya vencida dice "Vencida")
+    const fila3 = t.getByText("PED-000003").closest("tr") as HTMLElement;
+    expect(within(fila3).getAllByText("—")).toHaveLength(2);
+  });
+
+  it("filtra por zona con las zonas activas y manda zonaId", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(await screen.findByRole("button", { name: /filtrar por zona/i }));
+    const opciones = within(screen.getByRole("listbox"));
+    expect(opciones.getByText("Centro")).toBeInTheDocument();
+    await user.click(opciones.getByText("Zona sur"));
+
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenCalledWith(
+        expect.objectContaining({
+          extraParams: expect.objectContaining({ estado: "EN_REVISION", zonaId: 6 }),
+        }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({ extraParams: expect.not.objectContaining({ zonaId: 6 }) }),
+      ),
+    );
+  });
+
+  it("sin zonas cargadas (o sin permiso) no ofrece el filtro por zona", async () => {
+    zonasActivas = [];
+    renderPantalla();
+    await screen.findByRole("tab", { name: /en revisión/i });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/reparto/zonas"), expect.anything()));
+    expect(screen.queryByRole("button", { name: /filtrar por zona/i })).not.toBeInTheDocument();
+  });
+
+  it("ordena por fecha de entrega en el servidor (sortBy y sortOrder)", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(screen.getByRole("button", { name: /ordenar por/i }));
+    await user.click(within(screen.getByRole("listbox")).getByText("Entrega más próxima primero"));
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenCalledWith(
+        expect.objectContaining({
+          extraParams: expect.objectContaining({ sortBy: "fechaEntrega", sortOrder: "asc" }),
+        }),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: /ordenar por/i }));
+    await user.click(within(screen.getByRole("listbox")).getByText("Entrega más lejana primero"));
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          extraParams: expect.objectContaining({ sortBy: "fechaEntrega", sortOrder: "desc" }),
+        }),
+      ),
+    );
+  });
+
+  it("por defecto no manda orden ni zona", () => {
+    renderPantalla();
+    const llamada = useGenericApi.mock.calls[0][0];
+    expect(llamada.extraParams).not.toHaveProperty("sortBy");
+    expect(llamada.extraParams).not.toHaveProperty("zonaId");
+  });
+
   it("'Revisar' lleva al detalle del pedido", async () => {
     renderPantalla();
     await userEvent.setup().click(screen.getByRole("button", { name: "Ver pedido PED-000001" }));
@@ -292,5 +393,20 @@ describe("PedidosBandeja", () => {
     usuario.puedeEscribir = false;
     renderPantalla();
     expect(screen.queryByRole("button", { name: /nuevo pedido/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("textoEntregaCorto", () => {
+  it("saca el prefijo de la entrega estimada y deja el resto", () => {
+    const e = (texto: string | null) => ({ fecha: null, zonaId: null, zonaNombre: null, texto });
+    expect(textoEntregaCorto(e("Entrega estimada: viernes 11/12"))).toBe("viernes 11/12");
+    expect(textoEntregaCorto(e("Entrega estimada: viernes 11/12 (aproximada)"))).toBe("viernes 11/12 (aproximada)");
+    expect(textoEntregaCorto(e("Para retirar desde el martes 15/12"))).toBe("Para retirar desde el martes 15/12");
+  });
+
+  it("sin fecha devuelve un guion", () => {
+    expect(textoEntregaCorto(undefined)).toBe("—");
+    expect(textoEntregaCorto(null)).toBe("—");
+    expect(textoEntregaCorto({ fecha: null, zonaId: null, zonaNombre: null, texto: null })).toBe("—");
   });
 });

@@ -172,6 +172,41 @@ describe("PedidoDetalle", () => {
     expect(screen.getByText("Entregar por la mañana")).toBeInTheDocument();
   });
 
+  it("muestra la fecha estimada de entrega bajo el número y la zona en la tarjeta de entrega (SPEC-PROV-007)", async () => {
+    detalle = {
+      ...pedidoBase,
+      entrega: { fecha: "2026-12-11", zonaId: 5, zonaNombre: "Centro", texto: "Entrega estimada: viernes 11/12" },
+    };
+    renderDetalle();
+
+    await screen.findByRole("heading", { level: 1, name: "PED-000007" });
+    expect(screen.getByText("Entrega estimada: viernes 11/12")).toBeInTheDocument();
+    expect(screen.getByText("Zona de reparto")).toBeInTheDocument();
+    expect(screen.getByText("Centro")).toBeInTheDocument();
+  });
+
+  it("un pedido para retirar muestra 'Para retirar desde…' y sin zona no ofrece 'Zona de reparto'", async () => {
+    detalle = {
+      ...pedidoBase,
+      formaEntrega: "RETIRO",
+      entrega: { fecha: "2026-12-15", zonaId: null, zonaNombre: null, texto: "Para retirar desde el martes 15/12" },
+    };
+    renderDetalle();
+
+    await screen.findByRole("heading", { level: 1, name: "PED-000007" });
+    expect(screen.getByText("Para retirar desde el martes 15/12")).toBeInTheDocument();
+    expect(screen.queryByText("Zona de reparto")).not.toBeInTheDocument();
+  });
+
+  it("sin fecha de entrega (el proveedor no tiene zonas) no muestra nada de entrega estimada", async () => {
+    detalle = { ...pedidoBase, entrega: { fecha: null, zonaId: null, zonaNombre: null, texto: null } };
+    renderDetalle();
+
+    await screen.findByRole("heading", { level: 1, name: "PED-000007" });
+    expect(screen.queryByText(/entrega estimada/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Zona de reparto")).not.toBeInTheDocument();
+  });
+
   it("un pedido en revisión muestra el motivo y su detalle, y nada reservado", async () => {
     renderDetalle();
 

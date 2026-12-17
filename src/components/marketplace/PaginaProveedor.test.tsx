@@ -48,6 +48,43 @@ describe("PaginaProveedor", () => {
     );
   });
 
+  it("muestra 'Reparte en tu zona' cuando el servidor lo manda (SPEC-PROV-007, D14)", async () => {
+    simularApi(
+      ruta(() =>
+        respuestaJson(proveedor({ repartoEnTuZona: "Reparte en tu zona: martes y viernes · Corte 18 h" })),
+      ),
+    );
+    renderConQuery(<PaginaProveedor id={100} />);
+    expect(await screen.findByTestId("reparto-en-tu-zona")).toHaveTextContent(
+      "Reparte en tu zona: martes y viernes · Corte 18 h",
+    );
+  });
+
+  it("muestra el aviso de localidad fuera de las zonas de reparto", async () => {
+    simularApi(
+      ruta(() =>
+        respuestaJson(proveedor({ repartoEnTuZona: "Tu localidad está fuera de sus zonas de reparto" })),
+      ),
+    );
+    renderConQuery(<PaginaProveedor id={100} />);
+    expect(await screen.findByTestId("reparto-en-tu-zona")).toHaveTextContent(
+      "Tu localidad está fuera de sus zonas de reparto",
+    );
+  });
+
+  it("sin zonas (null) o sin el campo no muestra la línea de reparto", async () => {
+    simularApi(ruta(() => respuestaJson(proveedor({ repartoEnTuZona: null }))));
+    const { unmount } = renderConQuery(<PaginaProveedor id={100} />);
+    await screen.findByText("Distribuidora Norte");
+    expect(screen.queryByTestId("reparto-en-tu-zona")).toBeNull();
+    unmount();
+
+    simularApi(ruta(() => respuestaJson(proveedor())));
+    renderConQuery(<PaginaProveedor id={100} />);
+    await screen.findByText("Distribuidora Norte");
+    expect(screen.queryByTestId("reparto-en-tu-zona")).toBeNull();
+  });
+
   it("suspendido: muestra el motivo y el aviso, y deja ver el catálogo", async () => {
     simularApi(
       ruta(() =>

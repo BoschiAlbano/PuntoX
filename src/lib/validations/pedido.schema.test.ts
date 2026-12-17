@@ -186,3 +186,78 @@ describe("queries", () => {
     expect(listarPedidosProveedorQuerySchema.safeParse({ paraVenta: "1" }).success).toBe(false);
   });
 });
+
+describe("fecha de entrega en los esquemas (SPEC-PROV-007)", () => {
+  const cuerpoEnvio = {
+    proveedorId: 7,
+    renglones: [renglon],
+    condicionPago: "CTA_CTE",
+    sucursalEntregaId: 4,
+  };
+
+  it("validarCarritoSchema: sucursal y forma de entrega opcionales", () => {
+    const sin = validarCarritoSchema.parse({ proveedorId: 7, renglones: [] });
+    expect(sin.sucursalEntregaId).toBeUndefined();
+    expect(sin.formaEntrega).toBeUndefined();
+
+    const con = validarCarritoSchema.parse({
+      proveedorId: 7,
+      renglones: [],
+      sucursalEntregaId: "4",
+      formaEntrega: "RETIRO",
+    });
+    expect(con).toMatchObject({ sucursalEntregaId: 4, formaEntrega: "RETIRO" });
+    expect(validarCarritoSchema.safeParse({ proveedorId: 7, renglones: [], formaEntrega: "ENVIO" }).success).toBe(
+      false,
+    );
+    expect(validarCarritoSchema.safeParse({ proveedorId: 7, renglones: [], sucursalEntregaId: 0 }).success).toBe(
+      false,
+    );
+  });
+
+  it("R3: ningún esquema de escritura acepta una fecha o una zona del body", () => {
+    for (const extra of [
+      { fechaEntrega: "2026-12-11" },
+      { FechaEntregaEstimada: "2026-12-11" },
+      { zonaRepartoId: 7 },
+      { ZonaRepartoId: 7 },
+    ]) {
+      expect(validarCarritoSchema.safeParse({ proveedorId: 7, renglones: [], ...extra }).success).toBe(false);
+      expect(enviarPedidoSchema.safeParse({ ...cuerpoEnvio, ...extra }).success).toBe(false);
+      expect(
+        crearPedidoInternoSchema.safeParse({
+          clienteId: 9,
+          renglones: [renglon],
+          condicionPago: "CTA_CTE",
+          ...extra,
+        }).success,
+      ).toBe(false);
+      expect(
+        modificarPedidoProveedorSchema.safeParse({ id: 3, accion: "ACEPTAR", ...extra }).success,
+      ).toBe(false);
+      expect(
+        modificarPedidoProveedorSchema.safeParse({
+          id: 3,
+          accion: "CAMBIAR_FORMA_ENTREGA",
+          formaEntrega: "RETIRO",
+          ...extra,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("bandeja del proveedor: zonaId entero positivo y orden por fecha de entrega", () => {
+    const r = listarPedidosProveedorQuerySchema.parse({ zonaId: "7", sortBy: "fechaEntrega", sortOrder: "desc" });
+    expect(r).toMatchObject({ zonaId: 7, sortBy: "fechaEntrega", sortOrder: "desc" });
+
+    const sin = listarPedidosProveedorQuerySchema.parse({});
+    expect(sin.zonaId).toBeUndefined();
+    expect(sin.sortBy).toBeUndefined();
+
+    for (const zonaId of ["0", "-2", "1.5", "abc"]) {
+      expect(listarPedidosProveedorQuerySchema.safeParse({ zonaId }).success).toBe(false);
+    }
+    expect(listarPedidosProveedorQuerySchema.safeParse({ sortBy: "total" }).success).toBe(false);
+    expect(listarPedidosProveedorQuerySchema.safeParse({ sortOrder: "arriba" }).success).toBe(false);
+  });
+});

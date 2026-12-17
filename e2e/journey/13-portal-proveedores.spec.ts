@@ -36,6 +36,16 @@
  * `GET /api/cron/reservas-pedidos`), "Volver a reservar" la renueva. Los pasos dejan el
  * stock, la caja y los días de vigencia como estaban.
  *
+ * Con SPEC-PROV-007 (zonas de reparto y fecha de entrega, 14.22 a 14.26, D15): el proveedor
+ * crea la zona "E2E Zona" (todos los días, con la localidad que usa la tienda) desde
+ * /portal-proveedor/reparto y fija el corte en 23:59 y la preparación en 1 → la vista previa
+ * dice la fecha → la tienda ve en el carrito "Si pedís antes de las 23:59 h, te llega el …",
+ * envía el pedido y queda con esa fecha y esa zona (Mis pedidos, bandeja y detalle del
+ * proveedor) → la página del proveedor dice "Reparte en tu zona" → con retiro, "Listo para
+ * retirar en … desde …". Lo esperado se calcula con `calcularFechaEntrega()` y la hora real.
+ * Al final se cancelan los pedidos, se desactiva y borra la zona y se restaura la configuración:
+ * el resto de la fase (y de la suite) sigue "sin zonas" (D6).
+ *
  * Es repetible: al empezar, la tienda cancela el vínculo que haya quedado de una
  * corrida anterior. Un solo login por comercio para toda la fase (el límite de
  * logins es por IP y lo comparten las otras fases); el login de "Ya uso PuntoX:
@@ -52,6 +62,17 @@ import {
 import { test, loginAsE2ETenant, loginAsE2EProveedor, credenciales } from "../fixtures/auth";
 import { E2E_PROVEEDOR, E2E_TENANT } from "../fixtures/e2e-tenant";
 import { armarCuit, mismoCuit, soloDigitos } from "../fixtures/cuit";
+// La misma función pura que usan el carrito, el envío y la vista previa (SPEC-PROV-007, R1):
+// el test calcula lo esperado con la hora real, sin depender del reloj ni de una fecha fija.
+import {
+  calcularFechaEntrega,
+  textoCarrito,
+  textoDia,
+  textoPedido,
+  textoZonaTienda,
+  type FormaEntrega,
+  type ResultadoFechaEntrega,
+} from "../../src/lib/reparto/fechaEntrega";
 
 // ── Datos de la fase ─────────────────────────────────────────────────────────
 
@@ -871,6 +892,237 @@ async function correrTareaDeReservas() {
   }>(r);
 }
 
+// ── Helpers del reparto y la fecha de entrega (SPEC-PROV-007, D15) ───────────
+
+const URL_ZONAS = "/api/portal-proveedor/reparto/zonas";
+const URL_CONFIGURACION = "/api/portal-proveedor/reparto/configuracion";
+/** La zona que crea la fase: nombre fijo, para poder limpiarla aunque una corrida haya quedado cortada. */
+const ZONA_E2E = "E2E Zona";
+/** Corte que usa la fase: el último minuto del día, así "antes del corte" vale casi todo el día. */
+const CORTE_E2E = "23:59";
+const PREPARACION_E2E = 1;
+const DIAS_REPARTO_E2E = [1, 2, 3, 4, 5, 6, 7];
+const NOMBRES_DIA_E2E = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+
+type FechaSinRepartoApi = { fecha: string; motivo: string | null };
+type ConfiguracionReparto = {
+  horarioCorte: string | null;
+  diasPreparacion: number;
+  diasEntregaFueraZona: number | null;
+  fechasSinReparto: FechaSinRepartoApi[];
+};
+type ZonaApi = {
+  id: number;
+  nombre: string;
+  diasReparto: number[];
+  localidades: { id: number; nombre: string; departamento: string; provincia: string }[];
+  cantidadLocalidades: number;
+  estaEliminado: boolean;
+};
+/** `entrega` de un pedido, como la devuelven las rutas de pedidos de los dos lados (`src/lib/pedidos/entrega.ts`). */
+type EntregaApi = {
+  fecha: string | null;
+  zonaId: number | null;
+  zonaNombre: string | null;
+  texto: string | null;
+};
+
+/** Lo que la fase necesita saber de la entrega de la tienda E2E (se lee por Prisma, una vez). */
+let entregaTienda: {
+  proveedorTenantId: number;
+  localidadId: number;
+  localidad: string;
+  /** "Departamento, Provincia", como lo muestra el buscador de localidades. */
+  detalle: string;
+  /** Nombre del depósito de pedidos del proveedor: el lugar donde se retira. */
+  deposito: string;
+} | null = null;
+/** Lo que había antes de la fase, para restaurarlo (null = ya restaurado o sin empezar). */
+let repartoOriginal: { configuracion: ConfiguracionReparto; permiteRetiro: boolean } | null = null;
+let zonaE2E: ZonaApi | null = null;
+let pedidoConZona: PedidoEnviado | null = null;
+let pedidoParaRetirar: PedidoEnviado | null = null;
+
+type PrismaE2E = InstanceType<
+  (typeof import("../../prisma/generated/prisma/index.js"))["PrismaClient"]
+>;
+
+/** Abre un cliente de Prisma con el `.env` (como `vencerLaReservaDelPedido`) y lo cierra al terminar. */
+async function conPrisma<T>(fn: (prisma: PrismaE2E) => Promise<T>): Promise<T> {
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  const { PrismaClient } = await import("../../prisma/generated/prisma/index.js");
+  const prisma = new PrismaClient();
+  try {
+    return await fn(prisma);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+/**
+ * La localidad que usa la fecha de la tienda E2E (D3): la de la sucursal de entrega del vínculo si
+ * la tiene; si no, la del cliente en el proveedor. Más el comercio del proveedor y su depósito.
+ */
+async function leerEntregaDeLaTienda() {
+  return conPrisma(async (prisma) => {
+    const vinculo = await prisma.vinculoComercial.findFirst({
+      where: {
+        Estado: "APROBADO",
+        ProveedorTenant: { Nombre: E2E_PROVEEDOR.tenantName },
+        TiendaTenant: { Nombre: E2E_TENANT.tenantName },
+      },
+      select: {
+        ProveedorTenantId: true,
+        SucursalEntrega: { select: { Localidad: { select: SELECT_LOCALIDAD } } },
+        PersonaCliente: { select: { Persona: { select: { Localidad: { select: SELECT_LOCALIDAD } } } } },
+      },
+    });
+    expect(vinculo, "tiene que haber un vínculo aprobado entre la tienda y el proveedor E2E").not.toBeNull();
+    const localidad =
+      vinculo!.SucursalEntrega.Localidad ?? vinculo!.PersonaCliente?.Persona.Localidad ?? null;
+    expect(localidad, "la tienda E2E necesita una localidad (la de la sucursal o la del cliente)").not.toBeNull();
+
+    const perfil = await prisma.perfilProveedor.findFirst({
+      where: { TenantId: vinculo!.ProveedorTenantId },
+      select: { DepositoPedidos: { select: { Nombre: true } } },
+    });
+    expect(perfil, "el proveedor E2E necesita su perfil comercial").not.toBeNull();
+    return {
+      proveedorTenantId: Number(vinculo!.ProveedorTenantId),
+      localidadId: Number(localidad!.Id),
+      localidad: localidad!.Descripcion,
+      detalle: `${localidad!.Departamento.Descripcion}, ${localidad!.Departamento.Provincia.Descripcion}`,
+      deposito: perfil!.DepositoPedidos.Nombre,
+    };
+  });
+}
+
+const SELECT_LOCALIDAD = {
+  Id: true,
+  Descripcion: true,
+  Departamento: {
+    select: { Descripcion: true, Provincia: { select: { Descripcion: true } } },
+  },
+} as const;
+
+/**
+ * Quita la zona de los pedidos que la guardaron, solo del proveedor E2E y solo de esa zona. Un pedido
+ * con zona la protege del borrado definitivo (clave foránea `Restrict`): los pedidos de la fase están
+ * cancelados y se les deja la fecha estimada pero sin zona, para poder borrarla del todo.
+ */
+async function soltarLaZonaDeLosPedidos(zonaId: number): Promise<number> {
+  return conPrisma(async (prisma) => {
+    const { count } = await prisma.pedidoB2B.updateMany({
+      where: { ProveedorTenantId: BigInt(entregaTienda!.proveedorTenantId), ZonaRepartoId: BigInt(zonaId) },
+      data: { ZonaRepartoId: null },
+    });
+    return count;
+  });
+}
+
+async function leerConfiguracionReparto(): Promise<ConfiguracionReparto & { hayZonas: boolean; tienePerfil: boolean }> {
+  return jsonOk(await proveedor.request.get(URL_CONFIGURACION));
+}
+
+/** Las zonas "E2E Zona" del proveedor, activas o no (de esta corrida o de una cortada). */
+async function zonasDeLaFase(): Promise<ZonaApi[]> {
+  const { data } = await jsonOk<{ data: ZonaApi[] }>(
+    await proveedor.request.get(
+      `${URL_ZONAS}?q=${encodeURIComponent(ZONA_E2E)}&incluirInactivos=true&limit=100`,
+    ),
+  );
+  return data.filter((z) => z.nombre === ZONA_E2E);
+}
+
+/** Desactiva y borra de verdad las zonas de la fase (por la API; los pedidos las sueltan antes). */
+async function borrarZonasDeLaFase() {
+  for (const z of await zonasDeLaFase()) {
+    if (!z.estaEliminado) {
+      const baja = await proveedor.request.delete(`${URL_ZONAS}?Id=${z.id}`);
+      expect(baja.status(), await baja.text()).toBe(200);
+    }
+    await soltarLaZonaDeLosPedidos(z.id);
+    const borrado = await proveedor.request.delete(`${URL_ZONAS}?Id=${z.id}&permanente=true`);
+    expect(borrado.status(), await borrado.text()).toBe(200);
+  }
+}
+
+async function leerPermiteRetiro(): Promise<boolean> {
+  const { perfil } = await jsonOk<{ perfil: { permiteRetiro: boolean } }>(
+    await proveedor.request.get("/api/portal-proveedor/perfil"),
+  );
+  return perfil.permiteRetiro;
+}
+
+async function fijarPermiteRetiro(permiteRetiro: boolean) {
+  const r = await proveedor.request.patch("/api/portal-proveedor/perfil", { data: { permiteRetiro } });
+  expect(r.status(), await r.text()).toBe(200);
+}
+
+/** Deja la configuración de reparto y el retiro como estaban antes de la fase. */
+async function restaurarConfiguracionDeReparto() {
+  if (!repartoOriginal) return;
+  const { configuracion, permiteRetiro } = repartoOriginal;
+  const r = await proveedor.request.put(URL_CONFIGURACION, { data: configuracion });
+  expect(r.status(), await r.text()).toBe(200);
+  if ((await leerPermiteRetiro()) !== permiteRetiro) await fijarPermiteRetiro(permiteRetiro);
+  repartoOriginal = null;
+}
+
+/** Zonas, configuración y retiro como estaban (red de seguridad del `afterAll` y paso de limpieza). */
+async function restaurarReparto() {
+  if (entregaTienda) await borrarZonasDeLaFase();
+  await restaurarConfiguracionDeReparto();
+}
+
+/** El cálculo de la fecha con lo que la fase cargó (la misma función que usa el servidor). */
+function calcularEsperado(ahora: Date, formaEntrega: FormaEntrega): ResultadoFechaEntrega {
+  expect(entregaTienda && zonaE2E, "la zona de la fase tiene que estar creada").toBeTruthy();
+  return calcularFechaEntrega({
+    ahora,
+    localidadId: entregaTienda!.localidadId,
+    formaEntrega,
+    zonas: [
+      {
+        id: zonaE2E!.id,
+        nombre: ZONA_E2E,
+        diasReparto: DIAS_REPARTO_E2E,
+        localidadIds: [entregaTienda!.localidadId],
+      },
+    ],
+    perfil: { horarioCorte: CORTE_E2E, diasPreparacion: PREPARACION_E2E, diasEntregaFueraZona: null },
+    fechasSinReparto: [],
+  });
+}
+
+/**
+ * Lo que puede haber calculado el servidor entre `desde` y ahora. Casi siempre es un solo valor; si la
+ * corrida cruza la medianoche o el corte hay dos, y cualquiera de los dos es correcto.
+ */
+function esperados<T>(desde: Date, formaEntrega: FormaEntrega, f: (r: ResultadoFechaEntrega) => T): T[] {
+  return [...new Set([desde, new Date()].map((ahora) => f(calcularEsperado(ahora, formaEntrega))))];
+}
+
+/** El pedido de la tienda con su `entrega` (`GET /api/marketplace/pedidos?Id=`). */
+const entregaDelPedidoTienda = async (id: number) =>
+  (await jsonOk<{ entrega: EntregaApi }>(await tienda.request.get(`/api/marketplace/pedidos?Id=${id}`)))
+    .entrega;
+
+/** El pedido del proveedor con su `entrega` (`GET /api/portal-proveedor/pedidos?Id=`). */
+const entregaDelPedidoProveedor = async (id: number) =>
+  (await jsonOk<{ entrega: EntregaApi }>(await proveedor.request.get(`/api/portal-proveedor/pedidos?Id=${id}`)))
+    .entrega;
+
+/** El carrito de la tienda con las galletitas listo en la pantalla del carrito (parte vacío). */
+async function armarCarritoDeGalletitas() {
+  await vaciarCarrito();
+  await agregarGalletitasAlCarrito(1);
+  await tienda.goto("/compras/marketplace/carrito");
+  const seccion = tienda.getByRole("region", { name: `Carrito de ${NOMBRE_PROVEEDOR}` });
+  await expect(seccion).toContainText(GALLETITAS.descripcion, { timeout: 30000 });
+  return seccion;
+}
+
 // ── La fase ──────────────────────────────────────────────────────────────────
 
 test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
@@ -894,6 +1146,9 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     // Red de seguridad (SPEC-PROV-005): aunque un paso haya fallado a mitad, no quedan
     // pedidos abiertos reservando stock ni la revisión de todos los pedidos prendida
     await restaurarEntornoDePedidos().catch(() => {});
+    // SPEC-PROV-007 (D15): sin la zona de la fase, con la configuración de reparto y el retiro como estaban
+    // (el resto de la fase y de la suite siguen "sin zonas", D6)
+    await restaurarReparto().catch(() => {});
     // SPEC-PROV-006: el stock y los días de vigencia del perfil vuelven a como estaban
     await restaurarStockDeLaVenta().catch(() => {});
     // y la caja del proveedor, si la abrió la fase y el paso de limpieza no llegó a cerrarla
@@ -2573,6 +2828,358 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     // La caja del proveedor, si la abrió la fase, se cierra
     await cerrarCajaSiLaAbrioLaFase();
     expect(cajaAbiertaPorLaFase).toBe(false);
+    await vaciarCarrito();
+  });
+
+  // ── Zonas de reparto y fecha de entrega (SPEC-PROV-007, D15) ───────────────
+
+  test("preparación del reparto: sin zonas ni pedidos abiertos, la localidad de la tienda a la vista y el retiro ofrecido", async () => {
+    test.setTimeout(240_000);
+
+    await restaurarEntornoDePedidos();
+    entregaTienda = await leerEntregaDeLaTienda();
+    zonaE2E = null;
+    pedidoConZona = null;
+    pedidoParaRetirar = null;
+
+    // La configuración y el retiro de antes. Si quedó una zona de la fase de una corrida cortada, la
+    // configuración leída puede venir sucia (el corte de la fase): se parte de la de fábrica
+    const restos = await zonasDeLaFase();
+    const configuracion = await leerConfiguracionReparto();
+    expect(configuracion.tienePerfil, "el proveedor E2E necesita su perfil comercial").toBe(true);
+    const sucia = restos.length > 0 || configuracion.horarioCorte === CORTE_E2E;
+    repartoOriginal = {
+      configuracion: {
+        horarioCorte: sucia ? null : configuracion.horarioCorte,
+        diasPreparacion: sucia ? 1 : configuracion.diasPreparacion,
+        diasEntregaFueraZona: sucia ? null : configuracion.diasEntregaFueraZona,
+        fechasSinReparto: configuracion.fechasSinReparto,
+      },
+      permiteRetiro: await leerPermiteRetiro(),
+    };
+
+    // D6: el proveedor E2E no tiene zonas (el resto de la fase corre sin ellas)
+    await borrarZonasDeLaFase();
+    const { data: activas } = await jsonOk<{ data: ZonaApi[] }>(
+      await proveedor.request.get(`${URL_ZONAS}?limit=100`),
+    );
+    expect(activas, "el proveedor E2E no debería tener zonas fuera de la fase").toHaveLength(0);
+    const { hayZonas } = await leerConfiguracionReparto();
+    expect(hayZonas).toBe(false);
+
+    // El retiro lo ofrece el proveedor mientras dura el paso (se restaura al final)
+    if (!repartoOriginal.permiteRetiro) await fijarPermiteRetiro(true);
+    expect(await leerPermiteRetiro()).toBe(true);
+  });
+
+  test("14.22 el proveedor crea 'E2E Zona' con todos los días y la localidad de la tienda; esa localidad ya no se puede elegir en otra zona", async () => {
+    test.setTimeout(240_000);
+    expect(entregaTienda, "la preparación del reparto tiene que haber corrido").not.toBeNull();
+    const { localidad, detalle, localidadId } = entregaTienda!;
+
+    await proveedor.goto("/portal-proveedor/reparto");
+    await expect(proveedor.getByRole("tab", { name: "Zonas" })).toHaveAttribute("aria-selected", "true", {
+      timeout: 30000,
+    });
+    const nueva = proveedor
+      .getByRole("button", { name: "Nueva zona", exact: true })
+      .filter({ visible: true })
+      .first();
+    await expect(nueva).toBeVisible({ timeout: 30000 });
+    await nueva.click();
+
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Nueva zona", { exact: true })).toBeVisible({ timeout: 15000 });
+    await modal.getByLabel("Nombre de la zona").fill(ZONA_E2E);
+    for (const dia of NOMBRES_DIA_E2E) {
+      await modal.locator("label").filter({ hasText: new RegExp(`^${dia}$`) }).click();
+      await expect(modal.getByRole("checkbox", { name: dia })).toBeChecked();
+    }
+    // La localidad de la tienda: se busca por nombre y se elige la de su departamento y provincia
+    await modal.getByLabel("Buscar localidad").fill(localidad);
+    const resultados = modal.getByRole("list", { name: "Resultados de la búsqueda" });
+    const opcion = resultados.getByRole("button").filter({ hasText: detalle }).first();
+    await expect(opcion).toBeVisible({ timeout: 30000 });
+    await opcion.click();
+    await expect(modal.getByText("Localidades de la zona (1)")).toBeVisible();
+
+    const guardado = esperarMetodo(proveedor, "POST", URL_ZONAS);
+    await modal.getByRole("button", { name: "Crear zona", exact: true }).click();
+    const r = await guardado;
+    expect(r.status(), await r.text()).toBe(201);
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+
+    // La fila de la tabla: el nombre, los siete días y su localidad
+    const filaZona = fila(proveedor, ZONA_E2E);
+    await expect(filaZona).toBeVisible({ timeout: 30000 });
+    await expect(filaZona).toContainText("1 localidad");
+    await expect(filaZona).toContainText("Lun");
+    await expect(filaZona).toContainText("Dom");
+
+    // Quedó guardada con los siete días y con esa localidad
+    const zonas = await zonasDeLaFase();
+    expect(zonas).toHaveLength(1);
+    zonaE2E = zonas[0];
+    expect(zonaE2E.estaEliminado).toBe(false);
+    expect(zonaE2E.diasReparto).toEqual(DIAS_REPARTO_E2E);
+    expect(zonaE2E.localidades.map((l) => l.id)).toEqual([localidadId]);
+
+    // Una localidad está en una sola zona: en otra zona nueva sale marcada y no se deja elegir
+    await nueva.click();
+    const otra = proveedor.getByRole("dialog");
+    await expect(otra.getByText("Nueva zona", { exact: true })).toBeVisible({ timeout: 15000 });
+    await otra.getByLabel("Buscar localidad").fill(localidad);
+    const ocupada = otra
+      .getByRole("list", { name: "Resultados de la búsqueda" })
+      .getByRole("button")
+      .filter({ hasText: detalle })
+      .first();
+    await expect(ocupada).toBeVisible({ timeout: 30000 });
+    await expect(ocupada).toContainText(`En la zona ${ZONA_E2E}`);
+    await expect(ocupada).toBeDisabled();
+    await otra.getByRole("button", { name: "Cancelar", exact: true }).click();
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+  });
+
+  test("14.23 en Configuración el proveedor pone corte 23:59 y preparación 1 y la vista previa dice la fecha", async () => {
+    test.setTimeout(240_000);
+    expect(zonaE2E, "14.22 tiene que haber creado la zona").not.toBeNull();
+    const { localidad, detalle } = entregaTienda!;
+
+    await proveedor.goto("/portal-proveedor/reparto");
+    const tab = proveedor.getByRole("tab", { name: "Configuración" });
+    await expect(tab).toBeVisible({ timeout: 30000 });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(proveedor.getByLabel("Horario de corte")).toBeVisible({ timeout: 30000 });
+    // Con una zona cargada, el aviso de "Cargá al menos una zona" (D13) ya no sale
+    await expect(
+      proveedor.getByText("Cargá al menos una zona para que tus clientes vean la fecha."),
+    ).toHaveCount(0);
+
+    await proveedor.getByLabel("Horario de corte").fill(CORTE_E2E);
+    await proveedor.getByLabel("Días de preparación").fill(String(PREPARACION_E2E));
+    const guardado = esperarMetodo(proveedor, "PUT", URL_CONFIGURACION);
+    await proveedor.getByRole("button", { name: "Guardar configuración", exact: true }).click();
+    const r = await guardado;
+    expect(r.status(), await r.text()).toBe(200);
+    await expect(proveedor.getByText("Configuración guardada").first()).toBeVisible({ timeout: 15000 });
+
+    const guardada = await leerConfiguracionReparto();
+    expect(guardada).toMatchObject({
+      horarioCorte: CORTE_E2E,
+      diasPreparacion: PREPARACION_E2E,
+      diasEntregaFueraZona: null,
+      hayZonas: true,
+    });
+
+    // Vista previa con la localidad de la tienda y la hora de ahora: la frase dice la fecha
+    const vista = proveedor.getByRole("region", { name: "Vista previa" });
+    await expect(vista).toBeVisible();
+    const inicio = new Date();
+    await vista.getByRole("combobox", { name: /Localidad del cliente/ }).fill(localidad);
+    const opcion = proveedor.getByRole("option").filter({ hasText: detalle }).first();
+    await expect(opcion).toBeVisible({ timeout: 30000 });
+    await opcion.click();
+    const fechas = esperados(inicio, "REPARTO", (e) => e.fecha);
+    await expect(vista.getByRole("status")).toContainText(`Un pedido de ${localidad} que entra hoy a las`, {
+      timeout: 30000,
+    });
+    const frase = (await vista.getByRole("status").innerText()).replace(/\s+/g, " ");
+    expect(
+      fechas.some((f) => f !== null && frase.includes(` llega el ${textoDia(f)}`)),
+      `la frase "${frase}" tiene que decir ${fechas.map((f) => f && textoDia(f)).join(" o ")}`,
+    ).toBe(true);
+    // Y lo que ve la tienda en el carrito
+    const textos = esperados(inicio, "REPARTO", (e) => textoCarrito(e));
+    expect(textos.some((t) => t !== null && frase.includes(t)), frase).toBe(true);
+
+    // Momentos fijos (hora Argentina), lejos de hoy y de cualquier fecha sin reparto: el corte es
+    // estricto. Un lunes a las 10 h entra ese día y llega el martes; a las 23:59 ya es del día siguiente
+    for (const [momento, cuando, llega] of [
+      ["2030-01-07T10:00", "el lunes 7/1 a las 10 h", "martes 8/1"],
+      ["2030-01-07T23:59", "el lunes 7/1 a las 23:59 h", "miércoles 9/1"],
+    ] as const) {
+      await vista.getByLabel("Momento del pedido").fill(momento);
+      await expect(vista.getByRole("status")).toContainText(
+        `Un pedido de ${localidad} que entra ${cuando} llega el ${llega}`,
+        { timeout: 30000 },
+      );
+    }
+  });
+
+  test("14.24 la tienda ve en el carrito 'Si pedís antes de las 23:59 h, te llega el …', envía el pedido y queda con esa fecha y esa zona", async () => {
+    test.setTimeout(300_000);
+    expect(zonaE2E, "14.22 tiene que haber creado la zona").not.toBeNull();
+
+    const inicio = new Date();
+    const seccion = await armarCarritoDeGalletitas();
+    // El texto de entrega va debajo del total: lo calcula el servidor con la misma función
+    const entrega = seccion.getByTestId("entrega-carrito");
+    await expect(entrega).toBeVisible({ timeout: 30000 });
+    const textoDelCarrito = (await entrega.innerText()).trim();
+    expect(
+      esperados(inicio, "REPARTO", (e) => textoCarrito(e)),
+      "el texto del carrito",
+    ).toContain(textoDelCarrito);
+    expect(textoDelCarrito).toMatch(/^(Si pedís antes de las 23:59 h, te llega el|Te llega el) /);
+
+    // Se envía y el pedido guarda la fecha y la zona (D8)
+    const pedido = await enviarPedidoDelCarrito();
+    pedidoConZona = pedido;
+    expect(pedido.estado).toBe("PENDIENTE");
+    const entregaApi = await entregaDelPedidoTienda(pedido.id);
+    const fechas = esperados(inicio, "REPARTO", (e) => e.fecha);
+    expect(entregaApi.fecha, "la fecha guardada").not.toBeNull();
+    expect(fechas).toContain(entregaApi.fecha);
+    expect(entregaApi.zonaId).toBe(zonaE2E!.id);
+    expect(entregaApi.zonaNombre).toBe(ZONA_E2E);
+    const textoEsperado = textoPedido({ fecha: entregaApi.fecha, formaEntrega: "REPARTO", zonaId: zonaE2E!.id });
+    expect(textoEsperado).toBe(`Entrega estimada: ${textoDia(entregaApi.fecha!)}`);
+    expect(entregaApi.texto).toBe(textoEsperado);
+    // Lo que dijo el carrito es la misma fecha que se guardó
+    expect(textoDelCarrito.endsWith(`e llega el ${textoDia(entregaApi.fecha!)}`)).toBe(true);
+
+    // El detalle de la tienda (donde cae después de enviar) muestra "Entrega estimada: …"
+    await expect(tienda.getByTestId("fecha-entrega-pedido")).toHaveText(textoEsperado!, { timeout: 30000 });
+
+    // Mis pedidos lo muestra en la columna "Entrega"
+    await tienda.goto("/compras/marketplace/pedidos");
+    await tienda.getByPlaceholder(/Buscar en esta página/).filter({ visible: true }).first().fill(pedido.numeroTexto);
+    const filaTienda = fila(tienda, pedido.numeroTexto);
+    await expect(filaTienda).toBeVisible({ timeout: 30000 });
+    await expect(filaTienda.getByTestId(`fecha-entrega-${pedido.id}`)).toHaveText(textoEsperado!);
+    await expect(filaTienda).toContainText("Entrega estimada: ");
+
+    // El proveedor lo ve en su bandeja con la fecha y la zona, y en el detalle
+    const filaProveedor = await filaEnLaBandeja("Pendientes", pedido.numeroTexto);
+    await expect(filaProveedor).toContainText(textoDia(entregaApi.fecha!));
+    await expect(filaProveedor).toContainText(ZONA_E2E);
+    expect(await entregaDelPedidoProveedor(pedido.id)).toMatchObject({
+      fecha: entregaApi.fecha,
+      zonaId: zonaE2E!.id,
+      zonaNombre: ZONA_E2E,
+      texto: textoEsperado,
+    });
+    await abrirDetalleDelProveedor(filaProveedor, pedido);
+    await expect(proveedor.getByText(textoEsperado!, { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await expect(proveedor.getByText("Zona de reparto", { exact: true })).toBeVisible();
+    await expect(proveedor.getByText(ZONA_E2E, { exact: true }).first()).toBeVisible();
+  });
+
+  test("14.25 la página del proveedor dice 'Reparte en tu zona: …' con los días y el corte de su zona", async () => {
+    test.setTimeout(150_000);
+    expect(zonaE2E, "14.22 tiene que haber creado la zona").not.toBeNull();
+
+    // La zona no depende de la hora: lo esperado sale de la misma función
+    const esperado = textoZonaTienda(calcularEsperado(new Date(), "REPARTO"));
+    expect(esperado).toBe(
+      "Reparte en tu zona: lunes, martes, miércoles, jueves, viernes, sábado y domingo · Corte 23:59 h",
+    );
+
+    const respuesta = esperarGet(
+      tienda,
+      `/api/marketplace/proveedores/${entregaTienda!.proveedorTenantId}`,
+    );
+    await tienda.goto(`/compras/marketplace/proveedores/${entregaTienda!.proveedorTenantId}`);
+    const r = await respuesta;
+    expect(r.status(), await r.text()).toBe(200);
+    expect(((await r.json()) as { repartoEnTuZona: string | null }).repartoEnTuZona).toBe(esperado);
+    await expect(tienda.getByRole("heading", { name: NOMBRE_PROVEEDOR })).toBeVisible({ timeout: 30000 });
+    await expect(tienda.getByTestId("reparto-en-tu-zona")).toHaveText(esperado!, { timeout: 30000 });
+  });
+
+  test("14.26 con retiro en el local, el carrito dice 'Listo para retirar en … desde …' y el pedido guarda la fecha sin zona", async () => {
+    test.setTimeout(300_000);
+    expect(zonaE2E, "14.22 tiene que haber creado la zona").not.toBeNull();
+    const { deposito } = entregaTienda!;
+
+    const inicio = new Date();
+    const seccion = await armarCarritoDeGalletitas();
+    const entrega = seccion.getByTestId("entrega-carrito");
+    await expect(entrega).toBeVisible({ timeout: 30000 });
+    // El proveedor ofrece retiro (lo prendió la preparación): "Lo retiro en {depósito}"
+    await seccion.getByRole("radio", { name: `Lo retiro en ${deposito}` }).check();
+    await expect(entrega).toContainText("Listo para retirar en", { timeout: 30000 });
+    const textoDelCarrito = (await entrega.innerText()).trim();
+    expect(
+      esperados(inicio, "RETIRO", (e) => textoCarrito(e, { sucursalRetiro: deposito })),
+      "el texto del retiro",
+    ).toContain(textoDelCarrito);
+    expect(textoDelCarrito).toMatch(new RegExp(`^Listo para retirar en ${deposito} desde el `));
+
+    const pedido = await enviarPedidoDelCarrito();
+    pedidoParaRetirar = pedido;
+    const entregaApi = await entregaDelPedidoTienda(pedido.id);
+    expect(entregaApi.fecha).not.toBeNull();
+    expect(esperados(inicio, "RETIRO", (e) => e.fecha)).toContain(entregaApi.fecha);
+    // El retiro no usa zona (D11)
+    expect(entregaApi.zonaId).toBeNull();
+    expect(entregaApi.zonaNombre).toBeNull();
+    const texto = `Para retirar desde el ${textoDia(entregaApi.fecha!)}`;
+    expect(entregaApi.texto).toBe(texto);
+    expect(textoDelCarrito).toBe(`Listo para retirar en ${deposito} desde el ${textoDia(entregaApi.fecha!)}`);
+    await expect(tienda.getByTestId("fecha-entrega-pedido")).toHaveText(texto, { timeout: 30000 });
+    // El proveedor lo ve en su bandeja: la fecha de retiro y ninguna zona
+    const filaProveedor = await filaEnLaBandeja("Pendientes", pedido.numeroTexto);
+    await expect(filaProveedor).toContainText(textoDia(entregaApi.fecha!));
+    expect(await entregaDelPedidoProveedor(pedido.id)).toMatchObject({ fecha: entregaApi.fecha, zonaId: null, texto });
+  });
+
+  test("limpieza del reparto: se cancelan los pedidos, se desactiva y se borra la zona y se restaura la configuración (el resto de la fase sigue sin zonas)", async () => {
+    test.setTimeout(300_000);
+    expect(zonaE2E, "14.22 tiene que haber creado la zona").not.toBeNull();
+    expect(pedidoConZona, "14.24 tiene que haber enviado el pedido").not.toBeNull();
+    expect(pedidoParaRetirar, "14.26 tiene que haber enviado el pedido").not.toBeNull();
+    const zona = zonaE2E!;
+
+    // La tienda cancela lo que envió la fase (libera la reserva de las galletitas)
+    expect(await cancelarPedidosAbiertos()).toBeGreaterThanOrEqual(2);
+    expect(await cancelarPedidosAbiertos()).toBe(0);
+    expect((await detalleDelPedido(pedidoConZona!.id)).estado).toBe("CANCELADO");
+    expect((await detalleDelPedido(pedidoParaRetirar!.id)).estado).toBe("CANCELADO");
+
+    // El proveedor desactiva la zona: se liberan sus localidades
+    await proveedor.goto("/portal-proveedor/reparto");
+    const filaZona = fila(proveedor, ZONA_E2E);
+    await expect(filaZona).toBeVisible({ timeout: 30000 });
+    await filaZona.getByRole("button", { name: `Desactivar ${ZONA_E2E}` }).click();
+    const confirmar = proveedor.getByRole("dialog");
+    await expect(confirmar).toContainText(/Se libera su localidad/, { timeout: 15000 });
+    const baja = esperarMetodo(proveedor, "DELETE", URL_ZONAS);
+    await confirmar.getByRole("button", { name: "Desactivar", exact: true }).click();
+    const r = await baja;
+    expect(r.status(), await r.text()).toBe(200);
+    expect(await r.json()).toMatchObject({ estaEliminado: true, localidadesLiberadas: 1 });
+    await expect(proveedor.getByText("Zona desactivada").first()).toBeVisible({ timeout: 15000 });
+    const { data: ocupadas } = await jsonOk<{ data: unknown[] }>(
+      await proveedor.request.get(`${URL_ZONAS}?localidades=ocupadas`),
+    );
+    expect(ocupadas).toHaveLength(0);
+
+    // Con un pedido que guardó la zona, el borrado definitivo se frena con un mensaje claro (FK Restrict)
+    const frenado = await proveedor.request.delete(`${URL_ZONAS}?Id=${zona.id}&permanente=true`);
+    expect(frenado.status()).toBe(409);
+    expect(await frenado.text()).toContain("hay pedidos que usan esta zona");
+    // Los pedidos de la fase (cancelados) sueltan la zona y entonces se borra de verdad
+    expect(await soltarLaZonaDeLosPedidos(zona.id)).toBe(1);
+    const borrado = await proveedor.request.delete(`${URL_ZONAS}?Id=${zona.id}&permanente=true`);
+    expect(borrado.status(), await borrado.text()).toBe(200);
+    expect(await zonasDeLaFase()).toHaveLength(0);
+
+    // La configuración y el retiro vuelven a como estaban
+    const original = repartoOriginal!;
+    await restaurarConfiguracionDeReparto();
+    const restaurada = await leerConfiguracionReparto();
+    expect(restaurada).toMatchObject({ ...original.configuracion, hayZonas: false });
+    expect(await leerPermiteRetiro()).toBe(original.permiteRetiro);
+
+    // D6: sin zonas, la tienda no ve fecha ni "Reparte en tu zona"
+    const pagina = await jsonOk<{ repartoEnTuZona: string | null }>(
+      await tienda.request.get(`/api/marketplace/proveedores/${entregaTienda!.proveedorTenantId}`),
+    );
+    expect(pagina.repartoEnTuZona).toBeNull();
+    zonaE2E = null;
     await vaciarCarrito();
   });
 });

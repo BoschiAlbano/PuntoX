@@ -250,6 +250,8 @@ describe("GET /api/portal-proveedor/pedidos: bandeja", () => {
         // En revisión no hay reserva (D11)
         reservaVenceEn: null,
         reservaVencida: false,
+        // R6: sin zonas no hay fecha de entrega
+        entrega: { fecha: null, zonaId: null, zonaNombre: null, texto: null },
       },
     ]);
 
@@ -690,6 +692,208 @@ describe("GET /api/portal-proveedor/pedidos?Id=: venta y reserva (SPEC-PROV-006)
       ComprobanteVenta: { select: expect.objectContaining({ Numero: true, FacturaElectronica: expect.anything() }) },
     });
     expect(select.Detalles.select).toMatchObject({ CantidadFacturada: true, AgregadoAlFacturar: true });
+  });
+});
+
+describe("GET /api/portal-proveedor/pedidos: fecha de entrega (SPEC-PROV-007)", () => {
+  const conFecha = (extra: Record<string, unknown> = {}) => ({
+    FechaEntregaEstimada: new Date("2026-12-11T00:00:00.000Z"),
+    ZonaRepartoId: 7n,
+    ZonaReparto: { Nombre: "Centro" },
+    ...extra,
+  });
+
+  it("cada fila de la bandeja trae la fecha, la zona y el texto", async () => {
+    db.pedidoB2B.count.mockResolvedValue(2);
+    db.pedidoB2B.findMany.mockResolvedValue([
+      fila(conFecha()),
+      fila({ Id: 12n, FormaEntrega: "RETIRO", ...conFecha({ ZonaRepartoId: null, ZonaReparto: null }) }),
+    ]);
+
+    const body = await (await GET(get())).json();
+
+    expect(body.data[0].entrega).toEqual({
+      fecha: "2026-12-11",
+      zonaId: 7,
+      zonaNombre: "Centro",
+      texto: "Entrega estimada: viernes 11/12",
+    });
+    expect(body.data[1].entrega).toEqual({
+      fecha: "2026-12-11",
+      zonaId: null,
+      zonaNombre: null,
+      texto: "Para retirar desde el viernes 11/12",
+    });
+  });
+
+  it("un reparto con fecha pero sin zona (fuera de zona) se marca aproximada", async () => {
+    db.pedidoB2B.count.mockResolvedValue(1);
+    db.pedidoB2B.findMany.mockResolvedValue([fila(conFecha({ ZonaRepartoId: null, ZonaReparto: null }))]);
+
+    const body = await (await GET(get())).json();
+
+    expect(body.data[0].entrega.texto).toBe("Entrega estimada: viernes 11/12 (aproximada)");
+  });
+
+  it("el select pide la fecha y el nombre de la zona", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+
+    await GET(get());
+
+    const select = db.pedidoB2B.findMany.mock.calls[0][0].select;
+    expect(select).toMatchObject({
+      FechaEntregaEstimada: true,
+      ZonaRepartoId: true,
+      ZonaReparto: { select: { Nombre: true } },
+    });
+  });
+
+  it("?zonaId= filtra por zona sin perder el comercio de la sesión", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+
+    const res = await GET(get("?zonaId=7&estado=PENDIENTE"));
+
+    expect(res.status).toBe(200);
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].where).toEqual({
+      ProveedorTenantId: T,
+      Estado: { in: ["PENDIENTE"] },
+      ZonaRepartoId: 7n,
+    });
+  });
+
+  it.each(["abc", "0", "-1", "1.5"])("?zonaId=%s no es un entero positivo: 400", async (zona) => {
+    const res = await GET(get(`?zonaId=${zona}`));
+
+    expect(res.status).toBe(400);
+    expect(db.pedidoB2B.findMany).not.toHaveBeenCalled();
+  });
+
+  it("?sortBy=fechaEntrega ordena por la fecha de entrega, los que no tienen al final", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+
+    await GET(get("?sortBy=fechaEntrega"));
+    await GET(get("?sortBy=fechaEntrega&sortOrder=desc"));
+
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].orderBy).toEqual([
+      { FechaEntregaEstimada: { sort: "asc", nulls: "last" } },
+      { FechaCreacion: "desc" },
+      { Id: "desc" },
+    ]);
+    expect(db.pedidoB2B.findMany.mock.calls[1][0].orderBy[0]).toEqual({
+      FechaEntregaEstimada: { sort: "desc", nulls: "last" },
+    });
+  });
+
+  it("sin sortBy el orden de siempre: el más nuevo primero", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+
+    await GET(get());
+
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].orderBy).toEqual([{ FechaCreacion: "desc" }, { Id: "desc" }]);
+  });
+
+  it("un orden inválido es 400", async () => {
+    expect((await GET(get("?sortBy=total"))).status).toBe(400);
+    expect((await GET(get("?sortBy=fechaEntrega&sortOrder=arriba"))).status).toBe(400);
+    expect(db.pedidoB2B.findMany).not.toHaveBeenCalled();
+  });
+
+  it("el detalle trae la entrega y la pide en el select", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle(conFecha()));
+    db.usuario.findMany.mockResolvedValue([]);
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.entrega).toEqual({
+      fecha: "2026-12-11",
+      zonaId: 7,
+      zonaNombre: "Centro",
+      texto: "Entrega estimada: viernes 11/12",
+    });
+    expect(db.pedidoB2B.findFirst.mock.calls[0][0].select).toMatchObject({
+      FechaEntregaEstimada: true,
+      ZonaReparto: { select: { Nombre: true } },
+    });
+  });
+
+  it("R6: el detalle sin zonas no tiene fecha", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle());
+    db.usuario.findMany.mockResolvedValue([]);
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.entrega).toEqual({ fecha: null, zonaId: null, zonaNombre: null, texto: null });
+  });
+});
+
+describe("GET /api/portal-proveedor/pedidos?Id=: textoAviso con la fecha (SPEC-PROV-007 D8)", () => {
+  const ENLACE = { Id: 1n, Token: "abcdefghijklmnopqrstuv", FechaCreacion: new Date(), Accesos: 0, UltimoAcceso: null };
+  const eventosFacturado = (extra: Array<{ Id: bigint; Accion: string }> = []) =>
+    [
+      { Id: 1n, Accion: "ENVIAR" },
+      { Id: 10n, Accion: "FACTURAR" },
+      ...extra,
+    ].map((e) => ({
+      ...e,
+      Fecha: new Date("2026-12-16T12:00:00Z"),
+      EstadoAnterior: null,
+      EstadoNuevo: null,
+      UsuarioId: null,
+      ComprobanteId: null,
+      RepartoId: null,
+      Detalle: null,
+      VisibleTienda: true,
+    }));
+
+  beforeEach(() => {
+    db.usuario.findMany.mockResolvedValue([]);
+    vi.mocked(obtenerEnlaceVigente).mockResolvedValue(ENLACE);
+  });
+
+  it("dice el día de entrega", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      facturado({
+        FechaEntregaEstimada: new Date("2026-12-15T00:00:00.000Z"),
+        Eventos: eventosFacturado(),
+      }),
+    );
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.textoAviso).toBe(
+      "Distribuidora Norte: tu pedido PED-000123 fue facturado. Llega el martes 15/12. Factura: http://localhost/c/abcdefghijklmnopqrstuv",
+    );
+  });
+
+  it("si la fecha se corrió al facturar, lo cuenta", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      facturado({
+        FechaEntregaEstimada: new Date("2026-12-17T00:00:00.000Z"),
+        Eventos: eventosFacturado([{ Id: 11n, Accion: "FECHA_ENTREGA" }]),
+      }),
+    );
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.textoAviso).toContain("Cambió la fecha de entrega: ahora llega el jueves 17/12.");
+  });
+
+  it("para retirar, desde el día en el depósito", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      facturado({
+        FormaEntrega: "RETIRO",
+        FechaEntregaEstimada: new Date("2026-12-15T00:00:00.000Z"),
+        Eventos: eventosFacturado(),
+      }),
+    );
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.textoAviso).toContain("Listo para retirar en Casa Central desde el martes 15/12.");
   });
 });
 

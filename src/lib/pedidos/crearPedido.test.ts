@@ -992,3 +992,310 @@ describe("ReservaVenceEn (SPEC-PROV-006, D11)", () => {
     expect(upd.data.ReservaVenceEn).toEqual(VENCE_EL_19);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Fecha de entrega (SPEC-PROV-007)
+// ---------------------------------------------------------------------------
+
+describe("fecha de entrega y zona (SPEC-PROV-007)", () => {
+  /** jueves 10/12/2026 a las 11 h en Argentina (14 h UTC), antes del corte de las 18 h. */
+  const JUEVES_11H = new Date("2026-12-10T14:00:00.000Z");
+  /** lunes 14/12/2026 a las 10 h en Argentina. */
+  const LUNES_10H = new Date("2026-12-14T13:00:00.000Z");
+  const dia = (texto: string) => new Date(`${texto}T00:00:00.000Z`);
+  const CENTRO = { Id: 7n, Nombre: "Centro", DiasReparto: [2, 5], LocalidadIds: [100n] };
+  const corte18 = { HorarioCorte: "18:00", DiasPreparacion: 1 };
+  const DEUDA = new Map([["9", { saldo: 85_000, vencido: 85_000, diasAtraso: 12, enEspera: 0 }]]);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(JUEVES_11H);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("enviarPedido (D8, R3)", () => {
+    it("guarda la fecha y la zona calculadas en el servidor, dentro de la misma transacción", async () => {
+      const db = dbConPedido({ zonas: [CENTRO], reparto: corte18 });
+
+      await enviarPedido(db, ENVIO);
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.FechaEntregaEstimada).toEqual(dia("2026-12-11"));
+      expect(data.ZonaRepartoId).toBe(7n);
+      expect(db.$transaction).toHaveBeenCalledTimes(1);
+      expect(db.zonaReparto.findMany.mock.calls[0][0].where).toEqual({ TenantId: 7n, EstaEliminado: false });
+    });
+
+    it("también si el pedido va a revisión", async () => {
+      estadoDeClientes.mockResolvedValue(DEUDA);
+      const db = dbConPedido({ zonas: [CENTRO], reparto: corte18 });
+
+      const r = await enviarPedido(db, ENVIO);
+
+      expect(r.enRevision).toBe(true);
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.FechaEntregaEstimada).toEqual(dia("2026-12-11"));
+      expect(data.ZonaRepartoId).toBe(7n);
+    });
+
+    it("la localidad sale de la sucursal de entrega si la tiene; si no, del cliente (D3)", async () => {
+      const conLocalidad = dbConPedido({
+        zonas: [CENTRO, { Id: 8n, Nombre: "Sur", DiasReparto: [1], LocalidadIds: [200n] }],
+        reparto: corte18,
+        sucursal: { Id: 4n, Nombre: "Depósito", Direccion: null, LocalidadId: 200n },
+      });
+      await enviarPedido(conLocalidad, ENVIO);
+      expect(conLocalidad.pedidoB2B.create.mock.calls[0][0].data.ZonaRepartoId).toBe(8n);
+
+      const sinLocalidad = dbConPedido({
+        zonas: [CENTRO, { Id: 8n, Nombre: "Sur", DiasReparto: [1], LocalidadIds: [200n] }],
+        reparto: corte18,
+        sucursal: { Id: 4n, Nombre: "Depósito", Direccion: null, LocalidadId: null },
+      });
+      await enviarPedido(sinLocalidad, ENVIO);
+      expect(sinLocalidad.pedidoB2B.create.mock.calls[0][0].data.ZonaRepartoId).toBe(7n);
+    });
+
+    it("un pedido para retirar guarda la fecha de retiro y ninguna zona (D11)", async () => {
+      const db = dbConPedido({
+        perfil: { ...PERFIL_BASE, PermiteRetiro: true },
+        zonas: [CENTRO],
+        reparto: corte18,
+      });
+
+      await enviarPedido(db, { ...ENVIO, formaEntrega: "RETIRO" });
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      // jueves 11 h: base jueves + 1 día de preparación
+      expect(data.FechaEntregaEstimada).toEqual(dia("2026-12-11"));
+      expect(data.ZonaRepartoId).toBeNull();
+    });
+
+    it("fuera de zona con días estimados: guarda la fecha aproximada sin zona", async () => {
+      const db = dbConPedido({
+        zonas: [CENTRO],
+        reparto: { ...corte18, DiasEntregaFueraZona: 5 },
+        localidadCliente: 300n,
+      });
+
+      await enviarPedido(db, ENVIO);
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.FechaEntregaEstimada).toEqual(dia("2026-12-15"));
+      expect(data.ZonaRepartoId).toBeNull();
+    });
+
+    it("R6: un proveedor sin zonas guarda el pedido sin fecha ni zona", async () => {
+      const db = dbConPedido();
+
+      await enviarPedido(db, ENVIO);
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.FechaEntregaEstimada).toBeNull();
+      expect(data.ZonaRepartoId).toBeNull();
+    });
+
+    it("R3: una fecha o zona que llegue en los parámetros se ignora", async () => {
+      const db = dbConPedido({ zonas: [CENTRO], reparto: corte18 });
+
+      await enviarPedido(db, {
+        ...ENVIO,
+        FechaEntregaEstimada: dia("2030-01-01"),
+        fechaEntrega: "2030-01-01",
+        ZonaRepartoId: 99n,
+      } as never);
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.FechaEntregaEstimada).toEqual(dia("2026-12-11"));
+      expect(data.ZonaRepartoId).toBe(7n);
+    });
+  });
+
+  describe("crearPedidoInterno (D3, D8)", () => {
+    const INTERNO = {
+      proveedorTenantId: 7,
+      usuarioId: 30,
+      clienteId: 9,
+      renglones: [{ articuloId: 10, cantidad: 5 }],
+      condicionPago: "CTA_CTE" as const,
+    };
+
+    it("guarda la fecha y la zona con la sucursal del vínculo", async () => {
+      const db = dbConPedido({
+        zonas: [CENTRO, { Id: 8n, Nombre: "Sur", DiasReparto: [1], LocalidadIds: [200n] }],
+        reparto: corte18,
+        sucursal: { Id: 4n, Nombre: "Depósito", Direccion: null, LocalidadId: 200n },
+      });
+
+      await crearPedidoInterno(db, INTERNO);
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.ZonaRepartoId).toBe(8n);
+      // jueves 11 h + 1 día de preparación → el primer lunes
+      expect(data.FechaEntregaEstimada).toEqual(dia("2026-12-14"));
+    });
+
+    it("un cliente sin PuntoX (sin vínculo) usa la localidad del cliente", async () => {
+      const db = dbConPedido({ vinculo: null, zonas: [CENTRO], reparto: corte18 });
+
+      await crearPedidoInterno(db, INTERNO);
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.SucursalEntregaId).toBeNull();
+      expect(data.ZonaRepartoId).toBe(7n);
+      expect(data.FechaEntregaEstimada).toEqual(dia("2026-12-11"));
+      // sin sucursal de entrega no se lee ninguna sucursal para la localidad
+      expect(db.sucursal.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("validar no calcula ni guarda nada", async () => {
+      const db = dbConPedido({ zonas: [CENTRO], reparto: corte18 });
+
+      await crearPedidoInterno(db, { ...INTERNO, validar: true });
+
+      expect(db.pedidoB2B.create).not.toHaveBeenCalled();
+      expect(db.zonaReparto.findMany).not.toHaveBeenCalled();
+    });
+
+    it("R6: sin zonas, sin fecha", async () => {
+      const db = dbConPedido();
+
+      await crearPedidoInterno(db, INTERNO);
+
+      const { data } = db.pedidoB2B.create.mock.calls[0][0];
+      expect(data.FechaEntregaEstimada).toBeNull();
+      expect(data.ZonaRepartoId).toBeNull();
+    });
+  });
+
+  describe("aceptarPedido (D12, R5)", () => {
+    const ACEPTAR = { pedidoId: 55, proveedorTenantId: 7, usuarioId: 40 };
+    const conFecha = (fecha: string) => ({
+      SucursalEntregaId: 4n,
+      PersonaClienteId: 9n,
+      FechaEntregaEstimada: dia(fecha),
+      ZonaRepartoId: 7n,
+    });
+
+    it("el pedido estuvo en revisión: la fecha guardada quedó atrás y se corre, con el hecho FECHA_ENTREGA", async () => {
+      vi.setSystemTime(LUNES_10H);
+      const db = dbConPedido({ zonas: [CENTRO], reparto: corte18 });
+      pedidoExistente(db, conFecha("2026-12-11"));
+
+      await aceptarPedido(db, ACEPTAR);
+
+      // 1.ª actualización: la aceptación; 2.ª: la fecha
+      expect(db.pedidoB2B.updateMany.mock.calls[0][0].data).toMatchObject({ Estado: "PENDIENTE" });
+      expect(db.pedidoB2B.updateMany.mock.calls[1][0].data).toEqual({
+        FechaEntregaEstimada: dia("2026-12-15"),
+        ZonaRepartoId: 7n,
+      });
+      const eventos = db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data);
+      expect(eventos.map((e) => e.Accion)).toEqual(["ACEPTAR", "FECHA_ENTREGA"]);
+      expect(eventos[1]).toMatchObject({ UsuarioId: 40, Detalle: "Del viernes 11/12 al martes 15/12" });
+      // sin notificación aparte: solo el "aceptado"
+      expect(notificarAdministradores).toHaveBeenCalledTimes(1);
+    });
+
+    it("R5: si la fecha nueva sería anterior, queda la guardada", async () => {
+      vi.setSystemTime(LUNES_10H);
+      const db = dbConPedido({ zonas: [CENTRO], reparto: corte18 });
+      pedidoExistente(db, conFecha("2026-12-18"));
+
+      await aceptarPedido(db, ACEPTAR);
+
+      expect(db.pedidoB2B.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data.Accion)).toEqual(["ACEPTAR"]);
+    });
+
+    it("R6: sin zonas no cambia nada", async () => {
+      const db = dbConPedido();
+      pedidoExistente(db);
+
+      await aceptarPedido(db, ACEPTAR);
+
+      expect(db.pedidoB2B.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data.Accion)).toEqual(["ACEPTAR"]);
+    });
+  });
+
+  describe("cambiarFormaEntrega (D11)", () => {
+    const CAMBIO = { pedidoId: 55, proveedorTenantId: 7, usuarioId: 40, formaEntrega: "RETIRO" as const };
+
+    /** Primero el pedido como lo lee el cambio; después, como queda ya con la forma nueva. */
+    function pedidoAntesYDespues(
+      db: ReturnType<typeof crearDbFalsa>,
+      despues: Record<string, unknown>,
+      formaAntes: "REPARTO" | "RETIRO" = "REPARTO",
+    ) {
+      const base = {
+        Id: 55n,
+        Estado: "PENDIENTE",
+        NumeroPedido: 123,
+        TiendaTenantId: 3n,
+        FormaEntrega: formaAntes,
+      };
+      db.pedidoB2B.findFirst.mockResolvedValueOnce(base).mockResolvedValue({
+        SucursalEntregaId: 4n,
+        PersonaClienteId: 9n,
+        ...despues,
+      });
+    }
+
+    it("de reparto a retiro: recalcula la fecha, saca la zona y deja el hecho FECHA_ENTREGA", async () => {
+      const db = dbConPedido({
+        perfil: { ...PERFIL_BASE, PermiteRetiro: true },
+        zonas: [CENTRO],
+        reparto: { HorarioCorte: "18:00", DiasPreparacion: 3 },
+      });
+      pedidoAntesYDespues(db, {
+        FormaEntrega: "RETIRO",
+        FechaEntregaEstimada: dia("2026-12-15"),
+        ZonaRepartoId: 7n,
+      });
+
+      await cambiarFormaEntrega(db, CAMBIO);
+
+      // jueves 11 h + 3 días de preparación = domingo 13 (el retiro no mira los días de reparto)
+      expect(db.pedidoB2B.updateMany.mock.calls[1][0].data).toEqual({
+        FechaEntregaEstimada: dia("2026-12-13"),
+        ZonaRepartoId: null,
+      });
+      const eventos = db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data);
+      expect(eventos.map((e) => e.Accion)).toEqual(["CAMBIAR_FORMA_ENTREGA", "FECHA_ENTREGA"]);
+      expect(eventos[1]).toMatchObject({ UsuarioId: 40, Detalle: "Del martes 15/12 al domingo 13/12" });
+    });
+
+    it("de retiro a reparto: recalcula con la zona del cliente, también hacia atrás", async () => {
+      const db = dbConPedido({ zonas: [CENTRO], reparto: corte18 });
+      pedidoAntesYDespues(
+        db,
+        { FormaEntrega: "REPARTO", FechaEntregaEstimada: dia("2026-12-13"), ZonaRepartoId: null },
+        "RETIRO",
+      );
+
+      await cambiarFormaEntrega(db, { ...CAMBIO, formaEntrega: "REPARTO" });
+
+      expect(db.pedidoB2B.updateMany.mock.calls[1][0].data).toEqual({
+        FechaEntregaEstimada: dia("2026-12-11"),
+        ZonaRepartoId: 7n,
+      });
+    });
+
+    it("R6: sin zonas, el cambio a reparto no deja fecha", async () => {
+      const db = dbConPedido();
+      pedidoAntesYDespues(
+        db,
+        { FormaEntrega: "REPARTO", FechaEntregaEstimada: null, ZonaRepartoId: null },
+        "RETIRO",
+      );
+
+      await cambiarFormaEntrega(db, { ...CAMBIO, formaEntrega: "REPARTO" });
+
+      expect(db.pedidoB2B.updateMany).toHaveBeenCalledTimes(1);
+      expect(db.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data.Accion)).toEqual(["CAMBIAR_FORMA_ENTREGA"]);
+    });
+  });
+});

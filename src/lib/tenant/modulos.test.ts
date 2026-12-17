@@ -166,8 +166,8 @@ describe("pasosOnboarding", () => {
 });
 
 describe("módulos de permisos por tipo", () => {
-  it("R8: la tienda obtiene los 16 módulos de siempre más marketplace (48 claves, sin vinculos, publicaciones ni pedidos_b2b)", () => {
-    const soloProveedor = ["vinculos", "publicaciones", "pedidos_b2b"];
+  it("R8: la tienda obtiene los 16 módulos de siempre más marketplace (48 claves, sin vinculos, publicaciones, pedidos_b2b ni reparto)", () => {
+    const soloProveedor = ["vinculos", "publicaciones", "pedidos_b2b", "reparto"];
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
     expect(modulos).toEqual([
       ...PERMISSION_MODULES.filter((m) => !soloProveedor.includes(m)),
@@ -177,20 +177,23 @@ describe("módulos de permisos por tipo", () => {
     expect(modulos).not.toContain("vinculos");
     expect(modulos).not.toContain("publicaciones");
     expect(modulos).not.toContain("pedidos_b2b");
+    expect(modulos).not.toContain("reparto");
     expect(clavesDeTipo("TIENDA")).toEqual(
       ALL_PERMISSIONS.filter(
         (c) =>
           !c.startsWith("vinculos:") &&
           !c.startsWith("publicaciones:") &&
-          !c.startsWith("pedidos_b2b:"),
+          !c.startsWith("pedidos_b2b:") &&
+          !c.startsWith("reparto:"),
       ),
     );
     expect(clavesDeTipo("TIENDA")).toHaveLength(48);
   });
 
-  it("D11/D12/PD10: el proveedor ve vinculos, publicaciones y pedidos_b2b, y no marketplace (54 claves)", () => {
+  it("D10/D11/D12/PD10: el proveedor ve vinculos, publicaciones, pedidos_b2b y reparto, y no marketplace (57 claves)", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
-    expect(modulos).toHaveLength(19);
+    expect(modulos).toHaveLength(20);
+    expect(modulos).toContain("reparto");
     expect(modulos).toContain("vinculos");
     expect(modulos).toContain("publicaciones");
     expect(modulos).toContain("pedidos_b2b");
@@ -198,7 +201,7 @@ describe("módulos de permisos por tipo", () => {
     expect(clavesDeTipo("PROVEEDOR")).toEqual(
       ALL_PERMISSIONS.filter((c) => !c.startsWith("marketplace:")),
     );
-    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(54);
+    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(57);
   });
 
   it("un tipo inválido obtiene lo de la tienda", () => {

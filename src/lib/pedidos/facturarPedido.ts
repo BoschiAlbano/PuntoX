@@ -14,6 +14,9 @@
  * - `textoAvisoFactura()` y `textoCambiosFactura()`: los textos del aviso (también los usan
  *   "Compartir aviso" y la tarea diaria).
  *
+ * Fecha de entrega (SPEC-PROV-007, D8, R5): `alConfirmar` recalcula la fecha del pedido con la
+ * hora de la factura, solo para adelante, y el aviso de facturado dice el día de entrega.
+ *
  * No se re-exporta desde `index.ts`: depende de la base, del link público y de las
  * notificaciones; lo importan directo las rutas y la tarea diaria.
  */
@@ -31,6 +34,8 @@ import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import type { CreateComprobanteData } from "@/lib/services/comprobantes";
+import { correrFechaSiHaceFalta, fechaDeDb } from "@/lib/reparto/contexto";
+import { textoDia } from "@/lib/reparto/fechaEntrega";
 import { nombreCliente } from "@/lib/vinculos/nombreCliente";
 import type { OpcionesCrearVenta, TransaccionVenta } from "@/lib/ventas/crearVenta";
 import {
@@ -69,9 +74,13 @@ const TIPOS_DE_PEDIDO: readonly number[] = [
 // ---------------------------------------------------------------------------
 
 /**
- * Texto del aviso de factura (D10, D17). Hasta la spec 10 no hay fecha de entrega:
- * - reparto: "Tu pedido PED-000123 fue facturado. Te avisamos el día de entrega";
- * - retiro: "Tu pedido PED-000123 fue facturado. Listo para retirar en Casa Central".
+ * Texto del aviso de factura (D10, D17; SPEC-PROV-007 D8, corrección 2). Con la fecha de entrega:
+ * - reparto: "Tu pedido PED-000123 fue facturado. Llega el martes 15/12";
+ * - reparto y la fecha se corrió al facturar: "… Cambió la fecha de entrega: ahora llega el jueves 17/12";
+ * - retiro: "… Listo para retirar en Casa Central desde el martes 15/12".
+ * Sin fecha (proveedor sin zonas, o fuera de zona sin días estimados), como antes:
+ * - reparto: "… Te avisamos el día de entrega";
+ * - retiro: "… Listo para retirar en Casa Central".
  *
  * Con `proveedorNombre` arranca con el comercio ("Distribuidora Norte: tu pedido…"), para
  * "Compartir aviso" por WhatsApp a un cliente que no usa PuntoX.
@@ -82,16 +91,41 @@ export function textoAvisoFactura(params: {
   /** Sucursal donde se retira (el depósito del pedido). */
   sucursalNombre?: string | null;
   proveedorNombre?: string | null;
+  /** Día de entrega o de retiro "AAAA-MM-DD"; `null` o ausente si el pedido no tiene fecha. */
+  fechaEntrega?: string | null;
+  /** `true` si la fecha se corrió al facturar (D8). */
+  fechaCambio?: boolean;
 }): string {
   const proveedor = params.proveedorNombre?.trim();
   const inicio = proveedor
     ? `${proveedor}: tu pedido ${params.numeroTexto} fue facturado`
     : `Tu pedido ${params.numeroTexto} fue facturado`;
+  const dia = params.fechaEntrega ? textoDia(params.fechaEntrega) : null;
   if (params.formaEntrega === "RETIRO") {
-    const lugar = params.sucursalNombre?.trim();
-    return `${inicio}. Listo para retirar en ${lugar || "el local"}`;
+    const lugar = params.sucursalNombre?.trim() || "el local";
+    if (!dia) return `${inicio}. Listo para retirar en ${lugar}`;
+    return params.fechaCambio
+      ? `${inicio}. Cambió la fecha: listo para retirar en ${lugar} desde el ${dia}`
+      : `${inicio}. Listo para retirar en ${lugar} desde el ${dia}`;
   }
-  return `${inicio}. Te avisamos el día de entrega`;
+  if (!dia) return `${inicio}. Te avisamos el día de entrega`;
+  return params.fechaCambio
+    ? `${inicio}. Cambió la fecha de entrega: ahora llega el ${dia}`
+    : `${inicio}. Llega el ${dia}`;
+}
+
+/**
+ * ¿La fecha de entrega se corrió al facturar? (D8). `alConfirmar` deja el hecho `FACTURAR` y,
+ * si corrió la fecha, un `FECHA_ENTREGA` después: se mira en el historial si hay uno posterior
+ * al último `FACTURAR` (por orden de Id, que no depende de relojes).
+ */
+export function huboCorrimientoAlFacturar(
+  eventos: ReadonlyArray<{ Id: bigint | number; Accion: string }>,
+): boolean {
+  const ordenados = [...eventos].sort((a, b) => (BigInt(a.Id) < BigInt(b.Id) ? -1 : 1));
+  const ultimaFactura = ordenados.map((e) => e.Accion).lastIndexOf("FACTURAR");
+  if (ultimaFactura === -1) return false;
+  return ordenados.slice(ultimaFactura + 1).some((e) => e.Accion === "FECHA_ENTREGA");
 }
 
 /** Un renglón del pedido frente a lo que se facturó. */
@@ -424,6 +458,16 @@ export async function prepararVentaPedido(
           : {}),
       },
     });
+
+    // SPEC-PROV-007 D8, R5: con la hora de la factura la fecha de entrega puede correrse, pero
+    // solo para adelante. Queda el hecho FECHA_ENTREGA (después de FACTURAR) y el aviso lo lee.
+    await correrFechaSiHaceFalta(tx, {
+      pedidoId,
+      proveedorTenantId: tenantId,
+      usuarioId,
+      soloAdelante: true,
+      ahora,
+    });
   };
 
   return {
@@ -495,6 +539,7 @@ export async function avisarFactura(
         NumeroPedido: true,
         TiendaTenantId: true,
         FormaEntrega: true,
+        FechaEntregaEstimada: true,
         ComprobanteVentaId: true,
         AvisoFacturaPendiente: true,
         UsuarioFacturacionId: true,
@@ -531,6 +576,19 @@ export async function avisarFactura(
     }
 
     const numeroTexto = formatearNumeroPedido(pedido.NumeroPedido);
+
+    // SPEC-PROV-007 D8: el aviso dice el día de entrega; si se corrió al facturar, lo cuenta.
+    // Sin fecha (R6) no hace falta mirar el historial.
+    const fechaEntrega = fechaDeDb(pedido.FechaEntregaEstimada);
+    const fechaCambio = fechaEntrega
+      ? huboCorrimientoAlFacturar(
+          await db.pedidoB2BEvento.findMany({
+            where: { TenantId: tenantId, PedidoId: pedidoId, Accion: { in: ["FACTURAR", "FECHA_ENTREGA"] } },
+            select: { Id: true, Accion: true },
+          }),
+        )
+      : false;
+
     let tiendaNotificada = false;
     if (pedido.TiendaTenantId !== null) {
       const cambios = textoCambiosFactura(
@@ -549,6 +607,8 @@ export async function avisarFactura(
             numeroTexto,
             formaEntrega: pedido.FormaEntrega,
             sucursalNombre: pedido.Deposito.Nombre,
+            fechaEntrega,
+            fechaCambio,
           }),
           cambios,
           url: urlFactura(token, params.origen),

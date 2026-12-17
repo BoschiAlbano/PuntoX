@@ -6,6 +6,8 @@
  *   Con `?Id=` devuelve el detalle: renglones (pedido, reservado, a reponer, facturado),
  *   estado, la factura (SPEC-PROV-006 D10) y la línea de tiempo con solo los eventos
  *   `VisibleTienda`, sin nombres de empleados. Nunca expone quién facturó ni notas internas.
+ *   Lista y detalle suman `entrega: { fecha, zonaId, zonaNombre, texto }` (SPEC-PROV-007, D8, D11):
+ *   la fecha estimada de entrega (o de retiro) que calculó el servidor; todo `null` sin zonas.
  * - POST: envía el pedido (`enviarPedido`).
  * - PATCH: `{ id, accion: "CANCELAR" }` cancela un pedido de la tienda (`cancelarPedido`).
  *
@@ -30,6 +32,7 @@ import {
   SELECT_COMPROBANTE_PEDIDO,
   tipoDeLaFactura,
 } from "@/lib/pedidos/facturaDelPedido";
+import { entregaDelPedido, SELECT_ENTREGA_PEDIDO } from "@/lib/pedidos/entrega";
 import { formatearNumeroPedido } from "@/lib/pedidos/numero";
 import {
   enviarPedidoSchema,
@@ -86,6 +89,8 @@ function textoEvento(accion: AccionPedidoB2B, origen: OrigenPedidoB2B, proveedor
       return "Cancelaste el pedido";
     case "FACTURAR":
       return `${proveedor} facturó el pedido`;
+    case "FECHA_ENTREGA":
+      return `${proveedor} cambió la fecha de entrega`;
     default:
       return `${proveedor}: ${accion.toLowerCase().replace(/_/g, " ")}`;
   }
@@ -136,6 +141,7 @@ export async function GET(req: NextRequest) {
           FechaAceptacion: true,
           ReservaVencida: true,
           AvisoFacturaPendiente: true,
+          ...SELECT_ENTREGA_PEDIDO,
           ComprobanteVenta: { select: SELECT_COMPROBANTE_PEDIDO },
           SucursalEntrega: { select: { Id: true, Nombre: true, Direccion: true } },
           Deposito: { select: { Id: true, Nombre: true, Direccion: true } },
@@ -222,6 +228,7 @@ export async function GET(req: NextRequest) {
         fechaCreacion: pedido.FechaCreacion,
         fechaAceptacion: pedido.FechaAceptacion,
         reservaVencida: reservaVencida(pedido),
+        entrega: entregaDelPedido(pedido),
         factura,
         sucursalEntrega: pedido.SucursalEntrega
           ? {
@@ -280,6 +287,7 @@ export async function GET(req: NextRequest) {
           MotivoRechazo: true,
           FechaCreacion: true,
           ReservaVencida: true,
+          ...SELECT_ENTREGA_PEDIDO,
           Detalles: {
             select: {
               CantidadPedida: true,
@@ -310,6 +318,7 @@ export async function GET(req: NextRequest) {
       total: Number(f.Total),
       cantidadRenglones: f.Detalles.length,
       reservaVencida: reservaVencida(f),
+      entrega: entregaDelPedido(f),
       hayAReponer: f.Detalles.some((d) => reservaDelRenglon(f.Estado, d).aReponer > 0),
       fechaCreacion: f.FechaCreacion,
     }));

@@ -111,6 +111,31 @@ describe("MisPedidos", () => {
     expect(within(fila2).getByText("$1.500,50")).toBeInTheDocument();
   });
 
+  it("muestra la fecha estimada de entrega o de retiro junto a la forma de entrega (SPEC-PROV-007)", async () => {
+    simularApi(
+      rutaPedidos(
+        lista([
+          pedidoFila(1, {
+            entrega: { fecha: "2026-12-11", zonaId: 4, zonaNombre: "Centro", texto: "Entrega estimada: viernes 11/12" },
+          }),
+          pedidoFila(2, {
+            formaEntrega: "RETIRO",
+            entrega: { fecha: "2026-12-15", zonaId: null, zonaNombre: null, texto: "Para retirar desde el martes 15/12" },
+          }),
+          pedidoFila(3),
+        ]),
+      ),
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+
+    expect(await screen.findByTestId("fecha-entrega-1")).toHaveTextContent("Entrega estimada: viernes 11/12");
+    expect(within(screen.getByTestId("fila-1")).getByText("Reparto")).toBeInTheDocument();
+    expect(screen.getByTestId("fecha-entrega-2")).toHaveTextContent("Para retirar desde el martes 15/12");
+    // Sin fecha (sin zonas) no se muestra nada
+    expect(screen.queryByTestId("fecha-entrega-3")).toBeNull();
+  });
+
   it("un pedido rechazado muestra el motivo y uno con artículos a reponer lo avisa", async () => {
     simularApi(
       rutaPedidos(

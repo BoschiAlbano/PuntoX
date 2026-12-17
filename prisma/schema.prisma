@@ -33,6 +33,12 @@ model PerfilProveedor {
   PermiteRetiro              Boolean  @default(false)
   /// Días que dura la reserva de un pedido; 0 = no vence (SPEC-PROV-006 D11)
   DiasVigenciaReserva        Int      @default(3)
+  /// Reparto (SPEC-PROV-007): "HH:mm" en hora Argentina; vacío = sin corte
+  HorarioCorte               String?  @db.VarChar(5)
+  /// Días corridos de preparación
+  DiasPreparacion            Int      @default(1)
+  /// Días estimados fuera de zona; vacío = no se estima
+  DiasEntregaFueraZona       Int?
   FechaActualizacion         DateTime @updatedAt
   Tenant                     Tenant   @relation(fields: [TenantId], references: [Id])
   DepositoPedidos            Sucursal @relation(fields: [DepositoPedidosId], references: [Id])
@@ -256,9 +262,12 @@ model Sucursal {
   /// Indica si la sucursal estÃ¡ activa para operaciones
   EstaActiva                Boolean              @default(true)
   EstaEliminado             Boolean              @default(false)
+  /// Localidad de la sucursal (opcional; SPEC-PROV-007 D3)
+  LocalidadId               BigInt?
   FechaCreacion             DateTime             @default(now())
   FechaActualizacion        DateTime             @updatedAt
   // Relaciones
+  Localidad                 Localidad?           @relation(fields: [LocalidadId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   Tenant                    Tenant               @relation(fields: [TenantId], references: [Id])
   ArticulosStock            ArticuloStock[]
   AuditoriaEmpleados        AuditoriaEmpleado[]
@@ -964,13 +973,15 @@ model Departamento {
 /// Localidades (ciudad/pueblo).
 /// Estas sÃ­ las puede crear el cliente desde el sistema.
 model Localidad {
-  Id             BigInt          @id @default(autoincrement())
+  Id             BigInt                 @id @default(autoincrement())
   DepartamentoId BigInt
-  Descripcion    String          @db.VarChar(250)
-  EstaEliminado  Boolean         @default(false)
+  Descripcion    String                 @db.VarChar(250)
+  EstaEliminado  Boolean                @default(false)
   Configuracion  Configuracion[]
-  Departamento   Departamento    @relation(fields: [DepartamentoId], references: [Id], onUpdate: NoAction)
+  Departamento   Departamento           @relation(fields: [DepartamentoId], references: [Id], onUpdate: NoAction)
   Persona        Persona[]
+  Sucursales     Sucursal[]
+  ZonasReparto   ZonaRepartoLocalidad[]
   Proveedor      Proveedor[]
 }
 
@@ -2181,6 +2192,10 @@ model PedidoB2B {
   /// SPEC-PROV-006: vencimiento de la reserva (null = no vence)
   ReservaVenceEn        DateTime?
   ReservaVencida        Boolean               @default(false)
+  /// SPEC-PROV-007: fecha estimada de entrega o de retiro y zona
+  FechaEntregaEstimada  DateTime?             @db.Date
+  ZonaRepartoId         BigInt?
+  ZonaReparto           ZonaReparto?          @relation(fields: [ZonaRepartoId], references: [Id], onDelete: Restrict)
   ComprobanteVentaId    BigInt?               @unique
   FechaFacturacion      DateTime?
   UsuarioFacturacionId  BigInt?
@@ -2199,6 +2214,7 @@ model PedidoB2B {
   @@index([ProveedorTenantId, Estado])
   @@index([TiendaTenantId, Estado])
   @@index([PersonaClienteId])
+  @@index([ProveedorTenantId, ZonaRepartoId, FechaEntregaEstimada])
   @@index([Estado, ReservaVencida, ReservaVenceEn])
 }
 
@@ -2229,6 +2245,43 @@ model DetallePedidoB2B {
 }
 
 /// Historial del pedido (SPEC-PROV-005 D19). No se edita ni se borra.
+/// Zona de reparto del proveedor (SPEC-PROV-007 D1)
+model ZonaReparto {
+  Id            BigInt                 @id @default(autoincrement())
+  TenantId      BigInt
+  Nombre        String                 @db.VarChar(100)
+  /// Días de reparto: 1 = lunes … 7 = domingo
+  DiasReparto   Int[]
+  EstaEliminado Boolean                @default(false)
+  Localidades   ZonaRepartoLocalidad[]
+  Pedidos       PedidoB2B[]
+
+  @@index([TenantId])
+}
+
+/// Localidad de una zona: una localidad está en una sola zona del proveedor (D1, R4)
+model ZonaRepartoLocalidad {
+  Id          BigInt      @id @default(autoincrement())
+  TenantId    BigInt
+  ZonaId      BigInt
+  LocalidadId BigInt
+  Zona        ZonaReparto @relation(fields: [ZonaId], references: [Id], onDelete: Restrict)
+  Localidad   Localidad   @relation(fields: [LocalidadId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([TenantId, LocalidadId])
+  @@index([ZonaId])
+}
+
+/// Día sin reparto ni retiro del proveedor: feriado, vacaciones (D2, Q6)
+model FechaSinReparto {
+  Id       BigInt   @id @default(autoincrement())
+  TenantId BigInt
+  Fecha    DateTime @db.Date
+  Motivo   String?  @db.VarChar(100)
+
+  @@unique([TenantId, Fecha])
+}
+
 model PedidoB2BEvento {
   Id             BigInt           @id @default(autoincrement())
   /// El proveedor

@@ -52,6 +52,7 @@ export const carritoValidado = (
   ofreceRetiro: false,
   deposito: null,
   sucursalEntregaId: 1,
+  entrega: { fecha: null, tipo: "SIN_ZONAS", texto: null, zonaNombre: null },
   ...extra,
 });
 
@@ -90,6 +91,7 @@ export const pedidoFila = (
   hayAReponer: false,
   reservaVencida: false,
   fechaCreacion: "2026-12-16T15:00:00.000Z",
+  entrega: { fecha: null, zonaId: null, zonaNombre: null, texto: null },
   ...extra,
 });
 

@@ -20,6 +20,7 @@ import {
 import { AlertTriangle, Building2, MapPin, Phone, Star, Wallet } from "lucide-react";
 import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
+import { SelectorLocalidad } from "@/components/marketplace/SelectorLocalidad";
 
 type Modalidad = "TURNO_UNICO" | "COMPARTIDA" | "POR_USUARIO";
 
@@ -52,6 +53,19 @@ interface Sucursal {
   /** La que rige hoy en la sucursal. */
   modalidadCajaEfectiva?: Modalidad;
   modalidadHeredada?: boolean;
+  /** Localidad de entrega (opcional), con su departamento y provincia para mostrarla. */
+  localidadId?: number | null;
+  localidad?: {
+    id: number;
+    nombre: string;
+    departamento?: string | null;
+    provincia?: string | null;
+  } | null;
+}
+
+/** "Quilmes, Quilmes, Buenos Aires": la localidad con su departamento y provincia. */
+function textoLocalidad(l: NonNullable<Sucursal["localidad"]>): string {
+  return [l.nombre, l.departamento, l.provincia].filter(Boolean).join(", ");
 }
 
 interface SucursalFormProps {
@@ -76,6 +90,8 @@ export default function SucursalForm({
     esPrincipal: false,
     estaActiva: true,
   });
+  /** Localidad de entrega elegida (`null` = sin localidad). */
+  const [localidadId, setLocalidadId] = useState<number | null>(null);
   /** HEREDAR (usa la del comercio) o una modalidad propia. */
   const [modalidadSel, setModalidadSel] = useState<string>(HEREDAR);
   /** Mensaje del 409 por caja abierta: bloquea guardar hasta cambiar la elección. */
@@ -97,6 +113,7 @@ export default function SucursalForm({
         estaActiva: sucursal.estaActiva ?? true,
       });
       setModalidadSel(sucursal.modalidadCajaPropia ?? HEREDAR);
+      setLocalidadId(sucursal.localidadId ?? null);
     } else {
       setFormData({
         nombre: "",
@@ -106,8 +123,16 @@ export default function SucursalForm({
         estaActiva: true,
       });
       setModalidadSel(HEREDAR);
+      setLocalidadId(null);
     }
   }, [sucursal, isOpen]);
+
+  const localidadInicial = sucursal?.localidadId ?? null;
+  // El selector solo conoce el id: el nombre se muestra mientras sea la localidad guardada.
+  const localidadGuardada =
+    localidadId !== null && localidadId === localidadInicial
+      ? (sucursal?.localidad ?? null)
+      : null;
 
   const modalidadInicial = sucursal?.modalidadCajaPropia ?? null;
   const modalidadElegida =
@@ -143,12 +168,17 @@ export default function SucursalForm({
       // cambio de nombre o teléfono nunca choca con una caja abierta.
       const incluirModalidad = !sucursal || modalidadElegida !== modalidadInicial;
 
+      // Al editar, la localidad solo se manda si cambió (null la quita), así una
+      // localidad dada de baja del catálogo no impide guardar otros cambios.
+      const incluirLocalidad = !sucursal || localidadId !== localidadInicial;
+
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...formData,
           ...(incluirModalidad ? { modalidadCaja: modalidadElegida } : {}),
+          ...(incluirLocalidad ? { localidadId } : {}),
         }),
       });
 
@@ -297,6 +327,49 @@ export default function SucursalForm({
                     <Phone size={18} className="text-slate-400 mr-1" />
                   }
                 />
+              </div>
+
+              <div className="flex flex-col gap-3 p-4 rounded-2xl bg-slate-50/50 border border-slate-100 transition-all hover:bg-white hover:shadow-sm">
+                <div className="flex gap-3 items-center">
+                  <div className="p-2 rounded-xl bg-blue-50 text-[#0066ff]">
+                    <MapPin size={20} />
+                  </div>
+                  <div className="flex flex-col flex-1 min-w-0">
+                    <p className="text-sm font-bold text-slate-700">
+                      Localidad{" "}
+                      <span className="text-[11px] font-medium text-slate-400">
+                        (opcional)
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      Tus proveedores la usan para calcular cuándo te entregan
+                    </p>
+                  </div>
+                </div>
+                <SelectorLocalidad
+                  label="Localidad de la sucursal"
+                  value={localidadId}
+                  onChange={setLocalidadId}
+                />
+                {localidadGuardada && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                    <span className="truncate">
+                      Localidad actual:{" "}
+                      <span className="font-bold">
+                        {textoLocalidad(localidadGuardada)}
+                      </span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="light"
+                      color="danger"
+                      onPress={() => setLocalidadId(null)}
+                      isDisabled={isSaving}
+                    >
+                      Quitar localidad
+                    </Button>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between p-4 rounded-2xl bg-slate-50/50 border border-slate-100 transition-all hover:bg-white hover:shadow-sm">

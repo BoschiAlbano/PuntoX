@@ -824,3 +824,100 @@ describe("PATCH (cancelar)", () => {
     expect(cancelarPedido).not.toHaveBeenCalled();
   });
 });
+
+describe("fecha de entrega en Mis pedidos (SPEC-PROV-007)", () => {
+  const conFecha = (extra: Record<string, unknown> = {}) => ({
+    FechaEntregaEstimada: new Date("2026-12-11T00:00:00.000Z"),
+    ZonaRepartoId: 7n,
+    ZonaReparto: { Nombre: "Centro" },
+    ...extra,
+  });
+
+  it("la lista trae la fecha, la zona y el texto, y los pide en el select", async () => {
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([fila(conFecha())] as never);
+
+    const { data } = await (await GET(getReq())).json();
+
+    expect(data[0].entrega).toEqual({
+      fecha: "2026-12-11",
+      zonaId: 7,
+      zonaNombre: "Centro",
+      texto: "Entrega estimada: viernes 11/12",
+    });
+    expect(vi.mocked(prisma.pedidoB2B.findMany).mock.calls[0][0]?.select).toMatchObject({
+      FechaEntregaEstimada: true,
+      ZonaRepartoId: true,
+      ZonaReparto: { select: { Nombre: true } },
+    });
+  });
+
+  it("un pedido para retirar dice 'Para retirar desde …'", async () => {
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([
+      fila(conFecha({ FormaEntrega: "RETIRO", ZonaRepartoId: null, ZonaReparto: null })),
+    ] as never);
+
+    const { data } = await (await GET(getReq())).json();
+
+    expect(data[0].entrega).toMatchObject({ texto: "Para retirar desde el viernes 11/12", zonaId: null });
+  });
+
+  it("R6: sin zonas no hay fecha ni texto", async () => {
+    const { data } = await (await GET(getReq())).json();
+
+    expect(data[0].entrega).toEqual({ fecha: null, zonaId: null, zonaNombre: null, texto: null });
+  });
+
+  it("el detalle trae la entrega", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(detalleGuardado(conFecha()) as never);
+
+    const json = await (await GET(getReq("?Id=100"))).json();
+
+    expect(json.entrega).toEqual({
+      fecha: "2026-12-11",
+      zonaId: 7,
+      zonaNombre: "Centro",
+      texto: "Entrega estimada: viernes 11/12",
+    });
+    expect(vi.mocked(prisma.pedidoB2B.findFirst).mock.calls[0][0]?.select).toMatchObject({
+      FechaEntregaEstimada: true,
+      ZonaReparto: { select: { Nombre: true } },
+    });
+  });
+
+  it("el cambio de fecha se ve en la línea de tiempo con su detalle", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({
+        Eventos: [
+          { Id: 1n, Fecha: FECHA, Accion: "ENVIAR", EstadoNuevo: "PENDIENTE", Detalle: null },
+          {
+            Id: 2n,
+            Fecha: FECHA,
+            Accion: "FECHA_ENTREGA",
+            EstadoNuevo: null,
+            Detalle: "Del viernes 11/12 al martes 15/12",
+          },
+        ],
+      }) as never,
+    );
+
+    const { lineaDeTiempo } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(lineaDeTiempo[1]).toMatchObject({
+      accion: "FECHA_ENTREGA",
+      texto: "Distribuidora Norte cambió la fecha de entrega",
+      detalle: "Del viernes 11/12 al martes 15/12",
+    });
+  });
+
+  it("R3: una fecha o una zona en el body se rechaza (400) y no se envía nada", async () => {
+    for (const extra of [
+      { fechaEntrega: "2026-12-11" },
+      { FechaEntregaEstimada: "2026-12-11" },
+      { zonaRepartoId: 7 },
+    ]) {
+      const res = await POST(enviar("POST", { ...CUERPO, ...extra }));
+      expect(res.status).toBe(400);
+    }
+    expect(enviarPedido).not.toHaveBeenCalled();
+  });
+});

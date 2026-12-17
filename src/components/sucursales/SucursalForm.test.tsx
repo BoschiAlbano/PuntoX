@@ -19,6 +19,18 @@ vi.mock("@/store/useUserStore", () => ({
   useUserStore: () => ({ updateBranch: vi.fn(), pushBranch: vi.fn() }),
 }));
 
+// El selector real busca en /api/localidades con React Query: acá se reemplaza por uno simple
+vi.mock("@/components/marketplace/SelectorLocalidad", () => ({
+  SelectorLocalidad: ({ value, onChange }: any) => (
+    <div>
+      <span data-testid="localidad-valor">{value === null ? "ninguna" : String(value)}</span>
+      <button type="button" onClick={() => onChange(55)}>
+        Elegir Quilmes
+      </button>
+    </div>
+  ),
+}));
+
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
 vi.mock("@heroui/react", async () => {
   const actual = await vi.importActual("@heroui/react");
@@ -256,5 +268,84 @@ describe("SucursalForm — depósito de pedidos (D16)", () => {
       ),
     );
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe("SucursalForm — localidad (SPEC-PROV-007 D3)", () => {
+  const conLocalidad = {
+    ...sucursalHereda,
+    localidadId: 12,
+    localidad: { id: 12, nombre: "Lanús", departamento: "Lanús", provincia: "Buenos Aires" },
+  };
+  const respuestaOk = () =>
+    vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({}) });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    config.configuracion = { modalidadCajaPredeterminada: "COMPARTIDA" };
+  });
+
+  it("muestra el campo Localidad con la ayuda de la entrega", () => {
+    montar(sucursalHereda);
+    expect(
+      screen.getByText("Tus proveedores la usan para calcular cuándo te entregan"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("localidad-valor")).toHaveTextContent("ninguna");
+  });
+
+  it("una sucursal nueva sin localidad manda localidadId null", async () => {
+    const fetchMock = respuestaOk();
+    vi.stubGlobal("fetch", fetchMock);
+    const { onSuccess } = montar(null);
+
+    fireEvent.change(screen.getByLabelText(/Nombre de la sucursal/), {
+      target: { value: "Norte" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Crear Sucursal" }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(cuerpoEnviado(fetchMock).localidadId).toBeNull();
+  });
+
+  it("al elegir una localidad la manda como localidadId", async () => {
+    const fetchMock = respuestaOk();
+    vi.stubGlobal("fetch", fetchMock);
+    const { onSuccess } = montar(sucursalHereda);
+
+    fireEvent.click(screen.getByRole("button", { name: "Elegir Quilmes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar Cambios" }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(cuerpoEnviado(fetchMock).localidadId).toBe(55);
+  });
+
+  it("al editar muestra la localidad actual con su departamento y provincia", () => {
+    montar(conLocalidad);
+    expect(screen.getByText("Lanús, Lanús, Buenos Aires")).toBeInTheDocument();
+    expect(screen.getByTestId("localidad-valor")).toHaveTextContent("12");
+  });
+
+  it("si la localidad no cambió no la manda al editar otros datos", async () => {
+    const fetchMock = respuestaOk();
+    vi.stubGlobal("fetch", fetchMock);
+    const { onSuccess } = montar(conLocalidad);
+
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar Cambios" }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(cuerpoEnviado(fetchMock)).not.toHaveProperty("localidadId");
+  });
+
+  it("permite quitar la localidad: manda localidadId null", async () => {
+    const fetchMock = respuestaOk();
+    vi.stubGlobal("fetch", fetchMock);
+    const { onSuccess } = montar(conLocalidad);
+
+    fireEvent.click(screen.getByRole("button", { name: "Quitar localidad" }));
+    expect(screen.getByTestId("localidad-valor")).toHaveTextContent("ninguna");
+    fireEvent.click(screen.getByRole("button", { name: "Actualizar Cambios" }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(cuerpoEnviado(fetchMock).localidadId).toBeNull();
   });
 });

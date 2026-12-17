@@ -36,9 +36,11 @@ import {
   SELECT_COMPROBANTE_PEDIDO,
   tipoDeLaFactura,
 } from "@/lib/pedidos/facturaDelPedido";
-import { datosParaVenta, textoAvisoFactura } from "@/lib/pedidos/facturarPedido";
+import { entregaDelPedido, SELECT_ENTREGA_PEDIDO } from "@/lib/pedidos/entrega";
+import { datosParaVenta, huboCorrimientoAlFacturar, textoAvisoFactura } from "@/lib/pedidos/facturarPedido";
 import { formatearNumeroPedido, leerNumeroPedido } from "@/lib/pedidos/numero";
 import { volverAReservar } from "@/lib/pedidos/vencimiento";
+import { fechaDeDb } from "@/lib/reparto/contexto";
 import { rangoDiaArgentina } from "@/lib/utils/rangoFechas";
 import {
   crearPedidoInternoSchema,
@@ -91,6 +93,7 @@ const selectFila = {
   PersonaClienteId: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
   Tienda: { select: { Id: true, Nombre: true } },
+  ...SELECT_ENTREGA_PEDIDO,
 } satisfies Prisma.PedidoB2BSelect;
 
 type FilaLeida = Prisma.PedidoB2BGetPayload<{ select: typeof selectFila }>;
@@ -99,8 +102,10 @@ type FilaLeida = Prisma.PedidoB2BGetPayload<{ select: typeof selectFila }>;
  * Fila de la bandeja:
  * `{ id, numero, numeroTexto, cliente: { id, nombre }, tienda: { id, nombre } | null,
  * origen, estado, estadoTexto, total, formaEntrega, motivoRevision, fecha, reservaVenceEn,
- * reservaVencida }`. `tienda` es `null` si el cliente no usa PuntoX. `reservaVenceEn` y
- * `reservaVencida` solo valen en un pedido `PENDIENTE` (D11).
+ * reservaVencida, entrega: { fecha, zonaId, zonaNombre, texto } }`. `tienda` es `null` si el
+ * cliente no usa PuntoX. `reservaVenceEn` y `reservaVencida` solo valen en un pedido `PENDIENTE`
+ * (D11). `entrega` (SPEC-PROV-007): la fecha estimada de entrega o de retiro y su zona; todo
+ * `null` si el proveedor no tiene zonas (R6).
  */
 function filaPedido(p: FilaLeida) {
   const reserva = reservaDelPedido(p);
@@ -119,6 +124,7 @@ function filaPedido(p: FilaLeida) {
     fecha: p.FechaCreacion,
     reservaVenceEn: reserva.venceEn,
     reservaVencida: reserva.vencida,
+    entrega: entregaDelPedido(p),
   };
 }
 
@@ -150,6 +156,7 @@ function selectDetalle(proveedorTenantId: bigint) {
     UsuarioAceptacionId: true,
     UsuarioCreadorId: true,
     PersonaClienteId: true,
+    ...SELECT_ENTREGA_PEDIDO,
     ComprobanteVenta: { select: SELECT_COMPROBANTE_PEDIDO },
     PersonaCliente: {
       select: {
@@ -248,8 +255,10 @@ async function autoresDelPedido(
  * direccion, telefono, mail }, tienda | null, sucursalEntrega | null, deposito,
  * condicionPago, formaEntrega, total, montoMinimoAplicado, notasTienda, notasProveedor,
  * motivoRevision, detalleRevision, motivoRechazo, fechaCreacion, fechaReserva,
- * fechaAceptacion, creadoPor, aceptadoPor, reserva, venta, textoAviso, renglones,
+ * fechaAceptacion, creadoPor, aceptadoPor, reserva, entrega, venta, textoAviso, renglones,
  * lineaDeTiempo }`.
+ *
+ * `entrega`: `{ fecha ("AAAA-MM-DD" o null), zonaId, zonaNombre, texto }` (SPEC-PROV-007).
  *
  * `reserva`: `{ venceEn, vencida }`, solo con valores en un pedido `PENDIENTE` (D11).
  * `venta`: `null` hasta que se factura; después `{ comprobanteId, numero ("0001-00000123"),
@@ -294,6 +303,9 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
       formaEntrega: pedido.FormaEntrega,
       sucursalNombre: pedido.Deposito.Nombre,
       proveedorNombre: await nombreDelProveedor(prisma, proveedorTenantId, ""),
+      // SPEC-PROV-007 D8: el aviso dice el día; si se corrió al facturar, lo cuenta
+      fechaEntrega: fechaDeDb(pedido.FechaEntregaEstimada),
+      fechaCambio: huboCorrimientoAlFacturar(pedido.Eventos),
     });
     textoAviso = link ? `${aviso}. Factura: ${link}` : `${aviso}.`;
   }
@@ -337,6 +349,7 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
     creadoPor: autor(pedido.UsuarioCreadorId),
     aceptadoPor: pedido.UsuarioAceptacionId ? autor(pedido.UsuarioAceptacionId) : null,
     reserva: reservaDelPedido(pedido),
+    entrega: entregaDelPedido(pedido),
     venta,
     textoAviso,
     renglones: pedido.Detalles.map((d) => {
@@ -378,8 +391,9 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
 /**
  * GET: sin `Id`, `{ data, pagination }` con las filas de `filaPedido`, del más nuevo al
  * más viejo. `?q=` busca por número (`PED-000123`, `123`) o por nombre del cliente;
- * `?porVencerHoy=true` deja los `PENDIENTE` cuya reserva vence hoy (día argentino, D12); los
- * filtros se combinan. Con `?Id=`, el detalle de `detallePedido` (404 si no es del proveedor);
+ * `?porVencerHoy=true` deja los `PENDIENTE` cuya reserva vence hoy (día argentino, D12);
+ * `?zonaId=` deja los de esa zona de reparto y `?sortBy=fechaEntrega&sortOrder=` los ordena por
+ * fecha de entrega (SPEC-PROV-007; sin fecha, al final); los filtros se combinan. Con `?Id=`, el detalle de `detallePedido` (404 si no es del proveedor);
  * con `?Id=&paraVenta=true`, `datosParaVenta` (lo que el POS precarga, D1).
  */
 export async function GET(req: NextRequest) {
@@ -449,15 +463,27 @@ export async function GET(req: NextRequest) {
       ...(query.estado && query.estado.length > 0 ? { Estado: { in: query.estado } } : {}),
       ...(query.origen ? { Origen: query.origen } : {}),
       ...(query.clienteId !== undefined ? { PersonaClienteId: BigInt(query.clienteId) } : {}),
+      // SPEC-PROV-007: la bandeja por zona de reparto (siempre del proveedor de la sesión)
+      ...(query.zonaId !== undefined ? { ZonaRepartoId: BigInt(query.zonaId) } : {}),
       ...(condiciones.length > 0 ? { AND: condiciones } : {}),
     };
+
+    // `sortBy=fechaEntrega`: los más próximos primero y los que no tienen fecha al final
+    const orderBy: Prisma.PedidoB2BOrderByWithRelationInput[] =
+      query.sortBy === "fechaEntrega"
+        ? [
+            { FechaEntregaEstimada: { sort: query.sortOrder ?? "asc", nulls: "last" } },
+            { FechaCreacion: "desc" },
+            { Id: "desc" },
+          ]
+        : [{ FechaCreacion: query.sortOrder ?? "desc" }, { Id: query.sortOrder ?? "desc" }];
 
     const params = { page, limit, skip: (page - 1) * limit };
     const [total, pedidos] = await Promise.all([
       prisma.pedidoB2B.count({ where }),
       prisma.pedidoB2B.findMany({
         where,
-        orderBy: [{ FechaCreacion: "desc" }, { Id: "desc" }],
+        orderBy,
         skip: params.skip,
         take: params.limit,
         select: selectFila,

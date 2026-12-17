@@ -3,10 +3,11 @@
 /**
  * Página de un proveedor para la tienda (SPEC-PROV-004, §5.4, D10, Q4, Q6): perfil,
  * estado del vínculo y su catálogo. Si el proveedor no está disponible, solo el aviso.
+ * SPEC-PROV-007 (D14): "Reparte en tu zona: martes y viernes · Corte 18 h" junto a sus datos.
  */
 import Link from "next/link";
 import { Button, Chip, Skeleton } from "@heroui/react";
-import { AlertTriangle, ArrowLeft, MapPin } from "lucide-react";
+import { AlertTriangle, ArrowLeft, MapPin, Truck } from "lucide-react";
 import { usePerfilProveedorMarketplace } from "@/hooks/useMarketplace";
 import Catalogo from "./Catalogo";
 import { LogoProveedor } from "./PerfilProveedorCard";
@@ -92,6 +93,15 @@ export default function PaginaProveedor({ id }: { id: number }) {
             <p className="mt-1 flex items-center gap-1 text-xs font-medium text-slate-500">
               <MapPin size={12} aria-hidden />
               {perfil.localidad}
+            </p>
+          )}
+          {data.repartoEnTuZona && (
+            <p
+              data-testid="reparto-en-tu-zona"
+              className="mt-1 flex items-center gap-1 text-xs font-medium text-slate-600"
+            >
+              <Truck size={12} aria-hidden />
+              {data.repartoEnTuZona}
             </p>
           )}
           {perfil?.descripcion && (

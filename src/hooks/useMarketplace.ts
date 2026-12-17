@@ -426,6 +426,11 @@ export interface PerfilProveedorMarketplaceDto {
   motivoEstado: string | null;
   /** `false` si el proveedor no puede mostrar su catálogo (Q6). */
   disponible: boolean;
+  /**
+   * SPEC-PROV-007 (D14): "Reparte en tu zona: martes y viernes · Corte 18 h", o que la localidad
+   * de la tienda está fuera de sus zonas. `null` si el proveedor no cargó zonas.
+   */
+  repartoEnTuZona?: string | null;
 }
 
 /** Perfil del proveedor para su página; sin vínculo visible la API responde 404 (`ErrorApi.status`). */
@@ -473,6 +478,27 @@ export interface RenglonCarritoValidadoDto {
   error: { codigo: string; texto: string } | null;
 }
 
+/** Cómo queda la entrega de un carrito o de un pedido (SPEC-PROV-007, D7, D11). */
+export type TipoEntregaCarritoDto = "ZONA" | "FUERA_DE_ZONA" | "SIN_FECHA" | "RETIRO" | "SIN_ZONAS";
+
+/** Fecha estimada de entrega del carrito (SPEC-PROV-007, D7); `texto` es `null` si no hay nada que mostrar. */
+export interface EntregaCarritoDto {
+  /** "AAAA-MM-DD" o `null`. */
+  fecha: string | null;
+  tipo: TipoEntregaCarritoDto;
+  texto: string | null;
+  zonaNombre: string | null;
+}
+
+/** Fecha estimada de entrega de un pedido (SPEC-PROV-007); todo `null` si no hay fecha. */
+export interface EntregaPedidoDto {
+  fecha: string | null;
+  zonaId: number | null;
+  zonaNombre: string | null;
+  /** "Entrega estimada: viernes 11/12", "Para retirar desde el martes 15/12". */
+  texto: string | null;
+}
+
 /** Respuesta de `POST /api/marketplace/carrito/validar` (`ResultadoCarrito`). */
 export interface CarritoValidadoDto {
   proveedor: { id: number; nombre: string };
@@ -496,16 +522,29 @@ export interface CarritoValidadoDto {
   ofreceRetiro: boolean;
   deposito: { id: number; nombre: string; direccion: string | null } | null;
   sucursalEntregaId: number | null;
+  /** SPEC-PROV-007 (D7): cuándo le llega (o cuándo retira) según la sucursal y la forma elegidas. */
+  entrega?: EntregaCarritoDto;
+}
+
+/** Lo que la tienda tiene elegido en el carrito y cambia la fecha de entrega (SPEC-PROV-007, D7, D11). */
+export interface OpcionesEntregaCarrito {
+  /** Solo si la tienda eligió una sucursal; sin ella el servidor usa la del vínculo. */
+  sucursalEntregaId?: number | null;
+  /** Solo se manda `RETIRO`: sin forma el servidor calcula el reparto. */
+  formaEntrega?: FormaEntregaDto;
 }
 
 /** Pide la validación del carrito de un proveedor (no guarda nada). */
 async function validarEnServidor(
   proveedorId: number,
   renglones: ReadonlyArray<{ articuloId: number; cantidad: number }>,
+  opciones: OpcionesEntregaCarrito = {},
 ): Promise<CarritoValidadoDto> {
   const res = await enviar("/api/marketplace/carrito/validar", "POST", {
     proveedorId,
     renglones: renglones.map((r) => ({ articuloId: r.articuloId, cantidad: r.cantidad })),
+    ...(opciones.sucursalEntregaId ? { sucursalEntregaId: opciones.sucursalEntregaId } : {}),
+    ...(opciones.formaEntrega === "RETIRO" ? { formaEntrega: "RETIRO" } : {}),
   });
   return leer<CarritoValidadoDto>(res, "No se pudo validar el carrito");
 }
@@ -513,17 +552,21 @@ async function validarEnServidor(
 /**
  * Valida en el servidor el carrito de un proveedor, con debounce en cada cambio (D3).
  * `validando` es verdadero mientras hay un cambio sin validar o una consulta en curso: la
- * pantalla no deja enviar hasta que el servidor confirme lo que se ve.
+ * pantalla no deja enviar hasta que el servidor confirme lo que se ve. La sucursal de entrega y
+ * la forma de entrega elegidas van en la clave: al cambiarlas se recalcula la fecha (SPEC-PROV-007).
  */
 export function useValidarCarrito(
   proveedorId: number,
   renglones: ReadonlyArray<{ articuloId: number; cantidad: number }>,
+  opciones: OpcionesEntregaCarrito = {},
 ) {
   const clave = JSON.stringify(renglones.map((r) => [r.articuloId, r.cantidad]));
   const claveEstable = useDebounce(clave, DEBOUNCE_CARRITO_MS);
+  const sucursalEntregaId = opciones.sucursalEntregaId ?? null;
+  const formaEntrega = opciones.formaEntrega === "RETIRO" ? "RETIRO" : "REPARTO";
 
   const consulta = useQuery<CarritoValidadoDto, ErrorApi>({
-    queryKey: [...CARRITO_QUERY_KEY, proveedorId, claveEstable],
+    queryKey: [...CARRITO_QUERY_KEY, proveedorId, claveEstable, sucursalEntregaId, formaEntrega],
     enabled: renglones.length > 0,
     placeholderData: keepPreviousData,
     retry: false,
@@ -533,6 +576,7 @@ export function useValidarCarrito(
       return validarEnServidor(
         proveedorId,
         pares.map(([articuloId, cantidad]) => ({ articuloId, cantidad })),
+        { sucursalEntregaId, formaEntrega },
       );
     },
   });
@@ -608,6 +652,8 @@ export interface PedidoTiendaDto {
   /** La reserva venció y se liberó: el proveedor puede volver a reservar (D11). */
   reservaVencida: boolean;
   fechaCreacion: string;
+  /** SPEC-PROV-007: fecha estimada de entrega o de retiro; todo `null` si no hay. */
+  entrega?: EntregaPedidoDto;
 }
 
 export interface RenglonPedidoTiendaDto {

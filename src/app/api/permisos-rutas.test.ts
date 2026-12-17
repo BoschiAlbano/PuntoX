@@ -37,6 +37,9 @@ import * as perfilProveedor from "./portal-proveedor/perfil/route";
 import * as vinculosProveedor from "./portal-proveedor/vinculos/route";
 import * as invitacionesProveedor from "./portal-proveedor/invitaciones/route";
 import * as publicacionesProveedor from "./portal-proveedor/publicaciones/route";
+import * as zonasReparto from "./portal-proveedor/reparto/zonas/route";
+import * as configuracionReparto from "./portal-proveedor/reparto/configuracion/route";
+import * as vistaPreviaReparto from "./portal-proveedor/reparto/vista-previa/route";
 import * as buscarProveedor from "./marketplace/proveedores/buscar/route";
 import * as vinculosTienda from "./marketplace/vinculos/route";
 import * as invitacionTienda from "./marketplace/invitaciones/[token]/route";
@@ -159,6 +162,14 @@ const casos: [string, Handler, string, string][] = [
   ["POST publicar artículos", publicacionesProveedor.POST, "POST", SET_PERMISSIONS.PUBLICACIONES],
   ["PATCH publicación (edición y masivo)", publicacionesProveedor.PATCH, "PATCH", SET_PERMISSIONS.PUBLICACIONES],
   ["DELETE publicación (quitar/volver a publicar)", publicacionesProveedor.DELETE, "DELETE", SET_PERMISSIONS.PUBLICACIONES],
+  // PROV-007 T05: reparto del proveedor (además piden tipoComercio PROVEEDOR)
+  ["GET zonas de reparto", zonasReparto.GET, "GET", GET_PERMISSIONS.REPARTO],
+  ["POST zona de reparto", zonasReparto.POST, "POST", SET_PERMISSIONS.REPARTO],
+  ["PATCH zona de reparto", zonasReparto.PATCH, "PATCH", SET_PERMISSIONS.REPARTO],
+  ["DELETE zona de reparto", zonasReparto.DELETE, "DELETE", SET_PERMISSIONS.REPARTO],
+  ["GET configuración de reparto", configuracionReparto.GET, "GET", GET_PERMISSIONS.REPARTO],
+  ["PUT configuración de reparto", configuracionReparto.PUT, "PUT", SET_PERMISSIONS.REPARTO],
+  ["GET vista previa de reparto", vistaPreviaReparto.GET, "GET", GET_PERMISSIONS.REPARTO],
   // PROV-003 T06: marketplace de la tienda (además piden tipoComercio TIENDA)
   ["GET buscar proveedor por CUIT", buscarProveedor.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET vínculos de la tienda", vinculosTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],

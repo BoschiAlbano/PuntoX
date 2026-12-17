@@ -1,6 +1,6 @@
 # Módulo: pedidos B2B con reserva de stock y su venta
 
-> **Specs:** [SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5), cerrada el 16/12/2026, la spec 8 del [Portal de Proveedores](../../Specs/portal-proveedores/README.md) (paso 7); y [SPEC-PROV-006](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md) (v1.5.3), cerrada el 16/12/2026, la spec 9 (paso 8), que cierra la etapa 1: [del pedido a la venta](#10-del-pedido-a-la-venta-spec-prov-006).
+> **Specs:** [SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5), cerrada el 16/12/2026, la spec 8 del [Portal de Proveedores](../../Specs/portal-proveedores/README.md) (paso 7); y [SPEC-PROV-006](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md) (v1.5.3), cerrada el 16/12/2026, la spec 9 (paso 8), que cierra la etapa 1: [del pedido a la venta](#10-del-pedido-a-la-venta-spec-prov-006). La [fecha de entrega y la zona](#11-fecha-de-entrega-y-zona-spec-prov-007) las suma [SPEC-PROV-007](../../Specs/portal-proveedores/fecha-entrega-zonas/spec.md) (v1.3.3), cerrada el 17/12/2026 (spec 10, paso 9; módulo [reparto.md](reparto.md)).
 
 La **tienda vinculada** ([vinculos-comerciales.md](vinculos-comerciales.md)) arma un **carrito por proveedor** desde el catálogo ([publicaciones-proveedor.md](publicaciones-proveedor.md)) y **envía el pedido**. El pedido **reserva el stock** en el depósito de pedidos del proveedor, así nadie más se lo lleva: ni otra tienda ni el mostrador del propio proveedor.
 
@@ -12,6 +12,8 @@ La reserva es **mixta**: el pedido de un cliente de confianza reserva al enviars
 - el **proveedor**, que recibe los pedidos en una bandeja con el stock ya apartado y carga los que le llegan por teléfono o WhatsApp.
 
 Con la spec 9 ([pedidos-b2b-venta](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md)) el proveedor **factura el pedido en un clic** ("Generar venta" abre el POS en modo pedido, también desde Caja › Cobros), la reserva **vence** a los días que configure y una tarea diaria la libera. Ver la [sección 10](#10-del-pedido-a-la-venta-spec-prov-006).
+
+Con la spec 10 ([SPEC-PROV-007](../../Specs/portal-proveedores/fecha-entrega-zonas/spec.md), cerrada el 17/12/2026) el pedido guarda su **fecha estimada de entrega o de retiro** y su **zona de reparto**, el carrito la muestra antes de enviar y el aviso de facturado dice el día. Ver la [sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007) y [reparto.md](reparto.md).
 
 ## 1. Reglas de negocio
 
@@ -108,6 +110,8 @@ Migración `20261216120000_pedidos_b2b` (aditiva; deja `CantidadReservada` en 0)
 | `PedidoB2B` | Suma `ReservaVenceEn?`, `ReservaVencida` (no), `ComprobanteVentaId? @unique` (relación `ComprobanteVenta` con `Comprobante`, `RESTRICT`), `FechaFacturacion?`, `UsuarioFacturacionId?`, `AvisoFacturaPendiente` (no) y el índice `[Estado, ReservaVencida, ReservaVenceEn]` |
 | `DetallePedidoB2B` | Suma `CantidadFacturada Decimal(18,2) @default(0)` y `AgregadoAlFacturar` (no) |
 
+**SPEC-PROV-007** (migración `20261216200000_zonas_reparto`, aditiva, aplicada **solo en la base de prueba** con autorización de Albano el 16/12/2026): `PedidoB2B` suma `FechaEntregaEstimada DateTime? @db.Date` y `ZonaRepartoId BigInt?` (→ `ZonaReparto`, `RESTRICT`), con el índice `[ProveedorTenantId, ZonaRepartoId, FechaEntregaEstimada]`. Los pedidos anteriores quedan sin fecha. El resto del modelo (zonas, fechas sin reparto, perfil y sucursal) está en [reparto.md](reparto.md#3-datos-prisma).
+
 Enums: `EstadoPedidoB2B` (5 desde la spec 9), `AccionPedidoB2B` (todas las de la tabla única, con `ENTREGAR_SIN_SENAL`, y los hechos sin cambio de estado), `OrigenPedidoB2B` (`MARKETPLACE`, `INTERNO`, `PREVENTISTA`, `AUTOVENTA`), `FormaEntregaPedido`, `CondicionPagoPedido` y `MotivoRevisionPedido`. Los borrados son `RESTRICT`.
 
 ## 5. Código
@@ -149,6 +153,7 @@ Todas en [API.md](../API.md):
 - **SPEC-PROV-006** (detalle en la [sección 10](#10-del-pedido-a-la-venta-spec-prov-006)):
   - rutas nuevas: `GET /api/caja/pedidos-para-facturar` (`caja:get`, solo proveedores) y `GET /api/cron/reservas-pedidos` (`CRON_SECRET`);
   - cambian: `POST /api/comprobantes` (`pedidoB2BId`), `GET`/`PATCH /api/portal-proveedor/pedidos` (venta, reserva, `textoAviso`, `?paraVenta=true`, `porVencerHoy`, estado `FACTURADO`, acción `VOLVER_A_RESERVAR`), `GET /api/marketplace/pedidos` (`factura`, `cantidadFacturada`, `reservaVencida`), `/api/portal-proveedor/perfil` (`diasVigenciaReserva`) y `GET /api/ventas/clientes` (`?Id=`).
+- **SPEC-PROV-007** (detalle en la [sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)): `POST /api/marketplace/carrito/validar` suma `sucursalEntregaId` y `formaEntrega` opcionales en el body y `entrega` en la respuesta; las filas y el detalle de `GET /api/marketplace/pedidos` y `GET /api/portal-proveedor/pedidos` suman `entrega`; la bandeja suma `?zonaId=` y `?sortBy=fechaEntrega&sortOrder=`; `textoAviso` dice el día.
 
 Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
 
@@ -159,7 +164,7 @@ Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
 | `/compras/marketplace` y `/compras/marketplace/proveedores/[id]` | Tienda, `marketplace:page` | Cada tarjeta suma la cantidad (desde el mínimo, de a múltiplo) y **"Agregar"**, con "En tu carrito: N". El ícono **Carrito** cuenta los renglones. Con el vínculo suspendido, la página del proveedor dice "Podés ver el catálogo y pedir: tus pedidos van a revisión del proveedor antes de reservar" |
 | `/compras/marketplace/carrito` | Tienda | Una sección por proveedor: renglones con sus errores, total, **barra hacia el mínimo**, "Lo que debés a este proveedor" ("Según {proveedor}"), condición de pago, sucursal de entrega, "¿Cómo lo recibís?" si hay retiro y notas. **"Enviar pedido"**, deshabilitado con el motivo |
 | `/compras/marketplace/pedidos` ("Mis pedidos") y `/[id]` | Tienda | Lista con estado, proveedor, total, entrega y "Con artículos a reponer"; filtros por estado y proveedor. Detalle con renglones (pedido, reservado, a reponer), "Rechazado: {motivo}", línea de tiempo, **"Cancelar pedido"** (con confirmación) y **"Repetir pedido"**. Desde la spec 9: estado y filtro **"Facturado"**, marca "Reserva vencida" (lista y detalle), la **factura** (tipo, número, total, fecha y "Ver factura"; mientras ARCA no la autorice, "Facturado: la factura se está corrigiendo", sin link) y la tabla Pedido / Facturado con "Agregado", "Menos de lo pedido", "Más de lo pedido" y "Sin facturar". "Repetir pedido" saltea los renglones agregados |
-| `/portal-proveedor/pedidos` ("Pedidos") | Proveedor, `pedidos_b2b:page` | Bandeja con pestañas **En revisión** (destacada, con el motivo), **Pendientes**, **Rechazados**, **Cancelados** y, desde la spec 9, **Facturados**; buscador por número o cliente, filtros por origen y cliente, columna "Entrega". En Pendientes, la columna **"Reserva vence"** y el filtro **"Por vencer hoy"**. El menú muestra el número de pedidos en revisión (se refresca cada 30 s) |
+| `/portal-proveedor/pedidos` ("Pedidos") | Proveedor, `pedidos_b2b:page` | Bandeja con pestañas **En revisión** (destacada, con el motivo), **Pendientes**, **Rechazados**, **Cancelados** y, desde la spec 9, **Facturados**; buscador por número o cliente, filtros por origen y cliente, columna "Entrega". En Pendientes, la columna **"Reserva vence"** y el filtro **"Por vencer hoy"**. El menú muestra el número de pedidos en revisión (se refresca cada 30 s). Desde la spec 10: columnas **"Entrega estimada"** y **"Zona"**, filtro por zona y orden por fecha de entrega |
 | `/portal-proveedor/pedidos/[id]` | Proveedor | Cliente, tienda y sucursal de entrega, condición de pago, renglones (pedido, reservado, a reponer), "Revisión del pedido" con el motivo y el detalle, línea de tiempo completa; **"Aceptar"**, **"Rechazar"** (el modal pide el motivo) y "Cambiar a retiro" / "Cambiar a reparto". Desde la spec 9: **"Generar venta"** (en `PENDIENTE` y `EN_REVISION`), "Reserva hasta / vencida el dd/MM" con **"Volver a reservar"**, y en `FACTURADO` la tarjeta de la factura ("Ver factura", quién facturó, aviso de ARCA pendiente), lo pedido frente a lo facturado y **"Compartir aviso"** (WhatsApp) |
 | `/portal-proveedor/pedidos/new` ("Nuevo pedido") | Proveedor, `pedidos_b2b:set` | Elegir cliente y artículos, condición, forma de entrega y notas; los avisos de D7 antes de guardar, con "Guardar igual" |
 | `/portal-proveedor/perfil` | Administrador del proveedor | Sección **"Pedidos"**: monto mínimo, condiciones de pago que acepta, días de tolerancia de deuda vencida, "Revisar todos los pedidos", "Los clientes pueden retirar en el local" y, desde la spec 9, **"Días de vigencia de la reserva"** (0 a 30) |
@@ -169,7 +174,7 @@ Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
 
 ## 8. Permisos
 
-- Módulo nuevo **`pedidos_b2b`** ("Pedidos", `page`/`get`/`set`, `tipos: ["PROVEEDOR"]`). El proveedor pasa a **19 módulos y 54 claves**; la tienda sigue con **17 y 48**. Ver [permisos.md](permisos.md).
+- Módulo nuevo **`pedidos_b2b`** ("Pedidos", `page`/`get`/`set`, `tipos: ["PROVEEDOR"]`). El proveedor pasa a **19 módulos y 54 claves** (20 y 57 desde SPEC-PROV-007, con `reparto`); la tienda sigue con **17 y 48**. Ver [permisos.md](permisos.md).
 - La tienda usa `marketplace:get` para ver y validar, y `marketplace:set` para enviar y cancelar.
 - `routePermissions` mapea `/portal-proveedor/pedidos` a `pedidos_b2b:page`; "Mis pedidos" (`/compras/marketplace/pedidos`) y el carrito usan `marketplace:page`.
 - **Facturar un pedido** (SPEC-PROV-006, D4, D14): `ventas:set` y, además, `pedidos_b2b:set` o una caja abierta en el depósito del pedido (ver [10.4](#104-permisos-para-facturar-d4-d14)). "Pedidos para facturar" se lee con `caja:get`. Sin módulos ni claves nuevas.
@@ -199,6 +204,7 @@ Cada lado filtra por el comercio de su sesión (R4): un pedido ajeno es 404.
     2. 14.21: con la reserva vencida el proveedor ve "Reserva vencida el dd/MM" y "Volver a reservar" la renueva.
 
     La limpieza cancela el pedido con reserva, restaura el stock y cierra la caja que abrió la fase.
+- **SPEC-PROV-007:** `src/lib/pedidos/{carrito,crearPedido,facturarPedido}.test.ts` ampliados (fecha en el carrito y en el pedido, recálculo al cambiar la forma de entrega, al aceptar y al facturar solo para adelante, aviso con el día, sin zonas igual que antes), las rutas `marketplace/{carrito/validar,pedidos,proveedores/[id]}` y `portal-proveedor/pedidos`, y los componentes de la bandeja, el detalle, el carrito y "Mis pedidos". E2E: fase 14, pasos 14.22 a 14.26 y la limpieza del reparto (ver [reparto.md](reparto.md#9-tests)).
 
 ## 10. Del pedido a la venta (SPEC-PROV-006)
 
@@ -238,7 +244,7 @@ El proveedor **factura un pedido en un clic**: "Generar venta" abre el POS con e
 - **`antesDeComprobante`:** bloquea la fila del pedido (`FOR UPDATE`), vuelve a mirar el estado (409 si otro lo facturó antes) y **libera su reserva**, así el descuento atómico ve el stock libre (R4). El stock baja una sola vez, acá.
 - **`alConfirmar`** (dentro de la transacción, después del comprobante): T8 con el comprobante; guarda `ComprobanteVentaId`, `FechaFacturacion`, `UsuarioFacturacionId` y la `CantidadFacturada` de cada renglón (0 si no se vendió); suma los artículos agregados como renglones nuevos (pedido 0, marcados `AgregadoAlFacturar`, con su foto y su precio); `FechaAceptacion` si estaba en revisión; `AvisoFacturaPendiente` si el comprobante va a ARCA. Si algo falla, no queda nada (R1).
 - **`avisarFactura()`**, **después del commit y de ARCA:** si la factura está lista (`facturaLista()`: ARCA la autorizó, o no corresponde ARCA), crea o reutiliza el link público, apaga `AvisoFacturaPendiente` con una actualización condicional (si otra corrida ya avisó, no repite), avisa a la tienda si usa PuntoX y registra `AVISO_FACTURA`. Si la factura no tiene CAE, el aviso queda pendiente para la tarea diaria. **Nunca lanza:** una venta hecha no se deshace por un aviso.
-- **Texto del aviso** (D17, hasta la spec 10): "Tu pedido PED-000123 fue facturado. Te avisamos el día de entrega" o, para retirar, "… Listo para retirar en Casa Central", con lo que cambió ("Sprite: 1 de 2, Fanta: se agregó 2") y el link.
+- **Texto del aviso** (D17): "Tu pedido PED-000123 fue facturado. Te avisamos el día de entrega" o, para retirar, "… Listo para retirar en Casa Central", con lo que cambió ("Sprite: 1 de 2, Fanta: se agregó 2") y el link. **Desde la spec 10 dice el día** ("… Llega el martes 15/12", "… Listo para retirar en Casa Central desde el martes 15/12" y, si la fecha se corrió al facturar, "… Cambió la fecha de entrega: ahora llega el jueves 17/12"); el texto de antes queda para un pedido sin fecha. Ver la [sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007).
 - **`datosParaVenta()`:** lo que el POS precarga (cliente, renglones con pedido, reservado y precio, condición, depósito y nombre).
 
 ### 10.4 Permisos para facturar (D4, D14)
@@ -270,11 +276,31 @@ Cada fase y cada pedido fallan sin cortar a los demás. Responde `{ liberadas, a
 
 ### 10.8 Fuera de esta spec
 
-El pedido entregado en la calle (D15, R10, R11, T9, "Entregado sin facturar") llega con las specs 19, 20 y 22; la fecha de entrega en el aviso, con la spec 10; la entrega y el cobro de lo entregado (incluido el contra entrega), con la spec 11. Facturar varios pedidos en una factura no está previsto (Q3).
+El pedido entregado en la calle (D15, R10, R11, T9, "Entregado sin facturar") llega con las specs 19, 20 y 22; la fecha de entrega en el aviso llegó con la spec 10 ([sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)); la entrega y el cobro de lo entregado (incluido el contra entrega), con la spec 11. Facturar varios pedidos en una factura no está previsto (Q3).
 
-## 11. Limitaciones y pendientes
+## 11. Fecha de entrega y zona (SPEC-PROV-007)
 
-Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005" y "Retoques de SPEC-PROV-006"):
+El cálculo, las zonas y la configuración están en [reparto.md](reparto.md). Lo que cambia en el pedido:
+
+- **Al enviar y al cargar el interno** (D8, R3): el servidor calcula la fecha con `fechaParaPedido()` dentro de la transacción y guarda `FechaEntregaEstimada` y `ZonaRepartoId`, también si el pedido queda en revisión. La localidad es la de la sucursal de entrega, si la tiene, o la del cliente (D3). Fuera de zona con días estimados se guarda la fecha sin zona; sin zonas (R6), nada.
+- **Retiro** (D11): la fecha "para retirar" se guarda sin zona y existe aunque el proveedor no tenga zonas.
+- **Recálculos** con `correrFechaSiHaceFalta()`, con el hecho `FECHA_ENTREGA` ("Del viernes 11/12 al martes 15/12") en el historial:
+  - `CAMBIAR_FORMA_ENTREGA`: en cualquier sentido (cambia el tipo de entrega);
+  - `ACEPTAR` un pedido en revisión (D12) y la **facturación** (`alConfirmar`, D8): **solo para adelante** (R5), sin notificación aparte al aceptar.
+- **Línea de tiempo de la tienda:** el hecho se ve como "{proveedor} cambió la fecha de entrega".
+- **Aviso de facturado con el día** (`textoAvisoFactura()` con `fechaEntrega` y `fechaCambio`; `huboCorrimientoAlFacturar()` mira si hay un `FECHA_ENTREGA` después del último `FACTURAR`):
+  - reparto: "Tu pedido PED-000123 fue facturado. Llega el martes 15/12"; si se corrió, "… Cambió la fecha de entrega: ahora llega el jueves 17/12";
+  - retiro: "… Listo para retirar en Casa Central desde el martes 15/12"; si se corrió, "… Cambió la fecha: listo para retirar en Casa Central desde el …" (redacción a confirmar, no está en la spec);
+  - sin fecha, como antes: "Te avisamos el día de entrega" o "Listo para retirar en Casa Central".
+
+  Vale para el aviso a la tienda, para "Compartir aviso" (`textoAviso` del detalle) y para la tarea diaria.
+- **Lo que devuelven las rutas:** `entrega: { fecha, zonaId, zonaNombre, texto }` ([`src/lib/pedidos/entrega.ts`](../../src/lib/pedidos/entrega.ts)) en las filas y el detalle de los dos lados: "Entrega estimada: viernes 11/12", "Entrega estimada: viernes 11/12 (aproximada)" (reparto sin zona) o "Para retirar desde el martes 15/12"; sin fecha, todo `null`.
+- **Bandeja del proveedor:** columnas **"Entrega estimada"** y **"Zona"**, filtro por zona (`?zonaId=`, "Todas las zonas", solo si hay zonas) y orden "Más recientes primero", "Entrega más próxima primero" o "Entrega más lejana primero" (`?sortBy=fechaEntrega&sortOrder=asc|desc`, los que no tienen fecha al final; lo ordena el servidor porque la tabla genérica ordena solo la página). El detalle muestra la fecha bajo el número y la zona en "Entrega".
+- **Tienda:** el carrito muestra la fecha debajo del total de cada proveedor y la recalcula al cambiar la sucursal o la forma de entrega; "Mis pedidos" y el detalle, el texto de `entrega`; la página del proveedor, "Reparte en tu zona: martes y viernes · Corte 18 h" (D14).
+
+## 12. Limitaciones y pendientes
+
+Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005", "Retoques de SPEC-PROV-006" y "Retoques de SPEC-PROV-007"):
 
 - **Empleado sin acceso al perfil del proveedor:** en el pedido interno ve "Cambiar a retiro" y las tres condiciones de pago aunque el proveedor no las acepte (la API lo rechaza). Para ocultarlo hay que exponer `permiteRetiro` y las condiciones en una ruta que no sea solo de administradores.
 - **`AddStockModal`** ("Sumar stock" en Artículos) no muestra un toast si falla el guardado (solo `console.error`), así que el aviso de D15 no se ve ahí.
@@ -289,3 +315,4 @@ Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005" y "Retoques 
   - una factura rechazada por ARCA que nunca obtiene CAE se vuelve a consultar todos los días en la tarea diaria;
   - un artículo del pedido que ya no está en el POS se carga sin IVA ni stock y lo valida el servidor al cobrar;
   - al volver del POS, la bandeja de pedidos depende del refresco de la tabla genérica (el detalle y la lista de la caja ya refrescan al montar).
+- **SPEC-PROV-007:** con el carrito en "retirar", si el proveedor deja de ofrecer retiro, el validar sigue calculando la fecha de retiro y la pantalla puede mostrarla mientras el pedido se envía como reparto; la redacción del aviso de retiro con la fecha corrida está a confirmar. Ver [reparto.md](reparto.md#8-limitaciones-y-pendientes).

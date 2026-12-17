@@ -20,6 +20,8 @@ import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
 import { preciosDeLista, resolverListaCliente, type ListaTienda } from "@/lib/marketplace/precioTienda";
 import { pluralUnidad } from "@/lib/marketplace/stock";
+import { fechaParaPedido } from "@/lib/reparto/contexto";
+import { textoCarrito, type TipoFechaEntrega } from "@/lib/reparto/fechaEntrega";
 import { disponibleParaVenta } from "@/lib/stock/disponible";
 import { estadoSuscripcion, suscripcionBloqueada } from "@/lib/suscripcion/vencimiento";
 import { puedePedir, type EstadoVinculo } from "@/lib/vinculos/estados";
@@ -48,6 +50,10 @@ export type DbCarrito = Pick<
   | "comprobante"
   | "pedidoB2B"
   | "configuracion"
+  // SPEC-PROV-007: la fecha de entrega lee la localidad, las zonas y las fechas sin reparto
+  | "persona"
+  | "zonaReparto"
+  | "fechaSinReparto"
 >;
 
 /** Código del error de D5 (`400`, con el mínimo y lo que falta en `details`). */
@@ -772,6 +778,22 @@ export interface ResultadoCarrito {
   deposito: { id: number; nombre: string; direccion: string | null } | null;
   /** Sucursal de entrega del vínculo (la que la tienda eligió al vincularse). */
   sucursalEntregaId: number | null;
+  /** SPEC-PROV-007 D7: cuándo le llega (o cuándo puede retirar) según la sucursal y la forma elegidas. */
+  entrega: EntregaCarrito;
+}
+
+/**
+ * Fecha de entrega del carrito (SPEC-PROV-007, D7). Sin zonas de reparto (R6) no hay fecha ni
+ * texto (`tipo: "SIN_ZONAS"`, `fecha` y `texto` en `null`); el retiro siempre tiene fecha (D11).
+ */
+export interface EntregaCarrito {
+  /** "AAAA-MM-DD" o `null` si no hay fecha. */
+  fecha: string | null;
+  tipo: TipoFechaEntrega;
+  /** "Si pedís antes de las 18 h, te llega el viernes 11/12"; `null` si no hay nada que mostrar. */
+  texto: string | null;
+  /** Zona de la tienda (solo reparto dentro de una zona). */
+  zonaNombre: string | null;
 }
 
 /** Renglón armado → lo que ve la tienda (sin exponer el stock de más, D23). */
@@ -818,6 +840,11 @@ export async function validarCarrito(
     tiendaTenantId: number | bigint;
     proveedorId: number | bigint;
     renglones: readonly RenglonEntrada[];
+    /** Sucursal de la tienda que está eligiendo para la entrega (D3); sin ella, la del vínculo. */
+    sucursalEntregaId?: number | bigint | null;
+    /** Forma de entrega elegida (D11); sin ella, reparto. */
+    formaEntrega?: FormaEntregaPedido;
+    ahora?: Date;
   },
 ): Promise<ResultadoCarrito> {
   const contexto = await contextoTienda(db, params);
@@ -838,6 +865,36 @@ export async function validarCarrito(
       deposito = { id: Number(sucursal.Id), nombre: sucursal.Nombre, direccion: sucursal.Direccion };
     }
   }
+
+  // SPEC-PROV-007 (D3, D7, R1): la fecha sale de la misma función que el pedido. La sucursal
+  // que llega tiene que ser de la tienda de la sesión, como al enviar.
+  let sucursalEntregaId = contexto.vinculo?.sucursalEntregaId ?? null;
+  if (params.sucursalEntregaId !== undefined && params.sucursalEntregaId !== null) {
+    const elegida = await db.sucursal.findFirst({
+      where: {
+        Id: BigInt(params.sucursalEntregaId),
+        TenantId: BigInt(params.tiendaTenantId),
+        EstaEliminado: false,
+        EstaActiva: true,
+      },
+      select: { Id: true },
+    });
+    if (!elegida) throw createError.validation("La sucursal de entrega no es válida");
+    sucursalEntregaId = Number(elegida.Id);
+  }
+  const calculada = await fechaParaPedido(db, {
+    proveedorTenantId: contexto.proveedorTenantId,
+    sucursalEntregaId,
+    personaClienteId: contexto.personaClienteId,
+    formaEntrega: params.formaEntrega ?? "REPARTO",
+    ahora: params.ahora,
+  });
+  const entrega: EntregaCarrito = {
+    fecha: calculada.fecha,
+    tipo: calculada.tipo,
+    texto: textoCarrito(calculada, { sucursalRetiro: deposito?.nombre }),
+    zonaNombre: calculada.zonaNombre,
+  };
 
   const hayErrores = armados.some((r) => r.error);
   let motivoNoEnviar: string | null = null;
@@ -867,5 +924,6 @@ export async function validarCarrito(
     ofreceRetiro: contexto.perfil.permiteRetiro,
     deposito,
     sucursalEntregaId: contexto.vinculo?.sucursalEntregaId ?? null,
+    entrega,
   };
 }

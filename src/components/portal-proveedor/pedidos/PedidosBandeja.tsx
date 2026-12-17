@@ -5,6 +5,8 @@
  * pestañas (En revisión, destacada y con su motivo; Pendientes; Facturados; Rechazados;
  * Cancelados), filtros por origen y cliente, búsqueda por número o cliente, la columna
  * "Entrega" (reparto o retiro) y, en Pendientes, "Reserva vence" y el filtro "Por vencer hoy".
+ * SPEC-PROV-007 (D8, §5.4): columnas "Entrega estimada" y "Zona", filtro por zona y orden por
+ * fecha de entrega (los hace el servidor, así vale para todas las páginas).
  * "Nuevo pedido" lleva al pedido interno (D10). Cada fila lleva al detalle.
  */
 import { useState } from "react";
@@ -16,6 +18,7 @@ import CrudPageTabs, { type CrudTabItem } from "@/components/shared/CrudPageTabs
 import GenericCrud from "@/components/shared/GenericCrud";
 import { useCurrency } from "@/hooks/useCurrency";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
+import { useZonasActivas } from "@/components/portal-proveedor/reparto/useReparto";
 import { BuscadorCliente, type ClienteElegido } from "./BuscadorCliente";
 import { EstadoPedidoChip } from "./EstadoPedidoChip";
 import {
@@ -24,6 +27,7 @@ import {
   TEXTO_ORIGEN,
   formatearDiaMes,
   formatearFechaHora,
+  textoEntregaCorto,
   type EstadoPedido,
   type OrigenPedido,
   type PedidoFila,
@@ -40,6 +44,8 @@ const COLUMNAS = [
   { uid: "origen", name: "ORIGEN" },
   { uid: "estado", name: "ESTADO" },
   { uid: "entrega", name: "ENTREGA" },
+  { uid: "fechaEntrega", name: "ENTREGA ESTIMADA" },
+  { uid: "zona", name: "ZONA" },
   { uid: "total", name: "TOTAL" },
   { uid: "reserva", name: "RESERVA VENCE" },
   { uid: "fecha", name: "FECHA" },
@@ -48,9 +54,21 @@ const COLUMNAS = [
 
 const ORIGENES = Object.keys(TEXTO_ORIGEN) as OrigenPedido[];
 
+/** Orden de la bandeja: por defecto, los más nuevos primero; o por fecha de entrega (sin fecha, al final). */
+type OrdenPedidos = "RECIENTES" | "ENTREGA_ASC" | "ENTREGA_DESC";
+
+const TEXTO_ORDEN: Record<OrdenPedidos, string> = {
+  RECIENTES: "Más recientes primero",
+  ENTREGA_ASC: "Entrega más próxima primero",
+  ENTREGA_DESC: "Entrega más lejana primero",
+};
+
 interface Filtros {
   origen: OrigenPedido | null;
   cliente: ClienteElegido | null;
+  /** Zona de reparto (SPEC-PROV-007). */
+  zonaId: number | null;
+  orden: OrdenPedidos;
   /** Solo en Pendientes: los pedidos cuya reserva vence hoy (D12). */
   porVencerHoy: boolean;
 }
@@ -65,6 +83,8 @@ function FiltrosPedidos({
   filtros: Filtros;
   onChange: (f: Filtros) => void;
 }) {
+  // Sin permiso de reparto (o sin zonas) no hay nada para filtrar y el filtro no se ofrece
+  const { data: zonas = [] } = useZonasActivas();
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select
@@ -81,6 +101,40 @@ function FiltrosPedidos({
       >
         {ORIGENES.map((o) => (
           <SelectItem key={o}>{TEXTO_ORIGEN[o]}</SelectItem>
+        ))}
+      </Select>
+      {zonas.length > 0 && (
+        <Select
+          aria-label="Filtrar por zona"
+          placeholder="Todas las zonas"
+          size="sm"
+          variant="bordered"
+          className="w-48"
+          selectedKeys={filtros.zonaId !== null ? [String(filtros.zonaId)] : []}
+          onSelectionChange={(keys) => {
+            const clave = [...keys][0];
+            onChange({ ...filtros, zonaId: clave ? Number(clave) : null });
+          }}
+        >
+          {zonas.map((z) => (
+            <SelectItem key={String(z.id)}>{z.nombre}</SelectItem>
+          ))}
+        </Select>
+      )}
+      <Select
+        aria-label="Ordenar por"
+        size="sm"
+        variant="bordered"
+        className="w-56"
+        disallowEmptySelection
+        selectedKeys={[filtros.orden]}
+        onSelectionChange={(keys) => {
+          const clave = [...keys][0];
+          if (clave) onChange({ ...filtros, orden: String(clave) as OrdenPedidos });
+        }}
+      >
+        {(Object.keys(TEXTO_ORDEN) as OrdenPedidos[]).map((o) => (
+          <SelectItem key={o}>{TEXTO_ORDEN[o]}</SelectItem>
         ))}
       </Select>
       <div className="w-64">
@@ -101,11 +155,17 @@ function FiltrosPedidos({
           Por vencer hoy
         </Button>
       )}
-      {(filtros.origen || filtros.cliente || (estado === "PENDIENTE" && filtros.porVencerHoy)) && (
+      {(filtros.origen ||
+        filtros.cliente ||
+        filtros.zonaId !== null ||
+        filtros.orden !== "RECIENTES" ||
+        (estado === "PENDIENTE" && filtros.porVencerHoy)) && (
         <Button
           size="sm"
           variant="light"
-          onPress={() => onChange({ origen: null, cliente: null, porVencerHoy: false })}
+          onPress={() =>
+            onChange({ origen: null, cliente: null, zonaId: null, orden: "RECIENTES", porVencerHoy: false })
+          }
         >
           Limpiar filtros
         </Button>
@@ -158,6 +218,10 @@ function TablaPedidos({
           estado,
           ...(filtros.origen ? { origen: filtros.origen } : {}),
           ...(filtros.cliente ? { clienteId: filtros.cliente.id } : {}),
+          ...(filtros.zonaId !== null ? { zonaId: filtros.zonaId } : {}),
+          ...(filtros.orden !== "RECIENTES"
+            ? { sortBy: "fechaEntrega", sortOrder: filtros.orden === "ENTREGA_ASC" ? "asc" : "desc" }
+            : {}),
           ...(estado === "PENDIENTE" && filtros.porVencerHoy ? { porVencerHoy: true } : {}),
         })}
         toolbarExtraContent={<FiltrosPedidos estado={estado} filtros={filtros} onChange={onFiltros} />}
@@ -169,6 +233,8 @@ function TablaPedidos({
             { key: "Origen", header: "Origen" },
             { key: "Estado", header: "Estado" },
             { key: "Entrega", header: "Entrega" },
+            { key: "EntregaEstimada", header: "Entrega estimada" },
+            { key: "Zona", header: "Zona" },
             { key: "Total", header: "Total" },
             { key: "Fecha", header: "Fecha" },
           ],
@@ -178,6 +244,8 @@ function TablaPedidos({
             Origen: TEXTO_ORIGEN[p.origen],
             Estado: p.estadoTexto,
             Entrega: TEXTO_FORMA_ENTREGA[p.formaEntrega],
+            EntregaEstimada: textoEntregaCorto(p.entrega),
+            Zona: p.entrega?.zonaNombre ?? "",
             Total: p.total,
             Fecha: formatearFechaHora(p.fecha),
           }),
@@ -230,6 +298,10 @@ function TablaPedidos({
                   {TEXTO_FORMA_ENTREGA[item.formaEntrega]}
                 </span>
               );
+            case "fechaEntrega":
+              return <span className="text-sm text-slate-600">{textoEntregaCorto(item.entrega)}</span>;
+            case "zona":
+              return <span className="text-sm text-slate-600">{item.entrega?.zonaNombre ?? "—"}</span>;
             case "total":
               return (
                 <span className="text-sm font-semibold text-slate-800">{formatCurrency(item.total, currency)}</span>
@@ -269,7 +341,13 @@ function TablaPedidos({
 }
 
 export function PedidosBandeja() {
-  const [filtros, setFiltros] = useState<Filtros>({ origen: null, cliente: null, porVencerHoy: false });
+  const [filtros, setFiltros] = useState<Filtros>({
+    origen: null,
+    cliente: null,
+    zonaId: null,
+    orden: "RECIENTES",
+    porVencerHoy: false,
+  });
   const { data: resumen } = useResumenPedidos();
   const enRevision = resumen?.enRevision ?? 0;
 

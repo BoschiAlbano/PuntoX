@@ -10,7 +10,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Radio, RadioGroup, Select, SelectItem, Skeleton, Textarea, addToast } from "@heroui/react";
-import { AlertTriangle, Send, Trash2 } from "lucide-react";
+import { AlertTriangle, Send, Store, Trash2, Truck } from "lucide-react";
 import {
   useEnviarPedido,
   usePuedeEscribirMarketplace,
@@ -36,11 +36,14 @@ export function SeccionCarrito({ proveedorId }: { proveedorId: number }) {
   const enviar = useEnviarPedido();
 
   const renglones = de(proveedorId);
-  const { data, error, isLoading, validando, refetch } = useValidarCarrito(proveedorId, renglones);
-
   const [condicionElegida, setCondicionElegida] = useState<CondicionPagoDto | null>(null);
   const [sucursalElegida, setSucursalElegida] = useState<number | null>(null);
   const [formaEntrega, setFormaEntrega] = useState<FormaEntregaDto>("REPARTO");
+  // La sucursal y la forma de entrega elegidas cambian la fecha: se mandan al validar (SPEC-PROV-007)
+  const { data, error, isLoading, validando, refetch } = useValidarCarrito(proveedorId, renglones, {
+    sucursalEntregaId: sucursalElegida,
+    formaEntrega,
+  });
   const [notas, setNotas] = useState("");
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
 
@@ -160,6 +163,19 @@ export function SeccionCarrito({ proveedorId }: { proveedorId: number }) {
                 {formatearPesos(data.total)}
               </span>
             </div>
+            {data.entrega?.texto && (
+              <p
+                data-testid="entrega-carrito"
+                className="flex items-start gap-1.5 text-sm font-medium text-slate-600"
+              >
+                {data.entrega.tipo === "RETIRO" ? (
+                  <Store size={14} className="mt-0.5 shrink-0 text-slate-400" aria-hidden />
+                ) : (
+                  <Truck size={14} className="mt-0.5 shrink-0 text-slate-400" aria-hidden />
+                )}
+                <span>{data.entrega.texto}</span>
+              </p>
+            )}
             <p className="text-xs text-slate-500">
               Las percepciones, si corresponden, se calculan en la factura.
             </p>

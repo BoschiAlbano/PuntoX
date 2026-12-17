@@ -13,6 +13,9 @@
  * - `cambiarFormaEntrega()`: el proveedor, un hecho sin cambio de estado (D17).
  *
  * Donde se fija `FechaReserva` se fija también `ReservaVenceEn` (SPEC-PROV-006, D11).
+ * La fecha de entrega y la zona (SPEC-PROV-007, D8, D11, D12) se calculan en el servidor, dentro
+ * de la transacción, con `fechaParaPedido()` (al enviar y al cargar un interno) y se corren con
+ * `correrFechaSiHaceFalta()` (al cambiar la forma de entrega y al aceptar).
  *
  * No se re-exporta desde `index.ts`: depende de la base y de las notificaciones; lo
  * importan directo las rutas.
@@ -28,6 +31,7 @@ import type {
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
+import { correrFechaSiHaceFalta, fechaParaPedido } from "@/lib/reparto/contexto";
 import { disponibleParaVenta, liberar, reservar, reservarHasta } from "@/lib/stock/disponible";
 import {
   contextoInterno,
@@ -329,6 +333,15 @@ export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): P
           armados: evaluacion.armados,
         });
 
+    // SPEC-PROV-007 D8, R3: la fecha y la zona las calcula el servidor (también si va a revisión)
+    const entrega = await fechaParaPedido(tx, {
+      proveedorTenantId,
+      sucursalEntregaId: params.sucursalEntregaId,
+      personaClienteId: contexto.personaClienteId,
+      formaEntrega,
+      ahora,
+    });
+
     const { pedido, estado } = await crearPedidoConEstadoInicial(tx, {
       accion: "ENVIAR",
       enRevision,
@@ -344,6 +357,8 @@ export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): P
         DepositoId: BigInt(contexto.perfil.depositoId),
         CondicionPago: params.condicionPago,
         FormaEntrega: formaEntrega,
+        FechaEntregaEstimada: entrega.fechaDb,
+        ZonaRepartoId: entrega.zonaIdDb,
         Total: evaluacion.total,
         MontoMinimoAplicado: evaluacion.montoMinimo,
         NotasTienda: textoOpcional(params.notas),
@@ -502,6 +517,15 @@ export async function crearPedidoInterno(
       armados: evaluacion.armados,
     });
 
+    // SPEC-PROV-007 D3, D8, R3: la sucursal del vínculo si hay; si no, la localidad del cliente
+    const entrega = await fechaParaPedido(tx, {
+      proveedorTenantId,
+      sucursalEntregaId: contexto.vinculo?.sucursalEntregaId ?? null,
+      personaClienteId: contexto.personaClienteId,
+      formaEntrega,
+      ahora,
+    });
+
     const { pedido, estado } = await crearPedidoConEstadoInicial(tx, {
       accion: "CREAR_INTERNO",
       enRevision: false,
@@ -516,6 +540,8 @@ export async function crearPedidoInterno(
         DepositoId: BigInt(contexto.perfil.depositoId),
         CondicionPago: params.condicionPago,
         FormaEntrega: formaEntrega,
+        FechaEntregaEstimada: entrega.fechaDb,
+        ZonaRepartoId: entrega.zonaIdDb,
         Total: evaluacion.total,
         MontoMinimoAplicado: evaluacion.montoMinimo,
         NotasProveedor: textoOpcional(params.notas),
@@ -662,6 +688,16 @@ export async function aceptarPedido(
         FechaAceptacion: ahora,
         UsuarioAceptacionId: BigInt(params.usuarioId),
       },
+    });
+
+    // SPEC-PROV-007 D12, R5: el pedido estuvo en revisión, así que la fecha guardada al enviar
+    // puede haber quedado atrás: se recalcula solo para adelante (hecho FECHA_ENTREGA, sin aviso)
+    await correrFechaSiHaceFalta(tx, {
+      pedidoId: pedido.Id,
+      proveedorTenantId,
+      usuarioId: params.usuarioId,
+      soloAdelante: true,
+      ahora,
     });
 
     return {
@@ -871,6 +907,14 @@ export async function cambiarFormaEntrega(
         params.formaEntrega === "RETIRO"
           ? "Cambió de reparto a retiro en el local"
           : "Cambió de retiro en el local a reparto",
+    });
+    // SPEC-PROV-007 D11: cambia el tipo de entrega, así que la fecha se recalcula en cualquier
+    // sentido (también puede quedar sin fecha o sin zona)
+    await correrFechaSiHaceFalta(tx, {
+      pedidoId,
+      proveedorTenantId,
+      usuarioId: params.usuarioId,
+      soloAdelante: false,
     });
     return {
       resultado: {

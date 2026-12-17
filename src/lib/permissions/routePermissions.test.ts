@@ -153,6 +153,13 @@ describe("vínculos comerciales (PROV-003 T03)", () => {
     expect(tienePermisoParaRuta(["pedidos_b2b:page"], "/portal-proveedor/pedidos")).toBe(true);
   });
 
+  it("PROV-007: /portal-proveedor/reparto pide reparto:page", () => {
+    expect(getPermisosForRoute("/portal-proveedor/reparto")).toEqual(["reparto:page"]);
+    expect(getPermisosForRoute("/portal-proveedor/reparto/zonas")).toEqual(["reparto:page"]);
+    expect(tienePermisoParaRuta(["pedidos_b2b:page"], "/portal-proveedor/reparto")).toBe(false);
+    expect(tienePermisoParaRuta(["reparto:page"], "/portal-proveedor/reparto")).toBe(true);
+  });
+
   it("PROV-005: el carrito y los pedidos de la tienda piden marketplace:page", () => {
     expect(getPermisosForRoute("/compras/marketplace/pedidos")).toEqual(["marketplace:page"]);
     expect(getPermisosForRoute("/compras/marketplace/carrito")).toEqual(["marketplace:page"]);

@@ -11,7 +11,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button, Chip, Skeleton } from "@heroui/react";
-import { AlertTriangle, ArrowLeft, ExternalLink, FileText, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ExternalLink, FileText, Truck, XCircle } from "lucide-react";
 import {
   usePedidoTienda,
   usePuedeEscribirMarketplace,
@@ -223,6 +223,15 @@ export default function DetallePedido({ id }: { id: number }) {
             <p className="text-sm text-slate-500">
               {pedido.proveedor.nombre} · {formatearFechaHora(pedido.fechaCreacion)}
             </p>
+            {pedido.entrega?.texto && (
+              <p
+                data-testid="fecha-entrega-pedido"
+                className="mt-1 flex items-center gap-1.5 text-sm font-bold text-slate-700"
+              >
+                <Truck size={14} className="shrink-0 text-slate-400" aria-hidden />
+                {pedido.entrega.texto}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Chip size="sm" variant="flat" color={colorEstadoPedido(pedido.estado)}>

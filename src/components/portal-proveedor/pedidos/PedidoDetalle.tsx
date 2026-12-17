@@ -6,7 +6,8 @@
  * reservado, a reponer; en un pedido facturado, pedido frente a facturado), motivo y detalle de
  * la revisión, la factura con su link, la reserva (vence o vencida, con "Volver a reservar"),
  * línea de tiempo completa y las acciones "Aceptar", "Generar venta", "Rechazar", "Cambiar a
- * retiro/reparto" y "Compartir aviso". Escribir pide `pedidos_b2b:set`.
+ * retiro/reparto" y "Compartir aviso". Escribir pide `pedidos_b2b:set`. SPEC-PROV-007: la fecha
+ * estimada de entrega (o de retiro) bajo el número del pedido y la zona en "Entrega".
  */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -378,6 +379,16 @@ export function PedidoDetalle({ id }: { id: number }) {
             {pedido.resumen.texto} · Creado el {formatearFechaHora(pedido.fechaCreacion)} por{" "}
             {textoAutorPedido(pedido.creadoPor)}
           </p>
+          {pedido.entrega?.texto && (
+            <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700">
+              {pedido.formaEntrega === "RETIRO" ? (
+                <Store size={14} aria-hidden />
+              ) : (
+                <Truck size={14} aria-hidden />
+              )}
+              {pedido.entrega.texto}
+            </p>
+          )}
         </div>
 
         {pedido.estado === "FACTURADO" && pedido.textoAviso && (
@@ -498,6 +509,7 @@ export function PedidoDetalle({ id }: { id: number }) {
           <div className="flex flex-col gap-3">
             <Dato etiqueta="Tienda" valor={pedido.tienda?.nombre ?? "No usa PuntoX"} />
             <Dato etiqueta="Forma de entrega" valor={TEXTO_FORMA_ENTREGA[pedido.formaEntrega]} />
+            {pedido.entrega?.zonaNombre && <Dato etiqueta="Zona de reparto" valor={pedido.entrega.zonaNombre} />}
             <Dato
               etiqueta="Sucursal de entrega"
               valor={
