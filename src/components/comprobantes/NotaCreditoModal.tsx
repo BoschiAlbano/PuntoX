@@ -20,7 +20,10 @@ import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
 import type { RespuestaFiscal } from "@/lib/facturacion/respuestaFiscal";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
-import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import {
+  TIPO_PAGO,
+  TIPO_COMPROBANTE_VENTA_LABELS,
+} from "@/lib/constants/comprobantes";
 import {
   calcularNotaCredito,
   type LineaFactura,
@@ -29,10 +32,19 @@ import {
 interface NotaCreditoModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /**
+   * Modo de uso: Nota de Crédito sobre una factura (default) o Devolución no
+   * fiscal sobre un presupuesto o remito (SPEC-COMP-003, D12).
+   */
+  modo?: "nota-credito" | "devolucion";
+  /** Comprobante que se corrige (en modo devolución, el presupuesto o remito). */
   factura: {
     id: number;
     numero: number;
-    letra: "A" | "B" | "C";
+    /** Solo en la Nota de Crédito; la devolución no tiene letra. */
+    letra?: "A" | "B" | "C";
+    /** Tipo del origen (4 presupuesto, 5 remito); para el subtítulo de la devolución. */
+    tipoComprobante?: number;
     subtotal: number;
     descuento: number;
     lineas: LineaFactura[];
@@ -40,30 +52,38 @@ interface NotaCreditoModalProps {
   /** Cantidad que queda por acreditar de cada renglón (por Id de renglón). */
   disponibles: Record<string, number>;
   clienteNombre: string;
-  clienteCtaCteHabilitada: boolean;
-  /** La factura se cobró (total o en parte) en cuenta corriente. */
+  /**
+   * El cliente es el Consumidor Final genérico: no se le ofrece cuenta
+   * corriente (CTA-2). A cualquier otro cliente sí, tenga o no cuenta activa.
+   */
+  clienteEsConsumidorFinal: boolean;
+  /** El comprobante se cobró (total o en parte) en cuenta corriente. */
   cobradaEnCtaCte: boolean;
 }
 
 const numero = (texto: string) => Number(texto.replace(",", "."));
 
 /**
- * Nota de Crédito sobre una factura: se eligen los productos y cantidades a
- * devolver. Precios, descuento y letra son los de la factura.
+ * Nota de Crédito sobre una factura, o Devolución sobre un presupuesto o remito
+ * (`modo`): se eligen los productos y cantidades a devolver. Precios, descuento
+ * y letra son los del comprobante de origen.
  */
 export default function NotaCreditoModal({
+  modo = "nota-credito",
   isOpen,
   onClose,
   factura,
   disponibles,
   clienteNombre,
-  clienteCtaCteHabilitada,
+  clienteEsConsumidorFinal,
   cobradaEnCtaCte,
 }: NotaCreditoModalProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const esDevolucion = modo === "devolucion";
+  const ofreceCtaCte = !clienteEsConsumidorFinal;
   const formaInicial =
-    clienteCtaCteHabilitada && cobradaEnCtaCte
+    ofreceCtaCte && cobradaEnCtaCte
       ? TIPO_PAGO.CUENTA_CORRIENTE
       : TIPO_PAGO.EFECTIVO;
 
@@ -89,7 +109,7 @@ export default function NotaCreditoModal({
   }));
   const calculo =
     items.length > 0 && !excedida
-      ? calcularNotaCredito(factura, acreditado, items)
+      ? calcularNotaCredito(factura, acreditado, items, modo)
       : null;
   const total = calculo?.ok ? calculo.total : null;
 
@@ -100,15 +120,29 @@ export default function NotaCreditoModal({
 
   const emitir = useMutation({
     mutationFn: async () => {
-      const res = await fetch("/api/comprobantes/nota-credito", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ facturaId: factura.id, items, tipoPago }),
-      });
+      const res = await fetch(
+        esDevolucion
+          ? "/api/comprobantes/devolucion"
+          : "/api/comprobantes/nota-credito",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            esDevolucion
+              ? { comprobanteId: factura.id, items, tipoPago }
+              : { facturaId: factura.id, items, tipoPago },
+          ),
+        },
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(
-          extractErrorMessage(data, "No se pudo emitir la Nota de Crédito"),
+          extractErrorMessage(
+            data,
+            esDevolucion
+              ? "No se pudo emitir la Devolución"
+              : "No se pudo emitir la Nota de Crédito",
+          ),
         );
       }
       return data.comprobante as {
@@ -123,30 +157,35 @@ export default function NotaCreditoModal({
     },
     onSuccess: (nota) => {
       const nro = String(nota.numero).padStart(8, "0");
-      // Éxito solo en `Sí` y `No aplica`; advertencia en por verificar, no, inconsistente,
-      // pendiente y procesando; error en rechazada. Sin bloque `fiscal` (servidor viejo)
-      // se usan los campos de siempre.
-      const aviso = avisoFiscalDe(nota.fiscal);
-      if (aviso && !aviso.exitoso) {
-        addToast({
-          title: `Nota de Crédito registrada: ${aviso.titulo}`,
-          description: aviso.mensaje,
-          color: aviso.tono,
-          timeout: 12000,
-        });
-      } else if (!aviso && nota.arcaStatus === "RECHAZADO") {
-        addToast({
-          title: "Nota de Crédito registrada, pero ARCA la rechazó",
-          description: `${nota.arcaErrores ?? "Sin detalle"}. Podés reprocesarla desde Caja.`,
-          color: "warning",
-          timeout: 12000,
-        });
+      if (esDevolucion) {
+        // No fiscal: sin ARCA ni letra, siempre éxito
+        addToast({ title: `Devolución N.º ${nro} emitida`, color: "success" });
       } else {
-        addToast({
-          title: `Nota de Crédito ${factura.letra} #${nro} emitida`,
-          description: nota.cae ? `Autorizada por ARCA. CAE: ${nota.cae}` : undefined,
-          color: "success",
-        });
+        // Éxito solo en `Sí` y `No aplica`; advertencia en por verificar, no, inconsistente,
+        // pendiente y procesando; error en rechazada. Sin bloque `fiscal` (servidor viejo)
+        // se usan los campos de siempre.
+        const aviso = avisoFiscalDe(nota.fiscal);
+        if (aviso && !aviso.exitoso) {
+          addToast({
+            title: `Nota de Crédito registrada: ${aviso.titulo}`,
+            description: aviso.mensaje,
+            color: aviso.tono,
+            timeout: 12000,
+          });
+        } else if (!aviso && nota.arcaStatus === "RECHAZADO") {
+          addToast({
+            title: "Nota de Crédito registrada, pero ARCA la rechazó",
+            description: `${nota.arcaErrores ?? "Sin detalle"}. Podés reprocesarla desde Caja.`,
+            color: "warning",
+            timeout: 12000,
+          });
+        } else {
+          addToast({
+            title: `Nota de Crédito ${factura.letra} #${nro} emitida`,
+            description: nota.cae ? `Autorizada por ARCA. CAE: ${nota.cae}` : undefined,
+            color: "success",
+          });
+        }
       }
       queryClient.invalidateQueries({ queryKey: ["comprobante"] });
       queryClient.invalidateQueries({ queryKey: ["caja"] });
@@ -180,10 +219,14 @@ export default function NotaCreditoModal({
     >
       <ModalContent>
         <ModalHeader className="flex flex-col gap-1">
-          <h2 className="text-lg font-bold">Nota de Crédito {factura.letra}</h2>
+          <h2 className="text-lg font-bold">
+            {esDevolucion ? "Devolución" : `Nota de Crédito ${factura.letra}`}
+          </h2>
           <p className="text-sm font-normal text-slate-500">
-            Sobre la Factura {factura.letra} #
-            {String(factura.numero).padStart(8, "0")} · {clienteNombre}
+            {esDevolucion
+              ? `Sobre el ${TIPO_COMPROBANTE_VENTA_LABELS[factura.tipoComprobante ?? 0] ?? "comprobante"}`
+              : `Sobre la Factura ${factura.letra}`}{" "}
+            #{String(factura.numero).padStart(8, "0")} · {clienteNombre}
           </p>
         </ModalHeader>
         <ModalBody className="gap-5">
@@ -227,7 +270,7 @@ export default function NotaCreditoModal({
             <p className="text-xs text-slate-500">
               Poné 0 en lo que no se devuelve.
               {factura.descuento > 0 &&
-                " Se aplica el mismo descuento que en la factura."}
+                ` Se aplica el mismo descuento que en ${esDevolucion ? "el comprobante" : "la factura"}.`}
             </p>
           </div>
 
@@ -238,7 +281,7 @@ export default function NotaCreditoModal({
             isDisabled={emitir.isPending}
             classNames={{ label: "text-sm font-medium text-foreground" }}
           >
-            {clienteCtaCteHabilitada && (
+            {ofreceCtaCte && (
               <Radio
                 value={String(TIPO_PAGO.CUENTA_CORRIENTE)}
                 description="Se descuenta del saldo del cliente"

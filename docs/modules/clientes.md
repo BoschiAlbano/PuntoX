@@ -1,6 +1,6 @@
 # Módulo: Clientes y cuenta corriente
 
-**Actualizado:** 14 de diciembre de 2026 (plazo de pago y deuda vencida, por [SPEC-CTA-001](../../Specs/portal-proveedores/plazo-pago-deuda-vencida/spec.md))
+**Actualizado:** 17 de diciembre de 2026 (la Devolución como haber imputado a su origen y `CTA-2` en la NC, por [SPEC-COMP-003](../../Specs/portal-proveedores/devolucion-no-fiscal/spec.md); antes, plazo de pago y deuda vencida, por [SPEC-CTA-001](../../Specs/portal-proveedores/plazo-pago-deuda-vencida/spec.md))
 
 Clientes del comercio, sus datos fiscales y su cuenta corriente: ventas a crédito, pagos, límite de crédito, plazo de pago y deuda vencida.
 
@@ -12,7 +12,7 @@ Clientes del comercio, sus datos fiscales y su cuenta corriente: ventas a crédi
 2. **Obligatorios**: nombre, apellido, dirección, email, localidad y condición de IVA.
 3. **Ubicación** en cascada: provincia → departamento → localidad (`/api/provincias`, `/api/departamentos`, `/api/localidades`).
 4. **Lista de precios por cliente** (`ListaPrecioId`, opcional).
-5. **Cuenta corriente**: `ActivarCtaCte` habilita **comprar a plazo**, no tener saldo (SPEC-CTA-001, D11). Sin la marca no se le puede vender a cuenta corriente: el POS no ofrece la forma de pago y `crearVenta()` lo controla en el servidor (400 "El cliente no tiene habilitada la cuenta corriente", también para el Consumidor Final, sin escribir nada). La Nota de Débito, el cobro de una venta diferida a cuenta corriente y, hasta la spec 25, la Nota de Crédito a cuenta corriente exigen la misma marca. El **saldo vale para cualquier cliente identificado**: una deuda de un contra entrega, los cobros y las Notas de Crédito se ven aunque la marca esté apagada. Con `TieneLimiteCompra` se fija `MontoMaximoCtaCte` (máximo 999.999.999.999). El límite **no bloquea** la venta: el resumen diario avisa qué clientes lo superan.
+5. **Cuenta corriente**: `ActivarCtaCte` habilita **comprar a plazo**, no tener saldo (SPEC-CTA-001, D11). Sin la marca no se le puede vender a cuenta corriente: el POS no ofrece la forma de pago y `crearVenta()` lo controla en el servidor (400 "El cliente no tiene habilitada la cuenta corriente", también para el Consumidor Final, sin escribir nada). La Nota de Débito y el cobro de una venta diferida a cuenta corriente exigen la misma marca. **La Nota de Crédito y la Devolución, no** (`CTA-2`, [SPEC-COMP-003](../../Specs/portal-proveedores/devolucion-no-fiscal/spec.md), 17/12/2026): devuelven a cuenta corriente a cualquier cliente identificado, tenga o no la marca, y nunca al Consumidor Final (400 "El Consumidor Final no tiene cuenta corriente. Elegí otra forma de devolución."). El **saldo vale para cualquier cliente identificado**: una deuda de un contra entrega, los cobros, las Notas de Crédito y las devoluciones se ven aunque la marca esté apagada. Con `TieneLimiteCompra` se fija `MontoMaximoCtaCte` (máximo 999.999.999.999). El límite **no bloquea** la venta: el resumen diario avisa qué clientes lo superan.
 6. **Consumidor Final**: cliente por defecto del punto de venta; nunca puede comprar a cuenta corriente ni tener plazo. Se reconoce por nombre y apellido ("Consumidor" "Final"; `src/lib/clientes/consumidorFinal.ts`), así que un cliente real con ese nombre se trata como el genérico.
 7. **Desactivar y reactivar**: `DELETE ?Id=` alterna `EstaEliminado`; `&permanente=true` borra de verdad solo si estaba desactivado y no tiene comprobantes (si no, 409).
 8. **Edición**: `GET ?Id=` trae ese cliente con condición de IVA, ubicación, cuenta corriente y plazo (antes se ignoraba y se editaba otro).
@@ -33,13 +33,13 @@ Todo saldo sale de `src/lib/cuentaCorriente/`: ninguna ruta suma `FormaPago` de 
 
 | Pieza | Qué hace |
 |---|---|
-| `movimientos.ts` — `leerMovimientosCtaCte()` | Lee, por lotes (dos consultas sin importar cuántos clientes), los movimientos de un comercio. **Debe**: la parte en cuenta corriente de facturas A, B y C, presupuestos, remitos y Notas de Débito. **Haber**: los cobros (tipo 7) y la parte en cuenta corriente de las Notas de Crédito. Siempre con el `TenantId` de la sesión y sin mirar `ActivarCtaCte` |
+| `movimientos.ts` — `leerMovimientosCtaCte()` | Lee, por lotes (dos consultas sin importar cuántos clientes), los movimientos de un comercio. **Debe**: la parte en cuenta corriente de facturas A, B y C, presupuestos, remitos y Notas de Débito. **Haber**: los cobros (tipo 7) y la parte en cuenta corriente de las Notas de Crédito y de las **Devoluciones** (tipo 11, `TIPOS_CREDITO_VENTA`; el origen sale de `Comprobante_NotaCredito` o de `Comprobante_Devolucion`). Siempre con el `TenantId` de la sesión y sin mirar `ActivarCtaCte` |
 | `estado.ts` — `estadoCuentaCorriente()` | Función pura: saldo, vencido, días de atraso, pendientes, estado de pago de cada factura y cobros en espera |
 | `movimientos.ts` — `estadoDeClientes()` | Atajo: lectura más cálculo para varios clientes con "hoy" en hora Argentina (`hoyArgentina()`) |
 | `vencimiento.ts` — `fijarVencimientoPago()` | Pone el vencimiento de un comprobante que no lo tiene; si ya tiene uno, no hace nada |
 | `cobrosEnEspera.ts` — `resolverCobrosEnEspera()` | Resuelve los cobros que esperan la factura de un pedido |
 
-**Imputación** (se calcula, no se guarda): (1) cada cobro con factura elegida va a esa factura; (2) cada Nota de Crédito, a su comprobante de origen; (3) los cobros que esperan la factura de un pedido no se imputan; (4) lo que sobra y los demás cobros, del comprobante más viejo al más nuevo. De cada factura queda una parte pendiente.
+**Imputación** (se calcula, no se guarda): (1) cada cobro con factura elegida va a esa factura; (2) cada Nota de Crédito o Devolución, a su comprobante de origen (la factura, o el presupuesto o remito); (3) los cobros que esperan la factura de un pedido no se imputan; (4) lo que sobra y los demás cobros, del comprobante más viejo al más nuevo. De cada factura queda una parte pendiente.
 
 - **Vencido**: suma de las partes pendientes con vencimiento **anterior a hoy** (una factura que vence hoy todavía no está vencida). **Días de atraso**: del vencimiento pendiente más viejo a hoy. Sin vencimiento no hay vencido, pero sí saldo.
 - **Estado de pago** de cada factura: Pagada, Pago parcial (con lo que falta) o Pendiente.
@@ -102,5 +102,4 @@ Hook de cuenta corriente: `useCtaCte` (`useMovimientosCliente` y `useEstadoClien
 ## 7. Limitaciones conocidas
 
 - La notificación in-app del resumen diario no menciona la deuda vencida: solo el email.
-- Las devoluciones ([spec 25](../../Specs/portal-proveedores/devolucion-no-fiscal/spec.md)) se suman a la lectura de `movimientos.ts` cuando existan; el cálculo ya acepta el comprobante de origen.
 - El límite de crédito sigue sin bloquear: el cobro diferido compara cada pago con el monto máximo sin restar la deuda actual (ver el [ROADMAP](../ROADMAP.md)).

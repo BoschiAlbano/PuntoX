@@ -14,6 +14,7 @@ import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
 import { createComprobanteBaseSchema } from "@/lib/services/comprobantes";
 import { disponiblesPorLinea } from "@/lib/comprobantes/notaCredito";
 import { acreditadoDe, aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
+import { devueltoDe, SELECT_DEVUELTO } from "@/lib/comprobantes/devolucion.db";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import { crearVenta } from "@/lib/ventas/crearVenta";
 import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
@@ -104,6 +105,24 @@ const SELECT_FACTURA_ASOCIADA = {
   },
 } as const;
 
+/** Lo que se muestra del presupuesto o remito que corrige una devolución, y su cliente. */
+const SELECT_ORIGEN_DEVOLUCION = {
+  Id: true,
+  Numero: true,
+  TipoComprobante: true,
+  Comprobante_Presupuesto: {
+    include: { Persona_Cliente: { include: { Persona: true } } },
+  },
+  Comprobante_Remito: {
+    include: { Persona_Cliente: { include: { Persona: true } } },
+  },
+} as const;
+
+/** Tipos que se corrigen con una devolución: presupuesto y remito de venta. */
+const TIPOS_ORIGEN_DEVOLUCION: readonly number[] = [
+  TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+  TIPO_COMPROBANTE_VENTA.REMITO,
+];
 
 // POST: Crear comprobante (venta)
 export async function POST(req: NextRequest) {
@@ -338,6 +357,39 @@ export async function GET(req: NextRequest) {
               },
             },
           },
+          // Presupuesto y remito: su cliente (para ofrecer o no la cuenta corriente al devolver)
+          Comprobante_Presupuesto: {
+            include: { Persona_Cliente: { include: { Persona: true } } },
+          },
+          Comprobante_Remito: {
+            include: { Persona_Cliente: { include: { Persona: true } } },
+          },
+          // Presupuesto o remito: sus devoluciones (con cantidades, SPEC-COMP-003 PD6)
+          Comprobante_Devolucion_Comprobante_Devolucion_ComprobanteIdToComprobante: {
+            where: {
+              Comprobante_Comprobante_Devolucion_IdToComprobante: { EstaEliminado: false },
+            },
+            select: {
+              Comprobante_Comprobante_Devolucion_IdToComprobante: {
+                select: {
+                  Id: true,
+                  Numero: true,
+                  Total: true,
+                  Fecha: true,
+                  DetalleComprobante: SELECT_DEVUELTO.Comprobante_Comprobante_Devolucion_IdToComprobante
+                    .select.DetalleComprobante,
+                },
+              },
+            },
+          },
+          // Devolución: el presupuesto o remito que corrige, con su cliente
+          Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante: {
+            include: {
+              Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante: {
+                select: SELECT_ORIGEN_DEVOLUCION,
+              },
+            },
+          },
         }),
       },
     });
@@ -387,12 +439,21 @@ export async function GET(req: NextRequest) {
       (comprobante as any).Comprobante_NotaDebito?.FacturaAsociada ??
       null;
 
+    // Devolución: el presupuesto o remito que corrige (con su cliente)
+    const origenDevolucion =
+      (comprobante as any).Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante
+        ?.Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante ?? null;
+
     // Resolve Cliente for convenience
     let cliente = null;
     let clienteCtaCteHabilitada = false;
     const clienteFactura =
       (comprobante as any).Comprobante_Factura?.Persona_Cliente ??
-      asociada?.Comprobante_Factura?.Persona_Cliente;
+      asociada?.Comprobante_Factura?.Persona_Cliente ??
+      (comprobante as any).Comprobante_Presupuesto?.Persona_Cliente ??
+      (comprobante as any).Comprobante_Remito?.Persona_Cliente ??
+      origenDevolucion?.Comprobante_Presupuesto?.Persona_Cliente ??
+      origenDevolucion?.Comprobante_Remito?.Persona_Cliente;
     if (clienteFactura) {
       cliente = clienteFactura.Persona;
       clienteCtaCteHabilitada = !!clienteFactura.ActivarCtaCte;
@@ -434,6 +495,37 @@ export async function GET(req: NextRequest) {
         )
       : {};
 
+    // Presupuesto o remito: sus devoluciones y cuánto queda por devolver de cada
+    // renglón (por Id de renglón; lo devuelto se cuenta por artículo, como la NC)
+    const devolucionesDb: any[] =
+      (comprobante as any)
+        .Comprobante_Devolucion_Comprobante_Devolucion_ComprobanteIdToComprobante ?? [];
+    const devoluciones = devolucionesDb.map((d) => {
+      const c = d.Comprobante_Comprobante_Devolucion_IdToComprobante;
+      return {
+        id: Number(c.Id),
+        numero: c.Numero,
+        total: Number(c.Total),
+        fecha: c.Fecha,
+      };
+    });
+    const disponibleDevolucion = TIPOS_ORIGEN_DEVOLUCION.includes(comprobante.TipoComprobante)
+      ? Object.fromEntries(
+          disponiblesPorLinea(
+            ((comprobante as any).DetalleComprobante ?? []).map(aLineaFactura),
+            devueltoDe(devolucionesDb),
+          ),
+        )
+      : {};
+    // Devolución: el comprobante que corrige
+    const origenDeDevolucion = origenDevolucion
+      ? {
+          id: Number(origenDevolucion.Id),
+          tipoComprobante: origenDevolucion.TipoComprobante,
+          numero: origenDevolucion.Numero,
+        }
+      : null;
+
     return new NextResponse(
       JSON.stringify({
         ...comprobanteRespuesta,
@@ -444,6 +536,9 @@ export async function GET(req: NextRequest) {
         notasDebito,
         notasCredito,
         disponibleNotaCredito,
+        devoluciones,
+        disponibleDevolucion,
+        origenDevolucion: origenDeDevolucion,
         // Datos que se imprimen: la foto de la emisión o, si no hay, los actuales
         datosImpresion: await datosImpresionDeComprobanteONulo(comprobante.Id, tenantIdBigInt),
       }),

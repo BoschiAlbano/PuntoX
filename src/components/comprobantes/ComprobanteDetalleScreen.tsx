@@ -29,6 +29,7 @@ import {
   Receipt,
   FilePlus2,
   FileMinus2,
+  Undo2,
   ShieldAlert,
 } from "lucide-react";
 import { useReactToPrint } from "react-to-print";
@@ -38,6 +39,7 @@ import {
   TIPO_COMPROBANTE_VENTA,
 } from "@/lib/constants/comprobantes";
 import { aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
+import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
 import { TicketImpresion } from "@/components/ventas/TicketImpresion";
 import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
@@ -82,6 +84,8 @@ const getTipoComprobanteLabel = (tipo: number) => {
       return "Nota de Crédito";
     case 10:
       return "Nota de Débito";
+    case 11:
+      return "Devolución";
     default:
       return "Comprobante";
   }
@@ -228,6 +232,7 @@ export default function ComprobanteDetalleScreen({
   const [notaDebitoAbierta, setNotaDebitoAbierta] = useState(false);
   const [resolverAbierto, setResolverAbierto] = useState(false);
   const [notaCreditoAbierta, setNotaCreditoAbierta] = useState(false);
+  const [devolucionAbierta, setDevolucionAbierta] = useState(false);
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
   const isAdmin = isAdministrador || isSuperAdmin;
   // Historial y verificación piden `comprobantes:get`; resolver, supervisión fiscal
@@ -363,6 +368,45 @@ export default function ComprobanteDetalleScreen({
     selectedTicket.notasCredito ?? [];
   const notasDebito: { id: number; numero: number; total: number }[] =
     selectedTicket.notasDebito ?? [];
+  // Devolución (SPEC-COMP-003): presupuesto o remito con algo por devolver
+  const esPresupuestoORemito = [
+    TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+    TIPO_COMPROBANTE_VENTA.REMITO,
+  ].includes(selectedTicket.TipoComprobante);
+  const disponibleDevolucion: Record<string, number> =
+    selectedTicket.disponibleDevolucion ?? {};
+  const devoluciones: {
+    id: number;
+    numero: number;
+    total: number;
+    fecha: string;
+  }[] = selectedTicket.devoluciones ?? [];
+  const puedeDevolucion =
+    esPresupuestoORemito &&
+    (isAdmin || !!permissions?.includes("ventas:set")) &&
+    Object.values(disponibleDevolucion).some((c) => c > 0);
+  // Si es una devolución: el presupuesto o remito que corrige
+  const origenDevolucion: {
+    id: number;
+    tipoComprobante: number;
+    numero: number;
+  } | null = selectedTicket.origenDevolucion ?? null;
+  const origenDevolucionTexto = origenDevolucion
+    ? `${origenDevolucion.tipoComprobante === TIPO_COMPROBANTE_VENTA.REMITO ? "Remito" : "Presupuesto"} N.º ${String(origenDevolucion.numero).padStart(8, "0")}`
+    : null;
+  // "Devuelto: 2 de 5" por renglón, solo si hubo devoluciones
+  const textoDevuelto = (item: any): string | null => {
+    if (!esPresupuestoORemito || devoluciones.length === 0) return null;
+    const vendido = Number(item.Cantidad || 0);
+    const devuelto = vendido - (disponibleDevolucion[String(item.Id)] ?? vendido);
+    return devuelto > 0 ? `Devuelto: ${devuelto} de ${vendido}` : null;
+  };
+  // Cuenta corriente se ofrece a cualquier cliente identificado (CTA-2)
+  const clienteEsConsumidorFinal =
+    !selectedTicket.cliente || esConsumidorFinal(selectedTicket.cliente);
+  const cobradaEnCtaCte = (selectedTicket.FormaPago ?? []).some(
+    (f: { TipoPago: number }) => f.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
+  );
   const clienteNombre = selectedTicket.cliente?.Nombre
     ? `${selectedTicket.cliente.Nombre} ${selectedTicket.cliente.Apellido || ""}`.trim()
     : "Consumidor Final";
@@ -491,12 +535,35 @@ export default function ComprobanteDetalleScreen({
                     </Link>
                   </>
                 )}
+                {origenDevolucion && origenDevolucionTexto && (
+                  <>
+                    {" · Devolución del "}
+                    <Link
+                      href={`/comprobantes/${origenDevolucion.id}`}
+                      className="font-semibold text-[#0066ff] hover:underline"
+                    >
+                      {origenDevolucionTexto}
+                    </Link>
+                  </>
+                )}
               </span>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {puedeDevolucion && (
+            <Button
+              onPress={() => setDevolucionAbierta(true)}
+              size="sm"
+              variant="bordered"
+              aria-label="Devolución"
+              className="bg-white border-slate-300 text-slate-700 font-bold px-3 sm:px-5 h-9 sm:h-11 rounded-xl shadow-sm cursor-pointer"
+              startContent={<Undo2 size={16} strokeWidth={2.5} />}
+            >
+              Devolución
+            </Button>
+          )}
           {puedeNotaCredito && letra && (
             <Button
               onPress={() => setNotaCreditoAbierta(true)}
@@ -710,6 +777,36 @@ export default function ComprobanteDetalleScreen({
             </div>
           )}
 
+          {/* Devoluciones de este presupuesto o remito */}
+          {devoluciones.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 sm:px-5 py-3 shadow-sm">
+              <p className="text-[11px] uppercase font-bold tracking-widest text-slate-500 mb-2">
+                Devoluciones
+              </p>
+              <ul className="flex flex-col gap-1.5">
+                {devoluciones.map((d) => (
+                  <li
+                    key={d.id}
+                    className="flex items-center justify-between gap-3 text-sm"
+                  >
+                    <Link
+                      href={`/comprobantes/${d.id}`}
+                      className="font-semibold text-[#0066ff] hover:underline"
+                    >
+                      Devolución #{String(d.numero).padStart(8, "0")}
+                      <span className="ml-2 font-normal text-slate-500">
+                        {formatDate(d.fecha)}
+                      </span>
+                    </Link>
+                    <span className="font-bold text-slate-800">
+                      -{formatCurrency(d.total)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Notas de débito de esta factura */}
           {notasDebito.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-white px-4 sm:px-5 py-3 shadow-sm">
@@ -904,6 +1001,11 @@ export default function ComprobanteDetalleScreen({
                                 SKU: {item.Codigo}
                               </span>
                             )}
+                            {textoDevuelto(item) && (
+                              <span className="text-[10px] font-semibold text-orange-600">
+                                {textoDevuelto(item)}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <span className="text-sm font-black text-slate-900 shrink-0">
@@ -1006,6 +1108,11 @@ export default function ComprobanteDetalleScreen({
                                 {item.Codigo && (
                                   <span className="text-[11px] font-medium text-slate-400">
                                     SKU: {item.Codigo}
+                                  </span>
+                                )}
+                                {textoDevuelto(item) && (
+                                  <span className="text-[11px] font-semibold text-orange-600">
+                                    {textoDevuelto(item)}
                                   </span>
                                 )}
                               </div>
@@ -1136,10 +1243,28 @@ export default function ComprobanteDetalleScreen({
           }}
           disponibles={disponibleNC}
           clienteNombre={clienteNombre}
-          clienteCtaCteHabilitada={!!selectedTicket.clienteCtaCteHabilitada}
-          cobradaEnCtaCte={(selectedTicket.FormaPago ?? []).some(
-            (f: { TipoPago: number }) => f.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
-          )}
+          clienteEsConsumidorFinal={clienteEsConsumidorFinal}
+          cobradaEnCtaCte={cobradaEnCtaCte}
+        />
+      )}
+
+      {puedeDevolucion && (
+        <NotaCreditoModal
+          modo="devolucion"
+          isOpen={devolucionAbierta}
+          onClose={() => setDevolucionAbierta(false)}
+          factura={{
+            id: Number(selectedTicket.Id),
+            numero: selectedTicket.Numero,
+            tipoComprobante: selectedTicket.TipoComprobante,
+            subtotal: Number(selectedTicket.SubTotal),
+            descuento: Number(selectedTicket.Descuento),
+            lineas: (selectedTicket.DetalleComprobante ?? []).map(aLineaFactura),
+          }}
+          disponibles={disponibleDevolucion}
+          clienteNombre={clienteNombre}
+          clienteEsConsumidorFinal={clienteEsConsumidorFinal}
+          cobradaEnCtaCte={cobradaEnCtaCte}
         />
       )}
 

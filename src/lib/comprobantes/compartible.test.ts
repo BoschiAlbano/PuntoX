@@ -1,7 +1,8 @@
 /**
  * Regla R4 de SPEC-COMP-002 (v1.3.0): qué comprobantes se pueden compartir.
  *
- * - Facturas A, B y C, notas de crédito y de débito, presupuestos y remitos.
+ * - Facturas A, B y C, notas de crédito y de débito, presupuestos, remitos y
+ *   devoluciones (SPEC-COMP-003, no fiscales).
  * - Si la factura o nota pasó por ARCA (tiene registro de facturación
  *   electrónica), solo se comparte con CAE: pendiente o rechazada, no.
  * - Si no pasó por ARCA (comercio sin ARCA o emitida antes de activarla), se
@@ -15,19 +16,27 @@ import {
 } from "@/lib/constants/comprobantes";
 import { esCompartible, evaluarCompartible } from "./compartible";
 
-const { FACTURA_A, FACTURA_B, FACTURA_C, NOTA_CREDITO, NOTA_DEBITO, PRESUPUESTO, REMITO } =
-  TIPO_COMPROBANTE_VENTA;
+const {
+  FACTURA_A,
+  FACTURA_B,
+  FACTURA_C,
+  NOTA_CREDITO,
+  NOTA_DEBITO,
+  PRESUPUESTO,
+  REMITO,
+  DEVOLUCION,
+} = TIPO_COMPROBANTE_VENTA;
 
 const FACTURAS = [FACTURA_A, FACTURA_B, FACTURA_C];
 const NOTAS = [NOTA_CREDITO, NOTA_DEBITO];
 const FISCALES = [...FACTURAS, ...NOTAS];
-const SIN_VALOR_FISCAL = [PRESUPUESTO, REMITO];
+// La devolución (SPEC-COMP-003) es no fiscal, como el presupuesto
+const SIN_VALOR_FISCAL = [PRESUPUESTO, REMITO, DEVOLUCION];
 const NO_COMPARTIBLES = [
   TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
   TIPO_COMPROBANTE_COMPRA.COMPRA,
   TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,
   0,
-  11,
   99,
   -1,
 ];

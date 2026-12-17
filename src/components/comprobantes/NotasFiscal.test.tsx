@@ -63,7 +63,7 @@ async function emitirNotaCredito(comprobante: Record<string, unknown>) {
         factura={facturaNc}
         disponibles={{ 1: 1 }}
         clienteNombre="Kiosco"
-        clienteCtaCteHabilitada={false}
+        clienteEsConsumidorFinal={false}
         cobradaEnCtaCte={false}
       />
     </QueryClientProvider>,

@@ -2,7 +2,11 @@
 // Es la regla de la pantalla de cuentas corrientes (`api/CtaCteCliente`): ninguna otra
 // ruta suma `FormaPago` de cuenta corriente por su cuenta.
 import type { Prisma } from "../../../prisma/generated/prisma";
-import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
+import {
+  TIPO_COMPROBANTE_VENTA,
+  TIPO_PAGO,
+  TIPOS_CREDITO_VENTA,
+} from "@/lib/constants/comprobantes";
 import { fechaArgentina, fechaDbAString } from "@/lib/utils/rangoFechas";
 import {
   estadoCuentaCorriente,
@@ -67,12 +71,12 @@ export async function leerMovimientosCtaCte(
   };
 
   const [conPartePlazo, cobros] = await Promise.all([
-    // Ventas, ND y NC con una parte en cuenta corriente de estos clientes
+    // Ventas, ND, NC y devoluciones con una parte en cuenta corriente de estos clientes
     db.comprobante.findMany({
       where: {
         TenantId: tenantId,
         EstaEliminado: false,
-        TipoComprobante: { in: [...TIPOS_DEBE_CTA_CTE, TIPO_COMPROBANTE_VENTA.NOTA_CREDITO] },
+        TipoComprobante: { in: [...TIPOS_DEBE_CTA_CTE, ...TIPOS_CREDITO_VENTA] },
         FormaPago: { some: filtroFormaPago },
       },
       select: {
@@ -85,6 +89,9 @@ export async function leerMovimientosCtaCte(
           select: { Monto: true, FormaPago_CtaCte: { select: { ClienteId: true } } },
         },
         Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante: {
+          select: { ComprobanteId: true },
+        },
+        Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante: {
           select: { ComprobanteId: true },
         },
       },
@@ -109,7 +116,8 @@ export async function leerMovimientosCtaCte(
   ]);
 
   for (const c of conPartePlazo) {
-    const esNotaCredito = c.TipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
+    // Nota de Crédito y Devolución: HABER imputado primero a su origen (CTA-3)
+    const esCredito = TIPOS_CREDITO_VENTA.includes(c.TipoComprobante);
 
     // Un movimiento por comprobante y cliente (el cálculo indexa un DEBE por comprobante)
     const porCliente = new Map<string, { clienteId: bigint; monto: number }>();
@@ -124,9 +132,12 @@ export async function leerMovimientosCtaCte(
       });
     }
 
-    const origen = c.Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante;
+    const origen =
+      c.TipoComprobante === TIPO_COMPROBANTE_VENTA.DEVOLUCION
+        ? c.Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante
+        : c.Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante;
     for (const { clienteId, monto } of porCliente.values()) {
-      if (esNotaCredito) {
+      if (esCredito) {
         agregar(clienteId, {
           comprobanteId: Number(c.Id),
           fecha: c.Fecha,

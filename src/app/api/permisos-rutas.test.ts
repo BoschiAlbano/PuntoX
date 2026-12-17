@@ -20,6 +20,8 @@ import * as arcaVerificar from "./configuracion/fiscal/arca/verificar/route";
 import * as comprobantes from "./comprobantes/route";
 import * as dashboardArca from "./dashboard/arca/route";
 import * as enlaceComprobante from "./comprobantes/enlace/route";
+import * as devolucion from "./comprobantes/devolucion/route";
+import * as notaCredito from "./comprobantes/nota-credito/route";
 import * as reprocesar from "./facturacion/electronica/[id]/reprocesar/route";
 import * as verificarFiscal from "./facturacion/electronica/[id]/verificar/route";
 import * as recuperarFiscal from "./facturacion/electronica/[id]/recuperar/route";
@@ -88,6 +90,9 @@ const casos: [string, Handler, string, string][] = [
   ["GET link del comprobante", enlaceComprobante.GET, "GET", GET_PERMISSIONS.VENTAS],
   ["POST link del comprobante", enlaceComprobante.POST, "POST", SET_PERMISSIONS.VENTAS],
   ["DELETE link del comprobante", enlaceComprobante.DELETE, "DELETE", SET_PERMISSIONS.VENTAS],
+  ["POST devolución", devolucion.POST, "POST", SET_PERMISSIONS.VENTAS],
+  ["GET lo devuelto por renglón", devolucion.GET, "GET", GET_PERMISSIONS.VENTAS],
+  ["POST nota de crédito", notaCredito.POST, "POST", SET_PERMISSIONS.VENTAS],
   // FISC-003 T08: las rutas individuales de facturación electrónica; además del permiso de sesión,
   // cada una relee capacidades y acceso a la sucursal DEL comprobante (ver sus tests)
   [

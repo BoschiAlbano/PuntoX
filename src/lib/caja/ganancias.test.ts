@@ -74,6 +74,31 @@ function instalarFalso(comprobantes: ComprobanteFalso[]) {
   }) as any);
 }
 
+describe("ganancia con una Devolución no fiscal (SPEC-COMP-003)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("el costo de la devolución resta igual que el de la Nota de Crédito", async () => {
+    instalarFalso([
+      { Id: 1, TipoComprobante: V.REMITO, Total: 1000, EstaEliminado: false, costos: ["600.00"], movimientos: [1n] },
+      { Id: 2, TipoComprobante: V.DEVOLUCION, Total: 300, EstaEliminado: false, costos: ["180.00"], movimientos: [1n] },
+    ]);
+    // (1000-600) − (300-180) = 280
+    expect(await calcularGananciaVentasCaja(1n)).toBe(280);
+    const agrupada = await calcularGananciaVentasCajas([1n]);
+    expect(agrupada.get(1n)).toBe(280);
+  });
+
+  it("pide la devolución en la consulta (tipo 11 entre los tipos de la ganancia)", async () => {
+    instalarFalso([]);
+    await calcularGananciaVentasCaja(1n);
+    const where = vi.mocked(prisma.comprobante.findMany).mock.calls[0][0]!.where as any;
+    expect(where.TipoComprobante.in).toContain(V.DEVOLUCION);
+    expect(where.TipoComprobante.in).toContain(V.NOTA_CREDITO);
+  });
+});
+
 describe("ganancia de ventas por caja", () => {
   beforeEach(() => {
     vi.clearAllMocks();

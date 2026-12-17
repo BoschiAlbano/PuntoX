@@ -24,6 +24,8 @@ import { SET_PERMISSIONS, TIPO_PAGO } from "@/lib/constants/comprobantes";
 const tx = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   comprobante_NotaCredito: { findMany: vi.fn(), create: vi.fn() },
+  // STOCK-5: solo se lee con facturas anteriores, sin DescontoStock
+  configuracion: { findFirst: vi.fn() },
   // Lo siguiente lo usa solo el servicio real en los tests de acumuladores
   comprobante: { create: vi.fn(), update: vi.fn() },
   caja: { updateMany: vi.fn(), count: vi.fn() },
@@ -41,7 +43,6 @@ vi.mock("@/DB/prisma", () => ({
     usuario: { findFirst: vi.fn() },
     comprobante: { findFirst: vi.fn() },
     caja: { findFirst: vi.fn() },
-    configuracion: { findFirst: vi.fn() },
     facturaElectronica: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -78,12 +79,14 @@ const pedido = (body: Record<string, unknown> = {}) =>
 
 const factura = (over: Record<string, unknown> = {}) => ({
   Id: 3n,
+  TipoComprobante: 2,
+  DescontoStock: true,
   SubTotal: 3000,
   Descuento: 300,
   Comprobante_Factura: {
     ClienteId: 55n,
     Estado: 2,
-    Persona_Cliente: { ActivarCtaCte: false },
+    Persona_Cliente: { Persona: { Nombre: "Ana", Apellido: "Pérez" } },
   },
   FacturaElectronica: null,
   DetalleComprobante: [
@@ -118,9 +121,7 @@ describe("POST /api/comprobantes/nota-credito", () => {
       Sucursales: [{ SucursalId: 4n }],
     } as any);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura() as any);
-    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
-      FacturaDescuentaStock: true,
-    } as any);
+    tx.configuracion.findFirst.mockResolvedValue({ FacturaDescuentaStock: true });
     vi.mocked(prisma.$transaction).mockImplementation((async (fn: (t: unknown) => unknown) => {
       txAbierta = true;
       try {
@@ -223,11 +224,25 @@ describe("POST /api/comprobantes/nota-credito", () => {
     expect(data.comprobante.fiscal.estadoVisible).toBe("No aplica");
   });
 
-  it("400 en cuenta corriente si el cliente no la tiene habilitada", async () => {
+  it("CTA-2: cuenta corriente sin ActivarCtaCte permitida para un cliente identificado", async () => {
+    const res = await POST(pedido({ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE }));
+    expect(res.status).toBe(201);
+    expect(createNotaCredito).toHaveBeenCalledTimes(1);
+  });
+
+  it("CTA-2: 400 en cuenta corriente si el cliente es el Consumidor Final", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
+      factura({
+        Comprobante_Factura: {
+          ClienteId: 1n,
+          Estado: 2,
+          Persona_Cliente: { Persona: { Nombre: "Consumidor", Apellido: "Final" } },
+        },
+      }) as any,
+    );
     const res = await POST(pedido({ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE }));
     expect(res.status).toBe(400);
-    expect(await mensaje(res)).toContain("cuenta corriente");
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(await mensaje(res)).toContain("Consumidor Final no tiene cuenta corriente");
     expect(createNotaCredito).not.toHaveBeenCalled();
   });
 
@@ -241,7 +256,7 @@ describe("POST /api/comprobantes/nota-credito", () => {
           Comprobante_Factura: {
             ClienteId: 55n,
             Estado: estado,
-            Persona_Cliente: { ActivarCtaCte: false },
+            Persona_Cliente: { Persona: { Nombre: "Ana", Apellido: "Pérez" } },
           },
         }) as any,
       );
@@ -271,9 +286,7 @@ describe("POST /api/comprobantes/nota-credito: caja en la transacción (CAJA-001
       Sucursales: [{ SucursalId: 9n }],
     } as any);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura() as any);
-    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
-      FacturaDescuentaStock: true,
-    } as any);
+    tx.configuracion.findFirst.mockResolvedValue({ FacturaDescuentaStock: true });
     vi.mocked(prisma.$transaction).mockImplementation((async (fn: (t: unknown) => unknown) => {
       txAbierta = true;
       try {
@@ -575,16 +588,14 @@ describe("POST /api/comprobantes/nota-credito: formas de pago y flujo (CAJA-001 
     } as any);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
       factura({
+        DescontoStock: false,
         Comprobante_Factura: {
           ClienteId: 55n,
           Estado: 2,
-          Persona_Cliente: { ActivarCtaCte: true },
+          Persona_Cliente: { Persona: { Nombre: "Ana", Apellido: "Pérez" } },
         },
       }) as any,
     );
-    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
-      FacturaDescuentaStock: false,
-    } as any);
     vi.mocked(prisma.$transaction).mockImplementation((async (fn: (t: unknown) => unknown) =>
       fn(tx)) as any);
     vi.mocked(exigirCajaParaEscritura).mockReset();
@@ -711,10 +722,10 @@ describe("POST /api/comprobantes/nota-credito: matriz transversal de caja (CAJA-
     } as any);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
       factura({
-        Comprobante_Factura: { ClienteId: 55n, Estado: 2, Persona_Cliente: { ActivarCtaCte: true } },
+        DescontoStock: false,
+        Comprobante_Factura: { ClienteId: 55n, Estado: 2, Persona_Cliente: { Persona: { Nombre: "Ana", Apellido: "Pérez" } } },
       }) as any,
     );
-    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({ FacturaDescuentaStock: false } as any);
     vi.mocked(prisma.$transaction).mockImplementation((async (fn: (t: unknown) => unknown) => fn(tx)) as any);
     vi.mocked(exigirCajaParaEscritura).mockReset();
     vi.mocked(exigirCajaParaEscritura).mockResolvedValue({ caja: { Id: 40n } } as any);
@@ -802,7 +813,7 @@ describe("POST /api/comprobantes/nota-credito: matriz transversal de caja (CAJA-
       vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
         factura({
           FacturaElectronica: { Estado: "AUTORIZADO" },
-          Comprobante_Factura: { ClienteId: 55n, Estado: 2, Persona_Cliente: { ActivarCtaCte: true } },
+          Comprobante_Factura: { ClienteId: 55n, Estado: 2, Persona_Cliente: { Persona: { Nombre: "Ana", Apellido: "Pérez" } } },
         }) as any,
       );
       tx.caja.updateMany.mockResolvedValue({ count: 0 });

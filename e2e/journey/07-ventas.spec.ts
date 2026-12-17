@@ -4,9 +4,13 @@
  * "Cliente Test E2E" y "Producto E2E" (Fase 4). El comercio E2E no usa ARCA.
  * La venta a cuenta corriente (SPEC-CTA-001) necesita además a
  * "Cliente CtaCte E2E" con cuenta corriente y plazo de 15 días (Fase 5, 5.12).
+ * La Devolución no fiscal (SPEC-COMP-003, 8.24 a 8.29) emite su propio
+ * presupuesto y lee el stock y el comprobante de la base con Prisma (solo lectura).
  */
+import { existsSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures/auth";
+import { E2E_TENANT } from "../fixtures/e2e-tenant";
 import { fillProductForm } from "../fixtures/productos";
 
 const P1 = { nombre: "Producto E2E", barras: "7790001110003" }; // $1500
@@ -659,5 +663,376 @@ test.describe.serial("Fase 8 — Venta a cuenta corriente (SPEC-CTA-001)", () =>
       ventaCtaCte!.id,
     );
     expect(despues.resumen.saldo).toBeCloseTo(antes.resumen.saldo - 1500, 2);
+  });
+});
+
+// ── SPEC-COMP-003: Devolución no fiscal de un presupuesto ──
+
+type PrismaE2E = InstanceType<
+  typeof import("../../prisma/generated/prisma/index.js").PrismaClient
+>;
+
+/** Lectura de la base del comercio E2E (solo lectura, para el stock y el `DescontoStock`). */
+async function leerBase<T>(consulta: (prisma: PrismaE2E, tenantId: bigint) => Promise<T>) {
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  const { PrismaClient } = await import("../../prisma/generated/prisma/index.js");
+  const prisma = new PrismaClient();
+  try {
+    const { TenantId } = await prisma.usuario.findUniqueOrThrow({
+      where: { Nombre: E2E_TENANT.adminUsername },
+      select: { TenantId: true },
+    });
+    return await consulta(prisma, TenantId);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+/** Stock de un artículo en cada sucursal y si descuenta stock (por código de barras). */
+async function stockDe(barras: string) {
+  return leerBase(async (prisma, tenantId) => {
+    const articulo = await prisma.articulo.findFirstOrThrow({
+      where: { TenantId: tenantId, CodigoBarra: barras, EstaEliminado: false },
+      select: { Id: true, DescuentaStock: true },
+    });
+    const filas = await prisma.articuloStock.findMany({
+      where: { ArticuloId: articulo.Id, TenantId: tenantId },
+      select: { SucursalId: true, Stock: true },
+    });
+    return {
+      descuentaStock: articulo.DescuentaStock,
+      porSucursal: Object.fromEntries(
+        filas.map((f) => [String(f.SucursalId), Number(f.Stock)]),
+      ) as Record<string, number>,
+    };
+  });
+}
+
+/** Sucursal y `DescontoStock` con que se emitió un comprobante. */
+async function datosDeComprobante(id: number) {
+  return leerBase(async (prisma, tenantId) => {
+    const c = await prisma.comprobante.findFirstOrThrow({
+      where: { Id: BigInt(id), TenantId: tenantId },
+      select: { SucursalId: true, DescontoStock: true },
+    });
+    return { sucursalId: String(c.SucursalId), descontoStock: c.DescontoStock };
+  });
+}
+
+const nroOchoDigitos = (n: number) => String(n).padStart(8, "0");
+const CANTIDAD_PRESUPUESTO = 2;
+const CANTIDAD_DEVUELTA = 1;
+
+/** Datos del presupuesto y la devolución de la corrida, para los pasos siguientes. */
+const devolucionE2E: {
+  presupuesto: { id: number; numero: number; total: number } | null;
+  devolucion: { id: number; numero: number } | null;
+  /** Header `x-sucursal-id` que mandó la pantalla (para las llamadas por API). */
+  sucursalHeader: string | null;
+  /** Stock del artículo en la sucursal del comprobante, antes y después de cada paso. */
+  stock: { antes: number; trasPresupuesto: number; trasDevolucion?: number } | null;
+  descuentaStock: boolean | null;
+} = {
+  presupuesto: null,
+  devolucion: null,
+  sucursalHeader: null,
+  stock: null,
+  descuentaStock: null,
+};
+
+test.describe.serial("Fase 8 — Devolución no fiscal (SPEC-COMP-003)", () => {
+  test("8.24 presupuesto en efectivo a un cliente identificado, con 2 unidades", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(150_000);
+    const antes = await stockDe(P1.barras);
+
+    await irAVentas(page);
+    await agregarProducto(page, P1);
+    await page.locator('button[aria-label="Aumentar cantidad"]:visible').first().click();
+    const totalEsperado = 1500 * CANTIDAD_PRESUPUESTO;
+    await expect(total(page, "3.000,00")).toBeVisible();
+    await elegirCliente(page);
+
+    // Tipo de comprobante: Presupuesto
+    await page.getByRole("button", { name: /Comprobante/ }).first().click();
+    const opcion = page.locator('[role="option"]').filter({ hasText: "Presupuesto" });
+    await expect(opcion).toBeVisible();
+    await page.waitForTimeout(400); // animación del desplegable
+    await opcion.click({ force: true });
+    await expect(
+      page.getByRole("button", { name: /Presupuesto/ }).first(),
+    ).toBeVisible();
+
+    await page.getByLabel("Monto", { exact: true }).first().fill(String(totalEsperado));
+    await page.getByRole("button", { name: "Agregar pago" }).click();
+    const respuesta = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/comprobantes") && r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await page.getByRole("button", { name: "Confirmar venta" }).click();
+    const creada = await respuesta;
+    expect(creada.status(), await creada.text()).toBe(201);
+    const { comprobante } = await creada.json();
+    expect(comprobante.total).toBe(totalEsperado);
+    devolucionE2E.presupuesto = {
+      id: comprobante.id,
+      numero: comprobante.numero,
+      total: comprobante.total,
+    };
+
+    // La base dice qué hizo el presupuesto con el stock (según la configuración del comercio)
+    const emitido = await datosDeComprobante(comprobante.id);
+    const despues = await stockDe(P1.barras);
+    const descuenta = emitido.descontoStock === true && despues.descuentaStock;
+    devolucionE2E.descuentaStock = descuenta;
+    const stockAntes = antes.porSucursal[emitido.sucursalId] ?? 0;
+    const stockDespues = despues.porSucursal[emitido.sucursalId] ?? 0;
+    devolucionE2E.stock = { antes: stockAntes, trasPresupuesto: stockDespues };
+    expect(stockDespues).toBe(
+      descuenta ? stockAntes - CANTIDAD_PRESUPUESTO : stockAntes,
+    );
+
+    // Detalle del presupuesto: sin devoluciones todavía
+    await page.goto(`/comprobantes/${comprobante.id}`);
+    await expect(
+      page.getByText(`#${nroOchoDigitos(comprobante.numero)}`).first(),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("Presupuesto", { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Devolución" })).toBeVisible();
+    await expect(page.getByText(/Devuelto: \d+ de/)).toHaveCount(0);
+  });
+
+  test("8.25 Devolución de 1 unidad en efectivo desde el detalle del presupuesto", async ({
+    e2ePage: page,
+  }) => {
+    test.skip(!devolucionE2E.presupuesto, "Necesita el presupuesto del test anterior");
+    test.setTimeout(120_000);
+    const presupuesto = devolucionE2E.presupuesto!;
+    await page.goto(`/comprobantes/${presupuesto.id}`);
+    await page
+      .getByRole("button", { name: "Devolución" })
+      .click({ timeout: 30000 });
+
+    const modal = page.getByRole("dialog");
+    await expect(modal.getByRole("heading", { name: "Devolución" })).toBeVisible();
+    await expect(modal).toContainText(`Sobre el Presupuesto #${nroOchoDigitos(presupuesto.numero)}`);
+    const cantidad = modal.getByLabel(`Cantidad a devolver de ${P1.nombre}`);
+    const emitir = modal.getByRole("button", { name: /^Emitir/ });
+    // Sin tocar nada se devuelve todo lo disponible
+    await expect(cantidad).toHaveValue(String(CANTIDAD_PRESUPUESTO));
+    // Más de lo vendido: no deja emitir
+    await cantidad.fill(String(CANTIDAD_PRESUPUESTO + 1));
+    await expect(emitir).toBeDisabled();
+    await cantidad.fill(String(CANTIDAD_DEVUELTA));
+    await expect(emitir).toContainText("1.500,00");
+    // Al Consumidor Final no se le ofrece cuenta corriente; a este cliente identificado, sí
+    await expect(modal.getByRole("radio", { name: "Cuenta corriente" })).toBeAttached();
+    await modal.getByRole("radio", { name: "Efectivo" }).check({ force: true });
+
+    const respuestaDev = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/comprobantes/devolucion") &&
+        r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await emitir.click();
+    const dev = await respuestaDev;
+    expect(dev.status(), await dev.text()).toBe(201);
+    devolucionE2E.sucursalHeader =
+      dev.request().headers()["x-sucursal-id"] ?? null;
+    const { comprobante } = await dev.json();
+    expect(comprobante.total).toBe(1500 * CANTIDAD_DEVUELTA);
+    devolucionE2E.devolucion = { id: comprobante.id, numero: comprobante.numero };
+
+    // Toast y navegación al detalle de la devolución
+    await expect(
+      page.getByText(`Devolución N.º ${nroOchoDigitos(comprobante.numero)} emitida`).first(),
+    ).toBeVisible({ timeout: 20000 });
+    await page.waitForURL(
+      (u) => u.pathname === `/comprobantes/${comprobante.id}`,
+      { timeout: 30000 },
+    );
+    await expect(
+      page.getByText("Devolución", { exact: true }).first(),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(
+      page.getByText(
+        `Devolución del Presupuesto N.º ${nroOchoDigitos(presupuesto.numero)}`,
+      ).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", {
+        name: `Presupuesto N.º ${nroOchoDigitos(presupuesto.numero)}`,
+      }),
+    ).toHaveAttribute("href", `/comprobantes/${presupuesto.id}`);
+    await expect(avisoFiscalAdverso(page)).toHaveCount(0);
+  });
+
+  test("8.26 el presupuesto muestra lo devuelto y la devolución en su lista", async ({
+    e2ePage: page,
+  }) => {
+    test.skip(
+      !devolucionE2E.presupuesto || !devolucionE2E.devolucion,
+      "Necesita la devolución del test anterior",
+    );
+    test.setTimeout(90_000);
+    const { presupuesto, devolucion } = devolucionE2E;
+    await page.goto(`/comprobantes/${presupuesto!.id}`);
+    await expect(
+      // El renglón se dibuja dos veces (escritorio y móvil): solo una copia está visible
+      page
+        .getByText(`Devuelto: ${CANTIDAD_DEVUELTA} de ${CANTIDAD_PRESUPUESTO}`)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("Devoluciones", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("link", {
+        name: new RegExp(`Devolución #${nroOchoDigitos(devolucion!.numero)}`),
+      }),
+    ).toHaveAttribute("href", `/comprobantes/${devolucion!.id}`);
+    // Queda 1 por devolver: el botón sigue
+    await expect(page.getByRole("button", { name: "Devolución" })).toBeVisible();
+  });
+
+  test("8.27 link público de la devolución: no válida como factura y con su presupuesto", async ({
+    e2ePage: page,
+    browser,
+    baseURL,
+  }) => {
+    test.skip(
+      !devolucionE2E.presupuesto || !devolucionE2E.devolucion,
+      "Necesita la devolución del test anterior",
+    );
+    test.setTimeout(120_000);
+    const { presupuesto, devolucion } = devolucionE2E;
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+    await page.goto(`/comprobantes/${devolucion!.id}`);
+
+    const pedido = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/comprobantes/enlace") &&
+        r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await page.getByRole("button", { name: "Compartir" }).click({ timeout: 30000 });
+    await page.getByRole("menuitem", { name: "Copiar link" }).click();
+    const creado = await pedido;
+    expect([200, 201]).toContain(creado.status());
+    const { token, ruta } = await creado.json();
+    expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(ruta).toBe(`/c/${token}`);
+    await expect(page.getByText("Link copiado").first()).toBeVisible();
+
+    const anonimo = await browser.newContext({ baseURL });
+    try {
+      const publica = await anonimo.newPage();
+      await publica.goto(ruta);
+      const comprobante = publica.getByRole("region", { name: "Comprobante" });
+      await expect(comprobante).toBeVisible({ timeout: 30000 });
+      await expect(comprobante.getByText("Devolución", { exact: true })).toBeVisible();
+      await expect(
+        comprobante.getByText(nroOchoDigitos(devolucion!.numero), { exact: true }),
+      ).toBeVisible();
+      await expect(
+        comprobante.getByText(
+          `Devolución del Presupuesto N.º ${nroOchoDigitos(presupuesto!.numero)}`,
+        ),
+      ).toBeVisible();
+      await expect(
+        comprobante.getByText("Documento no válido como factura"),
+      ).toBeVisible();
+      // Sin CAE: no es una factura autorizada
+      await expect(publica.getByText(/CAE/)).toHaveCount(0);
+      await expect(publica.getByText(/1\.500,00/).first()).toBeVisible();
+    } finally {
+      await anonimo.close();
+    }
+  });
+
+  test("8.28 stock espejo: la devolución repone lo que el presupuesto descontó", async () => {
+    test.skip(
+      !devolucionE2E.presupuesto || !devolucionE2E.devolucion || !devolucionE2E.stock,
+      "Necesita la devolución del test anterior",
+    );
+    const { presupuesto, stock, descuentaStock } = devolucionE2E;
+    const emitido = await datosDeComprobante(presupuesto!.id);
+    const ahora = await stockDe(P1.barras);
+    const stockAhora = ahora.porSucursal[emitido.sucursalId] ?? 0;
+    // Con `DescontoStock` true (y el artículo descontando) vuelve +1 en la sucursal; si no, no cambia
+    expect(descuentaStock).toBe(emitido.descontoStock === true && ahora.descuentaStock);
+    expect(stockAhora).toBe(
+      descuentaStock
+        ? stock!.trasPresupuesto + CANTIDAD_DEVUELTA
+        : stock!.trasPresupuesto,
+    );
+    devolucionE2E.stock = { ...stock!, trasDevolucion: stockAhora };
+  });
+
+  test("8.29 límites por API: más de lo que queda, y una factura", async ({
+    e2ePage: page,
+  }) => {
+    test.skip(!devolucionE2E.presupuesto, "Necesita el presupuesto del test anterior");
+    test.setTimeout(90_000);
+    // Misma sucursal que usa la pantalla
+    await page.goto("/ventas");
+    const headers: Record<string, string> = devolucionE2E.sucursalHeader
+      ? { "x-sucursal-id": devolucionE2E.sucursalHeader }
+      : {};
+    const presupuesto = devolucionE2E.presupuesto!;
+
+    // Lo que queda por devolver, según la API
+    const consulta = await page.request.get(
+      `/api/comprobantes/devolucion?comprobanteId=${presupuesto.id}`,
+      { headers },
+    );
+    expect(consulta.status(), await consulta.text()).toBe(200);
+    const { renglones } = (await consulta.json()) as {
+      renglones: { detalleId: number; descripcion: string; vendido: number; devuelto: number; disponible: number }[];
+    };
+    expect(renglones).toHaveLength(1);
+    const renglon = renglones[0];
+    expect(renglon.vendido).toBe(CANTIDAD_PRESUPUESTO);
+    expect(renglon.devuelto).toBe(CANTIDAD_DEVUELTA);
+    expect(renglon.disponible).toBe(CANTIDAD_PRESUPUESTO - CANTIDAD_DEVUELTA);
+
+    // Más de lo que queda: 400 con el máximo, y no se emite nada
+    const demasiado = await page.request.post("/api/comprobantes/devolucion", {
+      headers,
+      data: {
+        comprobanteId: presupuesto.id,
+        items: [{ detalleId: renglon.detalleId, cantidad: renglon.disponible + 1 }],
+        tipoPago: 1,
+      },
+    });
+    const cuerpo = await demasiado.text();
+    expect(demasiado.status(), cuerpo).toBe(400);
+    expect(cuerpo).toContain(`como máximo ${renglon.disponible}`);
+    const sinCambios = await (
+      await page.request.get(
+        `/api/comprobantes/devolucion?comprobanteId=${presupuesto.id}`,
+        { headers },
+      )
+    ).json();
+    expect(sinCambios.renglones[0].disponible).toBe(renglon.disponible);
+
+    // Una factura se corrige con Nota de Crédito (D15)
+    if (factura) {
+      const deFactura = await page.request.post("/api/comprobantes/devolucion", {
+        headers,
+        data: {
+          comprobanteId: factura.id,
+          items: [{ detalleId: renglon.detalleId, cantidad: 1 }],
+          tipoPago: 1,
+        },
+      });
+      const textoFactura = await deFactura.text();
+      expect(deFactura.status(), textoFactura).toBe(400);
+      expect(textoFactura).toContain("Las facturas se corrigen con una Nota de Crédito");
+    }
   });
 });

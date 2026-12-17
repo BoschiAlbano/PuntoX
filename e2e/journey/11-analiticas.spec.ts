@@ -437,7 +437,8 @@ async function totalesEnBase(desde: Date, hasta: Date, sucursalId?: number) {
 
 // TipoComprobante (src/lib/constants/comprobantes.ts)
 const VENTAS = [1, 2, 3, 4, 5]; // Facturas A/B/C, Presupuesto, Remito
-const NOTA_CREDITO = [6];
+// Créditos que restan: Notas de Crédito y Devoluciones (SPEC-COMP-003)
+const NOTA_CREDITO = [6, 11];
 const NOTA_DEBITO = [10];
 
 // ── Tests ────────────────────────────────────────────────────────────────────

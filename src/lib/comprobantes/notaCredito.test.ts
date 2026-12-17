@@ -220,3 +220,33 @@ describe("calcularNotaCredito", () => {
     expect(calcularNotaCredito(factura, [], [{ detalleId: 1, cantidad: 0 }]).ok).toBe(false);
   });
 });
+
+describe("calcularNotaCredito en modo devolución (SPEC-COMP-003)", () => {
+  const origen = {
+    subtotal: 3000,
+    descuento: 0,
+    lineas: [
+      {
+        detalleId: 1,
+        articuloId: 10,
+        codigo: "P1",
+        descripcion: "Producto",
+        cantidad: 2,
+        precio: 1500,
+        subtotal: 3000,
+        iva: 21,
+        costo: 0,
+      },
+    ],
+  };
+
+  it("habla de devolver y no de acreditar", () => {
+    const r = calcularNotaCredito(origen, [], [{ detalleId: 1, cantidad: 3 }], "devolucion");
+    expect(r).toEqual({ ok: false, error: 'De "Producto" se puede devolver como máximo 2' });
+  });
+
+  it("un renglón ajeno no menciona la factura", () => {
+    const r = calcularNotaCredito(origen, [], [{ detalleId: 9, cantidad: 1 }], "devolucion");
+    expect(r).toEqual({ ok: false, error: "Un renglón no es de este comprobante" });
+  });
+});

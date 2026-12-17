@@ -48,7 +48,6 @@ vi.mock("@/DB/prisma", () => ({
   default: {
     usuario: { findFirst: vi.fn() },
     comprobante: { findFirst: vi.fn() },
-    configuracion: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -70,15 +69,17 @@ const escenario = (over: Partial<EscenarioCajas> = {}): EscenarioCajas => ({
 });
 
 /** Factura B cobrada: 2 unidades de $2.000 = $4.000, sin descuento. */
-function factura(activarCtaCte = false) {
+function factura() {
   return {
     Id: 3n,
+    TipoComprobante: 2,
+    DescontoStock: false,
     SubTotal: 4000,
     Descuento: 0,
     Comprobante_Factura: {
       ClienteId: CLIENTE_ID,
       Estado: 2, // CONFIRMADO
-      Persona_Cliente: { ActivarCtaCte: activarCtaCte },
+      Persona_Cliente: { Persona: { Nombre: "Ana", Apellido: "Pérez" } },
     },
     FacturaElectronica: null,
     DetalleComprobante: [
@@ -108,7 +109,6 @@ async function emitirNc(
   usuarioId: bigint,
   esc: EscenarioCajas,
   tipoPago: number,
-  activarCtaCte = false,
 ) {
   const t = crearTxCajasPorUsuario(esc);
   vi.mocked(getAuthContext).mockResolvedValue({
@@ -121,7 +121,7 @@ async function emitirNc(
     EmpleadoId: EMPLEADO_ID,
     Sucursales: [{ SucursalId: SUCURSAL_ID }],
   } as never);
-  vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura(activarCtaCte) as never);
+  vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(factura() as never);
   vi.mocked(prisma.$transaction).mockImplementationOnce((async (cb: (x: unknown) => unknown) =>
     cb(t.tx)) as never);
   const res = await POST(
@@ -135,9 +135,6 @@ async function emitirNc(
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({
-    FacturaDescuentaStock: false,
-  } as never);
   vi.mocked(getNextNumeroComprobante).mockResolvedValue(4);
 });
 
@@ -195,7 +192,7 @@ describe("POST /api/comprobantes/nota-credito POR_USUARIO — devolución en efe
 
 describe("POST /api/comprobantes/nota-credito POR_USUARIO — acreditada a cuenta corriente (escenario 16)", () => {
   it("Sofía acredita $4.000 a cuenta corriente: baja la deuda del cliente y no suma egreso de efectivo", async () => {
-    const { tx, res } = await emitirNc(SOFIA, escenario(), TIPO_PAGO.CUENTA_CORRIENTE, true);
+    const { tx, res } = await emitirNc(SOFIA, escenario(), TIPO_PAGO.CUENTA_CORRIENTE);
 
     expect(res.status).toBe(201);
     // la deuda del cliente baja: línea FormaPago de cuenta corriente a nombre del cliente de la factura

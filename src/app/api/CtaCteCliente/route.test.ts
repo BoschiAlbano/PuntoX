@@ -210,6 +210,20 @@ describe("GET /api/CtaCteCliente — resumen y estados (SPEC-CTA-001)", () => {
     expect(data.resumen.saldo).toBe(120000);
   });
 
+  it("la Devolución figura como 'Devolución' (haber) y baja primero el comprobante que acredita", async () => {
+    const devolucion: ComprobanteSim = {
+      Id: 5n, TenantId: TENANT, TipoComprobante: T.DEVOLUCION, Fecha: f("2026-12-05"),
+      FormaPago: [cc(10000)], origenId: 2n,
+    };
+    const { data } = await consultar([octubre, noviembre, devolucion]);
+
+    const porId = Object.fromEntries(data.items.map((i: any) => [i.id, i]));
+    expect(porId[5]).toMatchObject({ tipo: "Devolución", haber: 10000, debe: 0, vencimiento: null, estadoPago: null });
+    expect(porId[2]).toMatchObject({ estadoPago: "PARCIAL", pendiente: 75000 });
+    expect(porId[1]).toMatchObject({ estadoPago: "PENDIENTE", pendiente: 50000 });
+    expect(data.resumen.saldo).toBe(125000);
+  });
+
   it("sin vencimiento no hay vencido, pero sí saldo y pendiente (R2)", async () => {
     const { data } = await consultar([{ ...octubre, FechaVencimientoPago: null }]);
 

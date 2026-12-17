@@ -324,6 +324,33 @@ describe("PDF A4 — presupuesto y remito (no fiscales)", () => {
   });
 });
 
+describe("PDF A4 — devolución (SPEC-COMP-003, no fiscal)", () => {
+  const devolucion = () =>
+    representacionDePrueba({
+      tipo: "DEVOLUCIÓN",
+      letra: null,
+      codigoArca: null,
+      puntoVenta: null,
+      numero: 7,
+      numeroCompleto: "00000007",
+      leyendaNoValida: "Documento no válido como factura",
+      referencia: "Devolución del Presupuesto N.º 00000120",
+    });
+
+  it("lleva 'X', la leyenda de no válido y su origen, sin código, CAE ni QR", async () => {
+    const pdf = await dibujar(devolucion(), { qr: PNG_1X1 });
+    const texto = textoDelPdf(pdf);
+    expect(tramosPorPagina(pdf)[0]).toContain("X");
+    expect(texto).toContain("DEVOLUCIÓN");
+    expect(texto).toContain("DOCUMENTO NO VÁLIDO COMO FACTURA");
+    expect(texto).toContain("Devolución del Presupuesto N.º 00000120");
+    expect(texto).toContain("Nº 00000007");
+    expect(texto).not.toContain("Cód.");
+    expect(texto).not.toContain("CAE");
+    expect(cantidadDeImagenes(pdf)).toBe(0);
+  });
+});
+
 describe("PDF A4 — factura que no pasó por ARCA (R4)", () => {
   it("sin CAE: 'Comprobante no válido como factura' y sin CAE ni QR, aunque llegue un QR", async () => {
     const pdf = await dibujar(

@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { handleError } from "@/lib/errors/handler";
 import {
-  TIPO_COMPROBANTE_VENTA,
   TIPO_PAGO,
+  TIPOS_CREDITO_VENTA,
 } from "@/lib/constants/comprobantes";
 import { TIPOS_VENTA_NETA } from "@/lib/analiticas/ventas";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
@@ -38,8 +38,8 @@ export async function GET(req: NextRequest) {
     const fechaInicioGte = dia.desde;
     const fechaFinLt = dia.hasta;
 
-    // Cobros de ventas (y Notas de Débito); lo devuelto con Notas de Crédito
-    // resta del medio de pago. Ver lib/analiticas/ventas.ts
+    // Cobros de ventas (y Notas de Débito); lo devuelto con Notas de Crédito y
+    // Devoluciones resta del medio de pago. Ver lib/analiticas/ventas.ts
     const pagosDe = (tipos: number[]) =>
       prisma.formaPago.groupBy({
         by: ["TipoPago"],
@@ -58,8 +58,8 @@ export async function GET(req: NextRequest) {
         _sum: { Monto: true },
       });
     const [cobros, devoluciones] = await Promise.all([
-      pagosDe(TIPOS_VENTA_NETA.filter((t) => t !== TIPO_COMPROBANTE_VENTA.NOTA_CREDITO)),
-      pagosDe([TIPO_COMPROBANTE_VENTA.NOTA_CREDITO]),
+      pagosDe(TIPOS_VENTA_NETA.filter((t) => !TIPOS_CREDITO_VENTA.includes(t))),
+      pagosDe([...TIPOS_CREDITO_VENTA]),
     ]);
     const devuelto = new Map(
       devoluciones.map((d) => [d.TipoPago, Number(d._sum.Monto || 0)]),

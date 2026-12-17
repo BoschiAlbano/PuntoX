@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Prisma } from "../../../prisma/generated/prisma";
 import {
   TIPO_COMPROBANTE_VENTA,
+  TIPOS_CREDITO_VENTA,
   TIPO_PAGO,
   ESTADO_FACTURA,
 } from "@/lib/constants/comprobantes";
@@ -346,11 +347,26 @@ async function createBaseComprobante(
   // Dirección y acumuladores de caja (Presupuesto y Remito no representan un
   // cobro real: figuran como Movimiento, pero no suman a los totales de caja
   // ni a DetalleCaja, a diferencia de una Factura, Nota de Crédito o cobro).
-  const isNotaCredito =
-    data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
-  const esSalida = isNotaCredito; // Facturas son entradas, NC son salidas (generalmente)
+  // La Devolución sigue a su origen (SPEC-COMP-003 D13): deja su Movimiento de
+  // salida como registro, pero tampoco resta de los totales ni del arqueo.
+  // Un crédito (Nota de Crédito o Devolución) es una salida y devuelve stock.
+  const esCredito = TIPOS_CREDITO_VENTA.includes(data.tipoComprobante);
+  const esSalida = esCredito; // Facturas son entradas, los créditos son salidas
   const afectaTotalesCaja = !(
     [
+      TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+      TIPO_COMPROBANTE_VENTA.REMITO,
+      TIPO_COMPROBANTE_VENTA.DEVOLUCION,
+    ] as number[]
+  ).includes(data.tipoComprobante);
+
+  // Si el comprobante descontó stock al emitirse (SPEC-COMP-003 D9): lo usan
+  // la Nota de Crédito y la Devolución para devolver stock solo si lo descontó.
+  const guardaDescontoStock = (
+    [
+      TIPO_COMPROBANTE_VENTA.FACTURA_A,
+      TIPO_COMPROBANTE_VENTA.FACTURA_B,
+      TIPO_COMPROBANTE_VENTA.FACTURA_C,
       TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
       TIPO_COMPROBANTE_VENTA.REMITO,
     ] as number[]
@@ -405,6 +421,7 @@ async function createBaseComprobante(
       Iva21: 0,
       Iva105: 0,
       TipoComprobante: data.tipoComprobante,
+      ...(guardaDescontoStock ? { DescontoStock: descuentaStock } : {}),
       EstaEliminado: false,
     },
   });
@@ -500,7 +517,7 @@ async function createBaseComprobante(
           // Si es combo, descontar stock a sus componentes
           for (const componente of art.ArticulosCombo) {
             const cantidadDescontar = detalle.cantidad * Number(componente.CantidadRequerida);
-            if (!isNotaCredito) {
+            if (!esCredito) {
               await descontarStock(
                 componente.ComponenteId,
                 cantidadDescontar,
@@ -531,7 +548,7 @@ async function createBaseComprobante(
           }
         } else {
           // Si no es combo, descontar normalmente
-          if (!isNotaCredito) {
+          if (!esCredito) {
             await descontarStock(
               art.Id,
               detalle.cantidad,
@@ -614,8 +631,10 @@ async function createBaseComprobante(
       data.tipoComprobante === TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE
     ) {
       descripcionMov = `Pago Cta Cte - Comp #${numero}`;
-    } else if (isNotaCredito) {
+    } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
       descripcionMov = `Nota Crédito - Comp #${numero}`;
+    } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.DEVOLUCION) {
+      descripcionMov = `Devolución - Comp #${numero}`;
     } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO) {
       descripcionMov = `Nota Débito - Comp #${numero}`;
     } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.PRESUPUESTO) {
@@ -939,6 +958,48 @@ export async function createNotaCredito(
     data: {
       Id: comprobante.Id,
       ComprobanteId: facturaAsociadaId,
+    },
+  });
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
+  return comprobante;
+}
+
+/**
+ * Devolución no fiscal de un presupuesto o remito de venta (SPEC-COMP-003).
+ * Como la Nota de Crédito, suma stock (solo si `descuentaStock`) y es una salida,
+ * pero no lleva IVA discriminado ni va a ARCA (R5).
+ */
+export async function createDevolucion(
+  tx: TransactionClient,
+  data: CreateComprobanteData,
+  tenantId: bigint,
+  usuarioId: bigint,
+  empleadoId: bigint,
+  numero: number,
+  clienteId: number,
+  descuentaStock: boolean,
+  sucursalId: bigint,
+  cajaId: bigint | undefined,
+  /** Presupuesto o remito que acredita. */
+  origenId: bigint,
+) {
+  const { comprobante } = await createBaseComprobante(
+    tx,
+    data,
+    tenantId,
+    usuarioId,
+    empleadoId,
+    numero,
+    descuentaStock,
+    sucursalId,
+    clienteId,
+    cajaId,
+  );
+
+  await tx.comprobante_Devolucion.create({
+    data: {
+      Id: comprobante.Id,
+      ComprobanteId: origenId,
     },
   });
   await tomarFotoComprobante(tx, comprobante.Id, tenantId);

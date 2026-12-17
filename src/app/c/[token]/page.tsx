@@ -186,6 +186,12 @@ export default async function PaginaComprobante({ params }: Props) {
           <p className="tabular-nums mt-1 text-2xl font-bold tracking-tight text-landing-on-surface">
             {r.numeroCompleto}
           </p>
+          {r.referencia && (
+            // Devolución: a qué presupuesto o remito corrige
+            <p className="mt-1 text-sm text-landing-on-surface-variant">
+              {r.referencia}
+            </p>
+          )}
 
           <dl className="mt-5 flex flex-col gap-3 text-base">
             <Dato etiqueta="Fecha" valor={formatearFecha(r.fecha)} />

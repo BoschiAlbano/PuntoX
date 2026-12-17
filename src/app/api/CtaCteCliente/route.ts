@@ -33,6 +33,8 @@ function nombreTipo(tipoComprobante: number): string {
       return "Nota de Débito";
     case TIPO_COMPROBANTE_VENTA.NOTA_CREDITO:
       return "Nota de Crédito";
+    case TIPO_COMPROBANTE_VENTA.DEVOLUCION:
+      return "Devolución";
     case TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE:
       return "Pago";
     default:

@@ -136,6 +136,50 @@ describe("leerMovimientosCtaCte (D3)", () => {
     expect(movs[1]).toMatchObject({ comprobanteId: 31, tipo: "HABER", monto: 100, origenId: null });
   });
 
+  it("suma al HABER la parte en cuenta corriente de una Devolución, con su origen (D7)", async () => {
+    const { db, llamadas } = dbCon([
+      {
+        Id: 40n,
+        TenantId: TENANT,
+        TipoComprobante: T.DEVOLUCION,
+        Fecha: f("2026-12-09"),
+        FormaPago: [efectivo(2000), cc(10000)],
+        origenId: 8n,
+      },
+      {
+        Id: 41n,
+        TenantId: TENANT,
+        TipoComprobante: T.DEVOLUCION,
+        Fecha: f("2026-12-10"),
+        FormaPago: [efectivo(500)],
+        origenId: 8n,
+      },
+    ]);
+    const movs = (await leerMovimientosCtaCte(db, TENANT, [CLIENTE])).get("10")!;
+    // La devolución toda de contado no genera movimiento
+    expect(movs).toHaveLength(1);
+    expect(movs[0]).toMatchObject({ comprobanteId: 40, tipo: "HABER", monto: 10000, origenId: 8, vencimiento: null });
+    // Pide el tipo 11 y su fila de origen
+    const donde = llamadas[0].where.TipoComprobante.in as number[];
+    expect(donde).toContain(T.DEVOLUCION);
+    expect(donde).toContain(T.NOTA_CREDITO);
+  });
+
+  it("la NC sigue tomando su origen de la fila de la NC, no de la de devolución", async () => {
+    const { db } = dbCon([
+      {
+        Id: 42n,
+        TenantId: TENANT,
+        TipoComprobante: T.NOTA_CREDITO,
+        Fecha: f("2026-12-09"),
+        FormaPago: [cc(700)],
+        origenId: 9n,
+      },
+    ]);
+    const movs = (await leerMovimientosCtaCte(db, TENANT, [CLIENTE])).get("10")!;
+    expect(movs[0]).toMatchObject({ tipo: "HABER", origenId: 9 });
+  });
+
   it("de una venta mixta toma solo la parte en cuenta corriente", async () => {
     const { db } = dbCon([
       {
@@ -310,6 +354,44 @@ describe("estadoDeClientes", () => {
     const r = await estadoDeClientes(db, TENANT, [10n, 11n], "2026-12-28");
     expect(r.get("10")!.saldo).toBe(40000);
     expect(r.get("11")!.saldo).toBe(0);
+  });
+});
+
+describe("estadoDeClientes con una Devolución (escenario 2 de SPEC-COMP-003)", () => {
+  it("presupuesto de 50.000 a cuenta corriente + deuda más vieja: devolver 10.000 baja ese presupuesto a 40.000 y la vieja no cambia", async () => {
+    const VIEJA = 1n;
+    const PRESUPUESTO = 2n;
+    const { db } = dbCon([
+      {
+        Id: VIEJA,
+        TenantId: TENANT,
+        TipoComprobante: T.FACTURA_B,
+        Fecha: f("2026-10-01"),
+        FormaPago: [cc(30000)],
+        FechaVencimientoPago: dia("2026-10-16"),
+      },
+      {
+        Id: PRESUPUESTO,
+        TenantId: TENANT,
+        TipoComprobante: T.PRESUPUESTO,
+        Fecha: f("2026-12-01"),
+        FormaPago: [cc(50000)],
+        FechaVencimientoPago: dia("2026-12-16"),
+      },
+      {
+        Id: 3n,
+        TenantId: TENANT,
+        TipoComprobante: T.DEVOLUCION,
+        Fecha: f("2026-12-10"),
+        FormaPago: [cc(10000)],
+        origenId: PRESUPUESTO,
+      },
+    ]);
+    const e = (await estadoDeClientes(db, TENANT, [CLIENTE], "2026-12-28")).get("10")!;
+    const pend = (id: bigint) => e.estadosPago.find((x) => x.comprobanteId === Number(id))!;
+    expect(pend(PRESUPUESTO)).toMatchObject({ pendiente: 40000, estado: "PARCIAL" });
+    expect(pend(VIEJA)).toMatchObject({ pendiente: 30000, estado: "PENDIENTE" });
+    expect(e.saldo).toBe(70000);
   });
 });
 

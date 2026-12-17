@@ -173,6 +173,18 @@ describe("CajaActual: estado fiscal por comprobante", () => {
     expect(chipDe(2)).toHaveAttribute("data-estado", "Sí");
   });
 
+  it("una Devolución no fiscal figura como 'Devolución', es una salida (-) y no ofrece acciones de ARCA (SPEC-COMP-003)", () => {
+    conPermisos([], { isAdministrador: true });
+    const devolucion = { ...movimiento(1, null, { tipo: 11 }), TipoMovimiento: 2 };
+    montarCaja([devolucion]);
+    renderWithQueryClient(<CajaActual />);
+
+    expect(within(fila(1)).getByText("Devolución")).toBeInTheDocument();
+    expect(within(fila(1)).getByText(/^-/)).toBeInTheDocument();
+    expect(chipDe(1)).toHaveAttribute("data-estado", "No aplica");
+    expect(boton(1, "Autorizar")).toBeNull();
+  });
+
   it("muestra el chip de los 8 estados, uno por comprobante", () => {
     conPermisos([], { isAdministrador: true });
     montarCaja([

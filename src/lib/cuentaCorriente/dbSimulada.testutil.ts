@@ -21,7 +21,7 @@ export interface ComprobanteSim {
   FormaPago?: FormaPagoSim[];
   /** Solo cobros (tipo 7). */
   cobro?: { ClienteId: bigint; FacturaImputadaId?: bigint | null; EsperaFactura?: boolean };
-  /** Solo NC: la factura que acreditan. */
+  /** Solo NC y devoluciones: el comprobante que acreditan. */
   origenId?: bigint | null;
 }
 
@@ -60,7 +60,14 @@ function aRegistro(c: ComprobanteSim): Obj {
         }
       : null,
     Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante:
-      c.origenId !== undefined && c.origenId !== null ? { ComprobanteId: c.origenId } : null,
+      c.TipoComprobante !== 11 && c.origenId !== undefined && c.origenId !== null
+        ? { ComprobanteId: c.origenId }
+        : null,
+    // Devolución no fiscal (tipo 11, SPEC-COMP-003)
+    Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante:
+      c.TipoComprobante === 11 && c.origenId !== undefined && c.origenId !== null
+        ? { ComprobanteId: c.origenId }
+        : null,
   };
 }
 

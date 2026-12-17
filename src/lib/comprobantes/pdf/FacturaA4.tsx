@@ -165,6 +165,13 @@ const s = StyleSheet.create({
     fontSize: 12,
     letterSpacing: 0.4,
   },
+  // Devolución: a qué comprobante corrige
+  referencia: {
+    marginTop: 4,
+    textAlign: "center",
+    fontFamily: "Helvetica-Bold",
+    fontSize: 10,
+  },
 
   // Receptor
   receptor: { flexDirection: "row", marginTop: 6, borderWidth: 0.8, borderColor: NEGRO, padding: 8 },
@@ -355,6 +362,7 @@ export function FacturaA4({ representacion: r, qr, logo }: FacturaA4Props) {
         </View>
 
         {r.leyendaNoValida ? <Text style={s.noValida}>{limpiarTexto(r.leyendaNoValida).toUpperCase()}</Text> : null}
+        {r.referencia ? <Text style={s.referencia}>{limpiarTexto(r.referencia)}</Text> : null}
 
         {/* Receptor y condición de venta */}
         <View style={s.receptor}>

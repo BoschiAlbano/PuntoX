@@ -1,5 +1,8 @@
 import prisma from "@/DB/prisma";
-import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import {
+  TIPO_COMPROBANTE_VENTA,
+  TIPOS_CREDITO_VENTA,
+} from "@/lib/constants/comprobantes";
 
 /** Tipos de comprobante que entran en la ganancia de ventas de una caja. */
 const TIPOS_GANANCIA = [
@@ -7,11 +10,11 @@ const TIPOS_GANANCIA = [
   TIPO_COMPROBANTE_VENTA.FACTURA_B,
   TIPO_COMPROBANTE_VENTA.FACTURA_C,
   TIPO_COMPROBANTE_VENTA.REMITO,
-  TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+  ...TIPOS_CREDITO_VENTA,
   TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
 ];
 
-/** Aporte de un comprobante a la ganancia: total − costo, con signo negativo en la Nota de Crédito. */
+/** Aporte de un comprobante a la ganancia: total − costo, con signo negativo en la Nota de Crédito y la Devolución. */
 function aporteComprobante(comp: {
   Total: unknown;
   TipoComprobante: number;
@@ -22,7 +25,7 @@ function aporteComprobante(comp: {
     0,
   );
   const ingreso = Number(comp.Total) - costoComprobante;
-  return comp.TipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO
+  return TIPOS_CREDITO_VENTA.includes(comp.TipoComprobante)
     ? -ingreso
     : ingreso;
 }

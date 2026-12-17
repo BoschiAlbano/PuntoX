@@ -29,6 +29,7 @@ const TIPO = {
   PRESUPUESTO: 4,
   REMITO: 5,
   NOTA_CREDITO: 6,
+  DEVOLUCION: 11,
   RECIBO: 7,
   COMPRA: 8,
   NOTA_DEBITO: 10,
@@ -329,6 +330,25 @@ describe("clasificador: cuenta corriente, comprobantes sin plata, NC y ND", () =
 
     expect(lineas.map((l) => l.formaPagoId)).toEqual(["3"]);
     expect(descartadas).toBe(2);
+  });
+
+  it("una Devolución no fiscal en efectivo (SALIDA) sigue a su origen: no resta del efectivo ni del arqueo (D13)", () => {
+    const filas = [
+      fila(1, EFECTIVO, "500.00", { contexto: { direccion: "ENTRADA" } }),
+      fila(2, EFECTIVO, "200.00", {
+        tipoComprobante: TIPO.DEVOLUCION,
+        contexto: { direccion: "SALIDA" },
+      }),
+    ];
+    const { lineas, descartadas, inconsistencias } = clasificarFilas(filas, CAJA);
+    expect(lineas.map((l) => l.formaPagoId)).toEqual(["1"]);
+    expect(descartadas).toBe(1);
+    expect(inconsistencias).toEqual([]);
+
+    const a = agregar(filas, "100");
+    expect(a.integro).toBe(true);
+    // 100 de fondo + 500 de entrada; la devolución no resta
+    expect(a.efectivoEsperado).toBe("600.00");
   });
 
   it("NC con devolución pagada es SALIDA por sus formas reales", () => {

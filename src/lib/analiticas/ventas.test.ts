@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { combinarResumen, signoVenta, type TotalesPorTipo } from "./ventas";
+import { combinarResumen, signoVenta, TIPOS_VENTA_NETA, type TotalesPorTipo } from "./ventas";
 
 const grupo = (
   tipo: number,
@@ -49,8 +49,45 @@ describe("combinarResumen (ventas netas)", () => {
     expect(combinarResumen(grupos, 2000, 300).margen).toBe(3321 - 1700);
   });
 
-  it("signo: solo la Nota de Crédito resta", () => {
+  it("signo: la Nota de Crédito y la Devolución restan", () => {
     expect([1, 2, 3, 4, 5, 10].map(signoVenta)).toEqual([1, 1, 1, 1, 1, 1]);
     expect(signoVenta(6)).toBe(-1);
+    expect(signoVenta(11)).toBe(-1);
+  });
+
+  it("TIPOS_VENTA_NETA incluye la Devolución (tipo 11)", () => {
+    expect(TIPOS_VENTA_NETA).toContain(11);
+  });
+
+  describe("con una Devolución no fiscal (SPEC-COMP-003)", () => {
+    // Presupuesto $1000 y Devolución $300 (IVA 52,07)
+    const conDevolucion = [
+      grupo(4, 1000, { iva21: 173.55 }),
+      grupo(11, 300, { iva21: 52.07, cantidad: 2 }),
+    ];
+
+    it("resta de los ingresos y del IVA, y se cuenta aparte de las NC", () => {
+      const r = combinarResumen(conDevolucion, 0, 0);
+      expect(r.ingresos).toBe(700);
+      expect(r.iva).toBe(121.48);
+      expect(r.devoluciones).toBe(2);
+      expect(r.notasCredito).toBe(0);
+    });
+
+    it("no suma a tickets ni a descuentos", () => {
+      const r = combinarResumen([grupo(11, 300, { descuento: 50, cantidad: 2 })], 0, 0);
+      expect(r.tickets).toBe(0);
+      expect(r.descuentos).toBe(0);
+    });
+
+    it("el costo devuelto resta del costo vendido en el margen", () => {
+      expect(combinarResumen(conDevolucion, 600, 180).margen).toBe(700 - (600 - 180));
+    });
+
+    it("las NC siguen contando en notasCredito, con devoluciones en 0", () => {
+      const r = combinarResumen(grupos, 0, 0);
+      expect(r.notasCredito).toBe(1);
+      expect(r.devoluciones).toBe(0);
+    });
   });
 });

@@ -42,10 +42,15 @@ export const ETIQUETA_SIN_AUTOR = "Sin autor (histórico)";
 
 export type DireccionFlujo = "ENTRADA" | "SALIDA";
 
-/** Comprobantes que no representan plata aunque tengan un Movimiento. */
+/**
+ * Comprobantes que no representan plata aunque tengan un Movimiento. La
+ * Devolución sigue a su origen (presupuesto o remito): deja su Movimiento
+ * como registro, pero no resta de los totales ni del arqueo (D13).
+ */
 const TIPOS_SIN_DINERO: ReadonlySet<number> = new Set([
   TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
   TIPO_COMPROBANTE_VENTA.REMITO,
+  TIPO_COMPROBANTE_VENTA.DEVOLUCION,
 ]);
 
 // ---------------------------------------------------------------------------
@@ -427,7 +432,7 @@ export function clasificarFilas(
   for (const grupo of grupos.values()) {
     const base = grupo[0];
 
-    // Presupuesto y Remito no representan plata: se ignoran sin mirar el contexto.
+    // Presupuesto, Remito y Devolución no representan plata: se ignoran sin mirar el contexto.
     if (base.tipoComprobante !== null && TIPOS_SIN_DINERO.has(base.tipoComprobante)) {
       descartadas++;
       continue;

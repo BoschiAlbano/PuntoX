@@ -624,6 +624,8 @@ model Comprobante {
   /// Vencimiento de la parte en cuenta corriente (día calendario en
   /// hora Argentina). Vacío: sin vencimiento. SPEC-CTA-001 D2
   FechaVencimientoPago                                                       DateTime?                     @db.Date
+  /// Si descontó stock al emitirse (SPEC-COMP-003 D9). Null en los anteriores.
+  DescontoStock                                                              Boolean?
   Persona_Empleado                                                           Persona_Empleado              @relation(fields: [EmpleadoId], references: [Id], onUpdate: NoAction)
   Tenant                                                                     Tenant                        @relation(fields: [TenantId], references: [Id])
   Sucursal                                                                   Sucursal?                     @relation(fields: [SucursalId], references: [Id])
@@ -634,6 +636,10 @@ model Comprobante {
   Comprobante_Factura                                                        Comprobante_Factura?
   Comprobante_NotaCredito_Comprobante_NotaCredito_ComprobanteIdToComprobante Comprobante_NotaCredito[]     @relation("Comprobante_NotaCredito_ComprobanteIdToComprobante")
   Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante            Comprobante_NotaCredito?      @relation("Comprobante_NotaCredito_IdToComprobante")
+  /// Devoluciones no fiscales que apuntan a este comprobante (SPEC-COMP-003)
+  Comprobante_Devolucion_Comprobante_Devolucion_ComprobanteIdToComprobante   Comprobante_Devolucion[]     @relation("Comprobante_Devolucion_ComprobanteIdToComprobante")
+  /// Si este comprobante es una Devolución: el comprobante origen
+  Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante              Comprobante_Devolucion?       @relation("Comprobante_Devolucion_IdToComprobante")
   /// Notas de débito que corrigen esta factura
   NotasDebito                                                                Comprobante_NotaDebito[]      @relation("NotaDebito_FacturaAsociada")
   /// Si este comprobante es una Nota de Débito: la factura que corrige
@@ -768,6 +774,18 @@ model Comprobante_NotaCredito {
 
   @@index([ComprobanteId])
   @@index([Id])
+}
+
+/// Devolución no fiscal de un presupuesto o remito (SPEC-COMP-003).
+/// Relaciona la devolución (Id) con el comprobante de origen (ComprobanteId).
+model Comprobante_Devolucion {
+  Id                                                              BigInt      @id
+  /// Hereda TenantId desde Comprobante (Id es PK y FK)
+  ComprobanteId                                                   BigInt
+  Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante   Comprobante @relation("Comprobante_Devolucion_ComprobanteIdToComprobante", fields: [ComprobanteId], references: [Id], onUpdate: NoAction)
+  Comprobante_Comprobante_Devolucion_IdToComprobante              Comprobante @relation("Comprobante_Devolucion_IdToComprobante", fields: [Id], references: [Id], onUpdate: NoAction)
+
+  @@index([ComprobanteId])
 }
 
 /// Nota de Débito: recargo (intereses, gastos, diferencia de precio) sobre

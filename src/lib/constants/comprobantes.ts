@@ -9,7 +9,18 @@ export const TIPO_COMPROBANTE_VENTA = {
   CUENTA_CORRIENTE_CLIENTE: 7,
   /** Recargo sobre una factura (8 y 9 son de compras). */
   NOTA_DEBITO: 10,
+  /** Devolución no fiscal de presupuestos y remitos (SPEC-COMP-003). */
+  DEVOLUCION: 11,
 } as const;
+
+/**
+ * Tipos que restan de las ventas y acreditan al cliente: la Nota de Crédito
+ * fiscal y la Devolución no fiscal (SPEC-COMP-003).
+ */
+export const TIPOS_CREDITO_VENTA: readonly number[] = [
+  TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+  TIPO_COMPROBANTE_VENTA.DEVOLUCION,
+];
 
 export const TIPO_COMPROBANTE_COMPRA = {
   COMPRA: 8,
@@ -93,6 +104,7 @@ export const TIPO_COMPROBANTE_VENTA_LABELS: Record<number, string> = {
   [TIPO_COMPROBANTE_VENTA.NOTA_CREDITO]: "Nota de Crédito",
   [TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE]: "Cuenta Corriente Cliente",
   [TIPO_COMPROBANTE_VENTA.NOTA_DEBITO]: "Nota de Débito",
+  [TIPO_COMPROBANTE_VENTA.DEVOLUCION]: "Devolución",
 };
 
 export const TIPO_COMPROBANTE_COMPRA_LABELS: Record<number, string> = {

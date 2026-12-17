@@ -138,7 +138,7 @@ export interface FacturaYCliente {
 /**
  * Busca el tipo y el cliente que definen la letra y el receptor del comprobante.
  * Las Notas de Crédito y de Débito no tienen letra ni cliente propios: salen de
- * la factura que corrigen (R4). Devuelve null si el comprobante no existe para
+ * la factura que corrigen (R4). La Devolución, de su presupuesto o remito. Devuelve null si el comprobante no existe para
  * ese comercio.
  */
 export async function cargarFacturaYCliente(
@@ -161,15 +161,26 @@ export async function cargarFacturaYCliente(
       Comprobante_NotaDebito: {
         select: { FacturaAsociada: { select: TIPO_Y_CLIENTE } },
       },
+      // La devolución tampoco tiene cliente propio: sale de su presupuesto o remito
+      Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante: {
+        select: {
+          Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante: {
+            select: TIPO_Y_CLIENTE,
+          },
+        },
+      },
     },
   });
   if (!comprobante) return null;
 
   // La factura que define letra y cliente: la propia o la asociada a la nota
+  // (en una devolución, el presupuesto o remito que corrige)
   const factura =
     comprobante.Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante
       ?.Comprobante_Comprobante_NotaCredito_ComprobanteIdToComprobante ??
     comprobante.Comprobante_NotaDebito?.FacturaAsociada ??
+    comprobante.Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante
+      ?.Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante ??
     comprobante;
 
   const cliente =
