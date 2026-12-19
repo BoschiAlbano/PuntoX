@@ -8,6 +8,9 @@
  * línea de tiempo completa y las acciones "Aceptar", "Generar venta", "Rechazar", "Cambiar a
  * retiro/reparto" y "Compartir aviso". Escribir pide `pedidos_b2b:set`. SPEC-PROV-007: la fecha
  * estimada de entrega (o de retiro) bajo el número del pedido y la zona en "Entrega".
+ * SPEC-PROV-008 (D5 a D8, D15): los estados nuevos, la tarjeta "Entrega y cobro" (carga, resultado,
+ * NC, cobro y pendientes para la caja), "Entregar en el local" (D18, pide `entregas:set`) y "Anular pedido" en un pedido facturado o no entregado
+ * (pide además `ventas:set`, porque emite la NC).
  */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -16,8 +19,10 @@ import { Button, Chip, addToast } from "@heroui/react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   Check,
   ExternalLink,
+  PackageCheck,
   Receipt,
   RefreshCw,
   Share2,
@@ -26,12 +31,21 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCurrency } from "@/hooks/useCurrency";
+import { colorEstadoPagoFactura, textoEstadoPagoFactura } from "@/lib/pedidos/estadoPago";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
+import {
+  EntregarEnLocalModal,
+  type PedidoParaEntregarEnLocal,
+} from "@/components/portal-proveedor/entregas/EntregarEnLocalModal";
+import { usePermisoEntregas } from "@/components/portal-proveedor/entregas/useEntregas";
 import { usePerfilProveedor } from "@/components/portal-proveedor/usePerfilProveedor";
+import { AnularPedidoModal } from "./AnularPedidoModal";
+import { EntregaDelPedido } from "./EntregaDelPedido";
 import { EstadoPedidoChip } from "./EstadoPedidoChip";
 import { LineaDeTiempo, textoAutorPedido } from "./LineaDeTiempo";
 import { RechazarPedidoModal } from "./RechazarPedidoModal";
 import {
+  ESTADOS_CON_FACTURA,
   TEXTO_CONDICION_PAGO,
   TEXTO_FORMA_ENTREGA,
   TEXTO_MOTIVO_REVISION,
@@ -39,12 +53,15 @@ import {
   formatearCantidad,
   formatearDiaMes,
   formatearFechaHora,
+  sePuedeAnularPedido,
+  sePuedeEntregarEnLocal,
   type PedidoDetalle as PedidoDetalleDto,
 } from "./tipos";
 import {
   useAceptarPedido,
   useCambiarFormaEntrega,
   usePedidoDetalle,
+  usePendientesDelPedido,
   usePermisoPedidos,
   useVolverAReservar,
 } from "./usePedidosProveedor";
@@ -166,7 +183,19 @@ function TarjetaFactura({ pedido }: { pedido: PedidoDetalleDto }) {
               {venta.facturadoPor ? ` · Facturado por ${venta.facturadoPor}` : ""}
             </p>
           </div>
-          <p className="text-lg font-extrabold text-slate-900">{formatCurrency(venta.total, currency)}</p>
+          <div className="flex flex-col items-end gap-1">
+            <p className="text-lg font-extrabold text-slate-900">{formatCurrency(venta.total, currency)}</p>
+            {venta.pago && (
+              <Chip
+                size="sm"
+                variant="flat"
+                color={colorEstadoPagoFactura(venta.pago.estado)}
+                data-testid="estado-pago-factura"
+              >
+                {textoEstadoPagoFactura(venta.pago)}
+              </Chip>
+            )}
+          </div>
         </div>
         {venta.link && (
           <a
@@ -256,7 +285,8 @@ function TablaRenglones({ pedido }: { pedido: PedidoDetalleDto }) {
 
 export function PedidoDetalle({ id }: { id: number }) {
   const { data: pedido, isLoading, isError, error, refetch } = usePedidoDetalle(id);
-  const { puedeEscribir } = usePermisoPedidos();
+  const { esProveedor, puedeEscribir, puedeAnular } = usePermisoPedidos();
+  const { puedeEscribir: puedeEntregar } = usePermisoEntregas();
   // Si el usuario no puede leer el perfil (es solo del administrador) no se sabe: se ofrece
   // igual y la API rechaza el retiro si el proveedor no lo ofrece (R11)
   const perfil = usePerfilProveedor().query;
@@ -266,6 +296,13 @@ export function PedidoDetalle({ id }: { id: number }) {
   const volverAReservar = useVolverAReservar();
   const router = useRouter();
   const [rechazando, setRechazando] = useState(false);
+  const [anulando, setAnulando] = useState(false);
+  const [entregando, setEntregando] = useState<PedidoParaEntregarEnLocal | null>(null);
+  // Los pendientes para la caja solo existen en un pedido ya facturado (entrega o anulación)
+  const { data: pendientes = [] } = usePendientesDelPedido(
+    pedido?.id ?? null,
+    esProveedor && !!pedido && ESTADOS_CON_FACTURA.includes(pedido.estado),
+  );
 
   if (isLoading) {
     return (
@@ -291,6 +328,10 @@ export function PedidoDetalle({ id }: { id: number }) {
   const nuevaForma = pedido.formaEntrega === "RETIRO" ? "REPARTO" : "RETIRO";
   // Retiro solo si el proveedor lo ofrece (R11); volver a reparto siempre se puede
   const puedeCambiarEntrega = abierto && (nuevaForma === "REPARTO" || permiteRetiro);
+  const conFactura = ESTADOS_CON_FACTURA.includes(pedido.estado);
+  const puedeAnularEste = puedeAnular && sePuedeAnularPedido(pedido.estado);
+  const puedeEntregarEste = puedeEntregar && sePuedeEntregarEnLocal(pedido.estado);
+  const motivoAnulacion = [...pedido.lineaDeTiempo].reverse().find((e) => e.accion === "ANULAR")?.detalle ?? null;
 
   const aceptarPedido = async () => {
     try {
@@ -327,6 +368,28 @@ export function PedidoDetalle({ id }: { id: number }) {
       });
     }
   };
+
+  /**
+   * "Entregar en el local" (D18). Se guarda una copia: al confirmar, el pedido deja de estar
+   * facturado y el modal tiene que seguir mostrando el resultado.
+   */
+  const entregarEnLocal = () =>
+    setEntregando({
+      pedidoId: pedido.id,
+      numero: pedido.numeroTexto,
+      cliente: { nombre: pedido.cliente.nombre },
+      condicionPago: pedido.condicionPago,
+      montoACobrar: pedido.condicionPago === "ANTICIPADO" ? 0 : (pedido.venta?.pago?.pendiente ?? 0),
+      renglones: pedido.renglones
+        .filter((r) => r.cantidadFacturada > 0)
+        .map((r) => ({
+          detalleId: r.id,
+          articuloId: r.articuloId,
+          descripcion: r.descripcion,
+          unidad: r.unidad,
+          cantidadFacturada: r.cantidadFacturada,
+        })),
+    });
 
   /** "Volver a reservar" (D13): reserva lo que alcance; lo que no, queda a reponer. */
   const reservarDeNuevo = async () => {
@@ -398,6 +461,29 @@ export function PedidoDetalle({ id }: { id: number }) {
             onPress={compartirAviso}
           >
             Compartir aviso
+          </Button>
+        )}
+
+        {puedeEntregarEste && (
+          <Button
+            className="bg-linear-to-r from-[#0066ff] to-[#0050cb] font-bold text-white"
+            data-testid="entregar-en-local"
+            startContent={<PackageCheck size={16} aria-hidden />}
+            onPress={entregarEnLocal}
+          >
+            Entregar en el local
+          </Button>
+        )}
+
+        {puedeAnularEste && (
+          <Button
+            color="danger"
+            variant="flat"
+            data-testid="anular-pedido"
+            startContent={<Ban size={16} aria-hidden />}
+            onPress={() => setAnulando(true)}
+          >
+            Anular pedido
           </Button>
         )}
 
@@ -496,6 +582,19 @@ export function PedidoDetalle({ id }: { id: number }) {
         </div>
       )}
 
+      {pedido.estado === "ANULADO" && (
+        <div role="status" data-testid="aviso-anulado" className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-slate-800">
+          <p className="text-sm font-bold">Pedido anulado</p>
+          {motivoAnulacion && <p className="mt-0.5 text-sm">{motivoAnulacion}</p>}
+        </div>
+      )}
+      {pedido.estado === "NO_ENTREGADO" && (
+        <div role="status" data-testid="aviso-no-entregado" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-900">
+          <p className="text-sm font-bold">No se pudo entregar</p>
+          <p className="mt-0.5 text-sm">Vuelve a &quot;Para entregar&quot; para una carga nueva, o se puede anular.</p>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <Tarjeta titulo="Cliente">
           <div className="flex flex-col gap-3">
@@ -538,13 +637,32 @@ export function PedidoDetalle({ id }: { id: number }) {
 
       <TarjetaFactura pedido={pedido} />
 
+      <EntregaDelPedido eventos={pedido.lineaDeTiempo} pendientes={pendientes} />
+
       <Tarjeta titulo="Artículos">
-        {pedido.estado === "FACTURADO" ? <TablaFacturado pedido={pedido} /> : <TablaRenglones pedido={pedido} />}
+        {conFactura ? <TablaFacturado pedido={pedido} /> : <TablaRenglones pedido={pedido} />}
       </Tarjeta>
 
       <Tarjeta titulo="Línea de tiempo">
         <LineaDeTiempo eventos={pedido.lineaDeTiempo} />
       </Tarjeta>
+
+      <EntregarEnLocalModal pedido={entregando} onClose={() => setEntregando(null)} />
+
+      <AnularPedidoModal
+        pedido={
+          anulando
+            ? {
+                id: pedido.id,
+                numeroTexto: pedido.numeroTexto,
+                cliente: pedido.cliente.nombre,
+                total: pedido.venta?.total ?? pedido.total,
+                esDevolucion: pedido.venta?.tipo === "Presupuesto" || pedido.venta?.tipo === "Remito",
+              }
+            : null
+        }
+        onClose={() => setAnulando(false)}
+      />
 
       <RechazarPedidoModal
         pedido={

@@ -10,6 +10,11 @@ const TEXTO_CORTO: Record<EstadoPedido, string> = {
   FACTURADO: "Facturado",
   RECHAZADO: "Rechazado",
   CANCELADO: "Cancelado",
+  EN_REPARTO: "En reparto",
+  ENTREGADO: "Entregado",
+  ENTREGADO_PARCIAL: "Entregado parcial",
+  NO_ENTREGADO: "No entregado",
+  ANULADO: "Anulado",
 };
 
 /** Chip con el estado de un pedido. */

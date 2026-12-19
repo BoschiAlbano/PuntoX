@@ -162,7 +162,15 @@ describe("queries", () => {
     expect(r.limit).toBe(10);
     // SPEC-PROV-006: la tienda también filtra por "Facturado"
     expect(listarPedidosTiendaQuerySchema.parse({ estado: "facturado" }).estado).toEqual(["FACTURADO"]);
-    expect(listarPedidosTiendaQuerySchema.safeParse({ estado: "ENTREGADO" }).success).toBe(false);
+    // SPEC-PROV-008: los estados de las entregas también filtran; uno inventado, no
+    expect(listarPedidosTiendaQuerySchema.parse({ estado: "en_reparto,entregado_parcial,No_Entregado,anulado,ENTREGADO" }).estado).toEqual([
+      "EN_REPARTO",
+      "ENTREGADO_PARCIAL",
+      "NO_ENTREGADO",
+      "ANULADO",
+      "ENTREGADO",
+    ]);
+    expect(listarPedidosTiendaQuerySchema.safeParse({ estado: "ENTREGADO_TOTAL" }).success).toBe(false);
     expect(listarPedidosTiendaQuerySchema.safeParse({ limit: "1000" }).success).toBe(false);
   });
 

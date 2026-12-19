@@ -1,6 +1,6 @@
 # Módulo: Caja, gastos y cobros
 
-**Actualizado:** 17 de diciembre de 2026 (la Devolución sigue a su origen en la regla 19, por SPEC-COMP-003; antes, "Pedidos para facturar" en Caja › Cobros, por SPEC-PROV-006)
+**Actualizado:** 18 de diciembre de 2026 ("Pendientes de entregas" en Caja › Cobros y el orden de bloqueos de los cobros en la entrega, por SPEC-PROV-008; antes, la Devolución sigue a su origen en la regla 19, por SPEC-COMP-003; antes, "Pedidos para facturar" en Caja › Cobros, por SPEC-PROV-006)
 
 El turno de caja de cada sucursal: apertura con fondo inicial, todo el dinero que entra y sale (ventas, cobros, gastos, compras), cierre con arqueo y supervisión.
 
@@ -60,6 +60,7 @@ Es **núcleo general de PuntoX** ([SPEC-CAJA-001](../../Specs/portal-proveedores
 
 23. **Sin carreras** ([SPEC-COR-001](../../Specs/correcciones-auditoria/spec.md), SPEC-CAJA-001 y SPEC-CAJA-002): todas las escrituras financieras y los cierres se serializan con locks advisory de Postgres (`src/lib/db/lock.ts`), siempre en este orden: `caja-config:{tenant}` → `auth-usuario` → `auth-rol` (ids ascendentes, compartidos en las escrituras y exclusivos en las revocaciones) → `caja:{tenant}:{sucursal}` → contador y filas. **D1 (SPEC-CAJA-002):** las escrituras financieras toman `caja:{tenant}:{sucursal}` en modo **compartido**, así que las ventas, gastos y cobros de distintos cajeros de una sucursal no se esperan entre sí; **apertura, cierre, cambio de modalidad y baja o desactivación de la sucursal lo toman exclusivo**, y por eso esperan a las escrituras en curso y frenan a las nuevas. En `COMPARTIDA`, los operadores de una **misma** caja se siguen ordenando entre sí por la fila de `Caja` (D1 paraleliza entre cajas, no dentro de una). No hay índices únicos parciales: la unicidad de la caja abierta (por sucursal, o por usuario y sucursal en `POR_USUARIO`) la dan los locks. Cerrar, confirmar un cobro y editar o borrar un gasto además reclaman el registro con una escritura condicional y responden 409 si otro pedido llegó antes. ARCA nunca se llama dentro de la transacción.
 24. **Conflictos = 409 sin cambios parciales:** toda transacción de caja fija `lock_timeout` de 5 s; un lock vencido (`55P03`, incluso el de una consulta del ORM que espera una fila de `Caja`, que Prisma entrega como error sin código), un deadlock (`40P01`), un fallo de serialización (`40001`) o `P2034` responden 409 con `details.motivo = CONCURRENCIA` ("recargá y probá de nuevo"). Nunca se reintenta solo.
+    - **Cobros que leen lo que debe una factura** (SPEC-PROV-008): como el bloqueo de la caja es compartido, no alcanza para ordenar dos cobros de la misma factura. La entrega y el cobro de un pendiente llaman antes a `bloquearContador()` (`src/lib/services/contadores.ts`), con la numeración de recibos. Ver [entregas.md](entregas.md#cobros-simultáneos).
 
 > **Riesgos observados:** (1) con latencia remota a la base (~125 ms por consulta al pooler una venta tardó ~6 s), una operación que espera un lock exclusivo (apertura, cierre) o una escritura sobre la misma caja puede vencer el `lock_timeout` de 5 s y recibir 409; es el comportamiento diseñado (falla limpio y se reintenta). Con D1, dos cajeros distintos ya no se esperan al vender. (2) Con la latencia actual, más de 4 o 5 **aperturas simultáneas** en una misma sucursal pueden dar 409 por `lock_timeout`, porque se serializan. Conviene medir la latencia real antes de usar `COMPARTIDA` o `POR_USUARIO` con clientes, donde varias personas venden a la vez.
 
@@ -104,6 +105,7 @@ Contrato completo (permisos por capacidades, códigos y cuerpos) en [docs/API.md
 | `/api/cobros` | GET | `caja:get` | Facturas pendientes de cobro de la sucursal activa (puesto de caja separado) |
 | `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente (y autorizarla en ARCA, con el estado fiscal real en el bloque `fiscal`) |
 | `/api/caja/pedidos-para-facturar` | GET | `caja:get`; solo proveedores | Pedidos B2B del depósito de la sucursal activa para facturar; `?Id=&paraVenta=true`, lo que precarga el POS (SPEC-PROV-006) |
+| `/api/caja/pendientes-entregas` | GET · PATCH | `caja:get` / `ventas:set`; solo proveedores | Notas de Crédito y cobros de entregas que quedaron para la caja del depósito; PATCH los resuelve (SPEC-PROV-008) |
 | `/api/tarjetas` | GET | `caja:get` | Tarjetas para los pagos |
 | `/api/configuracion` · `/api/sucursales*` | GET · PUT / PATCH | permisos de configuración y sucursales | Modalidad predeterminada y propia/heredada/efectiva |
 
@@ -115,7 +117,7 @@ Contrato completo (permisos por capacidades, códigos y cuerpos) en [docs/API.md
 | `/caja/supervision` | `SupervisionCajas.tsx`, `MonitorCajas.tsx`, `ConsolidadoCajas.tsx` | Supervisión de solo lectura: *Cajas abiertas* (monitor, "Ver" y cierre excepcional con `ModalCerrarCaja`) y *Consolidados* (bloques A/B/C, sucursal y período). Sidebar "Supervisión de caja" y buscador global |
 | `/caja/historial` y `/caja/historial/[id]` | `Cajas.tsx`, `CajaHistorialDetalleScreen.tsx` | Cajas anteriores (con columna de arqueo, filtros de modalidad, responsable, tipo de cierre y usuario de cierre, y paginación) y su detalle de solo lectura; reporte imprimible (`ReporteCajaImprimible`) |
 | `/caja/gastos` y `/caja/gastos/[id]` | `components/gastos/GastosView.tsx`, `GastoDetalleScreen.tsx` | Gastos de la caja y su detalle |
-| `/caja/cobros` | `components/cobros/CobrosScreen.tsx`, `CobrarModal.tsx`, `PedidosParaFacturar.tsx` | Facturas pendientes de cobro; un proveedor ve además la pestaña "Pedidos para facturar" (`?tab=pedidos`, SPEC-PROV-006). La página envuelve la pantalla en `Suspense` (lee los parámetros) |
+| `/caja/cobros` | `components/cobros/CobrosScreen.tsx`, `CobrarModal.tsx`, `PedidosParaFacturar.tsx`, `PendientesDeEntregas.tsx` | Facturas pendientes de cobro; un proveedor ve además las pestañas "Pedidos para facturar" (`?tab=pedidos`, SPEC-PROV-006) y "Pendientes de entregas" (SPEC-PROV-008). La página envuelve la pantalla en `Suspense` (lee los parámetros) |
 | `/configuracion` › Ventas › Caja y pagos | `components/configuracion/ventas/ConfiguracionCaja.tsx` | Selector Turno único / Caja compartida / Caja por usuario con confirmación y el 409 con las sucursales que bloquean; "Separar venta y cobro" |
 | `/sucursales` | `components/sucursales/SucursalForm.tsx` | "Usar la del comercio" o modalidad propia; chip Heredada / Propia |
 | `/empleados` › Roles | `components/empleados/RolForm.tsx` | Permisos de `caja_supervision` con ayuda por nivel |

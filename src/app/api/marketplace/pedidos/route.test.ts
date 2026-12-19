@@ -12,12 +12,17 @@ import { cancelarPedido, enviarPedido } from "@/lib/pedidos/crearPedido";
 import { obtenerEnlaceVigente } from "@/lib/comprobantes/enlaces";
 import { createError } from "@/lib/errors/types";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/permissions";
+import { leerMovimientosCtaCte, type MovimientoCtaCte } from "@/lib/cuentaCorriente";
 import prisma from "@/DB/prisma";
 import { GET, PATCH, POST } from "./route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
   default: { pedidoB2B: { count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() } },
+}));
+vi.mock("@/lib/cuentaCorriente/movimientos", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/cuentaCorriente/movimientos")>()),
+  leerMovimientosCtaCte: vi.fn(),
 }));
 vi.mock("@/lib/pedidos/carrito", () => ({ nombreDelProveedor: vi.fn() }));
 vi.mock("@/lib/comprobantes/enlaces", () => ({ obtenerEnlaceVigente: vi.fn() }));
@@ -64,6 +69,7 @@ const detalleGuardado = (extra: Record<string, unknown> = {}) => ({
   Id: 100n,
   NumeroPedido: 12,
   ProveedorTenantId: 9n,
+  PersonaClienteId: 11n,
   Origen: "MARKETPLACE",
   Estado: "PENDIENTE",
   CondicionPago: "CONTRA_ENTREGA",
@@ -149,6 +155,7 @@ beforeEach(() => {
   vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([fila()] as never);
   vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(detalleGuardado() as never);
   vi.mocked(obtenerEnlaceVigente).mockResolvedValue(null);
+  vi.mocked(leerMovimientosCtaCte).mockResolvedValue(new Map());
   vi.mocked(enviarPedido).mockResolvedValue(PEDIDO_CREADO as never);
   vi.mocked(cancelarPedido).mockResolvedValue({
     id: 100,
@@ -302,7 +309,7 @@ describe("GET lista", () => {
   });
 
   it.each([
-    ["estado inválido", "?estado=ENTREGADO"],
+    ["estado inválido", "?estado=INVENTADO"],
     ["id no numérico", "?proveedorId=abc"],
     ["límite mayor al máximo", "?limit=1000"],
     ["página en cero", "?page=0"],
@@ -543,9 +550,88 @@ describe("pedidos facturados (SPEC-PROV-006)", () => {
       fecha: "2026-12-16T15:00:00.000Z",
       link: "http://localhost/c/abcdefghijklmnopqrstuv",
       corrigiendo: false,
+      pago: { estado: "PAGADA", pendiente: 0 },
     });
     // El link es del comprobante del proveedor del pedido, no de la tienda
     expect(obtenerEnlaceVigente).toHaveBeenCalledWith(55n, 9n);
+  });
+
+  describe("estado de pago de la factura (SPEC-PROV-008, D10)", () => {
+    const FACTURA = 55;
+    const debe = (monto: number): MovimientoCtaCte => ({
+      comprobanteId: FACTURA,
+      fecha: new Date("2026-12-16T15:00:00Z"),
+      tipo: "DEBE",
+      monto,
+      vencimiento: null,
+    });
+    const cobro = (monto: number): MovimientoCtaCte => ({
+      comprobanteId: 900,
+      fecha: new Date("2026-12-17T15:00:00Z"),
+      tipo: "HABER",
+      monto,
+      vencimiento: null,
+      facturaImputadaId: FACTURA,
+    });
+    const conMovimientos = (movimientos: MovimientoCtaCte[]) =>
+      vi.mocked(leerMovimientosCtaCte).mockResolvedValue(new Map([["11", movimientos]]));
+
+    beforeEach(() => {
+      vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(facturado() as never);
+    });
+
+    it("pagada: el cobro cubre la factura", async () => {
+      conMovimientos([debe(22000), cobro(22000)]);
+
+      const { factura } = await (await GET(getReq("?Id=100"))).json();
+
+      expect(factura.pago).toEqual({ estado: "PAGADA", pendiente: 0 });
+    });
+
+    it("parcial: dice cuánto falta", async () => {
+      conMovimientos([debe(22000), cobro(10000)]);
+
+      const { factura } = await (await GET(getReq("?Id=100"))).json();
+
+      expect(factura.pago).toEqual({ estado: "PARCIAL", pendiente: 12000 });
+    });
+
+    it("pendiente: nada cobrado", async () => {
+      conMovimientos([debe(22000)]);
+
+      const { factura } = await (await GET(getReq("?Id=100"))).json();
+
+      expect(factura.pago).toEqual({ estado: "PENDIENTE", pendiente: 22000 });
+    });
+
+    it("lee la cuenta corriente solo del proveedor y del cliente del pedido, no de la query", async () => {
+      conMovimientos([debe(22000)]);
+
+      await GET(getReq("?Id=100&tenantId=1&clienteId=99&proveedorId=5"));
+
+      expect(leerMovimientosCtaCte).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(leerMovimientosCtaCte).mock.calls[0].slice(1)).toEqual([9n, [11n]]);
+    });
+
+    it("sin factura no hay estado de pago y no se lee la cuenta corriente", async () => {
+      vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(detalleGuardado() as never);
+
+      const json = await (await GET(getReq("?Id=100"))).json();
+
+      expect(json.factura).toBeNull();
+      expect(leerMovimientosCtaCte).not.toHaveBeenCalled();
+    });
+
+    it("una factura dada de baja no informa estado de pago", async () => {
+      vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+        facturado({ ComprobanteVenta: comprobante({ EstaEliminado: true }) }) as never,
+      );
+
+      const { factura } = await (await GET(getReq("?Id=100"))).json();
+
+      expect(factura.pago).toBeNull();
+      expect(leerMovimientosCtaCte).not.toHaveBeenCalled();
+    });
   });
 
   it("lo facturado frente a lo pedido, con los artículos que agregó el proveedor", async () => {

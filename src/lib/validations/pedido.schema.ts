@@ -13,6 +13,8 @@ import { CANTIDAD_MAXIMA } from "@/lib/marketplace/publicacion";
 export const MAXIMO_RENGLONES_PEDIDO = 500;
 /** Largo máximo de las notas y del motivo de rechazo (`VarChar(500)`). */
 export const TEXTO_PEDIDO_MAX = 500;
+/** Largo máximo del motivo de una anulación (lo recorta `anularPedido()`). */
+export const MOTIVO_ANULACION_MAX = 200;
 
 /** Id que viene de la pantalla: número entero positivo (o su texto). */
 const idSchema = z
@@ -46,6 +48,11 @@ export const ESTADOS_PEDIDO = [
   "CANCELADO",
   "RECHAZADO",
   "FACTURADO",
+  "EN_REPARTO",
+  "ENTREGADO",
+  "ENTREGADO_PARCIAL",
+  "NO_ENTREGADO",
+  "ANULADO",
 ] as const;
 export const ORIGENES_PEDIDO = ["MARKETPLACE", "INTERNO", "PREVENTISTA", "AUTOVENTA"] as const;
 
@@ -181,7 +188,8 @@ export const validarInternoQuerySchema = z.object({
 
 /**
  * PATCH /api/portal-proveedor/pedidos: aceptar, rechazar, cambiar la forma de entrega
- * (PROV-005 D8, D17) o volver a reservar un pedido con la reserva vencida (PROV-006 D13).
+ * (PROV-005 D8, D17), volver a reservar un pedido con la reserva vencida (PROV-006 D13) o
+ * anularlo (PROV-008 D7).
  */
 export const modificarPedidoProveedorSchema = z.discriminatedUnion("accion", [
   z.object({ id: idSchema, accion: z.literal("ACEPTAR") }).strict(),
@@ -202,6 +210,19 @@ export const modificarPedidoProveedorSchema = z.discriminatedUnion("accion", [
       id: idSchema,
       accion: z.literal("CAMBIAR_FORMA_ENTREGA"),
       formaEntrega: formaEntregaSchema,
+    })
+    .strict(),
+  // SPEC-PROV-008 D7: anula un pedido facturado o no entregado, con la NC por el total
+  z
+    .object({
+      id: idSchema,
+      accion: z.literal("ANULAR"),
+      motivo: z
+        .string({ message: "El motivo tiene que ser un texto" })
+        .trim()
+        .max(MOTIVO_ANULACION_MAX, { message: `No puede exceder los ${MOTIVO_ANULACION_MAX} caracteres` })
+        .optional()
+        .transform((valor) => (valor ? valor : undefined)),
     })
     .strict(),
 ]);

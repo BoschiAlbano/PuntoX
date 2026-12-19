@@ -42,6 +42,11 @@ import * as publicacionesProveedor from "./portal-proveedor/publicaciones/route"
 import * as zonasReparto from "./portal-proveedor/reparto/zonas/route";
 import * as configuracionReparto from "./portal-proveedor/reparto/configuracion/route";
 import * as vistaPreviaReparto from "./portal-proveedor/reparto/vista-previa/route";
+import * as imprimirCarga from "./portal-proveedor/entregas/cargas/[id]/imprimir/route";
+import * as entregasLista from "./portal-proveedor/entregas/route";
+import * as entregasCargas from "./portal-proveedor/entregas/cargas/route";
+import * as entregasParadas from "./portal-proveedor/entregas/paradas/route";
+import * as entregasLocal from "./portal-proveedor/entregas/local/route";
 import * as buscarProveedor from "./marketplace/proveedores/buscar/route";
 import * as vinculosTienda from "./marketplace/vinculos/route";
 import * as invitacionTienda from "./marketplace/invitaciones/[token]/route";
@@ -53,6 +58,8 @@ import * as pedidosTienda from "./marketplace/pedidos/route";
 import * as pedidosProveedor from "./portal-proveedor/pedidos/route";
 import * as resumenPedidosProveedor from "./portal-proveedor/pedidos/resumen/route";
 import * as pedidosParaFacturar from "./caja/pedidos-para-facturar/route";
+import * as pendientesEntregas from "./caja/pendientes-entregas/route";
+import * as pedidoDesdeFactura from "./portal-proveedor/pedidos/desde-factura/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -175,6 +182,13 @@ const casos: [string, Handler, string, string][] = [
   ["GET configuración de reparto", configuracionReparto.GET, "GET", GET_PERMISSIONS.REPARTO],
   ["PUT configuración de reparto", configuracionReparto.PUT, "PUT", SET_PERMISSIONS.REPARTO],
   ["GET vista previa de reparto", vistaPreviaReparto.GET, "GET", GET_PERMISSIONS.REPARTO],
+  ["GET imprimir hoja de carga", conId(imprimirCarga.GET), "GET", GET_PERMISSIONS.ENTREGAS],
+  ["GET pedidos para entregar", entregasLista.GET, "GET", GET_PERMISSIONS.ENTREGAS],
+  ["GET cargas", entregasCargas.GET, "GET", GET_PERMISSIONS.ENTREGAS],
+  ["POST armar carga", entregasCargas.POST, "POST", SET_PERMISSIONS.ENTREGAS],
+  ["PATCH carga", entregasCargas.PATCH, "PATCH", SET_PERMISSIONS.ENTREGAS],
+  ["PATCH parada", entregasParadas.PATCH, "PATCH", SET_PERMISSIONS.ENTREGAS],
+  ["POST entregar en el local", entregasLocal.POST, "POST", SET_PERMISSIONS.ENTREGAS],
   // PROV-003 T06: marketplace de la tienda (además piden tipoComercio TIENDA)
   ["GET buscar proveedor por CUIT", buscarProveedor.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET vínculos de la tienda", vinculosTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
@@ -195,6 +209,9 @@ const casos: [string, Handler, string, string][] = [
   ["GET bandeja de pedidos", pedidosProveedor.GET, "GET", GET_PERMISSIONS.PEDIDOS_B2B],
   ["POST pedido interno", pedidosProveedor.POST, "POST", SET_PERMISSIONS.PEDIDOS_B2B],
   ["PATCH aceptar/rechazar pedido", pedidosProveedor.PATCH, "PATCH", SET_PERMISSIONS.PEDIDOS_B2B],
+  ["POST pedido desde una factura", pedidoDesdeFactura.POST, "POST", SET_PERMISSIONS.ENTREGAS],
+  ["GET pendientes de entregas", pendientesEntregas.GET, "GET", GET_PERMISSIONS.CAJA],
+  ["PATCH resolver pendiente de entregas", pendientesEntregas.PATCH, "PATCH", SET_PERMISSIONS.VENTAS],
   ["GET pedidos en revisión", resumenPedidosProveedor.GET, "GET", GET_PERMISSIONS.PEDIDOS_B2B],
   // PROV-006 T05: pedidos para facturar desde la caja (D14)
   ["GET pedidos para facturar (caja)", pedidosParaFacturar.GET, "GET", GET_PERMISSIONS.CAJA],

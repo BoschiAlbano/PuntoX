@@ -15,6 +15,11 @@ const COLORES_ESTADO: Record<EstadoPedidoDto, ColorChip> = {
   FACTURADO: "success",
   RECHAZADO: "danger",
   CANCELADO: "default",
+  EN_REPARTO: "primary",
+  ENTREGADO: "success",
+  ENTREGADO_PARCIAL: "warning",
+  NO_ENTREGADO: "danger",
+  ANULADO: "default",
 };
 
 /** Color del chip del estado del pedido. */
@@ -29,6 +34,11 @@ export const ESTADOS_FILTRO_PEDIDO: ReadonlyArray<{ clave: EstadoPedidoDto; text
   { clave: "FACTURADO", texto: "Facturado" },
   { clave: "RECHAZADO", texto: "Rechazado" },
   { clave: "CANCELADO", texto: "Cancelado" },
+  { clave: "EN_REPARTO", texto: "En reparto" },
+  { clave: "ENTREGADO", texto: "Entregado" },
+  { clave: "ENTREGADO_PARCIAL", texto: "Entregado parcial" },
+  { clave: "NO_ENTREGADO", texto: "No entregado" },
+  { clave: "ANULADO", texto: "Anulado" },
 ];
 
 const CONDICIONES: Record<CondicionPagoDto, string> = {
@@ -46,6 +56,16 @@ export function textoCondicionPago(condicion: CondicionPagoDto): string {
 export function textoFormaEntrega(forma: FormaEntregaDto): string {
   return forma === "RETIRO" ? "Retiro en el local" : "Reparto";
 }
+
+/** Estados en los que el pedido ya tiene factura: se ve la factura y lo facturado frente a lo pedido. */
+export const ESTADOS_CON_FACTURA_TIENDA: readonly EstadoPedidoDto[] = [
+  "FACTURADO",
+  "EN_REPARTO",
+  "ENTREGADO",
+  "ENTREGADO_PARCIAL",
+  "NO_ENTREGADO",
+  "ANULADO",
+];
 
 /** La tienda solo cancela un pedido en revisión o pendiente (D9). */
 export function sePuedeCancelarPedido(estado: EstadoPedidoDto): boolean {
@@ -89,3 +109,51 @@ export const TEXTO_DIFERENCIA: Record<Exclude<DiferenciaFacturado, "IGUAL">, str
   MAS: "Más de lo pedido",
   SIN_FACTURAR: "Sin facturar",
 };
+
+/**
+ * Título del evento de la línea de tiempo para lo que pasa con la entrega (SPEC-PROV-008, D22).
+ * El servidor solo arma el texto de los primeros eventos; el resto lo escribe acá, con la voz de la
+ * tienda. Devuelve `textoServidor` en las demás acciones.
+ */
+export function textoEventoTienda(accion: string, textoServidor: string, proveedor: string): string {
+  switch (accion) {
+    case "ENVIAR_A_ENTREGAS":
+      return `${proveedor} preparó tu pedido para entregarlo`;
+    case "ARMAR_CARGA":
+      return "Tu pedido salió en reparto";
+    case "ENTREGAR":
+      return "Tu pedido fue entregado";
+    case "ENTREGAR_PARCIAL":
+      return "Tu pedido fue entregado en parte";
+    case "ENTREGAR_EN_LOCAL":
+      return "Retiraste tu pedido en el local";
+    case "NO_ENTREGAR":
+      return "Tu pedido no se pudo entregar";
+    case "ANULAR":
+      return `${proveedor} anuló el pedido`;
+    case "COBRO_REGISTRADO":
+      return `${proveedor} registró un cobro`;
+    default:
+      return textoServidor;
+  }
+}
+
+/**
+ * Lo que el proveedor le avisa a la tienda en el resultado de la entrega: el detalle del último
+ * evento de entrega, que incluye "El proveedor va a emitir una NC por 2 cajas" cuando la NC espera
+ * a la caja. `null` si no hay aviso.
+ */
+export function avisoDeEntrega(
+  estado: EstadoPedidoDto,
+  eventos: ReadonlyArray<{ accion: string; detalle: string | null }>,
+): string | null {
+  const acciones: Partial<Record<EstadoPedidoDto, readonly string[]>> = {
+    ENTREGADO_PARCIAL: ["ENTREGAR_PARCIAL", "ENTREGAR_EN_LOCAL"],
+    NO_ENTREGADO: ["NO_ENTREGAR"],
+    ANULADO: ["ANULAR"],
+  };
+  const buscadas = acciones[estado];
+  if (!buscadas) return null;
+  const evento = [...eventos].reverse().find((e) => buscadas.includes(e.accion) && e.detalle);
+  return evento?.detalle ?? null;
+}

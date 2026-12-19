@@ -189,6 +189,18 @@ export const PERMISSION_DEFINITIONS = {
     tipos: ["PROVEEDOR"],
   },
   /**
+   * Entregas del proveedor (SPEC-PROV-008, D14): carga del vehículo, hoja de carga,
+   * entregas y bajas de stock. Solo existe para comercios `PROVEEDOR`.
+   */
+  ENTREGAS: {
+    module: "entregas",
+    label: "Entregas",
+    page: "entregas:page",
+    get: "entregas:get",
+    set: "entregas:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
    * Reparto del proveedor (SPEC-PROV-007, D10): zonas, localidades, días y fechas sin
    * reparto, y la configuración de entrega. Solo existe para comercios `PROVEEDOR`.
    */

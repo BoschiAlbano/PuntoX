@@ -2,7 +2,7 @@
 
 | Metadato | Detalle |
 |---|---|
-| **Versión** | `1.6.2` |
+| **Versión** | `1.6.3` |
 | **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026) y `CAJA-4` por sucursal aprobada por Albano (10/12/2026); SPEC-CAJA-001 (núcleo de caja, spec 26) implementada en DEV el 10–11/12/2026, con `COMPARTIDA` y `POR_USUARIO` bloqueadas en producción hasta el gate FISC-003. El resto conserva la aprobación del usuario de la 1.4.1 (06/12/2026 y 09/12/2026) |
 | **Fecha de actualización** | 2026-12-16 |
 | **Mapa** | [Portal de Proveedores](README.md) |
@@ -27,6 +27,7 @@ Las descripciones de aprobación o revisión de las versiones anteriores refleja
 | 1.5.2 | 2026-12-09 | Alineación editorial de la terminología de modalidades y de los ejemplos con reglas vigentes; se aclara que §8 es historial y se actualiza la aprobación técnica PLAN-01/tareas. Sin cambio funcional. |
 | 1.6.0 | 2026-12-10 | **Decisión de Albano:** `CAJA-4` pasa de "una caja abierta por usuario en todo el tenant" a "una caja abierta por usuario en cada sucursal": un usuario puede tener cajas abiertas en distintas sucursales a la vez. |
 | 1.6.1 | 2026-12-11 | Actualización editorial por la implementación de SPEC-CAJA-001 (v2.2.1): se corrigen las referencias de versión y de estado. Sin cambio de reglas. Con `CAJA-4` por sucursal, la venta ya no avisa "tu caja está abierta en otra sucursal": responde que no hay caja abierta en esta sucursal. |
+| 1.6.3 | 2026-12-17 | **Decisión de Albano (17/12/2026, PQ3 del plan de la spec 11):** nueva fila **T13b**: con la carga `EN_CURSO`, una parada `ENTREGADO` o `NO_ENTREGADO` que no generó NC, devolución, cobro, baja ni pendiente se deshace (`DESHACER_ENTREGA`) y el pedido vuelve a `EN_REPARTO`. |
 | 1.6.2 | 2026-12-16 | **Decisión de Albano (16/12/2026, PQ1 del plan de la spec 9):** T8 también desde `EN_REVISION`: facturar un pedido en revisión cuenta como aceptado (spec 9, D1 y D5). |
 
 ---
@@ -129,6 +130,7 @@ Nada de esto se hace sin una spec nueva aprobada:
 | T11 | `FACTURADO` · `NO_ENTREGADO` | `ARMAR_CARGA` | `EN_REPARTO` | Administración | Forma de entrega reparto (`R13` de la spec 11). | 11 |
 | T12 | `EN_REPARTO` | `QUITAR_DE_CARGA` | El estado anterior (`FACTURADO` o `NO_ENTREGADO`) | Administración | Con la carga armada, antes de "Salió". | 11 |
 | T13 | `EN_REPARTO` | `ENTREGAR` | `ENTREGADO` | Repartidor o administración | — | 11, 20 |
+| T13b | `ENTREGADO` · `NO_ENTREGADO` | `DESHACER_ENTREGA` | `EN_REPARTO` | Administración | Solo con la carga `EN_CURSO` y si la parada no generó NC, devolución, cobro, baja ni pendiente (spec 11, D21). | 11 |
 | T14 | `EN_REPARTO` | `ENTREGAR_PARCIAL` | `ENTREGADO_PARCIAL` | Repartidor o administración | Con motivo; NC o devolución por la diferencia. | 11, 20 |
 | T15 | `EN_REPARTO` | `NO_ENTREGAR` | `NO_ENTREGADO` | Repartidor o administración | No si la tienda ya confirmó la recepción. | 11, 20 |
 | T16 | `FACTURADO` · `NO_ENTREGADO` | `ENTREGAR_EN_LOCAL` | `ENTREGADO` · `ENTREGADO_PARCIAL` | Con `entregas:set` | Fuera de una carga (spec 11, D18). | 11 |

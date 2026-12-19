@@ -25,7 +25,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 | `PromocionCantidad` | Descuento por llevar cierta cantidad |
 | `Marca`, `Rubro`, `UnidadMedida` | Catálogos del comercio |
 | `Iva` | Alícuotas: catálogo **global** de la plataforma (solo el superadmin las modifica) |
-| `BajaArticulo` | Bajas de stock con motivo, por sucursal |
+| `BajaArticulo` | Bajas de stock con motivo, por sucursal, con quién la registró. La escribe `registrarBaja()` (`src/lib/stock/bajas.ts`, SPEC-PROV-008), hoy solo desde las entregas con rotura o vencido; no hay pantalla de bajas |
 | `ImagenProductoCache` | Foto por código de barras compartida entre comercios |
 
 ## 3. Reglas

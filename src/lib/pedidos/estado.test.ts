@@ -7,6 +7,7 @@ import {
   TRANSICIONES,
   ACCIONES_HECHO,
   buscarTransicion,
+  buscarTransiciones,
   crearPedidoConEstadoInicial,
   esVisibleParaTienda,
   estadoInicial,
@@ -17,8 +18,29 @@ import {
   type DbPedidos,
 } from "./estado";
 
-type Estado = "EN_REVISION" | "PENDIENTE" | "RECHAZADO" | "CANCELADO" | "FACTURADO";
-const ESTADOS: Estado[] = ["EN_REVISION", "PENDIENTE", "RECHAZADO", "CANCELADO", "FACTURADO"];
+type Estado =
+  | "EN_REVISION"
+  | "PENDIENTE"
+  | "RECHAZADO"
+  | "CANCELADO"
+  | "FACTURADO"
+  | "EN_REPARTO"
+  | "ENTREGADO"
+  | "ENTREGADO_PARCIAL"
+  | "NO_ENTREGADO"
+  | "ANULADO";
+const ESTADOS: Estado[] = [
+  "EN_REVISION",
+  "PENDIENTE",
+  "RECHAZADO",
+  "CANCELADO",
+  "FACTURADO",
+  "EN_REPARTO",
+  "ENTREGADO",
+  "ENTREGADO_PARCIAL",
+  "NO_ENTREGADO",
+  "ANULADO",
+];
 
 const PROVEEDOR = 10;
 const TIENDA = 20;
@@ -46,8 +68,10 @@ function pedidoEn(estado: Estado) {
 }
 
 describe("TRANSICIONES (tabla de flujo-y-reglas §4.1)", () => {
-  it("tiene T1, T2, T5, T6, T7 y T8", () => {
-    expect([...new Set(TRANSICIONES.map((t) => t.id))].sort()).toEqual(["T1", "T2", "T5", "T6", "T7", "T8"]);
+  it("tiene T1, T2, T4, T5 a T8 y T11 a T17", () => {
+    expect([...new Set(TRANSICIONES.map((t) => t.id))].sort()).toEqual([
+      "T1", "T11", "T12", "T13", "T13b", "T14", "T15", "T16", "T17", "T2", "T4", "T5", "T6", "T7", "T8",
+    ]);
   });
 
   it("T8: facturar pasa a FACTURADO desde PENDIENTE y desde EN_REVISION (D16), solo del lado proveedor", () => {
@@ -67,7 +91,7 @@ describe("TRANSICIONES (tabla de flujo-y-reglas §4.1)", () => {
     expect(buscarTransicion("PENDIENTE", "CANCELAR")?.hacia).toBe("CANCELADO");
   });
 
-  it("de los cinco estados, solo valen las filas de la tabla (RECHAZADO, CANCELADO y FACTURADO son finales)", () => {
+  it("de los estados, solo valen las filas de la tabla para aceptar, rechazar y cancelar", () => {
     const acciones = ["ACEPTAR", "RECHAZAR", "CANCELAR"] as const;
     const validas = new Set(["EN_REVISION:ACEPTAR", "EN_REVISION:RECHAZAR", "PENDIENTE:RECHAZAR", "EN_REVISION:CANCELAR", "PENDIENTE:CANCELAR"]);
     for (const e of ESTADOS) {
@@ -82,6 +106,147 @@ describe("TRANSICIONES (tabla de flujo-y-reglas §4.1)", () => {
       expect(buscarTransicion(e, "ENVIAR")).toBeUndefined();
       expect(buscarTransicion(e, "CREAR_INTERNO")).toBeUndefined();
     }
+  });
+});
+
+/**
+ * Entregas (SPEC-PROV-008, PD2): cada fila acepta su origen y rechaza el resto.
+ * Las acciones con dos destinos (T12 y T16) se piden con `hacia`.
+ */
+describe("TRANSICIONES de entregas (T11 a T17)", () => {
+  const FILAS: Array<{ id: string; accion: Parameters<typeof buscarTransicion>[1]; origenes: Estado[]; destinos: Estado[] }> = [
+    { id: "T11", accion: "ARMAR_CARGA", origenes: ["FACTURADO", "NO_ENTREGADO"], destinos: ["EN_REPARTO"] },
+    { id: "T12", accion: "QUITAR_DE_CARGA", origenes: ["EN_REPARTO"], destinos: ["FACTURADO", "NO_ENTREGADO"] },
+    { id: "T13", accion: "ENTREGAR", origenes: ["EN_REPARTO"], destinos: ["ENTREGADO"] },
+    { id: "T13b", accion: "DESHACER_ENTREGA", origenes: ["ENTREGADO", "NO_ENTREGADO"], destinos: ["EN_REPARTO"] },
+    { id: "T14", accion: "ENTREGAR_PARCIAL", origenes: ["EN_REPARTO"], destinos: ["ENTREGADO_PARCIAL"] },
+    { id: "T15", accion: "NO_ENTREGAR", origenes: ["EN_REPARTO"], destinos: ["NO_ENTREGADO"] },
+    { id: "T16", accion: "ENTREGAR_EN_LOCAL", origenes: ["FACTURADO", "NO_ENTREGADO"], destinos: ["ENTREGADO", "ENTREGADO_PARCIAL"] },
+    { id: "T17", accion: "ANULAR", origenes: ["FACTURADO", "NO_ENTREGADO"], destinos: ["ANULADO"] },
+  ];
+
+  it.each(FILAS)("$id ($accion): solo desde $origenes, hacia $destinos, lado proveedor", ({ id, accion, origenes, destinos }) => {
+    for (const e of ESTADOS) {
+      expect(buscarTransiciones(e, accion).length > 0, `${e}:${accion}`).toBe(origenes.includes(e));
+    }
+    expect(buscarTransiciones(null, accion)).toEqual([]);
+    const filas = buscarTransiciones(origenes[0], accion);
+    expect(filas.map((f) => f.hacia)).toEqual(destinos);
+    for (const f of filas) expect(f).toMatchObject({ id, lado: ["PROVEEDOR"] });
+  });
+
+  it("buscarTransicion elige el destino con `hacia` y devuelve la primera fila sin él", () => {
+    expect(buscarTransicion("EN_REPARTO", "QUITAR_DE_CARGA", "NO_ENTREGADO")?.hacia).toBe("NO_ENTREGADO");
+    expect(buscarTransicion("EN_REPARTO", "QUITAR_DE_CARGA", "ENTREGADO")).toBeUndefined();
+    expect(buscarTransicion("FACTURADO", "ENTREGAR_EN_LOCAL", "ENTREGADO_PARCIAL")?.hacia).toBe("ENTREGADO_PARCIAL");
+    expect(buscarTransicion("FACTURADO", "ENTREGAR_EN_LOCAL")?.hacia).toBe("ENTREGADO");
+  });
+
+  it("ENVIAR sigue con sus dos destinos del alta (T1 y T2)", () => {
+    expect(buscarTransiciones(null, "ENVIAR").map((f) => f.hacia)).toEqual(["EN_REVISION", "PENDIENTE"]);
+  });
+
+  const exitos = FILAS.flatMap((f) =>
+    f.origenes.flatMap((desde) => f.destinos.map((hacia) => [f.accion, desde, hacia] as const)),
+  );
+  it.each(exitos)("%s desde %s pasa a %s, queda el evento y no escribe Estado en `datos`", async (accion, desde, hacia) => {
+    pedidoEn(desde);
+    const r = await transicionarPedido(db, {
+      pedidoId: 5,
+      tenantId: PROVEEDOR,
+      tenantLado: "PROVEEDOR",
+      accion,
+      hacia: FILAS.find((f) => f.accion === accion)!.destinos.length > 1 ? hacia : undefined,
+      usuarioId: 7,
+      repartoId: 3n,
+    });
+    expect(r).toMatchObject({ estadoAnterior: desde, estadoNuevo: hacia });
+    expect(tx.pedidoB2B.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { Id: 5, ProveedorTenantId: PROVEEDOR, Estado: desde },
+      data: { Estado: hacia },
+    });
+    expect(tx.pedidoB2BEvento.create.mock.calls[0][0].data).toMatchObject({
+      Accion: accion,
+      EstadoAnterior: desde,
+      EstadoNuevo: hacia,
+      RepartoId: 3n,
+    });
+  });
+
+  const rechazos = FILAS.flatMap((f) =>
+    ESTADOS.filter((e) => !f.origenes.includes(e)).map((e) => [f.accion, e] as const),
+  );
+  it.each(rechazos)("%s desde %s: 409, sin cambios ni evento", async (accion, desde) => {
+    pedidoEn(desde);
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, tenantLado: "PROVEEDOR", accion, hacia: "FACTURADO", usuarioId: 1 }),
+    ).rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/^El pedido está [a-zéó ]+: no se puede /) });
+    expect(tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+    expect(tx.pedidoB2BEvento.create).not.toHaveBeenCalled();
+  });
+
+  it.each(FILAS)("$accion: la tienda no puede (403), sin escribir", async ({ accion, origenes, destinos }) => {
+    pedidoEn(origenes[0]);
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: TIENDA, tenantLado: "TIENDA", accion, hacia: destinos[0], usuarioId: 1 }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["QUITAR_DE_CARGA", "EN_REPARTO"],
+    ["ENTREGAR_EN_LOCAL", "FACTURADO"],
+  ] as const)("%s sin `hacia` y con dos destinos: error de programación (500), sin escribir", async (accion, desde) => {
+    pedidoEn(desde);
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, tenantLado: "PROVEEDOR", accion, usuarioId: 1 }),
+    ).rejects.toMatchObject({ statusCode: 500, message: expect.stringContaining("hacia") });
+    expect(tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["QUITAR_DE_CARGA", "EN_REPARTO", "ENTREGADO"],
+    ["QUITAR_DE_CARGA", "EN_REPARTO", "EN_REPARTO"],
+    ["ENTREGAR_EN_LOCAL", "FACTURADO", "ANULADO"],
+    ["ENTREGAR", "EN_REPARTO", "ENTREGADO_PARCIAL"],
+  ] as const)("%s desde %s con `hacia` %s (no es un destino de la tabla): 500, sin escribir", async (accion, desde, hacia) => {
+    pedidoEn(desde);
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, tenantLado: "PROVEEDOR", accion, hacia, usuarioId: 1 }),
+    ).rejects.toMatchObject({ statusCode: 500 });
+    expect(tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+    expect(tx.pedidoB2BEvento.create).not.toHaveBeenCalled();
+  });
+
+  it("dos usuarios a la vez en T13: 0 filas da 409 con el estado nuevo y sin evento", async () => {
+    pedidoEn("EN_REPARTO");
+    tx.pedidoB2B.updateMany.mockResolvedValueOnce({ count: 0 });
+    tx.pedidoB2B.findFirst.mockResolvedValueOnce({ Estado: "NO_ENTREGADO" });
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, tenantLado: "PROVEEDOR", accion: "ENTREGAR", usuarioId: 1 }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: "El pedido cambió de estado: ahora está no entregado, no se puede entregar",
+    });
+    expect(tx.pedidoB2BEvento.create).not.toHaveBeenCalled();
+  });
+
+  it("los mensajes de 409 traen el verbo de cada acción", async () => {
+    pedidoEn("PENDIENTE");
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, tenantLado: "PROVEEDOR", accion: "ANULAR", usuarioId: 1 }),
+    ).rejects.toThrow("El pedido está pendiente: no se puede anular");
+    pedidoEn("ENTREGADO");
+    await expect(
+      transicionarPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, tenantLado: "PROVEEDOR", accion: "ARMAR_CARGA", usuarioId: 1 }),
+    ).rejects.toThrow("El pedido está entregado: no se puede armar en una carga");
+  });
+
+  it("la tienda ve el armado, la entrega, la no entrega y la anulación; el resto es del proveedor (D19)", () => {
+    for (const a of ["ARMAR_CARGA", "ENTREGAR", "ENTREGAR_PARCIAL", "ENTREGAR_EN_LOCAL", "NO_ENTREGAR", "ANULAR"] as const) {
+      expect(esVisibleParaTienda(a), a).toBe(true);
+    }
+    for (const a of ["QUITAR_DE_CARGA", "DESHACER_ENTREGA"] as const) expect(esVisibleParaTienda(a), a).toBe(false);
   });
 });
 
@@ -272,6 +437,8 @@ describe("crearPedidoConEstadoInicial (T1 y T2)", () => {
   it("estadoInicial sigue la tabla", () => {
     expect(estadoInicial("ENVIAR", true)).toBe("EN_REVISION");
     expect(estadoInicial("ENVIAR", false)).toBe("PENDIENTE");
+    expect(estadoInicial("ENVIAR_A_ENTREGAS", false)).toBe("FACTURADO");
+    expect(() => estadoInicial("ENVIAR_A_ENTREGAS", true)).toThrow();
     expect(estadoInicial("CREAR_INTERNO", false)).toBe("PENDIENTE");
     expect(() => estadoInicial("CREAR_INTERNO", true)).toThrow();
   });
@@ -280,6 +447,7 @@ describe("crearPedidoConEstadoInicial (T1 y T2)", () => {
     ["ENVIAR", true, "EN_REVISION"],
     ["ENVIAR", false, "PENDIENTE"],
     ["CREAR_INTERNO", false, "PENDIENTE"],
+    ["ENVIAR_A_ENTREGAS", false, "FACTURADO"],
   ] as const)("%s (en revisión: %s) crea el pedido en %s y su evento", async (accion, enRevision, estado) => {
     tx.pedidoB2B.create.mockResolvedValueOnce({ Id: 9n, ProveedorTenantId: 10n });
     const r = await crearPedidoConEstadoInicial(db, { accion, enRevision, datos, usuarioId: 3 });
@@ -377,7 +545,27 @@ describe("visibilidad para la tienda (D19)", () => {
 });
 
 describe("textoEstado y resumenPedido", () => {
-  it("textos de los cinco estados", () => {
+  it("textos de los estados de las entregas", () => {
+    expect(textoEstado("EN_REPARTO")).toBe("En reparto");
+    expect(textoEstado("ENTREGADO")).toBe("Entregado");
+    expect(textoEstado("ENTREGADO_PARCIAL")).toBe("Entregado parcial");
+    expect(textoEstado("NO_ENTREGADO")).toBe("No entregado");
+    expect(textoEstado("ANULADO")).toBe("Anulado");
+  });
+
+  it("todos los estados tienen texto propio (no cae al código)", () => {
+    for (const e of ESTADOS) expect(textoEstado(e), e).not.toBe(e);
+  });
+
+  it("el resumen de un pedido en reparto o entregado parcial", () => {
+    expect(resumenPedido({ Estado: "EN_REPARTO" }).texto).toBe("En reparto · Sin factura");
+    expect(resumenPedido({ Estado: "ENTREGADO_PARCIAL" }).mercaderia).toEqual({
+      estado: "ENTREGADO_PARCIAL",
+      texto: "Entregado parcial",
+    });
+  });
+
+  it("textos de los cinco estados originales (caracterización previa)", () => {
     expect(textoEstado("FACTURADO")).toBe("Facturado");
     expect(textoEstado("EN_REVISION")).toBe("En revisión del proveedor");
     expect(textoEstado("PENDIENTE")).toBe("Pendiente");

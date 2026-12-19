@@ -4,11 +4,11 @@
  * Es el ÚNICO lugar que escribe `PedidoB2B.Estado`: ninguna ruta ni función lo cambia
  * directo (`SIS-5`). Hay un test que recorre `src/` y falla si encuentra otra escritura.
  *
- * - `TRANSICIONES`: la tabla de flujo-y-reglas §4.1 como datos (hoy T1, T2, T5, T6, T7 y T8;
- *   las demás las suman las specs 11, 19, 20, 22 y 24).
+ * - `TRANSICIONES`: la tabla de flujo-y-reglas §4.1 como datos (hoy T1, T2, T4 a T8 y T11 a T17;
+ *   las demás las suman las specs 19, 20, 22 y 24).
  * - `transicionarPedido()`: cambia el estado con una actualización condicional y deja el
  *   evento en la misma transacción.
- * - `crearPedidoConEstadoInicial()`: T1 y T2, el único alta de un pedido (no hay estado de
+ * - `crearPedidoConEstadoInicial()`: T1, T2 y T4, el único alta de un pedido (no hay estado de
  *   origen, así que no pasa por `transicionarPedido`).
  * - `registrarEventoPedido()`: los hechos que no cambian el estado.
  * - `resumenPedido()` y `textoEstado()`: lo que muestran las pantallas.
@@ -47,6 +47,8 @@ export const TRANSICIONES: readonly Transicion[] = [
   // T2: se envía o se carga sin motivo de revisión
   { id: "T2", desde: null, accion: "ENVIAR", hacia: "PENDIENTE", lado: ["TIENDA", "PROVEEDOR"] },
   { id: "T2", desde: null, accion: "CREAR_INTERNO", hacia: "PENDIENTE", lado: ["PROVEEDOR"] },
+  // T4: una factura del POS que sale en el reparto nace ya facturada (SPEC-PROV-008, D13)
+  { id: "T4", desde: null, accion: "ENVIAR_A_ENTREGAS", hacia: "FACTURADO", lado: ["PROVEEDOR"] },
   // T5: el proveedor acepta el pedido en revisión
   { id: "T5", desde: ["EN_REVISION"], accion: "ACEPTAR", hacia: "PENDIENTE", lado: ["PROVEEDOR"] },
   // T6: el proveedor rechaza (con motivo)
@@ -55,6 +57,30 @@ export const TRANSICIONES: readonly Transicion[] = [
   { id: "T7", desde: ["EN_REVISION", "PENDIENTE"], accion: "CANCELAR", hacia: "CANCELADO", lado: ["TIENDA"] },
   // T8: el proveedor factura el pedido (venta, D16: también desde revisión); el evento guarda el comprobante
   { id: "T8", desde: ["PENDIENTE", "EN_REVISION"], accion: "FACTURAR", hacia: "FACTURADO", lado: ["PROVEEDOR"] },
+
+  // Entregas (SPEC-PROV-008, spec 11). Las condiciones extra de cada fila NO se controlan acá, las
+  // controla el dominio de `src/lib/entregas`: la carga EN_CURSO y que la parada no haya generado
+  // NC, devolución, cobro, baja ni pendiente (T13b, D21), la forma de entrega reparto (T11, R13),
+  // que la tienda no haya confirmado la recepción (T15) y estar fuera de una carga (T16).
+  // T11: se arma la carga (el pedido sale a reparto; vuelve a salir si no se entregó)
+  { id: "T11", desde: ["FACTURADO", "NO_ENTREGADO"], accion: "ARMAR_CARGA", hacia: "EN_REPARTO", lado: ["PROVEEDOR"] },
+  // T12: se quita de la carga armada y vuelve al estado anterior; son dos filas y el llamador
+  // pasa el destino en `hacia` (FACTURADO o NO_ENTREGADO)
+  { id: "T12", desde: ["EN_REPARTO"], accion: "QUITAR_DE_CARGA", hacia: "FACTURADO", lado: ["PROVEEDOR"] },
+  { id: "T12", desde: ["EN_REPARTO"], accion: "QUITAR_DE_CARGA", hacia: "NO_ENTREGADO", lado: ["PROVEEDOR"] },
+  // T13: el repartidor o la administración marca la parada entregada
+  { id: "T13", desde: ["EN_REPARTO"], accion: "ENTREGAR", hacia: "ENTREGADO", lado: ["PROVEEDOR"] },
+  // T13b: se deshace una parada entregada o no entregada y el pedido vuelve a reparto (D21)
+  { id: "T13b", desde: ["ENTREGADO", "NO_ENTREGADO"], accion: "DESHACER_ENTREGA", hacia: "EN_REPARTO", lado: ["PROVEEDOR"] },
+  // T14: entrega parcial, con motivo (NC o devolución por la diferencia)
+  { id: "T14", desde: ["EN_REPARTO"], accion: "ENTREGAR_PARCIAL", hacia: "ENTREGADO_PARCIAL", lado: ["PROVEEDOR"] },
+  // T15: no se entregó, con motivo
+  { id: "T15", desde: ["EN_REPARTO"], accion: "NO_ENTREGAR", hacia: "NO_ENTREGADO", lado: ["PROVEEDOR"] },
+  // T16: entrega en el local fuera de una carga; entera o parcial (dos filas, el llamador pasa `hacia`)
+  { id: "T16", desde: ["FACTURADO", "NO_ENTREGADO"], accion: "ENTREGAR_EN_LOCAL", hacia: "ENTREGADO", lado: ["PROVEEDOR"] },
+  { id: "T16", desde: ["FACTURADO", "NO_ENTREGADO"], accion: "ENTREGAR_EN_LOCAL", hacia: "ENTREGADO_PARCIAL", lado: ["PROVEEDOR"] },
+  // T17: se anula el pedido (NC o devolución por el total)
+  { id: "T17", desde: ["FACTURADO", "NO_ENTREGADO"], accion: "ANULAR", hacia: "ANULADO", lado: ["PROVEEDOR"] },
 ];
 
 /** Hechos sin cambio de estado (flujo-y-reglas §4.1): van por `registrarEventoPedido`. */
@@ -116,6 +142,12 @@ const VERBOS: Partial<Record<AccionPedidoB2B, string>> = {
   FACTURAR: "facturar",
   ANULAR: "anular",
   ENTREGAR: "entregar",
+  ARMAR_CARGA: "armar en una carga",
+  QUITAR_DE_CARGA: "quitar de la carga",
+  DESHACER_ENTREGA: "deshacer la entrega",
+  ENTREGAR_PARCIAL: "entregar parcialmente",
+  NO_ENTREGAR: "marcar como no entregado",
+  ENTREGAR_EN_LOCAL: "entregar en el local",
 };
 
 function verbo(accion: AccionPedidoB2B): string {
@@ -128,6 +160,11 @@ const TEXTOS_ESTADO: Record<EstadoPedidoB2B, string> = {
   RECHAZADO: "Rechazado",
   CANCELADO: "Cancelado",
   FACTURADO: "Facturado",
+  EN_REPARTO: "En reparto",
+  ENTREGADO: "Entregado",
+  ENTREGADO_PARCIAL: "Entregado parcial",
+  NO_ENTREGADO: "No entregado",
+  ANULADO: "Anulado",
 };
 
 /** Texto del estado para las pantallas. */
@@ -169,16 +206,29 @@ export interface DatosEvento {
   detalle?: string | null;
 }
 
-/** Fila de la tabla para un estado de origen y una acción, o `undefined` si no hay. */
-export function buscarTransicion(
+/** Todas las filas de la tabla para un estado de origen y una acción (más de una si la acción tiene varios destinos). */
+export function buscarTransiciones(
   desde: EstadoPedidoB2B | null,
   accion: AccionPedidoB2B,
-): Transicion | undefined {
-  return TRANSICIONES.find(
+): Transicion[] {
+  return TRANSICIONES.filter(
     (t) =>
       t.accion === accion &&
       (desde === null ? t.desde === null : t.desde !== null && t.desde.includes(desde)),
   );
+}
+
+/**
+ * Fila de la tabla para un estado de origen y una acción, o `undefined` si no hay.
+ * Si la acción tiene varios destinos, `hacia` elige cuál; sin él devuelve el primero.
+ */
+export function buscarTransicion(
+  desde: EstadoPedidoB2B | null,
+  accion: AccionPedidoB2B,
+  hacia?: EstadoPedidoB2B,
+): Transicion | undefined {
+  const filas = buscarTransiciones(desde, accion);
+  return hacia ? filas.find((t) => t.hacia === hacia) : filas[0];
 }
 
 /** El estado como se lee en una frase: "cancelado", "en revisión del proveedor". */
@@ -202,6 +252,13 @@ export interface TransicionarArgs extends DatosEvento {
   /** Si la sesión es la del proveedor o la de la tienda del pedido. */
   tenantLado: LadoPedido;
   accion: AccionPedidoB2B;
+  /**
+   * Estado de destino. Obligatorio solo si la acción tiene más de un destino desde el estado
+   * actual: `QUITAR_DE_CARGA` (T12: el estado anterior, `FACTURADO` o `NO_ENTREGADO`) y
+   * `ENTREGAR_EN_LOCAL` (T16: `ENTREGADO` o `ENTREGADO_PARCIAL`). Si no es uno de los destinos
+   * de la tabla, es un error de programación (500).
+   */
+  hacia?: EstadoPedidoB2B;
   /** Otros campos del pedido que cambian con la transición (motivo de rechazo, aceptación…). Nunca `Estado`. */
   datos?: Omit<Prisma.PedidoB2BUncheckedUpdateManyInput, "Estado">;
 }
@@ -216,7 +273,8 @@ export interface ResultadoTransicion {
  * Cambia el estado de un pedido según la tabla única (D18).
  *
  * 1. Lee el pedido del comercio; si no es suyo, 404.
- * 2. Busca la fila para (estado actual, acción); si no hay, 409 "El pedido está X: no se puede Y".
+ * 2. Busca la fila para (estado actual, acción, destino); si no hay, 409 "El pedido está X: no se puede Y".
+ *    Con varios destinos posibles (T12, T16), el llamador pasa `hacia`.
  * 3. Actualiza con `where { Id, tenant, Estado: actual }`: si otro usuario lo cambió antes
  *    (0 filas), 409 con el estado nuevo y no hace nada más.
  * 4. Registra el evento en la misma transacción.
@@ -225,7 +283,7 @@ export async function transicionarPedido(
   tx: DbPedidos,
   args: TransicionarArgs,
 ): Promise<ResultadoTransicion> {
-  const { pedidoId, tenantId, tenantLado, accion, usuarioId, datos } = args;
+  const { pedidoId, tenantId, tenantLado, accion, usuarioId, datos, hacia } = args;
   if (datos && "Estado" in datos) {
     throw createError.internal("`datos` no puede traer `Estado`: lo fija la tabla de transiciones");
   }
@@ -239,8 +297,16 @@ export async function transicionarPedido(
   });
   if (!pedido) throw createError.notFound("Pedido no encontrado");
 
-  const transicion = buscarTransicion(pedido.Estado, accion);
-  if (!transicion) throw errorTransicion(pedido.Estado, accion);
+  const filas = buscarTransiciones(pedido.Estado, accion);
+  if (filas.length === 0) throw errorTransicion(pedido.Estado, accion);
+  const destinos = filas.map((t) => t.hacia).join(", ");
+  if (!hacia && filas.length > 1) {
+    throw createError.internal(`${accion} tiene varios destinos (${destinos}): indicá \`hacia\``);
+  }
+  const transicion = hacia ? filas.find((t) => t.hacia === hacia) : filas[0];
+  if (!transicion) {
+    throw createError.internal(`${accion} no lleva a ${hacia}: los destinos son ${destinos}`);
+  }
   if (!transicion.lado.includes(tenantLado)) {
     throw createError.forbidden("Esta acción no corresponde a este lado del pedido");
   }
@@ -280,13 +346,13 @@ export async function transicionarPedido(
   return { transicion, estadoAnterior: pedido.Estado, estadoNuevo: transicion.hacia };
 }
 
-/** Estado con el que nace un pedido (T1 o T2). */
+/** Estado con el que nace un pedido (T1, T2 o T4). */
 export function estadoInicial(
-  accion: "ENVIAR" | "CREAR_INTERNO",
+  accion: "ENVIAR" | "CREAR_INTERNO" | "ENVIAR_A_ENTREGAS",
   enRevision: boolean,
 ): EstadoPedidoB2B {
-  if (enRevision && accion === "CREAR_INTERNO") {
-    throw createError.internal("Un pedido interno nunca va a revisión");
+  if (enRevision && accion !== "ENVIAR") {
+    throw createError.internal("Solo un pedido enviado puede ir a revisión");
   }
   const fila = TRANSICIONES.find(
     (t) => t.desde === null && t.accion === accion && (t.hacia === "EN_REVISION") === enRevision,
@@ -296,8 +362,8 @@ export function estadoInicial(
 }
 
 export interface CrearPedidoArgs extends DatosEvento {
-  /** Cómo se envía: `ENVIAR` (tienda o preventista) o `CREAR_INTERNO` (administración). */
-  accion: "ENVIAR" | "CREAR_INTERNO";
+  /** Cómo se envía: `ENVIAR` (tienda o preventista), `CREAR_INTERNO` (administración) o `ENVIAR_A_ENTREGAS` (factura del POS, ya facturada). */
+  accion: "ENVIAR" | "CREAR_INTERNO" | "ENVIAR_A_ENTREGAS";
   /** `true` si hay un motivo de revisión (T1); `false` si queda pendiente (T2). */
   enRevision: boolean;
   /** Campos del pedido, con sus renglones si hace falta. Sin `Estado`: lo fija la tabla. */

@@ -3,8 +3,20 @@
  * Reflejan lo que devuelve `/api/portal-proveedor/pedidos`. Funciones puras, seguras
  * para el navegador.
  */
+import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
+import type { PagoFactura } from "@/lib/pedidos/estadoPago";
 
-export type EstadoPedido = "EN_REVISION" | "PENDIENTE" | "FACTURADO" | "RECHAZADO" | "CANCELADO";
+export type EstadoPedido =
+  | "EN_REVISION"
+  | "PENDIENTE"
+  | "FACTURADO"
+  | "RECHAZADO"
+  | "CANCELADO"
+  | "EN_REPARTO"
+  | "ENTREGADO"
+  | "ENTREGADO_PARCIAL"
+  | "NO_ENTREGADO"
+  | "ANULADO";
 export type OrigenPedido = "MARKETPLACE" | "INTERNO" | "PREVENTISTA" | "AUTOVENTA";
 export type FormaEntrega = "REPARTO" | "RETIRO";
 export type CondicionPago = "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";
@@ -102,6 +114,8 @@ export interface VentaDelPedido {
   link: string | null;
   /** ARCA todavía no la autorizó (o se está corrigiendo): el aviso sale cuando esté lista. */
   facturaPendiente: boolean;
+  /** Estado de pago de la factura (SPEC-PROV-008, D10); `null` o ausente si el servidor no lo calcula. */
+  pago?: PagoFactura | null;
 }
 
 /** Detalle de un pedido (`GET /api/portal-proveedor/pedidos?Id=`). */
@@ -264,6 +278,14 @@ const TEXTO_ACCION: Record<string, string> = {
   RESERVA_VENCIDA: "Reserva vencida",
   VOLVER_A_RESERVAR: "Se volvió a reservar",
   AVISO_FACTURA: "Aviso de la factura",
+  // SPEC-PROV-008 (entregas)
+  ENVIAR_A_ENTREGAS: "Enviado a entregas desde una venta",
+  ARMAR_CARGA: "Salió en una carga de reparto",
+  QUITAR_DE_CARGA: "Se quitó de la carga",
+  ENTREGAR_EN_LOCAL: "Entregado en el local",
+  DESHACER_ENTREGA: "Se corrigió el resultado de la entrega",
+  NC_POR_EMITIR: "Nota de crédito por emitir",
+  NC_EMITIDA: "Nota de crédito emitida",
 };
 
 /** "ARMAR_CARGA" → "Armar carga" para las acciones sin texto propio. */
@@ -280,7 +302,56 @@ export const COLOR_ESTADO: Record<EstadoPedido, "warning" | "primary" | "success
   FACTURADO: "success",
   RECHAZADO: "danger",
   CANCELADO: "default",
+  EN_REPARTO: "primary",
+  ENTREGADO: "success",
+  ENTREGADO_PARCIAL: "warning",
+  NO_ENTREGADO: "danger",
+  ANULADO: "default",
 };
+
+/** Estados desde los que se puede anular el pedido (SPEC-PROV-008, D7). */
+export function sePuedeAnularPedido(estado: EstadoPedido): boolean {
+  return estado === "FACTURADO" || estado === "NO_ENTREGADO";
+}
+
+/** "Entregar en el local" (PROV-008, D18): facturado o no entregado, aunque sea con reparto. */
+export function sePuedeEntregarEnLocal(estado: EstadoPedido): boolean {
+  return estado === "FACTURADO" || estado === "NO_ENTREGADO";
+}
+
+/** Estados con factura: el detalle muestra la factura y lo pedido frente a lo facturado. */
+export const ESTADOS_CON_FACTURA: readonly EstadoPedido[] = [
+  "FACTURADO",
+  "EN_REPARTO",
+  "ENTREGADO",
+  "ENTREGADO_PARCIAL",
+  "NO_ENTREGADO",
+  "ANULADO",
+];
+
+/** Bloque `fiscal` de la NC (`RespuestaFiscal`): lo que dijo ARCA. */
+export interface FiscalNotaCreditoPedido {
+  estadoVisible?: EstadoVisibleFiscal;
+  mensaje?: string;
+  cae?: string;
+}
+
+/** Respuesta de `PATCH ... { accion: "ANULAR" }` (SPEC-PROV-008, D7). */
+export interface ResultadoAnularPedido {
+  pedidoId: number;
+  estadoPedido: EstadoPedido;
+  /** La NC o la devolución por el total; `null` si quedó pendiente para la caja. */
+  notaCredito: {
+    id: number;
+    numero: number;
+    total: number;
+    esDevolucion: boolean;
+    enviarAArca: boolean;
+    fiscal?: FiscalNotaCreditoPedido;
+  } | null;
+  /** Lo que quedó esperando a la caja del depósito (D15). */
+  pendiente: { id: number; esperaArca: boolean } | null;
+}
 
 /** Fecha y hora en hora Argentina ("15/12/2026 14:30"); "—" si falta o es inválida. */
 export function formatearFechaHora(valor: string | Date | null | undefined): string {

@@ -55,6 +55,7 @@ const lista = (data: unknown[]) => ({
 
 const fetchMock = vi.fn();
 let pedidos: unknown[];
+let pendientesEntregas: unknown[];
 
 function renderPantalla() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -74,6 +75,7 @@ const urlsDePedidos = () =>
 describe("CobrosScreen", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    pendientesEntregas = [];
     tenant.tipo = "PROVEEDOR";
     parametros.valor = "";
     pedidos = [
@@ -84,6 +86,7 @@ describe("CobrosScreen", () => {
     fetchMock.mockImplementation((url: string) => {
       if (url.startsWith("/api/caja/pedidos-para-facturar")) return respuesta(lista(pedidos));
       if (url.startsWith("/api/cobros")) return respuesta(lista([]));
+      if (url.startsWith("/api/caja/pendientes-entregas")) return respuesta(lista(pendientesEntregas));
       return respuesta({});
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -193,5 +196,51 @@ describe("CobrosScreen", () => {
         screen.getAllByRole("alert").some((a) => a.textContent?.includes("Elegí la sucursal para ver los pedidos para facturar")),
       ).toBe(true),
     );
+  });
+
+  it("un proveedor suma la pestaña 'Pendientes de entregas' (SPEC-PROV-008, D15)", async () => {
+    pendientesEntregas = [
+      {
+        id: 1,
+        tipo: "NC_POR_EMITIR",
+        estado: "PENDIENTE",
+        pedidoId: 7,
+        numeroPedido: "PED-000007",
+        cliente: "Almacén Don Pepe",
+        paradaId: 3,
+        datos: { renglones: [{ descripcion: "Coca-Cola 2,25 L", cantidad: 2, motivo: "ROTURA" }] },
+        esperaArca: true,
+        fechaCreacion: "2026-12-16T18:00:00.000Z",
+        fechaResuelto: null,
+        comprobanteId: null,
+      },
+    ];
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(await screen.findByRole("tab", { name: "Pendientes de entregas" }));
+
+    expect(screen.getByRole("tab", { name: "Pendientes de entregas" })).toHaveAttribute("aria-selected", "true");
+    const fila = (await tabla().findByText("PED-000007")).closest("tr") as HTMLElement;
+    expect(within(fila).getByText("Esperando ARCA")).toBeInTheDocument();
+    expect(within(fila).getByRole("button", { name: /resolver/i })).toBeDisabled();
+  });
+
+  it("?tab=entregas abre la pestaña de pendientes de entregas", async () => {
+    parametros.valor = "tab=entregas";
+    renderPantalla();
+
+    expect(await screen.findByRole("tab", { name: "Pendientes de entregas" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/caja/pendientes-entregas"), expect.anything()),
+    );
+  });
+
+  it("una tienda no ve la pestaña de pendientes de entregas", async () => {
+    tenant.tipo = "TIENDA";
+    renderPantalla();
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/cobros"), expect.anything()));
+    expect(screen.queryByRole("tab", { name: "Pendientes de entregas" })).not.toBeInTheDocument();
   });
 });

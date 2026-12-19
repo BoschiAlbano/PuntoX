@@ -106,6 +106,13 @@ describe("PedidosBandeja", () => {
       FACTURADO: [fila(7, { estado: "FACTURADO", estadoTexto: "Facturado" })],
       RECHAZADO: [fila(4, { estado: "RECHAZADO", estadoTexto: "Rechazado" })],
       CANCELADO: [fila(5, { estado: "CANCELADO", estadoTexto: "Cancelado" })],
+      EN_REPARTO: [fila(8, { estado: "EN_REPARTO", estadoTexto: "En reparto" })],
+      "ENTREGADO,ENTREGADO_PARCIAL": [
+        fila(9, { estado: "ENTREGADO", estadoTexto: "Entregado" }),
+        fila(10, { estado: "ENTREGADO_PARCIAL", estadoTexto: "Entregado parcial" }),
+      ],
+      NO_ENTREGADO: [fila(11, { estado: "NO_ENTREGADO", estadoTexto: "No entregado" })],
+      ANULADO: [fila(12, { estado: "ANULADO", estadoTexto: "Anulado" })],
     };
     useGenericApi.mockImplementation(
       (opts: { extraParams?: { estado?: string }; transformer?: (d: unknown) => unknown }) => {
@@ -191,6 +198,34 @@ describe("PedidosBandeja", () => {
     expect(await tabla().findByText(numero)).toBeInTheDocument();
     // La nota de "en revisión" no aparece en las demás
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["En reparto", "EN_REPARTO", ["PED-000008"]],
+    ["Entregados", "ENTREGADO,ENTREGADO_PARCIAL", ["PED-000009", "PED-000010"]],
+    ["No entregados", "NO_ENTREGADO", ["PED-000011"]],
+    ["Anulados", "ANULADO", ["PED-000012"]],
+  ])("la pestaña '%s' de la entrega (SPEC-PROV-008) pide %s", async (pestana, estado, numeros) => {
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(screen.getByRole("tab", { name: new RegExp(`^${pestana}$`, "i") }));
+
+    expect(useGenericApi).toHaveBeenCalledWith(
+      expect.objectContaining({ extraParams: expect.objectContaining({ estado }) }),
+    );
+    for (const numero of numeros) expect(await tabla().findByText(numero)).toBeInTheDocument();
+  });
+
+  it("'Entregados' junta entregado y entregado parcial, cada uno con su chip", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(screen.getByRole("tab", { name: /^entregados$/i }));
+
+    const t = tabla();
+    expect(await t.findByText("Entregado")).toBeInTheDocument();
+    expect(t.getByText("Entregado parcial")).toBeInTheDocument();
   });
 
   it("la pestaña 'Facturados' pide solo los pedidos FACTURADO y los muestra con el chip de éxito", async () => {

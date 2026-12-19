@@ -8,12 +8,26 @@
  * SPEC-PROV-007 (D8, §5.4): columnas "Entrega estimada" y "Zona", filtro por zona y orden por
  * fecha de entrega (los hace el servidor, así vale para todas las páginas).
  * "Nuevo pedido" lleva al pedido interno (D10). Cada fila lleva al detalle.
+ * SPEC-PROV-008 (D5 a D7): cuatro pestañas más para lo que sigue a facturar: En reparto, Entregados
+ * (entregados y entregados parcial), No entregados y Anulados.
  */
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Chip, Select, SelectItem } from "@heroui/react";
-import { AlertTriangle, Ban, CheckCircle2, ClipboardList, Eye, Receipt, Store, Truck, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  ClipboardList,
+  Eye,
+  PackageCheck,
+  PackageX,
+  Receipt,
+  Store,
+  Truck,
+  XCircle,
+} from "lucide-react";
 import CrudPageTabs, { type CrudTabItem } from "@/components/shared/CrudPageTabs";
 import GenericCrud from "@/components/shared/GenericCrud";
 import { useCurrency } from "@/hooks/useCurrency";
@@ -177,10 +191,13 @@ function FiltrosPedidos({
 /** Tabla de una pestaña: los pedidos de un estado. */
 function TablaPedidos({
   estado,
+  tambien = [],
   filtros,
   onFiltros,
 }: {
   estado: EstadoPedido;
+  /** Otros estados que entran en la misma pestaña (la API acepta una lista separada por comas). */
+  tambien?: EstadoPedido[];
   filtros: Filtros;
   onFiltros: (f: Filtros) => void;
 }) {
@@ -215,7 +232,7 @@ function TablaPedidos({
         onNewClick={() => router.push("/portal-proveedor/pedidos/new")}
         showEditInPreview={false}
         getApiExtraParams={() => ({
-          estado,
+          estado: [estado, ...tambien].join(","),
           ...(filtros.origen ? { origen: filtros.origen } : {}),
           ...(filtros.cliente ? { clienteId: filtros.cliente.id } : {}),
           ...(filtros.zonaId !== null ? { zonaId: filtros.zonaId } : {}),
@@ -396,6 +413,44 @@ export function PedidosBandeja() {
       headerDescription: "Pedidos que canceló la tienda antes de que se prepararan.",
       headerIcon: <ClipboardList size={22} aria-hidden />,
       children: <TablaPedidos estado="CANCELADO" filtros={filtros} onFiltros={setFiltros} />,
+    },
+    {
+      key: "en-reparto",
+      title: "En reparto",
+      icon: <Truck size={18} aria-hidden />,
+      headerTitle: "Pedidos en reparto",
+      headerDescription: "Pedidos que salieron en una carga y esperan el resultado de la entrega.",
+      headerIcon: <ClipboardList size={22} aria-hidden />,
+      children: <TablaPedidos estado="EN_REPARTO" filtros={filtros} onFiltros={setFiltros} />,
+    },
+    {
+      key: "entregados",
+      title: "Entregados",
+      icon: <PackageCheck size={18} aria-hidden />,
+      headerTitle: "Pedidos entregados",
+      headerDescription: "Pedidos entregados, completos o en parte (con su nota de crédito por la diferencia).",
+      headerIcon: <ClipboardList size={22} aria-hidden />,
+      children: (
+        <TablaPedidos estado="ENTREGADO" tambien={["ENTREGADO_PARCIAL"]} filtros={filtros} onFiltros={setFiltros} />
+      ),
+    },
+    {
+      key: "no-entregados",
+      title: "No entregados",
+      icon: <PackageX size={18} aria-hidden />,
+      headerTitle: "Pedidos no entregados",
+      headerDescription: "Pedidos que no se pudieron entregar: vuelven a \"Para entregar\" o se anulan.",
+      headerIcon: <ClipboardList size={22} aria-hidden />,
+      children: <TablaPedidos estado="NO_ENTREGADO" filtros={filtros} onFiltros={setFiltros} />,
+    },
+    {
+      key: "anulados",
+      title: "Anulados",
+      icon: <Ban size={18} aria-hidden />,
+      headerTitle: "Pedidos anulados",
+      headerDescription: "Pedidos facturados que no se entregaron y se acreditaron con una nota de crédito.",
+      headerIcon: <ClipboardList size={22} aria-hidden />,
+      children: <TablaPedidos estado="ANULADO" filtros={filtros} onFiltros={setFiltros} />,
     },
   ];
 

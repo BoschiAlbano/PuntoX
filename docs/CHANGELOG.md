@@ -8,6 +8,33 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Entregas, hoja de carga y cobro de lo entregado (18/12/2026)
+Spec [SPEC-PROV-008](../Specs/portal-proveedores/entregas-hoja-carga/spec.md) (v1.5.4; plan aprobado el 17/12/2026), implementada el 17 y 18/12/2026 y cerrada el 18/12/2026. Es la spec 11 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 11, etapa 2). Módulo: [entregas.md](modules/entregas.md).
+- **Estado:** ✅ **cerrada el 18/12/2026**.
+  - Migración `20261217180000_entregas` aplicada **solo en la base de prueba** con autorización de Albano. Es aditiva.
+- **Qué cambia para el usuario:**
+  - **Proveedor → "Entregas"** (`/portal-proveedor/entregas`, permiso nuevo `entregas`): "Para entregar", "Para retirar" y "Cargas". Con los pedidos facturados se arma la **carga** (fecha, zona, vehículo y chofer) y se imprime la **hoja de carga**, en A4 o en ticket de 80 mm, con el total por artículo y cuánto cobrar en cada parada.
+  - **Cada parada se marca** entregada, parcial o no entregada, de a una o desde "Cerrar carga". En el parcial se emite la Nota de Crédito (o la devolución, si se facturó con presupuesto o remito) y la mercadería vuelve al stock; lo roto o vencido se da de baja. Lo no entregado vuelve a "Para entregar".
+  - **El cobro se registra en el mismo paso**, en efectivo, transferencia o cheque, y queda aplicado a la factura del pedido. Lo que sobra va a cuenta y lo que falta queda en la cuenta corriente. Un contra entrega vence el día que se entrega.
+  - **"Entregar en el local"** un pedido que el cliente pasa a buscar, desde "Para retirar" o el detalle del pedido, sin carga.
+  - **Caja › Cobros › "Pendientes de entregas":** si quien marca no puede usar la caja del depósito, o la factura todavía no tiene CAE, la entrega se marca igual y la Nota de Crédito o el cobro quedan para la caja.
+  - **"Anular pedido"** facturado que no salió o no se entregó, con su Nota de Crédito o devolución, y **"Enviar a entregas"** una venta hecha en el POS.
+  - **La tienda** ve en "Mis pedidos" el día de llegada, el resultado de la entrega y si la factura está pagada, parcial o pendiente.
+- **Qué cambia por dentro:**
+  - **`src/lib/entregas/`** (nuevo): `carga.ts`, `hoja.ts`, `parada.ts`, `pendientes.ts`, `anular.ts` y `fiscalNc.ts`. Cada parada es una sola transacción y la NC va a ARCA después del commit.
+  - **Núcleo:** `registrarBaja()` (`src/lib/stock/bajas.ts`) y `bloquearContador()` (`src/lib/services/contadores.ts`), que ordena los cobros simultáneos sobre una misma factura.
+  - **Estados del pedido:** `EN_REPARTO`, `ENTREGADO`, `ENTREGADO_PARCIAL`, `NO_ENTREGADO` y `ANULADO`, con las filas T11 a T17 y T13b ([flujo-y-reglas](../Specs/portal-proveedores/flujo-y-reglas.md) 1.6.3).
+  - **Datos:** `Reparto`, `ParadaReparto` y `PendienteCaja` (nuevos); campos de entrega en `PedidoB2B` y `DetallePedidoB2B`; autor y responsable en `BajaArticulo`.
+  - **Permisos:** módulo `entregas`, solo para proveedores, que pasan a 21 módulos y 60 claves. La tienda sigue con 17 y 48.
+  - **API:** 7 rutas nuevas ([API.md](API.md), 138 rutas y 232 operaciones): `/api/portal-proveedor/entregas`, `/cargas`, `/cargas/[id]/imprimir`, `/paradas` y `/local`, `/api/portal-proveedor/pedidos/desde-factura` y `/api/caja/pendientes-entregas`. `PATCH /api/portal-proveedor/pedidos` suma `ANULAR`.
+  - **Decisiones de Albano:** plan aprobado (17/12/2026) con PQ1 a PQ5 como se propusieron (D19 a D23) y seis decisiones de implementación (D24 a D29).
+- **Correcciones al validar (18/12/2026):** dos cobros simultáneos de una misma factura podían aplicarle más de lo que debía; corregir una parada podía pisar un pedido que ya había salido en otra carga o se había entregado en el local; y faltaban "Entregar en el local" en el detalle del pedido y el cheque entre los medios del cobro.
+- **Pruebas:**
+  - Unitarios: **8961 pasaron, 133 salteados**; `tsc` y ESLint sin errores.
+  - Concurrencia contra la base de prueba: **35/35** (21,9 min), con 11 casos nuevos de entregas.
+  - E2E: la **fase 14** suma 14.27 a 14.33: 46/46 dos veces seguidas (21,8 y 22,2 min), antes de las últimas correcciones.
+  - Corrida completa de cierre, con las correcciones: 227 pasaron, 1 salteado, 1 falló y 2 no corrieron (1,2 h), con la fase 14 en 46/46; falló el 7.28 de Caja (`PUT /api/configuracion` respondió 500 al cortarse su transacción, código anterior a la spec) y, repetida, la fase 7 completa pasó 26/26.
+
 ### Devolución de presupuestos y remitos (17/12/2026)
 Spec [SPEC-COMP-003](../Specs/portal-proveedores/devolucion-no-fiscal/spec.md) (v1.0.3; plan aprobado el 17/12/2026), implementada y cerrada el 17/12/2026. Es la spec 25 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 10, etapa 2) y es **núcleo**: la usa cualquier comercio. Módulo: [ventas.md](modules/ventas.md#4-notas-de-crédito-devoluciones-y-notas-de-débito).
 - **Estado:** ✅ **cerrada el 17/12/2026**.

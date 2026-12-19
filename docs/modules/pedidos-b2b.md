@@ -1,6 +1,6 @@
 # Módulo: pedidos B2B con reserva de stock y su venta
 
-> **Specs:** [SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5), cerrada el 16/12/2026, la spec 8 del [Portal de Proveedores](../../Specs/portal-proveedores/README.md) (paso 7); y [SPEC-PROV-006](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md) (v1.5.3), cerrada el 16/12/2026, la spec 9 (paso 8), que cierra la etapa 1: [del pedido a la venta](#10-del-pedido-a-la-venta-spec-prov-006). La [fecha de entrega y la zona](#11-fecha-de-entrega-y-zona-spec-prov-007) las suma [SPEC-PROV-007](../../Specs/portal-proveedores/fecha-entrega-zonas/spec.md) (v1.3.3), cerrada el 17/12/2026 (spec 10, paso 9; módulo [reparto.md](reparto.md)).
+> **Specs:** [SPEC-PROV-005](../../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md) (v1.7.5), cerrada el 16/12/2026, la spec 8 del [Portal de Proveedores](../../Specs/portal-proveedores/README.md) (paso 7); y [SPEC-PROV-006](../../Specs/portal-proveedores/pedidos-b2b-venta/spec.md) (v1.5.3), cerrada el 16/12/2026, la spec 9 (paso 8), que cierra la etapa 1: [del pedido a la venta](#10-del-pedido-a-la-venta-spec-prov-006). La [fecha de entrega y la zona](#11-fecha-de-entrega-y-zona-spec-prov-007) las suma [SPEC-PROV-007](../../Specs/portal-proveedores/fecha-entrega-zonas/spec.md) (v1.3.3), cerrada el 17/12/2026 (spec 10, paso 9; módulo [reparto.md](reparto.md)). Lo que pasa después de facturar (carga, entrega, cobro y anulación) es de [SPEC-PROV-008](../../Specs/portal-proveedores/entregas-hoja-carga/spec.md) (v1.5.4), cerrada el 18/12/2026 (spec 11, paso 11; módulo [entregas.md](entregas.md)).
 
 La **tienda vinculada** ([vinculos-comerciales.md](vinculos-comerciales.md)) arma un **carrito por proveedor** desde el catálogo ([publicaciones-proveedor.md](publicaciones-proveedor.md)) y **envía el pedido**. El pedido **reserva el stock** en el depósito de pedidos del proveedor, así nadie más se lo lleva: ni otra tienda ni el mostrador del propio proveedor.
 
@@ -59,9 +59,9 @@ Con la spec 10 ([SPEC-PROV-007](../../Specs/portal-proveedores/fecha-entrega-zon
 
 ## 2. Ciclo de vida e historial
 
-**Estados:** `EN_REVISION` ("En revisión del proveedor"), `PENDIENTE` ("Pendiente"), `RECHAZADO` ("Rechazado"), `CANCELADO` ("Cancelado") y, desde la spec 9, `FACTURADO` ("Facturado"). Los de la entrega los suma la spec 11.
+**Estados:** `EN_REVISION` ("En revisión del proveedor"), `PENDIENTE` ("Pendiente"), `RECHAZADO` ("Rechazado"), `CANCELADO` ("Cancelado") y, desde la spec 9, `FACTURADO` ("Facturado"). La spec 11 suma los de la entrega: `EN_REPARTO`, `ENTREGADO`, `ENTREGADO_PARCIAL`, `NO_ENTREGADO` y `ANULADO` (filas T11 a T17 y T13b; ver [entregas.md](entregas.md)).
 
-**Tabla única** (D18, `SIS-5`, [flujo-y-reglas §4.1](../../Specs/portal-proveedores/flujo-y-reglas.md)). Hoy tiene las filas cuyos estados existen:
+**Tabla única** (D18, `SIS-5`, [flujo-y-reglas §4.1](../../Specs/portal-proveedores/flujo-y-reglas.md)). Las filas hasta la factura:
 
 | Fila | Desde | Acción | Hacia | Quién |
 |---|---|---|---|---|
@@ -76,7 +76,7 @@ Con la spec 10 ([SPEC-PROV-007](../../Specs/portal-proveedores/fecha-entrega-zon
 - **Historial** (D19): `PedidoB2BEvento` guarda cada cambio de estado y cada hecho, con fecha, acción, estado anterior y nuevo, usuario y un detalle corto, en la misma transacción. No se edita ni se borra.
   - El **proveedor** ve la línea de tiempo completa, con el nombre de cada usuario.
   - La **tienda** ve solo los eventos `VisibleTienda`, sin nombres de empleados ("Distribuidora Norte aceptó el pedido"): enviado (con el **motivo de la revisión** si la hubo), cargado por el proveedor, aceptado, rechazado y cancelado. Decisiones de Albano del 16/12 (la cancelación y el pedido interno) y del 16/12/2026 (el motivo de la revisión).
-- **Tres estados, no uno** (D20): el estado sigue a la mercadería. `resumenPedido()` arma "Pendiente · Sin factura"; el pago y la rendición se completan con las specs de cobro (11 y 20). Hasta entonces un pedido facturado dice "Facturado · Sin factura" (ver el [ROADMAP](../ROADMAP.md)).
+- **Tres estados, no uno** (D20): el estado sigue a la mercadería. `resumenPedido()` arma "Pendiente · Sin factura"; el estado de pago real ("Pagada", "Pago parcial: faltan $…" o "Pendiente") sale de `estadoPago.ts` desde la spec 11 y se ve en los detalles del proveedor y de la tienda. El encabezado del detalle del proveedor usa todavía el texto fijo "Facturado · Sin factura" (ver el [ROADMAP](../ROADMAP.md)); la rendición llega con la spec 20.
 
 ## 3. Impacto en el núcleo
 
@@ -276,7 +276,7 @@ Cada fase y cada pedido fallan sin cortar a los demás. Responde `{ liberadas, a
 
 ### 10.8 Fuera de esta spec
 
-El pedido entregado en la calle (D15, R10, R11, T9, "Entregado sin facturar") llega con las specs 19, 20 y 22; la fecha de entrega en el aviso llegó con la spec 10 ([sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)); la entrega y el cobro de lo entregado (incluido el contra entrega), con la spec 11. Facturar varios pedidos en una factura no está previsto (Q3).
+El pedido entregado en la calle (D15, R10, R11, T9, "Entregado sin facturar") llega con las specs 19, 20 y 22; la fecha de entrega en el aviso llegó con la spec 10 ([sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)); la entrega y el cobro de lo entregado (incluido el contra entrega) llegaron con la spec 11 ([entregas.md](entregas.md)). Facturar varios pedidos en una factura no está previsto (Q3).
 
 ## 11. Fecha de entrega y zona (SPEC-PROV-007)
 
@@ -310,7 +310,7 @@ Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005", "Retoques d
 - **Ícono del carrito:** está en el catálogo, la página del proveedor y "Mis pedidos", no en el encabezado global.
 - **Lo que está en la calle** (spec 19) y los **cobros a rendir** (spec 20) todavía no existen: el disponible y el aviso de D15 hablan solo de lo reservado, y "lo que debe" no incluye cobros a rendir.
 - **SPEC-PROV-006:**
-  - el resumen de un pedido facturado dice "Facturado · Sin factura": `resumenPedido()` fija el pago hasta las specs de cobro;
+  - el resumen de un pedido facturado dice "Facturado · Sin factura": `resumenPedido()` fija el texto del pago. Desde la spec 11 el estado de pago correcto se muestra aparte, en los detalles;
   - la tarea de reservas tiene que excluir los pedidos entregados en la calle cuando exista ese dato (spec 19, `STOCK-7`);
   - una factura rechazada por ARCA que nunca obtiene CAE se vuelve a consultar todos los días en la tarea diaria;
   - un artículo del pedido que ya no está en el POS se carga sin IVA ni stock y lo valida el servidor al cobrar;

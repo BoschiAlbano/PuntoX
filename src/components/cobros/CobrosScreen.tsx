@@ -14,6 +14,7 @@ import { useCaja } from "@/hooks/useCaja";
 import { useUserStore } from "@/store/useUserStore";
 import { tipoComercioDe } from "@/lib/tenant/modulos";
 import { PedidosParaFacturar } from "./PedidosParaFacturar";
+import { PendientesDeEntregas } from "./PendientesDeEntregas";
 
 interface ComprobantePendiente {
   id: number;
@@ -259,11 +260,13 @@ function CobrosPendientes() {
 
 /**
  * Caja › Cobros. Un comercio proveedor suma la pestaña "Pedidos para facturar" (SPEC-PROV-006,
- * D14); `?tab=pedidos` la abre de entrada. Para el resto, la pantalla es la de siempre.
+ * D14; `?tab=pedidos` la abre de entrada) y "Pendientes de entregas" (SPEC-PROV-008, D15;
+ * `?tab=entregas`). Para el resto, la pantalla es la de siempre.
  */
 export function CobrosScreen() {
   const esProveedor = useUserStore((s) => tipoComercioDe(s.tenant?.Tipo) === "PROVEEDOR");
-  const tabInicial = useSearchParams()?.get("tab") === "pedidos" ? "pedidos" : "cobros";
+  const tabParam = useSearchParams()?.get("tab");
+  const tabInicial = tabParam === "pedidos" || tabParam === "entregas" ? tabParam : "cobros";
   const [tab, setTab] = useState<string>(tabInicial);
 
   if (!esProveedor) return <CobrosPendientes />;
@@ -271,7 +274,7 @@ export function CobrosScreen() {
   return (
     <div className="flex flex-1 min-h-0 flex-col gap-4">
       <Tabs
-        aria-label="Cobros y pedidos para facturar"
+        aria-label="Cobros, pedidos para facturar y pendientes de entregas"
         variant="underlined"
         selectedKey={tab}
         onSelectionChange={(key) => setTab(String(key))}
@@ -279,8 +282,15 @@ export function CobrosScreen() {
       >
         <Tab key="cobros" title="Cobros" />
         <Tab key="pedidos" title="Pedidos para facturar" />
+        <Tab key="entregas" title="Pendientes de entregas" />
       </Tabs>
-      {tab === "pedidos" ? <PedidosParaFacturar /> : <CobrosPendientes />}
+      {tab === "pedidos" ? (
+        <PedidosParaFacturar />
+      ) : tab === "entregas" ? (
+        <PendientesDeEntregas />
+      ) : (
+        <CobrosPendientes />
+      )}
     </div>
   );
 }

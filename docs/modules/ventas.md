@@ -1,6 +1,6 @@
 # Módulo: Ventas (punto de venta) y comprobantes
 
-**Actualizado:** 17 de diciembre de 2026 (la Devolución de presupuestos y remitos, `STOCK-5` y `CTA-2` en la Nota de Crédito, y `crearNotaCredito()` / `crearDevolucion()` en el núcleo, por SPEC-COMP-003; antes, el POS en modo pedido y las opciones nuevas de `crearVenta()`, por SPEC-PROV-006; el POS controla contra el disponible, por SPEC-PROV-005; antes, cuenta corriente con plazo y deuda vencida, por SPEC-CTA-001)
+**Actualizado:** 18 de diciembre de 2026 ("Enviar a entregas" en el detalle del comprobante, por SPEC-PROV-008; antes, la Devolución de presupuestos y remitos, `STOCK-5` y `CTA-2` en la Nota de Crédito, y `crearNotaCredito()` / `crearDevolucion()` en el núcleo, por SPEC-COMP-003; antes, el POS en modo pedido y las opciones nuevas de `crearVenta()`, por SPEC-PROV-006; el POS controla contra el disponible, por SPEC-PROV-005; antes, cuenta corriente con plazo y deuda vencida, por SPEC-CTA-001)
 
 La pantalla de venta (POS), la emisión de comprobantes y las notas y devoluciones que los corrigen. La autorización en ARCA está en [facturacion-afip.md](facturacion-afip.md).
 
@@ -91,7 +91,7 @@ Se emiten **desde el detalle del comprobante** (`/comprobantes/[id]`, `Comproban
 
 ### 4.1 El núcleo de la NC y la Devolución
 
-Las dos rutas son finas: sesión (`ventas:set`), Zod, sucursal (header `x-sucursal-id` o la predeterminada del usuario) y la función del núcleo. Los pedidos (specs 11, 13 y 20) van a llamar a las mismas funciones con su depósito.
+Las dos rutas son finas: sesión (`ventas:set`), Zod, sucursal (header `x-sucursal-id` o la predeterminada del usuario) y la función del núcleo. Las entregas y la anulación de pedidos (spec 11, [entregas.md](entregas.md)) usan el mismo núcleo con el depósito del pedido; lo van a usar también las specs 13 y 20.
 
 - **`crearNotaCredito()` y `crearDevolucion()`** (D10) reciben `{ tenantId, usuarioId, empleadoId, sucursalId, comprobanteOrigenId, renglones, formaDevolucion, alConfirmar? }`, con la **sucursal explícita**: la mercadería vuelve a esa sucursal y se usa su caja. Cada una hace sus controles propios y después llama a `acreditarEnTransaccion()`:
   - la NC: factura del comercio (404 "Factura no encontrada"), no pendiente ("La factura todavía está pendiente de cobro: cobrala antes de emitir una Nota de Crédito."), no anulada y, con ARCA, autorizada. Devuelve la nota y si el comercio tiene ARCA; la ruta la envía **después del commit**, sin cambios;
@@ -105,6 +105,7 @@ Las dos rutas son finas: sesión (`ventas:set`), Zod, sucursal (header `x-sucurs
 - **Detalle de una factura:** "Nota de Crédito" (con acceso a la página `/ventas`) y "Nota de Débito", sus notas y "Corrige a Factura X" en cada nota.
 - **Detalle de un presupuesto o remito de venta:** botón **"Devolución"** si el usuario tiene `ventas:set` y queda algo por devolver; abre `NotaCreditoModal` en modo devolución (título "Devolución", "Sobre el Presupuesto #…", lo que queda de cada renglón y la forma de devolución). Al emitir avisa "Devolución N.º 00000008 emitida". El detalle suma la lista **"Devoluciones"** (número, fecha e importe) y, por renglón, **"Devuelto: 2 de 5"**.
 - **Detalle de una devolución:** "Devolución del Presupuesto N.º 00000120" con el link a su origen, y "Compartir" como cualquier comprobante.
+- **"Enviar a entregas"** (solo proveedores, con `entregas:set`): en una factura, presupuesto o remito a un cliente identificado, crea un pedido ya facturado para repartirlo (SPEC-PROV-008 D13, `EnviarAEntregasBoton.tsx`).
 - **Link público y PDF** (`/c/[token]`, `representacion.ts`, `pdf/FacturaA4.tsx`): tipo "DEVOLUCIÓN", sin letra ni CAE, con "Documento no válido como factura" y la referencia "Devolución del Presupuesto N.º 00000120".
 - **Caja actual y cuentas corrientes:** la etiqueta "Devolución" sale de `TIPO_COMPROBANTE_VENTA_LABELS`.
 

@@ -7,6 +7,10 @@
  * (solo en revisión o pendiente) y "Repetir pedido".
  * SPEC-PROV-006 (D10, D11): con el pedido facturado, la factura con su link (o "se está
  * corrigiendo"), lo facturado frente a lo pedido con los agregados, y el aviso de reserva vencida.
+ * SPEC-PROV-008 (D5 a D7, D10, D15, D22): con la factura ya emitida y en los estados de la entrega
+ * (en reparto, entregado, entregado parcial, no entregado, anulado) se sigue viendo la factura con su
+ * estado de pago, el aviso del proveedor ("El proveedor va a emitir una NC por 2 cajas") y la línea
+ * de tiempo con los hechos de la entrega.
  */
 import { useState } from "react";
 import Link from "next/link";
@@ -17,6 +21,7 @@ import {
   usePuedeEscribirMarketplace,
   type PedidoTiendaDetalleDto,
 } from "@/hooks/useMarketplace";
+import { colorEstadoPagoFactura, textoEstadoPagoFactura } from "@/lib/pedidos/estadoPago";
 import { formatearPesos } from "@/lib/pedidos/numero";
 import { formatearFecha, formatearFechaHora } from "../presentacion";
 import { nombreUnidadVenta } from "../TarjetaCatalogo";
@@ -24,12 +29,15 @@ import { BotonRepetirPedido } from "./BotonRepetirPedido";
 import { CancelarPedidoModal } from "./CancelarPedidoModal";
 import {
   AVISO_RESERVA_VENCIDA,
+  avisoDeEntrega,
   colorEstadoPedido,
   diferenciaFacturado,
+  ESTADOS_CON_FACTURA_TIENDA,
   sePuedeCancelarPedido,
   TEXTO_DIFERENCIA,
   TEXTO_FACTURA_CORRIGIENDO,
   textoCondicionPago,
+  textoEventoTienda,
   type DiferenciaFacturado,
 } from "./presentacion";
 
@@ -89,6 +97,17 @@ function TarjetaFactura({ factura }: { factura: NonNullable<PedidoTiendaDetalleD
           <p className="text-sm text-slate-600">
             {formatearPesos(factura.total)} · {formatearFecha(factura.fecha)}
           </p>
+          {factura.pago && (
+            <Chip
+              size="sm"
+              variant="flat"
+              color={colorEstadoPagoFactura(factura.pago.estado)}
+              data-testid="estado-pago-factura"
+              className="mt-1"
+            >
+              {textoEstadoPagoFactura(factura.pago)}
+            </Chip>
+          )}
           {factura.corrigiendo && (
             <p role="status" className="mt-1 text-sm font-medium text-amber-800">
               {TEXTO_FACTURA_CORRIGIENDO}
@@ -209,7 +228,9 @@ export default function DetallePedido({ id }: { id: number }) {
   }
 
   const pendiente = pedido.estado === "PENDIENTE";
-  const facturado = pedido.estado === "FACTURADO";
+  // Con la factura emitida (facturado y todo lo que sigue) se ve la factura y lo facturado
+  const facturado = ESTADOS_CON_FACTURA_TIENDA.includes(pedido.estado);
+  const avisoEntrega = avisoDeEntrega(pedido.estado, pedido.lineaDeTiempo);
   const cancelable = puedeEscribir && sePuedeCancelarPedido(pedido.estado);
 
   return (
@@ -255,6 +276,16 @@ export default function DetallePedido({ id }: { id: number }) {
             className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800"
           >
             El proveedor tiene que revisar el pedido antes de aceptarlo. Todavía no reservó nada.
+          </p>
+        )}
+
+        {avisoEntrega && (
+          <p
+            role="status"
+            data-testid="aviso-entrega"
+            className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900"
+          >
+            {avisoEntrega}
           </p>
         )}
 
@@ -387,7 +418,9 @@ export default function DetallePedido({ id }: { id: number }) {
                 aria-hidden
                 className="absolute -left-[22px] top-1.5 h-2.5 w-2.5 rounded-full bg-[#0066FF]"
               />
-              <p className="font-bold text-slate-800">{e.texto}</p>
+              <p className="font-bold text-slate-800">
+                {textoEventoTienda(e.accion, e.texto, pedido.proveedor.nombre)}
+              </p>
               <p className="text-xs text-slate-400">
                 {formatearFechaHora(e.fecha)}
                 {e.estadoNuevoTexto && ` · ${e.estadoNuevoTexto}`}

@@ -12,11 +12,13 @@ import {
   PEDIDOS_RESUMEN_QUERY_KEY,
   PEDIDO_DETALLE_QUERY_KEY,
 } from "./claves";
+import type { PendienteCajaDto, RespuestaPendientes } from "./entrega";
 import type {
   CuerpoPedidoInterno,
   FormaEntrega,
   PedidoCreadoInterno,
   PedidoDetalle,
+  ResultadoAnularPedido,
   ResultadoVolverAReservar,
   ValidacionInterna,
 } from "./tipos";
@@ -38,15 +40,22 @@ async function errorDeRespuesta(res: Response, porDefecto: string): Promise<Erro
   return new Error(mensaje);
 }
 
-/** Qué puede hacer el usuario con los pedidos: `puedeEscribir` si es administrador o tiene `pedidos_b2b:set`. */
+/**
+ * Qué puede hacer el usuario con los pedidos: `puedeEscribir` si es administrador o tiene
+ * `pedidos_b2b:set`; `puedeAnular` además pide `ventas:set` (la anulación emite la NC, D7).
+ */
 export function usePermisoPedidos() {
   const esProveedor = useUserStore((s) => tipoComercioDe(s.tenant?.Tipo) === "PROVEEDOR");
+  const esAdmin = useUserStore((s) =>
+    s.roles.some((r) => r.Tipo === "ADMINISTRADOR" || r.Tipo === "SUPERADMIN"),
+  );
   const puedeEscribir = useUserStore(
     (s) =>
       s.roles.some((r) => r.Tipo === "ADMINISTRADOR" || r.Tipo === "SUPERADMIN") ||
       s.permissions.includes("pedidos_b2b:set"),
   );
-  return { esProveedor, puedeEscribir };
+  const puedeVender = useUserStore((s) => s.permissions.includes("ventas:set"));
+  return { esProveedor, puedeEscribir, puedeAnular: puedeEscribir && (esAdmin || puedeVender) };
 }
 
 /** Cuántos pedidos esperan revisión (`GET .../pedidos/resumen`). */
@@ -138,6 +147,50 @@ export function useRechazarPedido() {
         "No se pudo rechazar el pedido",
       ),
     onSuccess: refrescar,
+  });
+}
+
+/** Claves de la pestaña "Pendientes de entregas" de la caja (las mutaciones de acá la refrescan). */
+export const PENDIENTES_ENTREGAS_QUERY_KEY = "caja-pendientes-entregas";
+
+/**
+ * PATCH `{ id, accion: "ANULAR", motivo? }` (SPEC-PROV-008, D7): acredita el total con una NC (o una
+ * devolución) y deja el pedido `ANULADO`. Si no hay caja del depósito o la factura no tiene CAE, la
+ * NC queda como pendiente para la caja.
+ */
+export function useAnularPedido() {
+  const refrescar = useRefrescar();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (datos: { id: number; motivo?: string }) =>
+      patch<ResultadoAnularPedido>(
+        { id: datos.id, accion: "ANULAR", ...(datos.motivo ? { motivo: datos.motivo } : {}) },
+        "No se pudo anular el pedido",
+      ),
+    onSuccess: async () => {
+      await refrescar();
+      await queryClient.invalidateQueries({ queryKey: [PENDIENTES_ENTREGAS_QUERY_KEY] });
+    },
+  });
+}
+
+/**
+ * Pendientes para la caja de un pedido (D15): los de la sucursal activa que esperan. Si el usuario
+ * no puede ver la caja o no hay sucursal activa, la API responde error y no se muestra nada.
+ */
+export function usePendientesDelPedido(pedidoId: number | null, habilitado: boolean) {
+  return useQuery<PendienteCajaDto[]>({
+    queryKey: [PENDIENTES_ENTREGAS_QUERY_KEY, "pedido", pedidoId],
+    enabled: habilitado && pedidoId !== null,
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch("/api/caja/pendientes-entregas?estado=PENDIENTE&limit=100", {
+        credentials: "include",
+      });
+      if (!res.ok) return [];
+      const cuerpo = (await res.json()) as RespuestaPendientes;
+      return (cuerpo.data ?? []).filter((p) => p.pedidoId === pedidoId);
+    },
   });
 }
 

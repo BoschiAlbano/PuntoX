@@ -54,6 +54,8 @@ import {
   type EstadoVisibleFiscal,
 } from "@/lib/facturacion/estadoVisible";
 import { etiquetaComprobante } from "@/lib/utils/whatsapp";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
+import { EnviarAEntregasBoton } from "@/components/comprobantes/EnviarAEntregasBoton";
 
 interface ComprobanteDetalleScreenProps {
   id: number;
@@ -227,7 +229,7 @@ export default function ComprobanteDetalleScreen({
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const { isAdministrador, isSuperAdmin, hasPermission, permissions } =
+  const { isAdministrador, isSuperAdmin, hasPermission, permissions, tenant } =
     useUserStore();
   const [notaDebitoAbierta, setNotaDebitoAbierta] = useState(false);
   const [resolverAbierto, setResolverAbierto] = useState(false);
@@ -404,6 +406,15 @@ export default function ComprobanteDetalleScreen({
   // Cuenta corriente se ofrece a cualquier cliente identificado (CTA-2)
   const clienteEsConsumidorFinal =
     !selectedTicket.cliente || esConsumidorFinal(selectedTicket.cliente);
+  // "Enviar a entregas" (SPEC-PROV-008, D13): solo un proveedor con `entregas:set`, para una
+  // factura A/B/C (cobrada y sin anular), un presupuesto o un remito a un cliente identificado
+  const puedeEnviarAEntregas =
+    tipoComercioDe(tenant?.Tipo) === "PROVEEDOR" &&
+    (isAdmin || !!permissions?.includes("entregas:set")) &&
+    (esFactura || esPresupuestoORemito) &&
+    !facturaPendiente &&
+    selectedTicket.Comprobante_Factura?.Estado !== 3 &&
+    !clienteEsConsumidorFinal;
   const cobradaEnCtaCte = (selectedTicket.FormaPago ?? []).some(
     (f: { TipoPago: number }) => f.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
   );
@@ -552,6 +563,7 @@ export default function ComprobanteDetalleScreen({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {puedeEnviarAEntregas && <EnviarAEntregasBoton comprobanteId={Number(selectedTicket.Id)} />}
           {puedeDevolucion && (
             <Button
               onPress={() => setDevolucionAbierta(true)}

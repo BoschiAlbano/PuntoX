@@ -80,8 +80,8 @@ describe("LineaDeTiempo", () => {
   });
 
   it("una acción sin texto propio se escribe legible", () => {
-    render(<LineaDeTiempo eventos={[evento(1, { accion: "ARMAR_CARGA", lado: "PROVEEDOR", usuario: "Ana" })]} />);
-    expect(screen.getByRole("listitem")).toHaveTextContent("Armar carga");
+    render(<LineaDeTiempo eventos={[evento(1, { accion: "PAPELES_ENTREGADOS", lado: "PROVEEDOR", usuario: "Ana" })]} />);
+    expect(screen.getByRole("listitem")).toHaveTextContent("Papeles entregados");
   });
 
   it("textoAutorPedido: proveedor, tienda y sistema", () => {

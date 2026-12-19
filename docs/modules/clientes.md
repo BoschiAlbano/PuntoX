@@ -1,6 +1,6 @@
 # Módulo: Clientes y cuenta corriente
 
-**Actualizado:** 17 de diciembre de 2026 (la Devolución como haber imputado a su origen y `CTA-2` en la NC, por [SPEC-COMP-003](../../Specs/portal-proveedores/devolucion-no-fiscal/spec.md); antes, plazo de pago y deuda vencida, por [SPEC-CTA-001](../../Specs/portal-proveedores/plazo-pago-deuda-vencida/spec.md))
+**Actualizado:** 18 de diciembre de 2026 (el cobro aplicado en la entrega y el vencimiento del contra entrega, por [SPEC-PROV-008](../../Specs/portal-proveedores/entregas-hoja-carga/spec.md); antes, la Devolución como haber imputado a su origen y `CTA-2` en la NC, por [SPEC-COMP-003](../../Specs/portal-proveedores/devolucion-no-fiscal/spec.md); antes, plazo de pago y deuda vencida, por [SPEC-CTA-001](../../Specs/portal-proveedores/plazo-pago-deuda-vencida/spec.md))
 
 Clientes del comercio, sus datos fiscales y su cuenta corriente: ventas a crédito, pagos, límite de crédito, plazo de pago y deuda vencida.
 
@@ -47,6 +47,8 @@ Todo saldo sale de `src/lib/cuentaCorriente/`: ninguna ruta suma `FormaPago` de 
 - Un **cobro que espera** la factura de un pedido cuenta en el saldo pero no baja lo vencido de ninguna factura, así que lo vencido puede ser mayor que el saldo.
 
 Piezas para otros módulos (sin pantalla ni ruta): `crearVenta({ opciones: { vencimientoPago } })` acepta `PLAZO_CLIENTE` (el de siempre), `SIN_VENCIMIENTO` o `FECHA` (`AAAA-MM-DD`, que puede ser anterior a la venta); `registrarPagoCuentaCorriente(…, { facturaImputadaId?, esperaFactura? })` (las dos juntas, 400); `esperaFactura` no se expone en la API.
+
+**En la entrega** (SPEC-PROV-008, [entregas.md](entregas.md)): el cobro se registra con `registrarPagoCuentaCorriente()` aplicado a la factura del pedido hasta lo que debe; lo que sobra es otro recibo sin factura. Un pedido **contra entrega** se factura sin vencimiento y, al entregarlo, `fijarVencimientoPago()` le pone el de ese día: lo que no se cobró pasa a vencido al día siguiente.
 
 ### 2.3 Las cuatro pantallas dan el mismo saldo
 

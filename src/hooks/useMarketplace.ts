@@ -14,6 +14,7 @@ import {
 } from "@tanstack/react-query";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import { useDebounce } from "@/hooks/useDebounce";
+import type { PagoFactura } from "@/lib/pedidos/estadoPago";
 import { useCarritoB2B, useCarritoB2BStore } from "@/store/useCarritoB2BStore";
 import { useUserStore } from "@/store/useUserStore";
 import { ajustarRepeticion, mezclarRenglones, renglonesParaRepetir } from "@/components/marketplace/pedidos/repetirPedido";
@@ -452,7 +453,17 @@ export function usePerfilProveedorMarketplace(id: number) {
 
 export type CondicionPagoDto = "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";
 export type FormaEntregaDto = "REPARTO" | "RETIRO";
-export type EstadoPedidoDto = "EN_REVISION" | "PENDIENTE" | "FACTURADO" | "CANCELADO" | "RECHAZADO";
+export type EstadoPedidoDto =
+  | "EN_REVISION"
+  | "PENDIENTE"
+  | "FACTURADO"
+  | "CANCELADO"
+  | "RECHAZADO"
+  | "EN_REPARTO"
+  | "ENTREGADO"
+  | "ENTREGADO_PARCIAL"
+  | "NO_ENTREGADO"
+  | "ANULADO";
 
 const CARRITO_QUERY_KEY = ["marketplace", "carrito"] as const;
 export const PEDIDOS_TIENDA_QUERY_KEY = ["marketplace", "pedidos"] as const;
@@ -681,6 +692,8 @@ export interface FacturaPedidoTiendaDto {
   fecha: string;
   link: string | null;
   corrigiendo: boolean;
+  /** Estado de pago de la factura (SPEC-PROV-008, D10); `null` o ausente si el servidor no lo calcula. */
+  pago?: PagoFactura | null;
 }
 
 export interface EventoPedidoTiendaDto {

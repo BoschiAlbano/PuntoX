@@ -6,8 +6,8 @@
  *   `?Id=&paraVenta=true`, lo que el POS precarga para facturar el pedido (SPEC-PROV-006).
  * - POST: pedido `INTERNO` para un cliente del proveedor; con `?validar=true` solo
  *   devuelve errores y avisos, sin guardar (200). Si guarda, 201.
- * - PATCH `{ id, accion }`: `ACEPTAR`, `RECHAZAR` (con `motivo`), `CAMBIAR_FORMA_ENTREGA` o
- *   `VOLVER_A_RESERVAR` (reserva vencida, PROV-006 D13).
+ * - PATCH `{ id, accion }`: `ACEPTAR`, `RECHAZAR` (con `motivo`), `CAMBIAR_FORMA_ENTREGA`,
+ *   `VOLVER_A_RESERVAR` (reserva vencida, PROV-006 D13) o `ANULAR` (PROV-008 D7).
  *
  * El comercio sale siempre de la sesión (R4): toda lectura filtra por
  * `ProveedorTenantId` y un pedido ajeno es "no existe". Los estados y la reserva los
@@ -19,6 +19,8 @@ import prisma from "@/DB/prisma";
 import type { Prisma } from "../../../../../prisma/generated/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import { anularPedido } from "@/lib/entregas/anular";
+import { conResultadoFiscalNc } from "@/lib/entregas/fiscalNc";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { createPaginationResponse } from "@/lib/pagination";
@@ -36,6 +38,7 @@ import {
   SELECT_COMPROBANTE_PEDIDO,
   tipoDeLaFactura,
 } from "@/lib/pedidos/facturaDelPedido";
+import { estadoPagoDeFactura } from "@/lib/pedidos/estadoPago";
 import { entregaDelPedido, SELECT_ENTREGA_PEDIDO } from "@/lib/pedidos/entrega";
 import { datosParaVenta, huboCorrimientoAlFacturar, textoAvisoFactura } from "@/lib/pedidos/facturarPedido";
 import { formatearNumeroPedido, leerNumeroPedido } from "@/lib/pedidos/numero";
@@ -263,7 +266,8 @@ async function autoresDelPedido(
  * `reserva`: `{ venceEn, vencida }`, solo con valores en un pedido `PENDIENTE` (D11).
  * `venta`: `null` hasta que se factura; después `{ comprobanteId, numero ("0001-00000123"),
  * tipo ("Factura A"), total, fecha, facturadoPor (nombre o null), link (URL pública vigente o
- * null), facturaPendiente (ARCA todavía no la autorizó: la tienda no ve el link) }`.
+ * null), facturaPendiente (ARCA todavía no la autorizó: la tienda no ve el link), pago { estado
+ * ("PAGADA" | "PARCIAL" | "PENDIENTE"), pendiente } (D10; `null` si la factura se dio de baja) }`.
  * `textoAviso`: el mensaje para "Compartir aviso" por WhatsApp (`textoAvisoFactura` con el
  * nombre del proveedor y el link); solo en `FACTURADO` y con la factura ya lista, si no `null`.
  *
@@ -282,6 +286,11 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
   const comprobante = pedido.ComprobanteVenta;
   const link = comprobante ? await linkDeLaFactura(comprobante, proveedorTenantId, origen) : null;
   const facturador = pedido.UsuarioFacturacionId ? autor(pedido.UsuarioFacturacionId) : null;
+  // D10: estado de pago de la factura (de la cuenta corriente del cliente de este pedido)
+  const pago =
+    comprobante && !comprobante.EstaEliminado
+      ? await estadoPagoDeFactura(prisma, proveedorTenantId, pedido.PersonaClienteId, comprobante.Id)
+      : null;
   const venta = comprobante
     ? {
         comprobanteId: Number(comprobante.Id),
@@ -292,6 +301,7 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
         facturadoPor: facturador?.lado === "PROVEEDOR" ? facturador.usuario : null,
         link,
         facturaPendiente: pedido.AvisoFacturaPendiente,
+        pago,
       }
     : null;
 
@@ -545,6 +555,11 @@ export async function POST(req: NextRequest) {
  *   frente a lo pedido). Solo en un `PENDIENTE` con la reserva vencida (D13), si no 409.
  * - `RECHAZAR` + `motivo` → `{ id, numeroTexto, estado }` (libera lo reservado).
  * - `CAMBIAR_FORMA_ENTREGA` + `formaEntrega` → `{ id, numeroTexto, estado, formaEntrega }`.
+ * - `ANULAR` + `motivo?` (SPEC-PROV-008 D7; pide también `ventas:set`, porque emite la NC) →
+ *   `{ pedidoId, estadoPedido, notaCredito (con `fiscal`) | null, pendiente | null }`. Solo un
+ *   pedido `FACTURADO` o `NO_ENTREGADO`: acredita el total en el depósito del pedido, a cuenta
+ *   corriente. Sin la caja del depósito o con la factura sin CAE queda un pendiente para la caja
+ *   (D15) y el pedido se anula igual. ARCA va después del commit.
  *
  * Un pedido que no es del proveedor es un 404; una acción que el estado no permite, un 409.
  */
@@ -581,6 +596,32 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json(
           await cambiarFormaEntrega(prisma, { ...base, formaEntrega: cambio.formaEntrega }),
         );
+      case "ANULAR": {
+        // La NC la emite el comercio con el permiso de ventas: se pide además de `pedidos_b2b:set`
+        await getAuthContext({ req, permission: SET_PERMISSIONS.VENTAS, tipoComercio: "PROVEEDOR" });
+        const resultado = await anularPedido({
+          tenantId: base.proveedorTenantId,
+          usuarioId: base.usuarioId,
+          pedidoId: base.pedidoId,
+          motivo: cambio.motivo,
+        });
+        // La NC sale por el depósito del pedido: es la sucursal de ARCA (CAJA-3)
+        const deposito = resultado.notaCredito
+          ? await prisma.pedidoB2B.findFirst({
+              where: { Id: base.pedidoId, ProveedorTenantId: base.proveedorTenantId },
+              select: { DepositoId: true },
+            })
+          : null;
+        return NextResponse.json(
+          deposito
+            ? await conResultadoFiscalNc(resultado, {
+                tenantId: base.proveedorTenantId,
+                usuarioId: base.usuarioId,
+                sucursalId: deposito.DepositoId,
+              })
+            : resultado,
+        );
+      }
     }
   } catch (error) {
     return handleError(error);

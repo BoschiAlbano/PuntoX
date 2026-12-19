@@ -416,3 +416,167 @@ describe("DetallePedido", () => {
     });
   });
 });
+
+describe("entrega del pedido (SPEC-PROV-008, D5 a D7, D10, D15, D22)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sesion.permissions = ["marketplace:set"];
+    sesion.roles = [];
+    useCarritoB2BStore.setState({ porCuenta: {}, avisosRepetir: null });
+  });
+
+  const factura = {
+    numero: "0001-00000123",
+    tipo: "Factura A",
+    total: 99000,
+    fecha: "2026-12-17T15:00:00.000Z",
+    link: "https://app.puntox.test/f/abc123",
+    corrigiendo: false,
+  };
+  const conFactura = (estado: string, estadoTexto: string, extra: Record<string, unknown> = {}) => {
+    const base = pedidoDetalle(5);
+    return pedidoDetalle(5, {
+      estado: estado as never,
+      estadoTexto,
+      hayAReponer: false,
+      factura,
+      renglones: base.renglones.map((r) => ({ ...r, reservada: 0, aReponer: 0, cantidadFacturada: r.cantidad })),
+      ...extra,
+    });
+  };
+  const hecho = (id: number, accion: string, texto: string, detalle: string | null = null) => ({
+    id,
+    fecha: "2026-12-17T16:00:00.000Z",
+    accion,
+    texto,
+    estadoNuevo: null,
+    estadoNuevoTexto: null,
+    detalle,
+  });
+
+  it.each([
+    ["EN_REPARTO", "En reparto"],
+    ["ENTREGADO", "Entregado"],
+    ["ENTREGADO_PARCIAL", "Entregado parcial"],
+    ["NO_ENTREGADO", "No entregado"],
+    ["ANULADO", "Anulado"],
+  ])("en %s sigue mostrando la factura y lo facturado frente a lo pedido", async (estado, texto) => {
+    simularApi(rutaDetalle(conFactura(estado, texto)));
+    renderConQuery(<DetallePedido id={5} />);
+
+    expect(await screen.findByTestId("tarjeta-factura")).toHaveTextContent("Factura A 0001-00000123");
+    expect(screen.getByTestId("tabla-facturado")).toBeInTheDocument();
+    expect(screen.getByText(texto, { selector: "span" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^cancelar pedido$/i })).toBeNull();
+  });
+
+  it("muestra el estado de pago de la factura cuando el servidor lo manda", async () => {
+    simularApi(
+      rutaDetalle(
+        conFactura("ENTREGADO", "Entregado", { factura: { ...factura, pago: { estado: "PAGADA", pendiente: 0 } } }),
+      ),
+    );
+    renderConQuery(<DetallePedido id={5} />);
+    expect(await screen.findByTestId("estado-pago-factura")).toHaveTextContent("Pagada");
+  });
+
+  it("un pago parcial dice cuánto falta", async () => {
+    simularApi(
+      rutaDetalle(
+        conFactura("ENTREGADO", "Entregado", {
+          factura: { ...factura, pago: { estado: "PARCIAL", pendiente: 24630 } },
+        }),
+      ),
+    );
+    renderConQuery(<DetallePedido id={5} />);
+    expect(await screen.findByTestId("estado-pago-factura")).toHaveTextContent("Pago parcial: faltan $24.630");
+  });
+
+  it("sin estado de pago en la respuesta no se muestra ninguno", async () => {
+    simularApi(rutaDetalle(conFactura("ENTREGADO", "Entregado")));
+    renderConQuery(<DetallePedido id={5} />);
+    await screen.findByTestId("tarjeta-factura");
+    expect(screen.queryByTestId("estado-pago-factura")).toBeNull();
+  });
+
+  it("un entregado parcial muestra lo que avisó el proveedor: 'va a emitir una NC por 2 cajas'", async () => {
+    simularApi(
+      rutaDetalle(
+        conFactura("ENTREGADO_PARCIAL", "Entregado parcial", {
+          lineaDeTiempo: [
+            hecho(1, "FACTURAR", "Distribuidora Norte facturó el pedido"),
+            hecho(
+              2,
+              "ENTREGAR_PARCIAL",
+              "Distribuidora Norte: entregar parcial",
+              "Tu pedido PED-000005 fue entregado parcialmente. El proveedor va a emitir una NC por 2 cajas.",
+            ),
+          ],
+        }),
+      ),
+    );
+    renderConQuery(<DetallePedido id={5} />);
+
+    expect(await screen.findByTestId("aviso-entrega")).toHaveTextContent("El proveedor va a emitir una NC por 2 cajas.");
+  });
+
+  it("la línea de tiempo cuenta la entrega con la voz de la tienda", async () => {
+    simularApi(
+      rutaDetalle(
+        conFactura("ENTREGADO", "Entregado", {
+          lineaDeTiempo: [
+            hecho(1, "FACTURAR", "Distribuidora Norte facturó el pedido"),
+            hecho(2, "ARMAR_CARGA", "Distribuidora Norte: armar carga"),
+            hecho(3, "ENTREGAR", "Distribuidora Norte: entregar", "Tu pedido PED-000005 fue entregado"),
+          ],
+        }),
+      ),
+    );
+    renderConQuery(<DetallePedido id={5} />);
+
+    const eventos = within(await screen.findByTestId("linea-de-tiempo")).getAllByRole("listitem");
+    expect(eventos).toHaveLength(3);
+    expect(eventos[1]).toHaveTextContent("Tu pedido salió en reparto");
+    expect(eventos[2]).toHaveTextContent("Tu pedido fue entregado");
+    expect(eventos[2]).toHaveTextContent("Tu pedido PED-000005 fue entregado");
+  });
+
+  it("un entregado en el local dice 'Retiraste tu pedido en el local'", async () => {
+    simularApi(
+      rutaDetalle(
+        conFactura("ENTREGADO", "Entregado", {
+          lineaDeTiempo: [hecho(1, "ENTREGAR_EN_LOCAL", "x", "Retiraste tu pedido PED-000005 en Casa Central")],
+        }),
+      ),
+    );
+    renderConQuery(<DetallePedido id={5} />);
+    expect(await screen.findByTestId("linea-de-tiempo")).toHaveTextContent("Retiraste tu pedido en el local");
+  });
+
+  it("un anulado muestra el aviso de la anulación", async () => {
+    simularApi(
+      rutaDetalle(
+        conFactura("ANULADO", "Anulado", {
+          lineaDeTiempo: [hecho(1, "ANULAR", "x", "Tu pedido PED-000005 fue anulado. Motivo: lo canceló.")],
+        }),
+      ),
+    );
+    renderConQuery(<DetallePedido id={5} />);
+    expect(await screen.findByTestId("aviso-entrega")).toHaveTextContent("Motivo: lo canceló.");
+    expect(screen.getByTestId("linea-de-tiempo")).toHaveTextContent("Distribuidora Norte anuló el pedido");
+  });
+
+  it("un pedido entregado entero no muestra el aviso de la entrega", async () => {
+    simularApi(
+      rutaDetalle(
+        conFactura("ENTREGADO", "Entregado", {
+          lineaDeTiempo: [hecho(1, "ENTREGAR", "x", "Tu pedido PED-000005 fue entregado")],
+        }),
+      ),
+    );
+    renderConQuery(<DetallePedido id={5} />);
+    await screen.findByTestId("tarjeta-factura");
+    expect(screen.queryByTestId("aviso-entrega")).toBeNull();
+  });
+});

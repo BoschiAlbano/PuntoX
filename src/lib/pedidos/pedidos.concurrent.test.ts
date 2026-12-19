@@ -34,6 +34,18 @@
  * pedido con `liberarReservaVencida()` (NO la ruta del cron, que recorre los pedidos vencidos
  * de TODOS los comercios de la base). Además de lo de arriba, la limpieza borra los
  * `Comprobante_Presupuesto` de esas ventas.
+ *
+ * SPEC-PROV-008 T13 (R1, R9, R11, R12, D15, D18): la sección 9 prueba contra la base real las
+ * entregas: dos marcas de la misma parada, dos entregas en el local, las dos últimas paradas
+ * de una carga, el rollback de una parada y dos resoluciones del mismo pendiente para la caja.
+ * Las ventas de esa sección son FACTURAS B a cuenta corriente (contra entrega, sin ARCA: está
+ * mockeada como deshabilitada) para que haya una factura que cobrar y una NC que emitir. Además
+ * de lo de arriba, la limpieza borra, solo del proveedor propio, los pendientes para la caja,
+ * las paradas y las cargas (antes que los pedidos), y lo que dejan las NC y los recibos
+ * (`Comprobante_NotaCredito`, `Comprobante_CuentaCorriente`, `FormaPago_CtaCte`...) y las
+ * bajas (`BajaArticulo` y `MotivoBajas`) junto con las ventas. La numeración de cargas
+ * (`UltimoNumeroCarga`) se reinicia con la de pedidos. Necesita aplicada la migración
+ * `20261217180000_entregas`.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { appendFileSync } from "node:fs";
@@ -89,6 +101,11 @@ const M = {} as {
   facturar: typeof import("@/lib/pedidos/facturarPedido");
   vencimiento: typeof import("@/lib/pedidos/vencimiento");
   lock: typeof import("@/lib/db/lock");
+  // SPEC-PROV-008 T13
+  parada: typeof import("@/lib/entregas/parada");
+  cargas: typeof import("@/lib/entregas/carga");
+  pendientes: typeof import("@/lib/entregas/pendientes");
+  cc: typeof import("@/lib/cuentaCorriente");
 };
 
 // ---------------------------------------------------------------------------
@@ -368,21 +385,39 @@ async function verificarInvariantes() {
 // Alta del fixture y limpieza (solo filas de los comercios propios)
 // ---------------------------------------------------------------------------
 
-/** Borra los pedidos del proveedor propio: eventos, detalles y pedidos. */
+/**
+ * Borra los pedidos del proveedor propio: lo que cuelga de ellos (pendientes para la caja y
+ * paradas, SPEC-PROV-008), eventos, detalles, pedidos y, ya sin pedidos que las apunten, las cargas.
+ * Va ANTES de `purgarVentas()`: las paradas y los pedidos apuntan a la NC, al cobro y a la factura.
+ */
 async function purgarPedidos() {
+  await prisma.pendienteCaja.deleteMany({ where: { TenantId: F.proveedorId } });
+  await prisma.paradaReparto.deleteMany({ where: { TenantId: F.proveedorId } });
   await prisma.pedidoB2BEvento.deleteMany({ where: { TenantId: F.proveedorId } });
   await prisma.detallePedidoB2B.deleteMany({ where: { Pedido: { ProveedorTenantId: F.proveedorId } } });
   await prisma.pedidoB2B.deleteMany({ where: { ProveedorTenantId: F.proveedorId } });
+  await prisma.reparto.deleteMany({ where: { TenantId: F.proveedorId } });
 }
 
 /** Borra lo que dejaron las ventas del POS en el proveedor propio. */
 async function purgarVentas() {
   const t = F.proveedorId;
+  // Entregas (T13): lo de la cuenta corriente va antes que las formas de pago y los movimientos
+  await prisma.formaPago_CtaCte.deleteMany({ where: { FormaPago: { TenantId: t } } });
+  await prisma.comprobante_CuentaCorriente.deleteMany({ where: { Comprobante: { TenantId: t } } });
+  await prisma.movimiento_CuentaCorriente.deleteMany({ where: { Movimiento: { TenantId: t } } });
   await prisma.formaPago.deleteMany({ where: { TenantId: t } });
   await prisma.movimiento.deleteMany({ where: { TenantId: t } });
   await prisma.detalleCaja.deleteMany({ where: { TenantId: t } });
   await prisma.detalleComprobante.deleteMany({ where: { TenantId: t } });
   await prisma.enlaceComprobante.deleteMany({ where: { TenantId: t } });
+  // Las NC y las devoluciones de las entregas apuntan a la factura y a sí mismas (T13)
+  await prisma.comprobante_NotaCredito.deleteMany({
+    where: { Comprobante_Comprobante_NotaCredito_IdToComprobante: { TenantId: t } },
+  });
+  await prisma.comprobante_Devolucion.deleteMany({
+    where: { Comprobante_Comprobante_Devolucion_IdToComprobante: { TenantId: t } },
+  });
   await prisma.comprobante_Factura.deleteMany({ where: { Comprobante: { TenantId: t } } });
   // Las ventas de pedido de las pruebas son presupuestos (T07)
   await prisma.comprobante_Presupuesto.deleteMany({ where: { Comprobante: { TenantId: t } } });
@@ -390,6 +425,9 @@ async function purgarVentas() {
   await prisma.comprobante.deleteMany({ where: { TenantId: t } });
   await prisma.caja.deleteMany({ where: { TenantId: t } });
   await prisma.contador.deleteMany({ where: { TenantId: t } });
+  // Bajas de rotura y vencido en reparto (T13): primero las bajas, después sus motivos
+  await prisma.bajaArticulo.deleteMany({ where: { TenantId: t } });
+  await prisma.motivoBajas.deleteMany({ where: { TenantId: t } });
   await prisma.notificacion.deleteMany({ where: { TenantId: { in: [t, F.tiendaId] } } });
   ventasHechas = false;
 }
@@ -413,7 +451,8 @@ async function fijarStock(stock: number) {
 async function configurarPerfil(revisarTodos = false) {
   await prisma.perfilProveedor.update({
     where: { TenantId: F.proveedorId },
-    data: { UltimoNumeroPedido: 0, RevisarTodosLosPedidos: revisarTodos },
+    // Las cargas del proveedor propio se borran con los pedidos: la numeración también arranca en 0
+    data: { UltimoNumeroPedido: 0, UltimoNumeroCarga: 0, RevisarTodosLosPedidos: revisarTodos },
   });
 }
 
@@ -788,6 +827,10 @@ describe.skipIf(!ACTIVO)(
       M.facturar = await import("@/lib/pedidos/facturarPedido");
       M.vencimiento = await import("@/lib/pedidos/vencimiento");
       M.lock = await import("@/lib/db/lock");
+      M.parada = await import("@/lib/entregas/parada");
+      M.cargas = await import("@/lib/entregas/carga");
+      M.pendientes = await import("@/lib/entregas/pendientes");
+      M.cc = await import("@/lib/cuentaCorriente");
 
       // Los pedidos de una corrida anterior se borran ANTES de tocar el fixture
       const previo = await prisma.tenant.findFirst({ where: { Nombre: NOMBRE_PROVEEDOR, Tipo: "PROVEEDOR" } });
@@ -1432,6 +1475,725 @@ describe.skipIf(!ACTIVO)(
         expect(venta.status).toBe(400);
         expect(JSON.stringify(venta.body)).toMatch(/Stock insuficiente/);
         await verificarSinCambios(id, 2, 2);
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    // SPEC-PROV-008 T13 (R1, R9, R11, R12, D15, D18): entregas
+    // -----------------------------------------------------------------------
+
+    /** Las transacciones de armar y sacar una carga: con la latencia de la base remota, 5 s no alcanzan. */
+    const TX_LARGA = { timeout: 60_000, maxWait: 30_000 };
+
+    type ParamsMarcar = Parameters<typeof import("@/lib/entregas/parada").marcarParada>[0];
+    type ResultadoMarca = Awaited<ReturnType<typeof import("@/lib/entregas/parada").marcarParada>>;
+
+    /** Marca una parada como lo hace la ruta: el usuario administrador del proveedor propio. */
+    const marcar = (paradaId: number, p: Omit<ParamsMarcar, "tenantId" | "usuarioId" | "paradaId">) =>
+      correr<ResultadoMarca>(() =>
+        M.parada.marcarParada({ tenantId: F.proveedorId, usuarioId: F.admin.id, paradaId, ...p }),
+      );
+
+    /** Entrega en el local (sin carga ni parada). */
+    const entregarLocal = (
+      pedidoId: number,
+      p: { cobro?: { monto: number; formasPago: { tipoPago: number; monto: number }[] } | null } = {},
+    ) =>
+      correr(() =>
+        M.parada.entregarEnLocal({
+          tenantId: F.proveedorId,
+          usuarioId: F.admin.id,
+          pedidoId,
+          resultado: "ENTREGADO",
+          cobro: p.cobro ?? null,
+          retiroNombre: "Ana",
+        }),
+      );
+
+    /** Resuelve un pendiente para la caja con la caja abierta del depósito. */
+    const resolver = (pendienteId: number | bigint) =>
+      correr(() =>
+        M.pendientes.resolverPendiente({
+          tenantId: F.proveedorId,
+          usuarioId: F.admin.id,
+          sucursalId: F.depositoId,
+          pendienteId,
+        }),
+      );
+
+    /** Cobro en efectivo por `monto`. */
+    const efectivo = (monto: number) => ({ monto, formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto }] });
+
+    /**
+     * Factura B a cuenta corriente de `cantidad` unidades del artículo propio, como la deja el POS para
+     * un pedido contra entrega (`permitirCtaCteSinActivar` y sin vencimiento): hay una deuda que cobrar
+     * y una factura que acreditar. Va por `prepararVentaPedido()` + `crearVenta()` reales, sin ARCA.
+     */
+    function facturarParaEntrega(pedidoId: number, cantidad: number) {
+      const total = PRECIO * cantidad;
+      ventasHechas = true;
+      return correr<VentaCreada>(async () => {
+        const datos = M.servicios.createComprobanteBaseSchema.parse({
+          tipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_B,
+          clienteId: Number(F.clienteId),
+          descuento: 0,
+          detalles: [
+            {
+              articuloId: Number(F.articuloId),
+              codigo: "PROV005",
+              descripcion: "Artículo PROV-005",
+              cantidad,
+              precio: PRECIO,
+              iva: 21,
+              subtotal: total,
+              costo: 0,
+            },
+          ],
+          formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: total }],
+        });
+        const preparada = await M.facturar.prepararVentaPedido(prisma, {
+          tenantId: F.proveedorId,
+          usuarioId: F.admin.id,
+          sucursalId: F.depositoId,
+          pedidoId,
+          datosVenta: datos,
+        });
+        return M.crearVenta.crearVenta({
+          tenantId: F.proveedorId,
+          usuarioId: F.admin.id,
+          empleadoId: F.admin.empleadoId,
+          sucursalId: F.depositoId,
+          datos,
+          opciones: preparada.opciones,
+          alConfirmar: preparada.alConfirmar,
+        });
+      });
+    }
+
+    /**
+     * Un pedido FACTURADO por cada cantidad (contra entrega, factura B a cuenta corriente), con la caja
+     * del depósito abierta y `sobrante` unidades que no entran en ningún pedido.
+     */
+    async function pedidosFacturados(cantidades: number[], sobrante = 3) {
+      const total = cantidades.reduce((s, c) => s + c, 0);
+      await fijarStock(total + sobrante);
+      const cajaId = await abrirCaja();
+      const ids: number[] = [];
+      for (const c of cantidades) {
+        const env = await enviar(c);
+        expect(env.ok, JSON.stringify(env.body)).toBe(true);
+        ids.push(env.valor!.id);
+      }
+      const facturas: bigint[] = [];
+      for (const [i, id] of ids.entries()) {
+        const venta = await facturarParaEntrega(id, cantidades[i]);
+        expect(venta.ok, JSON.stringify(venta.body)).toBe(true);
+        facturas.push(venta.valor!.comprobante.Id);
+      }
+      // La factura bajó el stock una sola vez y la reserva quedó en 0
+      expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+      return { ids, facturas, cajaId, sobrante };
+    }
+
+    /** Arma una carga con esos pedidos y la saca ("Salió"): queda EN_CURSO con una parada por pedido. */
+    async function cargaEnCurso(pedidoIds: number[]) {
+      const armada = await prisma.$transaction(
+        (tx) =>
+          M.cargas.armarCarga(tx, {
+            tenantId: F.proveedorId,
+            usuarioId: F.admin.id,
+            pedidoIds,
+            fecha: M.cc.hoyArgentina(),
+          }),
+        TX_LARGA,
+      );
+      await prisma.$transaction(
+        (tx) => M.cargas.salioCarga(tx, { tenantId: F.proveedorId, repartoId: armada.reparto.Id }),
+        TX_LARGA,
+      );
+      const paradas = await prisma.paradaReparto.findMany({
+        where: { RepartoId: armada.reparto.Id },
+        select: { Id: true, PedidoId: true },
+      });
+      const paradaDe = (pedidoId: number) => Number(paradas.find((p) => p.PedidoId === BigInt(pedidoId))!.Id);
+      return { repartoId: armada.reparto.Id, paradaDe };
+    }
+
+    // --- lecturas de verificación de las entregas ---
+
+    const paradaFila = (id: number) => prisma.paradaReparto.findUniqueOrThrow({ where: { Id: BigInt(id) } });
+    const cargaFila = (id: bigint) => prisma.reparto.findUniqueOrThrow({ where: { Id: id } });
+    const cajaFila = (id: bigint) => prisma.caja.findUniqueOrThrow({ where: { Id: id } });
+    const facturaFila = (id: bigint) => prisma.comprobante.findUniqueOrThrow({ where: { Id: id } });
+    const contarTipo = (tipo: number) =>
+      prisma.comprobante.count({ where: { TenantId: F.proveedorId, TipoComprobante: tipo } });
+    const contarRecibos = () => contarTipo(TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE);
+    const contarNC = () => contarTipo(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO);
+    const contarBajas = () => prisma.bajaArticulo.count({ where: { TenantId: F.proveedorId } });
+    const contarMotivosBaja = () => prisma.motivoBajas.count({ where: { TenantId: F.proveedorId } });
+    const contarPendientes = () => prisma.pendienteCaja.count({ where: { TenantId: F.proveedorId } });
+    const contarEventos = (pedidoId: number, accion: string) =>
+      prisma.pedidoB2BEvento.count({
+        where: { TenantId: F.proveedorId, PedidoId: BigInt(pedidoId), Accion: accion as never },
+      });
+    const detalleIdDe = async (pedidoId: number) => Number((await pedidoDe(pedidoId)).Detalles[0].Id);
+
+    /** Lo cobrado y aplicado a esa factura (recibos con `FacturaImputadaId`). */
+    async function cobrosDeFactura(facturaId: bigint) {
+      const filas = await prisma.comprobante_CuentaCorriente.findMany({
+        where: { FacturaImputadaId: facturaId },
+        select: { Id: true, Comprobante: { select: { Total: true } } },
+      });
+      return { cantidad: filas.length, total: filas.reduce((s, f) => s + Number(f.Comprobante.Total), 0) };
+    }
+
+    /** Lo que falta cobrar de la factura del pedido (el "monto a cobrar" de la lista de entregas, PD5). */
+    async function aCobrar(pedidoId: number) {
+      const p = await pedidoDe(pedidoId);
+      const montos = await M.cargas.montosACobrar(prisma, F.proveedorId, [
+        {
+          pedidoId: p.Id,
+          clienteId: p.PersonaClienteId,
+          comprobanteId: p.ComprobanteVentaId,
+          condicionPago: p.CondicionPago,
+        },
+      ]);
+      return montos.get(p.Id.toString()) ?? 0;
+    }
+
+    /**
+     * El que pierde la carrera: 409 sin haber registrado nada. Lleva el mensaje de la regla ("Ya estaba
+     * marcada por…") salvo que haya esperado más de 5 s el lock de la fila o de la caja: entonces
+     * `handleError` lo convierte en el 409 de concurrencia, que también es válido y se anota.
+     */
+    function verificarPerdedor(r: Res, mensaje: RegExp, etiqueta: string) {
+      expect(r.ok, `${etiqueta}: tendría que haber perdido`).toBe(false);
+      expect(r.status, `${etiqueta}: ${JSON.stringify(r.body)}`).toBe(409);
+      if (r.body?.error?.details?.motivo === "CONCURRENCIA") {
+        anotar(`${etiqueta}: el perdedor salió por el tiempo de espera de un lock (${r.ms} ms), no por el mensaje de la regla`);
+      } else {
+        expect(JSON.stringify(r.body), etiqueta).toMatch(mensaje);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    describe("9. Entregas: paradas, entrega en el local y pendientes para la caja (T13)", () => {
+      it("la migración de entregas está aplicada", async () => {
+        const mig = await prisma.$queryRaw<{ migration_name: string; finished_at: Date | null }[]>`
+          SELECT migration_name, finished_at FROM "_prisma_migrations"
+          WHERE migration_name = '20261217180000_entregas'`;
+        expect(mig).toHaveLength(1);
+        expect(mig[0].finished_at).not.toBeNull();
+        expect(await contarPendientes()).toBe(0);
+        expect(await prisma.reparto.count({ where: { TenantId: F.proveedorId } })).toBe(0);
+      });
+
+      // ---------------------------------------------------------------------
+      it("9a. dos marcas simultáneas 'Entregado' con cobro en efectivo: gana una, la otra da 409 y la factura se cobra una sola vez (R9)", async () => {
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          const { ids, facturas, cajaId, sobrante } = await pedidosFacturados([2]);
+          const [id] = ids;
+          const facturaId = facturas[0];
+          const { repartoId, paradaDe } = await cargaEnCurso(ids);
+          const paradaId = paradaDe(id);
+          expect(await aCobrar(id)).toBe(200);
+
+          const marca = () => marcar(paradaId, { resultado: "ENTREGADO", cobro: efectivo(200) });
+          const res = await Promise.all([marca(), marca()]);
+          anotar(`9a ronda ${ronda}, dos marcas de la misma parada con cobro: ${resumen(res)}`);
+
+          const ganadoras = res.filter((r) => r.ok);
+          expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+          verificarPerdedor(res.find((r) => !r.ok)!, /Ya estaba marcada por/, "9a");
+
+          // Lo que devolvió la que ganó: entregado, cobrado entero, sin NC ni pendientes y carga cerrada
+          const gano = ganadoras[0].valor!;
+          expect(gano.estadoPedido).toBe("ENTREGADO");
+          expect(gano.notaCredito).toBeNull();
+          expect(gano.pendientes).toEqual([]);
+          expect(gano.bajas).toBe(0);
+          expect(gano.cobro).toMatchObject({ aplicado: 200, excedente: 0, excedenteId: null });
+          expect(gano.cobro!.aplicadoId).not.toBeNull();
+          expect(gano.cargaCerrada).toBe(true);
+
+          // Un solo recibo, aplicado a la factura, y la factura queda en 0 (no se cobra dos veces)
+          expect(await contarRecibos()).toBe(1);
+          expect(await cobrosDeFactura(facturaId)).toEqual({ cantidad: 1, total: 200 });
+          expect(await aCobrar(id)).toBe(0);
+          // El efectivo entró una sola vez en la caja del depósito (la venta fue a cuenta corriente)
+          expect(Number((await cajaFila(cajaId)).TotalEntradaEfectivo)).toBe(200);
+
+          // La parada y el pedido, una sola vez
+          const parada = await paradaFila(paradaId);
+          expect(parada.Resultado).toBe("ENTREGADO");
+          expect(parada.UsuarioResultadoId).toBe(F.admin.id);
+          expect(parada.FechaResultado).not.toBeNull();
+          expect(parada.NotaCreditoId).toBeNull();
+          expect(parada.CobroId).toBe(BigInt(gano.cobro!.aplicadoId!));
+          const pedido = await pedidoDe(id);
+          expect(pedido.Estado).toBe("ENTREGADO");
+          expect(pedido.UsuarioEntregaId).toBe(F.admin.id);
+          expect(pedido.Detalles.map((d) => Number(d.CantidadEntregada))).toEqual([2]);
+          expect(acciones(pedido).filter((a) => a === "ENTREGAR")).toHaveLength(1);
+          expect(acciones(pedido).filter((a) => a === "COBRO_REGISTRADO")).toHaveLength(1);
+
+          // R10: el contra entrega vence el día de la entrega
+          const factura = await facturaFila(facturaId);
+          expect(factura.FechaVencimientoPago).not.toBeNull();
+          expect(M.cc.hoyArgentina()).toBe(factura.FechaVencimientoPago!.toISOString().slice(0, 10));
+
+          // D3: la carga se cerró sola con la última parada
+          const carga = await cargaFila(repartoId);
+          expect(carga.Estado).toBe("CERRADO");
+          expect(carga.FechaCierre).not.toBeNull();
+
+          // Sin otros efectos: el stock quedó como lo dejó la factura
+          expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+          expect(await contarNC()).toBe(0);
+          expect(await contarBajas()).toBe(0);
+          expect(await contarPendientes()).toBe(0);
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      it("9b. dos marcas simultáneas de un parcial con ROTURA: una sola NC, una sola baja y el stock se mueve una sola vez (R9, R11)", async () => {
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          const { ids, facturas, sobrante } = await pedidosFacturados([2]);
+          const [id] = ids;
+          const facturaId = facturas[0];
+          const { paradaDe } = await cargaEnCurso(ids);
+          const paradaId = paradaDe(id);
+          const detalleId = await detalleIdDe(id);
+          // Sobran 3 y la factura descontó 2: una caja se rompe en el camino
+          const stockAntes = await estadoStock();
+          expect(stockAntes).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+
+          const marca = () =>
+            marcar(paradaId, {
+              resultado: "ENTREGADO_PARCIAL",
+              renglones: [{ detalleId, cantidadEntregada: 1, motivo: "ROTURA" }],
+            });
+          const res = await Promise.all([marca(), marca()]);
+          anotar(`9b ronda ${ronda}, dos marcas de un parcial con rotura: ${resumen(res)}`);
+
+          const ganadoras = res.filter((r) => r.ok);
+          expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+          verificarPerdedor(res.find((r) => !r.ok)!, /Ya estaba marcada por/, "9b");
+
+          const gano = ganadoras[0].valor!;
+          expect(gano.estadoPedido).toBe("ENTREGADO_PARCIAL");
+          expect(gano.bajas).toBe(1);
+          expect(gano.pendientes).toEqual([]);
+          expect(gano.cobro).toBeNull();
+          expect(gano.notaCredito).toMatchObject({ esDevolucion: false });
+          expect(gano.notaCredito!.total).toBeGreaterThan(0);
+
+          // Una sola NC, ni una devolución más
+          expect(await contarNC()).toBe(1);
+          expect(await contarTipo(TIPO_COMPROBANTE_VENTA.DEVOLUCION)).toBe(0);
+          const nc = await prisma.comprobante.findFirstOrThrow({
+            where: { TenantId: F.proveedorId, TipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO },
+          });
+          expect(Number(nc.Id)).toBe(gano.notaCredito!.id);
+          expect(Number(nc.Total)).toBeCloseTo(gano.notaCredito!.total, 2);
+
+          // Una sola baja, con su motivo, por la caja rota
+          expect(await contarBajas()).toBe(1);
+          expect(await contarMotivosBaja()).toBe(1);
+          const baja = await prisma.bajaArticulo.findFirstOrThrow({
+            where: { TenantId: F.proveedorId },
+            include: { MotivoBajas: true },
+          });
+          expect(Number(baja.Cantidad)).toBe(1);
+          expect(baja.MotivoBajas.Descripcion).toBe("Rotura en reparto");
+          expect(baja.ArticuloId).toBe(F.articuloId);
+          expect(baja.SucursalId).toBe(F.depositoId);
+          expect(baja.UsuarioId).toBe(F.admin.id);
+
+          // El stock se movió una vez: la NC devolvió la caja (+1) y la baja la sacó (-1)
+          expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+
+          // La NC acreditó una vez la factura y quedó en la parada y en el pedido
+          const factura = await facturaFila(facturaId);
+          expect(await aCobrar(id)).toBeCloseTo(Number(factura.Total) - Number(nc.Total), 2);
+          const parada = await paradaFila(paradaId);
+          expect(parada.Resultado).toBe("ENTREGADO_PARCIAL");
+          expect(parada.NotaCreditoId).toBe(nc.Id);
+          const pedido = await pedidoDe(id);
+          expect(pedido.Estado).toBe("ENTREGADO_PARCIAL");
+          expect(pedido.NotaCreditoId).toBe(nc.Id);
+          expect(pedido.Detalles.map((d) => Number(d.CantidadEntregada))).toEqual([1]);
+          expect(pedido.Detalles.map((d) => d.MotivoDiferencia)).toEqual(["ROTURA"]);
+          expect(acciones(pedido).filter((a) => a === "ENTREGAR_PARCIAL")).toHaveLength(1);
+          expect(acciones(pedido).filter((a) => a === "NC_EMITIDA")).toHaveLength(1);
+          expect(await contarRecibos()).toBe(0);
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      it("9c. dos entregas en el local simultáneas del mismo pedido: gana una, la otra da 409 y se cobra una sola vez (R12, D18)", async () => {
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          const { ids, facturas, cajaId, sobrante } = await pedidosFacturados([2]);
+          const [id] = ids;
+          const facturaId = facturas[0];
+          expect((await pedidoDe(id)).Estado).toBe("FACTURADO");
+
+          const entrega = () => entregarLocal(id, { cobro: efectivo(200) });
+          const res = await Promise.all([entrega(), entrega()]);
+          anotar(`9c ronda ${ronda}, dos entregas en el local: ${resumen(res)}`);
+
+          const ganadoras = res.filter((r) => r.ok);
+          expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+          verificarPerdedor(res.find((r) => !r.ok)!, /no se puede entregar en el local/, "9c");
+
+          const gano = ganadoras[0].valor as ResultadoMarca;
+          expect(gano).toMatchObject({ paradaId: null, estadoPedido: "ENTREGADO", cargaCerrada: false });
+          expect(gano.cobro).toMatchObject({ aplicado: 200, excedente: 0 });
+
+          // Un solo recibo, aplicado a la factura: la deuda queda en 0 y el efectivo entró una vez
+          expect(await contarRecibos()).toBe(1);
+          expect(await cobrosDeFactura(facturaId)).toEqual({ cantidad: 1, total: 200 });
+          expect(await aCobrar(id)).toBe(0);
+          expect(Number((await cajaFila(cajaId)).TotalEntradaEfectivo)).toBe(200);
+
+          // El pedido: entregado en el local una sola vez, sin carga ni parada
+          const pedido = await pedidoDe(id);
+          expect(pedido.Estado).toBe("ENTREGADO");
+          expect(pedido.EntregaEnLocal).toBe(true);
+          expect(pedido.RetiroNombre).toBe("Ana");
+          expect(pedido.RepartoId).toBeNull();
+          expect(pedido.UsuarioEntregaId).toBe(F.admin.id);
+          expect(acciones(pedido).filter((a) => a === "ENTREGAR_EN_LOCAL")).toHaveLength(1);
+          expect(acciones(pedido).filter((a) => a === "COBRO_REGISTRADO")).toHaveLength(1);
+          expect(await prisma.paradaReparto.count({ where: { TenantId: F.proveedorId } })).toBe(0);
+          expect(await prisma.reparto.count({ where: { TenantId: F.proveedorId } })).toBe(0);
+          expect((await facturaFila(facturaId)).FechaVencimientoPago).not.toBeNull();
+          expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      describe("9d. Las dos últimas paradas de una carga marcadas a la vez (D3, R9)", () => {
+        const variantes: Array<{ nombre: string; a: "ENTREGADO" | "NO_ENTREGADO"; b: "ENTREGADO" | "NO_ENTREGADO" }> = [
+          { nombre: "las dos entregadas", a: "ENTREGADO", b: "ENTREGADO" },
+          { nombre: "una entregada y una no entregada", a: "ENTREGADO", b: "NO_ENTREGADO" },
+          { nombre: "las dos no entregadas", a: "NO_ENTREGADO", b: "NO_ENTREGADO" },
+        ];
+
+        for (const v of variantes) {
+          it(`${v.nombre}: las dos quedan marcadas y la carga queda CERRADO, nunca EN_CURSO`, async () => {
+            // Tres paradas: la primera se marca sola y la carga sigue EN_CURSO; las otras dos, a la vez
+            const { ids } = await pedidosFacturados([1, 1, 1]);
+            const { repartoId, paradaDe } = await cargaEnCurso(ids);
+            const [primero, segundo, tercero] = ids;
+
+            const primera = await marcar(paradaDe(primero), { resultado: "ENTREGADO" });
+            expect(primera.ok, JSON.stringify(primera.body)).toBe(true);
+            expect(primera.valor!.cargaCerrada).toBe(false);
+            expect((await cargaFila(repartoId)).Estado).toBe("EN_CURSO");
+
+            const orden = (resultado: "ENTREGADO" | "NO_ENTREGADO", paradaId: number) =>
+              marcar(
+                paradaId,
+                resultado === "ENTREGADO" ? { resultado } : { resultado, motivoNoEntrega: "CERRADO" },
+              );
+            const res = await Promise.all([
+              orden(v.a, paradaDe(segundo)),
+              orden(v.b, paradaDe(tercero)),
+            ]);
+            anotar(`9d ${v.nombre}: ${resumen(res)}`);
+
+            expect(res.every((r) => r.ok), JSON.stringify(res.map((r) => r.body))).toBe(true);
+            // Una sola de las dos transacciones cierra la carga (la que toma el lock de la carga última)
+            expect(res.filter((r) => r.valor!.cargaCerrada)).toHaveLength(1);
+
+            const carga = await cargaFila(repartoId);
+            expect(carga.Estado).toBe("CERRADO");
+            expect(carga.FechaCierre).not.toBeNull();
+            expect(await prisma.paradaReparto.count({ where: { RepartoId: repartoId, Resultado: "PENDIENTE" } })).toBe(0);
+
+            for (const [pedidoId, esperado] of [
+              [segundo, v.a],
+              [tercero, v.b],
+            ] as const) {
+              const parada = await paradaFila(paradaDe(pedidoId));
+              expect(parada.Resultado).toBe(esperado);
+              expect(parada.UsuarioResultadoId).toBe(F.admin.id);
+              const pedido = await pedidoDe(pedidoId);
+              expect(pedido.Estado).toBe(esperado);
+              // Un no entregado vuelve a "Para entregar": ya no está en la carga
+              if (esperado === "NO_ENTREGADO") expect(pedido.RepartoId).toBeNull();
+              expect(acciones(pedido).filter((a) => a === (esperado === "ENTREGADO" ? "ENTREGAR" : "NO_ENTREGAR"))).toHaveLength(1);
+            }
+            expect((await pedidoDe(primero)).Estado).toBe("ENTREGADO");
+          });
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      it("9e. rollback (R1): si falla el cobro después de la NC y la baja, no queda nada de esa parada", async () => {
+        const { ids, facturas, cajaId, sobrante } = await pedidosFacturados([2]);
+        const [id] = ids;
+        const facturaId = facturas[0];
+        const { repartoId, paradaDe } = await cargaEnCurso(ids);
+        const paradaId = paradaDe(id);
+        const detalleId = await detalleIdDe(id);
+
+        const antes = {
+          caja: JSON.stringify(await cajaFila(cajaId)),
+          factura: JSON.stringify(await facturaFila(facturaId)),
+          stock: await estadoStock(),
+          eventos: (await pedidoDe(id)).Eventos.length,
+          comprobantes: await contarComprobantes(),
+        };
+        expect(antes.stock).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+        expect((await facturaFila(facturaId)).FechaVencimientoPago).toBeNull();
+
+        const renglones = [{ detalleId, cantidadEntregada: 1, motivo: "ROTURA" as const }];
+        // Después de la NC (100) la factura debe 100: ese cobro con un cheque que no existe falla recién
+        // al registrar el recibo, o sea DESPUÉS de la cantidad, el vencimiento, la NC, la baja y su evento
+        const roto = await marcar(paradaId, {
+          resultado: "ENTREGADO_PARCIAL",
+          renglones,
+          cobro: { monto: 100, formasPago: [{ tipoPago: TIPO_PAGO.CHEQUE, monto: 100, chequeId: 999_999_999 }] },
+        });
+        anotar(`9e el cobro falla: ${roto.status} ${JSON.stringify(roto.body?.error?.message ?? roto.body)} (${roto.ms} ms)`);
+        expect(roto.ok).toBe(false);
+        expect(roto.status, JSON.stringify(roto.body)).toBe(400);
+        expect(JSON.stringify(roto.body)).toMatch(/Cheque no válido/);
+
+        // La parada, el pedido y la carga, como estaban
+        const parada = await paradaFila(paradaId);
+        expect(parada).toMatchObject({
+          Resultado: "PENDIENTE",
+          UsuarioResultadoId: null,
+          FechaResultado: null,
+          NotaCreditoId: null,
+          CobroId: null,
+          MotivoNoEntrega: null,
+        });
+        const pedido = await pedidoDe(id);
+        expect(pedido.Estado).toBe("EN_REPARTO");
+        expect(pedido.RepartoId).toBe(repartoId);
+        expect(pedido.FechaEntrega).toBeNull();
+        expect(pedido.UsuarioEntregaId).toBeNull();
+        expect(pedido.NotaCreditoId).toBeNull();
+        expect(pedido.Detalles.map((d) => d.CantidadEntregada)).toEqual([null]);
+        expect(pedido.Detalles.map((d) => d.MotivoDiferencia)).toEqual([null]);
+        expect(pedido.Eventos).toHaveLength(antes.eventos);
+        expect((await cargaFila(repartoId)).Estado).toBe("EN_CURSO");
+
+        // Ni NC, ni baja (ni el motivo que la baja habría creado), ni recibo, ni pendiente
+        expect(await contarNC()).toBe(0);
+        expect(await contarBajas()).toBe(0);
+        expect(await contarMotivosBaja()).toBe(0);
+        expect(await contarRecibos()).toBe(0);
+        expect(await contarPendientes()).toBe(0);
+        expect(await contarComprobantes()).toBe(antes.comprobantes);
+        // Stock, caja y vencimiento de la factura, como estaban
+        expect(await estadoStock()).toEqual(antes.stock);
+        expect(JSON.stringify(await cajaFila(cajaId))).toBe(antes.caja);
+        expect(JSON.stringify(await facturaFila(facturaId))).toBe(antes.factura);
+        expect((await facturaFila(facturaId)).FechaVencimientoPago).toBeNull();
+
+        // La parada sigue pendiente de verdad: se puede marcar de nuevo y entonces sí queda todo, una vez
+        const reintento = await marcar(paradaId, { resultado: "ENTREGADO_PARCIAL", renglones });
+        expect(reintento.ok, JSON.stringify(reintento.body)).toBe(true);
+        expect(reintento.valor).toMatchObject({ estadoPedido: "ENTREGADO_PARCIAL", bajas: 1, cargaCerrada: true });
+        expect(await contarNC()).toBe(1);
+        expect(await contarBajas()).toBe(1);
+        expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+        expect((await facturaFila(facturaId)).FechaVencimientoPago).not.toBeNull();
+        expect((await paradaFila(paradaId)).Resultado).toBe("ENTREGADO_PARCIAL");
+      });
+
+      // ---------------------------------------------------------------------
+      describe("9f. Resolver dos veces a la vez el mismo pendiente para la caja (R9, D15)", () => {
+        /** Cierra la caja del depósito: quien marca la parada no puede usarla y queda un pendiente. */
+        const cerrarCaja = (cajaId: bigint) =>
+          prisma.caja.update({
+            where: { Id: cajaId },
+            data: { FechaCierre: new Date(), UsuarioCierreId: F.admin.id },
+          });
+
+        it("un cobro por registrar: un solo recibo aplicado a la factura y el otro da 409", async () => {
+          for (let ronda = 1; ronda <= 2; ronda++) {
+            if (ronda > 1) await resetear();
+            const { ids, facturas, cajaId, sobrante } = await pedidosFacturados([2]);
+            const [id] = ids;
+            const facturaId = facturas[0];
+            const { paradaDe } = await cargaEnCurso(ids);
+            const paradaId = paradaDe(id);
+
+            // Sin la caja del depósito: la parada se marca y el cobro queda por registrar (D15)
+            await cerrarCaja(cajaId);
+            const marca = await marcar(paradaId, { resultado: "ENTREGADO", cobro: efectivo(200) });
+            expect(marca.ok, JSON.stringify(marca.body)).toBe(true);
+            expect(marca.valor!.cobro).toBeNull();
+            expect(marca.valor!.pendientes).toHaveLength(1);
+            expect(marca.valor!.pendientes[0]).toMatchObject({ tipo: "COBRO_POR_REGISTRAR", esperaArca: false });
+            expect(await contarRecibos()).toBe(0);
+            expect((await facturaFila(facturaId)).FechaVencimientoPago).not.toBeNull();
+            expect(await aCobrar(id)).toBe(200);
+            const pendienteId = marca.valor!.pendientes[0].id;
+
+            // Vuelve la caja: dos cajeras lo resuelven a la vez
+            await abrirCaja();
+            const res = await Promise.all([resolver(pendienteId), resolver(pendienteId)]);
+            anotar(`9f cobro, ronda ${ronda}, dos resoluciones del mismo pendiente: ${resumen(res)}`);
+
+            const ganadoras = res.filter((r) => r.ok);
+            expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+            verificarPerdedor(res.find((r) => !r.ok)!, /ya está resuelto/, "9f cobro");
+
+            const gano = ganadoras[0].valor as Awaited<ReturnType<typeof M.pendientes.resolverPendiente>>;
+            expect(gano.tipo).toBe("COBRO_POR_REGISTRAR");
+            expect(gano.cobro).toMatchObject({ aplicado: 200, excedente: 0, excedenteId: null });
+            expect(gano.notaCredito).toBeNull();
+
+            // Un solo recibo, aplicado a la factura; la deuda queda en 0
+            expect(await contarRecibos()).toBe(1);
+            expect(await cobrosDeFactura(facturaId)).toEqual({ cantidad: 1, total: 200 });
+            expect(await aCobrar(id)).toBe(0);
+
+            const pendiente = await prisma.pendienteCaja.findUniqueOrThrow({ where: { Id: BigInt(pendienteId) } });
+            expect(pendiente.Estado).toBe("RESUELTO");
+            expect(pendiente.UsuarioResolvioId).toBe(F.admin.id);
+            expect(pendiente.FechaResuelto).not.toBeNull();
+            expect(pendiente.ComprobanteId).toBe(BigInt(gano.cobro!.aplicadoId!));
+            expect((await paradaFila(paradaId)).CobroId).toBe(pendiente.ComprobanteId);
+            expect(await contarEventos(id, "COBRO_REGISTRADO")).toBe(1);
+            expect(await contarPendientes()).toBe(1);
+            expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+          }
+        });
+
+        it("una NC por emitir: una sola NC con su baja, el stock se mueve una vez y el otro da 409 (R11)", async () => {
+          for (let ronda = 1; ronda <= 2; ronda++) {
+            if (ronda > 1) await resetear();
+            const { ids, cajaId, sobrante } = await pedidosFacturados([2]);
+            const [id] = ids;
+            const { paradaDe } = await cargaEnCurso(ids);
+            const paradaId = paradaDe(id);
+            const detalleId = await detalleIdDe(id);
+
+            // Sin la caja del depósito: el parcial se marca, la NC y la baja esperan juntas (D15, R11)
+            await cerrarCaja(cajaId);
+            const marca = await marcar(paradaId, {
+              resultado: "ENTREGADO_PARCIAL",
+              renglones: [{ detalleId, cantidadEntregada: 1, motivo: "ROTURA" }],
+            });
+            expect(marca.ok, JSON.stringify(marca.body)).toBe(true);
+            expect(marca.valor).toMatchObject({ notaCredito: null, bajas: 0 });
+            expect(marca.valor!.pendientes).toHaveLength(1);
+            expect(marca.valor!.pendientes[0]).toMatchObject({ tipo: "NC_POR_EMITIR", esperaArca: false });
+            expect(await contarNC()).toBe(0);
+            expect(await contarBajas()).toBe(0);
+            expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+            const pendienteId = marca.valor!.pendientes[0].id;
+
+            await abrirCaja();
+            const res = await Promise.all([resolver(pendienteId), resolver(pendienteId)]);
+            anotar(`9f NC, ronda ${ronda}, dos resoluciones del mismo pendiente: ${resumen(res)}`);
+
+            const ganadoras = res.filter((r) => r.ok);
+            expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+            verificarPerdedor(res.find((r) => !r.ok)!, /ya está resuelto/, "9f NC");
+
+            const gano = ganadoras[0].valor as Awaited<ReturnType<typeof M.pendientes.resolverPendiente>>;
+            expect(gano.tipo).toBe("NC_POR_EMITIR");
+            expect(gano.bajas).toBe(1);
+            expect(gano.notaCredito).toMatchObject({ esDevolucion: false });
+
+            // Una sola NC y una sola baja; el stock: +1 de la NC y -1 de la baja
+            expect(await contarNC()).toBe(1);
+            expect(await contarBajas()).toBe(1);
+            expect(await contarMotivosBaja()).toBe(1);
+            expect(await estadoStock()).toEqual({ stock: sobrante, reservada: 0, disponible: sobrante });
+
+            const nc = await prisma.comprobante.findFirstOrThrow({
+              where: { TenantId: F.proveedorId, TipoComprobante: TIPO_COMPROBANTE_VENTA.NOTA_CREDITO },
+            });
+            expect(Number(nc.Id)).toBe(gano.notaCredito!.id);
+            const pendiente = await prisma.pendienteCaja.findUniqueOrThrow({ where: { Id: BigInt(pendienteId) } });
+            expect(pendiente.Estado).toBe("RESUELTO");
+            expect(pendiente.ComprobanteId).toBe(nc.Id);
+            expect((await paradaFila(paradaId)).NotaCreditoId).toBe(nc.Id);
+            const pedido = await pedidoDe(id);
+            expect(pedido.NotaCreditoId).toBe(nc.Id);
+            expect(acciones(pedido).filter((a) => a === "NC_EMITIDA")).toHaveLength(1);
+          }
+        });
+      });
+
+      // ---------------------------------------------------------------------
+      it("9g. un parcial con NC y cobro y un entregado con cobro de otro pedido a la vez: cada parada es entera o no es nada (R1)", async () => {
+        const { ids, facturas, cajaId } = await pedidosFacturados([2, 2], 4);
+        const [idA, idB] = ids;
+        const { repartoId, paradaDe } = await cargaEnCurso(ids);
+        const detalleId = await detalleIdDe(idA);
+
+        // A: NC por la caja rota (100) y cobro de lo que queda (100). B: entregado y cobrado entero (200).
+        // La NC toma la fila de la caja y recién después el número del recibo; un cobro solo toma el número
+        // del recibo y recién después la fila de la caja: si se cruzan, Postgres corta una con 40P01.
+        const marcaA = () =>
+          marcar(paradaDe(idA), {
+            resultado: "ENTREGADO_PARCIAL",
+            renglones: [{ detalleId, cantidadEntregada: 1, motivo: "ROTURA" }],
+            cobro: efectivo(100),
+          });
+        const marcaB = () => marcar(paradaDe(idB), { resultado: "ENTREGADO", cobro: efectivo(200) });
+        const res = await Promise.all([marcaA(), marcaB()]);
+        anotar(`9g parcial con NC y cobro contra entregado con cobro: A=${res[0].status} (${res[0].ms} ms), B=${res[1].status} (${res[1].ms} ms)`);
+
+        // Un perdedor solo puede ser un 409 de concurrencia (deadlock o lock vencido), nunca un 500 ni algo a medias
+        for (const [r, nombre] of [[res[0], "A"], [res[1], "B"]] as const) {
+          if (!r.ok) {
+            expect(r.status, `${nombre}: ${JSON.stringify(r.body)}`).toBe(409);
+            expect(r.body?.error?.details?.motivo, `${nombre}: ${JSON.stringify(r.body)}`).toBe("CONCURRENCIA");
+            anotar(`9g ${nombre} perdió por concurrencia (deadlock o lock vencido): ${JSON.stringify(r.body?.error?.message)}`);
+          }
+        }
+        const [aOk, bOk] = [res[0].ok, res[1].ok];
+
+        // Lo que quedó es de las que salieron bien y nada más
+        const parA = await paradaFila(paradaDe(idA));
+        const parB = await paradaFila(paradaDe(idB));
+        expect(parA.Resultado).toBe(aOk ? "ENTREGADO_PARCIAL" : "PENDIENTE");
+        expect(parB.Resultado).toBe(bOk ? "ENTREGADO" : "PENDIENTE");
+        expect((await pedidoDe(idA)).Estado).toBe(aOk ? "ENTREGADO_PARCIAL" : "EN_REPARTO");
+        expect((await pedidoDe(idB)).Estado).toBe(bOk ? "ENTREGADO" : "EN_REPARTO");
+        expect(await contarNC()).toBe(aOk ? 1 : 0);
+        expect(await contarBajas()).toBe(aOk ? 1 : 0);
+        expect((await cobrosDeFactura(facturas[0])).cantidad).toBe(aOk ? 1 : 0);
+        expect((await cobrosDeFactura(facturas[1])).cantidad).toBe(bOk ? 1 : 0);
+        expect(await contarRecibos()).toBe(Number(aOk) + Number(bOk));
+        expect(Number((await cajaFila(cajaId)).TotalEntradaEfectivo)).toBe((aOk ? 100 : 0) + (bOk ? 200 : 0));
+        // La baja y la NC se anulan en el stock: (stock 4 de sobrante) en cualquier caso
+        expect(await estadoStock()).toEqual({ stock: 4, reservada: 0, disponible: 4 });
+        expect((await cargaFila(repartoId)).Estado).toBe(aOk && bOk ? "CERRADO" : "EN_CURSO");
+
+        // Las que no salieron se pueden marcar de nuevo, una detrás de otra, y todo queda entero
+        if (!aOk) {
+          const otra = await marcaA();
+          expect(otra.ok, JSON.stringify(otra.body)).toBe(true);
+        }
+        if (!bOk) {
+          const otra = await marcaB();
+          expect(otra.ok, JSON.stringify(otra.body)).toBe(true);
+        }
+        expect(await contarNC()).toBe(1);
+        expect(await contarBajas()).toBe(1);
+        expect(await contarRecibos()).toBe(2);
+        expect(await cobrosDeFactura(facturas[0])).toEqual({ cantidad: 1, total: 100 });
+        expect(await cobrosDeFactura(facturas[1])).toEqual({ cantidad: 1, total: 200 });
+        expect(Number((await cajaFila(cajaId)).TotalEntradaEfectivo)).toBe(300);
+        expect(await aCobrar(idA)).toBe(0);
+        expect(await aCobrar(idB)).toBe(0);
+        expect((await cargaFila(repartoId)).Estado).toBe("CERRADO");
       });
     });
   },

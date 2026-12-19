@@ -12,11 +12,17 @@ export type DbDepositoEnUso = Pick<Prisma.TransactionClient, "pedidoB2B" | "sucu
 
 /**
  * Estados finales de un pedido. Un pedido está **abierto** si no está en uno de
- * estos, así los estados que sumen otras specs (`ENTREGADO`, `ENTREGADO_PARCIAL`,
- * `ANULADO`: specs 9 y 19) quedan abiertos o cerrados sin tocar esta regla: al
- * sumarlos al enum, se agregan acá.
+ * estos: `EN_REVISION`, `PENDIENTE`, `FACTURADO`, `EN_REPARTO` y `NO_ENTREGADO`
+ * (este último vuelve a salir) siguen abiertos. Los estados que sumen otras specs
+ * se agregan acá según sean finales o no (SPEC-PROV-008, spec 11).
  */
-export const ESTADOS_PEDIDO_CERRADOS: EstadoPedidoB2B[] = ["CANCELADO", "RECHAZADO"];
+export const ESTADOS_PEDIDO_CERRADOS: EstadoPedidoB2B[] = [
+  "CANCELADO",
+  "RECHAZADO",
+  "ENTREGADO",
+  "ENTREGADO_PARCIAL",
+  "ANULADO",
+];
 
 /** D16: texto al intentar dar de baja la sucursal que es el depósito de pedidos. */
 export const MENSAJE_DEPOSITO_NO_SE_DESACTIVA =
@@ -36,7 +42,7 @@ export function mensajeDepositoEnUso(
 
 export type DepositoEnUso = {
   enUso: boolean;
-  /** Pedidos abiertos (`EN_REVISION` o `PENDIENTE`, y los que sumen otras specs). */
+  /** Pedidos abiertos (los que no están en `ESTADOS_PEDIDO_CERRADOS`). */
   pedidosAbiertos: number;
   /** Texto de D16 para el perfil; solo si `enUso`. */
   mensaje?: string;

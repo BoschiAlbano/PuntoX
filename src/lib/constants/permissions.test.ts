@@ -36,6 +36,7 @@ describe("permisos por tipo de comercio", () => {
       d.module !== "vinculos" &&
       d.module !== "publicaciones" &&
       d.module !== "pedidos_b2b" &&
+      d.module !== "entregas" &&
       d.module !== "reparto" &&
       d.module !== "marketplace",
   ) as DefinicionPermiso[];
@@ -112,6 +113,22 @@ describe("permisos por tipo de comercio", () => {
     );
   });
 
+  it("D14: entregas es solo del proveedor, con page/get/set", () => {
+    expect(PERMISSION_DEFINITIONS.ENTREGAS).toMatchObject({
+      module: "entregas",
+      label: "Entregas",
+      page: "entregas:page",
+      get: "entregas:get",
+      set: "entregas:set",
+      tipos: ["PROVEEDOR"],
+    });
+    expect(GET_PERMISSIONS.ENTREGAS).toBe("entregas:get");
+    expect(SET_PERMISSIONS.ENTREGAS).toBe("entregas:set");
+    expect(ALL_PERMISSIONS).toEqual(
+      expect.arrayContaining(["entregas:page", "entregas:get", "entregas:set"]),
+    );
+  });
+
   it("D10/PD7: reparto es solo del proveedor, con page/get/set", () => {
     expect(PERMISSION_DEFINITIONS.REPARTO).toMatchObject({
       module: "reparto",
@@ -141,26 +158,33 @@ describe("permisos por tipo de comercio", () => {
     expect(claves).not.toContain("pedidos_b2b:page");
     expect(claves).not.toContain("pedidos_b2b:get");
     expect(claves).not.toContain("pedidos_b2b:set");
+    expect(claves).not.toContain("entregas:page");
+    expect(claves).not.toContain("entregas:get");
+    expect(claves).not.toContain("entregas:set");
     expect(claves).not.toContain("reparto:page");
     expect(claves).not.toContain("reparto:get");
     expect(claves).not.toContain("reparto:set");
     expect(claves).toEqual(expect.arrayContaining(["marketplace:page", "marketplace:get", "marketplace:set"]));
   });
 
-  it("el proveedor obtiene los 16 módulos de siempre más vinculos, publicaciones, pedidos_b2b y reparto, y nada de marketplace", () => {
+  it("el proveedor obtiene los 16 módulos de siempre más vinculos, publicaciones, pedidos_b2b, entregas y reparto, y nada de marketplace", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
     expect(modulos).toEqual([
       ...COMUNES.map((m) => m.module),
       "vinculos",
       "publicaciones",
       "pedidos_b2b",
+      "entregas",
       "reparto",
     ]);
-    expect(modulos).toHaveLength(20);
+    expect(modulos).toHaveLength(21);
     const claves = clavesDeTipo("PROVEEDOR");
-    expect(claves).toHaveLength(57);
+    expect(claves).toHaveLength(60);
     expect(claves).toEqual(
       expect.arrayContaining([
+        "entregas:page",
+        "entregas:get",
+        "entregas:set",
         "reparto:page",
         "reparto:get",
         "reparto:set",

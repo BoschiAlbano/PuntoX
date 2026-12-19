@@ -40,10 +40,12 @@ describe("depositoEnUso", () => {
     expect(count.mock.calls[0][0].where).toEqual({
       ProveedorTenantId: 7n,
       DepositoId: 3n,
-      Estado: { notIn: ["CANCELADO", "RECHAZADO"] },
+      Estado: { notIn: ["CANCELADO", "RECHAZADO", "ENTREGADO", "ENTREGADO_PARCIAL", "ANULADO"] },
     });
-    // EN_REVISION y PENDIENTE quedan abiertos; CANCELADO y RECHAZADO, cerrados.
-    expect(ESTADOS_PEDIDO_CERRADOS).toEqual(["CANCELADO", "RECHAZADO"]);
+    // EN_REVISION, PENDIENTE, FACTURADO, EN_REPARTO y NO_ENTREGADO quedan abiertos; los finales, cerrados.
+    expect(ESTADOS_PEDIDO_CERRADOS).toEqual(["CANCELADO", "RECHAZADO", "ENTREGADO", "ENTREGADO_PARCIAL", "ANULADO"]);
+    expect(ESTADOS_PEDIDO_CERRADOS).not.toContain("EN_REPARTO");
+    expect(ESTADOS_PEDIDO_CERRADOS).not.toContain("NO_ENTREGADO");
     expect(ESTADOS_PEDIDO_CERRADOS).not.toContain("EN_REVISION");
     expect(ESTADOS_PEDIDO_CERRADOS).not.toContain("PENDIENTE");
     expect(findFirst.mock.calls[0][0].where).toEqual({ Id: 3n, TenantId: 7n });

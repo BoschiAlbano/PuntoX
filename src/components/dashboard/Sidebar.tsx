@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo, memo, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { PackageCheck } from "lucide-react";
 import { SucursalSelector } from "@/components/sucursal";
 import {
   SidebarBrand,
@@ -135,6 +136,13 @@ const menuSections: MenuSection[] = [
         ),
         label: "Pedidos",
         href: "/portal-proveedor/pedidos",
+      },
+      {
+        // Con su propio permiso de página `entregas:page` (SPEC-PROV-008, D14).
+        // Va entre Pedidos y Reparto, como el flujo: pedido → entrega → reparto.
+        icon: <PackageCheck className="w-5 h-5" strokeWidth={2} />,
+        label: "Entregas",
+        href: "/portal-proveedor/entregas",
       },
       {
         // Con su propio permiso de página `reparto:page` (SPEC-PROV-007, D10)

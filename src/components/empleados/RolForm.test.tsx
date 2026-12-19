@@ -157,6 +157,7 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
           d.module !== "vinculos" &&
           d.module !== "publicaciones" &&
           d.module !== "pedidos_b2b" &&
+          d.module !== "entregas" &&
           d.module !== "reparto",
       )
       .map((d) => d.label);
@@ -167,6 +168,7 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
     expect(screen.queryByText("Vínculos comerciales")).not.toBeInTheDocument();
     expect(screen.queryByText("Publicaciones")).not.toBeInTheDocument();
     expect(screen.queryByText("Pedidos")).not.toBeInTheDocument();
+    expect(screen.queryByText("Entregas")).not.toBeInTheDocument();
     expect(screen.queryByText("Reparto")).not.toBeInTheDocument();
   });
 
@@ -188,6 +190,7 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
     expect(screen.getByText("Vínculos comerciales")).toBeInTheDocument();
     expect(screen.getByText("Publicaciones")).toBeInTheDocument();
     expect(screen.getByText("Pedidos")).toBeInTheDocument();
+    expect(screen.getByText("Entregas")).toBeInTheDocument();
     expect(screen.getByText("Reparto")).toBeInTheDocument();
     expect(screen.queryByText("Marketplace")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Módulo ficticio: Escribir" }));

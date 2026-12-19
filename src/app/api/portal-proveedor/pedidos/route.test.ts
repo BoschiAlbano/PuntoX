@@ -22,6 +22,7 @@ import { datosParaVenta } from "@/lib/pedidos/facturarPedido";
 import { volverAReservar } from "@/lib/pedidos/vencimiento";
 import { nombreDelProveedor } from "@/lib/pedidos/carrito";
 import { obtenerEnlaceVigente } from "@/lib/comprobantes/enlaces";
+import { leerMovimientosCtaCte, type MovimientoCtaCte } from "@/lib/cuentaCorriente";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
@@ -39,6 +40,11 @@ vi.mock("@/lib/pedidos/crearPedido", () => ({
 vi.mock("@/lib/pedidos/vencimiento", () => ({ volverAReservar: vi.fn() }));
 vi.mock("@/lib/pedidos/carrito", () => ({ nombreDelProveedor: vi.fn() }));
 vi.mock("@/lib/comprobantes/enlaces", () => ({ obtenerEnlaceVigente: vi.fn() }));
+// El estado de pago es real: solo se mockea la lectura de los movimientos de cuenta corriente
+vi.mock("@/lib/cuentaCorriente/movimientos", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/cuentaCorriente/movimientos")>()),
+  leerMovimientosCtaCte: vi.fn(),
+}));
 // Los textos y la URL son reales; solo se mockea lo que lee la base
 vi.mock("@/lib/pedidos/facturarPedido", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/pedidos/facturarPedido")>()),
@@ -196,6 +202,7 @@ beforeEach(() => {
   sesion();
   vi.mocked(nombreDelProveedor).mockResolvedValue("Distribuidora Norte");
   vi.mocked(obtenerEnlaceVigente).mockResolvedValue(null);
+  vi.mocked(leerMovimientosCtaCte).mockResolvedValue(new Map());
 });
 
 describe("GET /api/portal-proveedor/pedidos: sesión y permisos", () => {
@@ -314,7 +321,7 @@ describe("GET /api/portal-proveedor/pedidos: bandeja", () => {
   });
 
   it.each([
-    ["estado inválido", "?estado=ENTREGADO"],
+    ["estado inválido", "?estado=INVENTADO"],
     ["porVencerHoy inválido", "?porVencerHoy=quizas"],
     ["paraVenta inválido", "?Id=11&paraVenta=1"],
     ["origen inválido", "?origen=OTRO"],
@@ -583,9 +590,84 @@ describe("GET /api/portal-proveedor/pedidos?Id=: venta y reserva (SPEC-PROV-006)
       facturadoPor: "Lucía Gómez",
       link: "http://localhost/c/abcdefghijklmnopqrstuv",
       facturaPendiente: false,
+      pago: { estado: "PAGADA", pendiente: 0 },
     });
     // Solo lee el link del comprobante de este proveedor: nunca crea uno
     expect(obtenerEnlaceVigente).toHaveBeenCalledWith(8n, T);
+  });
+
+  describe("estado de pago de la factura (SPEC-PROV-008, D10)", () => {
+    const FACTURA = 8;
+    const debe = (monto: number): MovimientoCtaCte => ({
+      comprobanteId: FACTURA,
+      fecha: new Date("2026-12-16T15:00:00Z"),
+      tipo: "DEBE",
+      monto,
+      vencimiento: null,
+    });
+    const cobro = (monto: number): MovimientoCtaCte => ({
+      comprobanteId: 900,
+      fecha: new Date("2026-12-17T15:00:00Z"),
+      tipo: "HABER",
+      monto,
+      vencimiento: null,
+      facturaImputadaId: FACTURA,
+    });
+    // El cliente del pedido es la persona 40 (`fila`)
+    const conMovimientos = (movimientos: MovimientoCtaCte[]) =>
+      vi.mocked(leerMovimientosCtaCte).mockResolvedValue(new Map([["40", movimientos]]));
+
+    beforeEach(() => {
+      db.pedidoB2B.findFirst.mockResolvedValue(facturado());
+      db.usuario.findMany.mockResolvedValue(usuarios);
+    });
+
+    it("pagada: el cobro cubre la factura", async () => {
+      conMovimientos([debe(11800), cobro(11800)]);
+      const b = await (await GET(get("?Id=11"))).json();
+      expect(b.venta.pago).toEqual({ estado: "PAGADA", pendiente: 0 });
+    });
+
+    it("parcial: dice cuánto falta", async () => {
+      conMovimientos([debe(11800), cobro(5000)]);
+      const b = await (await GET(get("?Id=11"))).json();
+      expect(b.venta.pago).toEqual({ estado: "PARCIAL", pendiente: 6800 });
+    });
+
+    it("pendiente: nada cobrado", async () => {
+      conMovimientos([debe(11800)]);
+      const b = await (await GET(get("?Id=11"))).json();
+      expect(b.venta.pago).toEqual({ estado: "PENDIENTE", pendiente: 11800 });
+    });
+
+    it("pago anticipado o cobrado al facturar (sin parte en cuenta corriente): Pagada", async () => {
+      db.pedidoB2B.findFirst.mockResolvedValue(facturado({ CondicionPago: "ANTICIPADO" }));
+      const b = await (await GET(get("?Id=11"))).json();
+      expect(b.venta.pago).toEqual({ estado: "PAGADA", pendiente: 0 });
+    });
+
+    it("lee solo la cuenta corriente del proveedor de la sesión y del cliente del pedido", async () => {
+      conMovimientos([debe(11800)]);
+      await GET(get("?Id=11&tenantId=1&clienteId=99"));
+      expect(leerMovimientosCtaCte).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(leerMovimientosCtaCte).mock.calls[0].slice(1)).toEqual([T, [40n]]);
+    });
+
+    it("sin factura no hay estado de pago y no se lee la cuenta corriente", async () => {
+      db.pedidoB2B.findFirst.mockResolvedValue(detalle());
+      const b = await (await GET(get("?Id=11"))).json();
+      expect(b.venta).toBeNull();
+      expect(leerMovimientosCtaCte).not.toHaveBeenCalled();
+    });
+
+    it("una factura dada de baja no informa estado de pago", async () => {
+      db.pedidoB2B.findFirst.mockResolvedValue(
+        facturado({ ComprobanteVenta: comprobante({ EstaEliminado: true }) }),
+      );
+      const b = await (await GET(get("?Id=11"))).json();
+      expect(b.venta.pago).toBeNull();
+      expect(leerMovimientosCtaCte).not.toHaveBeenCalled();
+    });
   });
 
   it("lo facturado frente a lo pedido, con el renglón agregado marcado", async () => {

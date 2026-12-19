@@ -697,8 +697,11 @@ async function filaEnLaBandeja(
   await proveedor.goto("/portal-proveedor/pedidos");
   const tab = proveedor.getByRole("tab", { name: new RegExp(`^${pestana}`) });
   await expect(tab).toBeVisible({ timeout: 30000 });
-  await tab.click();
-  await expect(tab).toHaveAttribute("aria-selected", "true");
+  // Con el servidor de desarrollo lento, un clic antes de hidratar la pantalla se pierde: se reintenta.
+  await expect(async () => {
+    if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true", { timeout: 3000 });
+  }).toPass({ timeout: 30000 });
   const buscador = proveedor
     .getByPlaceholder(/Buscar por número/)
     .filter({ visible: true })
@@ -1123,6 +1126,417 @@ async function armarCarritoDeGalletitas() {
   return seccion;
 }
 
+// ── Helpers de las entregas y la hoja de carga (SPEC-PROV-008, D23) ──────────
+
+const URL_ENTREGAS = "/api/portal-proveedor/entregas";
+const URL_CARGAS = `${URL_ENTREGAS}/cargas`;
+const URL_PARADAS = `${URL_ENTREGAS}/paradas`;
+const URL_LOCAL = `${URL_ENTREGAS}/local`;
+const URL_PEDIDOS_PROVEEDOR = "/api/portal-proveedor/pedidos";
+const URL_CTA_CTE = "/api/CtaCteCliente";
+/** Valores de `TIPO_COMPROBANTE_VENTA` y `TIPO_PAGO` (src/lib/constants/comprobantes.ts). */
+const FACTURA_B = 2;
+const PAGO_EFECTIVO = 1;
+const PAGO_CUENTA_CORRIENTE = 4;
+/** El pedido de la fase paga contra entrega: el cliente de la tienda no tiene la cuenta corriente activada. */
+const CONDICION_E2E = "CONTRA_ENTREGA";
+const VEHICULO_E2E = "Camioneta E2E";
+const CHOFER_E2E = "Chofer E2E";
+const MOTIVO_LIMPIEZA = "Limpieza E2E";
+
+/** `$12.400` o `$12.400,50`, como `formatearPesos()` de las pantallas. */
+function pesos(valor: number): string {
+  const centavos = Math.round(Math.abs(valor) * 100);
+  const enteros = Math.floor(centavos / 100);
+  const resto = centavos % 100;
+  const miles = String(enteros).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `${valor < 0 && centavos > 0 ? "-" : ""}$${miles}${resto ? `,${String(resto).padStart(2, "0")}` : ""}`;
+}
+
+const redondear2 = (n: number) => Math.round(n * 100) / 100;
+
+type EstadoPagoApi = { estado: "PAGADA" | "PARCIAL" | "PENDIENTE"; pendiente: number };
+
+/** Lo que usan los pasos del detalle de un pedido del proveedor (`GET /api/portal-proveedor/pedidos?Id=`). */
+type PedidoEntregaApi = {
+  id: number;
+  estado: string;
+  condicionPago: string;
+  venta: { comprobanteId: number; total: number; pago: EstadoPagoApi | null } | null;
+  lineaDeTiempo: { accion: string; texto: string; detalle: string | null }[];
+};
+
+/** El detalle de un pedido para la tienda (`GET /api/marketplace/pedidos?Id=`): estado y estado de pago. */
+type PedidoTiendaEntregaApi = {
+  estado: string;
+  estadoTexto: string;
+  factura: { total: number; pago: EstadoPagoApi | null } | null;
+  lineaDeTiempo: { accion: string; texto: string; detalle: string | null }[];
+};
+
+type ParadaApi = {
+  paradaId: number;
+  orden: number;
+  pedido: { id: number; numero: string };
+  resultado: "PENDIENTE" | "ENTREGADO" | "ENTREGADO_PARCIAL" | "NO_ENTREGADO";
+  condicionPago: string;
+  montoACobrar: number;
+  renglones: { detalleId: number; descripcion: string; cantidadFacturada: number }[];
+};
+
+type DetalleCargaApi = {
+  carga: { id: number; numero: number; estado: "ARMADO" | "EN_CURSO" | "CERRADO" };
+  totalPorArticulo: { descripcion: string; cantidad: number; unidad: string }[];
+  paradas: ParadaApi[];
+};
+
+type FilaParaEntregarApi = {
+  pedidoId: number;
+  numero: string;
+  estado: string;
+  condicionPago: string;
+  montoACobrar: number;
+};
+
+/** Lo que responden `PATCH …/paradas` y `POST …/local`. */
+type ResultadoEntregaApi = {
+  paradaId: number | null;
+  pedidoId: number;
+  estadoPedido: string;
+  notaCredito: { id: number; numero: number; total: number; esDevolucion: boolean } | null;
+  cobro: { aplicado: number; excedente: number } | null;
+  pendientes: unknown[];
+  bajas: number;
+  cargaCerrada: boolean;
+};
+
+type CtaCteApi = {
+  resumen: { saldo: number; vencido: number };
+  facturasPendientes: { id: number; pendiente: number }[];
+};
+
+/** Lo que había antes de las entregas, para dejar todo como estaba (null = sin empezar o ya restaurado). */
+let entregasOriginales: {
+  stock: { galletitas: number; alfajor: number };
+  permiteRetiro: boolean;
+  aceptaContraEntrega: boolean;
+} | null = null;
+/** La persona cliente del proveedor que representa a la tienda E2E (el vínculo la guarda). */
+let clienteDeLaTiendaId: number | null = null;
+
+/** Id del cliente de la tienda E2E en el proveedor, del vínculo aprobado (lectura por Prisma). */
+async function clienteDeLaTienda(): Promise<number> {
+  if (clienteDeLaTiendaId !== null) return clienteDeLaTiendaId;
+  const id = await conPrisma(async (prisma) => {
+    const vinculo = await prisma.vinculoComercial.findFirst({
+      where: {
+        Estado: "APROBADO",
+        ProveedorTenant: { Nombre: E2E_PROVEEDOR.tenantName },
+        TiendaTenant: { Nombre: E2E_TENANT.tenantName },
+      },
+      select: { PersonaClienteId: true },
+    });
+    return vinculo?.PersonaClienteId ?? null;
+  });
+  expect(id, "el vínculo aprobado tiene que tener su cliente en el proveedor").not.toBeNull();
+  clienteDeLaTiendaId = Number(id);
+  return clienteDeLaTiendaId;
+}
+
+async function leerPerfilEntregas() {
+  const { perfil } = await jsonOk<{
+    perfil: { depositoPedidosId: number | null; permiteRetiro: boolean; aceptaContraEntrega: boolean };
+  }>(await proveedor.request.get("/api/portal-proveedor/perfil"));
+  if (depositoPedidosId === null) depositoPedidosId = perfil.depositoPedidosId;
+  return perfil;
+}
+
+/** Header de la sucursal activa: las operaciones de caja y stock son del depósito de pedidos. */
+const headerDeposito = () => ({ "x-sucursal-id": String(depositoPedidosId) });
+
+/** Artículo del POS del proveedor (id, código, IVA y costo) por su código de barras. */
+async function articuloDelPos(barras: string) {
+  const { data } = await jsonOk<{
+    data: {
+      Id: number;
+      Codigo: number;
+      CodigoBarra: string;
+      Descripcion: string;
+      Iva: { Porcentaje: number | string } | null;
+      PrecioCosto: number;
+    }[];
+  }>(
+    await proveedor.request.get(`/api/ventas/productos?q=${encodeURIComponent(barras)}&limit=5`, {
+      headers: headerDeposito(),
+    }),
+  );
+  const a = data.find((x) => x.CodigoBarra === barras);
+  expect(a, `falta el artículo ${barras}`).toBeTruthy();
+  return {
+    id: a!.Id,
+    codigo: String(a!.Codigo),
+    descripcion: a!.Descripcion,
+    iva: Number(a!.Iva?.Porcentaje ?? 0),
+    costo: Number(a!.PrecioCosto ?? 0),
+  };
+}
+
+/**
+ * La tienda E2E envía un pedido por la misma API que usa su carrito (valida el carrito y manda lo que
+ * el servidor ofrece): contra entrega, con reparto o retiro. Tiene que quedar Pendiente (con reserva).
+ */
+async function enviarPedidoDeLaTienda(
+  lineas: { barras: string; cantidad: number }[],
+  formaEntrega: "REPARTO" | "RETIRO",
+): Promise<PedidoEnviado> {
+  entregaTienda ??= await leerEntregaDeLaTienda();
+  const renglones = [];
+  for (const l of lineas) {
+    renglones.push({ articuloId: (await articuloDelPos(l.barras)).id, cantidad: l.cantidad });
+  }
+  const proveedorId = entregaTienda.proveedorTenantId;
+  const validado = await jsonOk<{
+    puedeEnviar: boolean;
+    motivoNoEnviar: string | null;
+    condicionesPago: string[];
+    sucursalEntregaId: number | null;
+    ofreceRetiro: boolean;
+  }>(await tienda.request.post("/api/marketplace/carrito/validar", { data: { proveedorId, renglones, formaEntrega } }));
+  expect(validado.puedeEnviar, `el carrito no se puede enviar: ${validado.motivoNoEnviar}`).toBe(true);
+  expect(validado.condicionesPago, "el proveedor tiene que aceptar contra entrega").toContain(CONDICION_E2E);
+  expect(validado.sucursalEntregaId, "la tienda necesita su sucursal de entrega").not.toBeNull();
+  if (formaEntrega === "RETIRO") expect(validado.ofreceRetiro, "el proveedor tiene que ofrecer retiro").toBe(true);
+
+  const { pedido } = await jsonOk<{ pedido: PedidoEnviado }>(
+    await tienda.request.post("/api/marketplace/pedidos", {
+      data: {
+        proveedorId,
+        renglones,
+        condicionPago: CONDICION_E2E,
+        sucursalEntregaId: validado.sucursalEntregaId,
+        formaEntrega,
+      },
+    }),
+  );
+  expect(pedido.numeroTexto).toMatch(/^PED-\d{6}$/);
+  expect(pedido.estado, `el pedido ${pedido.numeroTexto} tiene que quedar Pendiente (con reserva)`).toBe("PENDIENTE");
+  return pedido;
+}
+
+/**
+ * El proveedor factura el pedido con el mismo camino que el POS en modo pedido: lee lo que el POS
+ * precarga (`?paraVenta=true`), manda la venta con `pedidoB2BId` desde el depósito del pedido, con la
+ * condición del pedido (cuenta corriente por el total) y, si quiere, artículos agregados al facturar.
+ */
+async function facturarPedidoDelProveedor(
+  pedido: PedidoEnviado,
+  agregados: { barras: string; cantidad: number; precio: number }[] = [],
+) {
+  await leerPerfilEntregas();
+  const datos = await jsonOk<{
+    pedido: { facturable: boolean; condicionPago: string };
+    cliente: { id: number };
+    deposito: { id: number };
+    renglones: { articuloId: number; cantidadPedida: number; precioUnitario: number }[];
+  }>(await proveedor.request.get(`${URL_PEDIDOS_PROVEEDOR}?Id=${pedido.id}&paraVenta=true`));
+  expect(datos.pedido.facturable, `${pedido.numeroTexto} tiene que estar para facturar`).toBe(true);
+  expect(datos.pedido.condicionPago).toBe(CONDICION_E2E);
+  expect(datos.deposito.id).toBe(depositoPedidosId);
+  clienteDeLaTiendaId = datos.cliente.id;
+
+  const porArticulo = new Map<number, Awaited<ReturnType<typeof articuloDelPos>>>();
+  for (const a of ARTICULOS_PUB) {
+    const dato = await articuloDelPos(a.barras);
+    porArticulo.set(dato.id, dato);
+  }
+  const lineas = [
+    ...datos.renglones.map((r) => ({ articuloId: r.articuloId, cantidad: r.cantidadPedida, precio: r.precioUnitario })),
+    ...(await Promise.all(
+      agregados.map(async (a) => ({
+        articuloId: (await articuloDelPos(a.barras)).id,
+        cantidad: a.cantidad,
+        precio: a.precio,
+      })),
+    )),
+  ];
+  const detalles = lineas.map((l) => {
+    const dato = porArticulo.get(l.articuloId);
+    expect(dato, `falta el artículo ${l.articuloId}`).toBeTruthy();
+    return {
+      articuloId: l.articuloId,
+      codigo: dato!.codigo,
+      descripcion: dato!.descripcion,
+      cantidad: l.cantidad,
+      precio: l.precio,
+      iva: dato!.iva,
+      subtotal: redondear2(l.precio * l.cantidad),
+      costo: dato!.costo,
+    };
+  });
+  const total = redondear2(detalles.reduce((acc, d) => acc + d.subtotal, 0));
+
+  const venta = await jsonOk<{
+    comprobante: { id: number; total: number; fiscal?: { estadoVisible: string } };
+    pedidoB2B: { id: number };
+  }>(
+    await proveedor.request.post("/api/comprobantes", {
+      headers: headerDeposito(),
+      data: {
+        tipoComprobante: FACTURA_B,
+        clienteId: datos.cliente.id,
+        detalles,
+        formasPago: [{ tipoPago: PAGO_CUENTA_CORRIENTE, monto: total }],
+        descuento: 0,
+        fecha: new Date().toISOString(),
+        pedidoB2BId: pedido.id,
+      },
+    }),
+  );
+  expect(venta.pedidoB2B.id).toBe(pedido.id);
+  expect(venta.comprobante.total).toBeCloseTo(total, 2);
+  expect(venta.comprobante.fiscal?.estadoVisible).toBe("No aplica");
+  return { comprobanteId: venta.comprobante.id, total };
+}
+
+const pedidoParaEntregas = async (id: number) =>
+  jsonOk<PedidoEntregaApi>(await proveedor.request.get(`${URL_PEDIDOS_PROVEEDOR}?Id=${id}`));
+
+const pedidoDeLaTiendaParaEntregas = async (id: number) =>
+  jsonOk<PedidoTiendaEntregaApi>(await tienda.request.get(`/api/marketplace/pedidos?Id=${id}`));
+
+const detalleDeLaCarga = async (id: number) =>
+  jsonOk<DetalleCargaApi>(await proveedor.request.get(`${URL_CARGAS}?Id=${id}`));
+
+/** La cuenta corriente de la tienda en el proveedor (saldo, vencido y facturas con algo pendiente). */
+async function leerCtaCteDeLaTienda(): Promise<CtaCteApi> {
+  return jsonOk<CtaCteApi>(
+    await proveedor.request.get(`${URL_CTA_CTE}?clienteId=${await clienteDeLaTienda()}`),
+  );
+}
+
+/**
+ * Cobra por la API real de cuenta corriente (recibo en la caja abierta del depósito) lo que debe la
+ * tienda, factura por factura: un contra entrega que se entregó sin cobrar vence ese día, y a la corrida
+ * siguiente esa deuda vencida desviaría los pedidos a revisión (D7 de la spec 5).
+ */
+async function cobrarLoQueDebeLaTienda(facturaIds?: number[]): Promise<number> {
+  const clienteId = await clienteDeLaTienda();
+  const { facturasPendientes } = await leerCtaCteDeLaTienda();
+  let cobradas = 0;
+  for (const f of facturasPendientes) {
+    if (f.pendiente <= 0 || (facturaIds && !facturaIds.includes(f.id))) continue;
+    const r = await proveedor.request.post(URL_CTA_CTE, {
+      headers: headerDeposito(),
+      data: {
+        clienteId,
+        monto: f.pendiente,
+        formasPago: [{ tipoPago: PAGO_EFECTIVO, monto: f.pendiente }],
+        facturaImputadaId: f.id,
+      },
+    });
+    expect(r.ok(), `cobro de la factura ${f.id}: ${r.status()} ${await r.text()}`).toBe(true);
+    cobradas++;
+  }
+  return cobradas;
+}
+
+/**
+ * Cierra las cargas abiertas de corridas anteriores: una armada sale y a las paradas pendientes de una en
+ * curso se las marca "No entregado" (sin cobro ni NC), con lo que la carga se cierra sola y los pedidos
+ * vuelven a "Para entregar".
+ */
+async function cerrarCargasAbiertasDeLaFase(): Promise<number> {
+  const { data } = await jsonOk<{ data: { id: number; estado: string; paradas: number }[] }>(
+    await proveedor.request.get(`${URL_CARGAS}?estado=ARMADO,EN_CURSO&limit=100`),
+  );
+  let cerradas = 0;
+  for (const carga of data) {
+    if (carga.paradas === 0) continue; // una armada vacía no tiene nada que cerrar
+    if (carga.estado === "ARMADO") {
+      const salio = await proveedor.request.patch(URL_CARGAS, { data: { id: carga.id, accion: "SALIR" } });
+      expect(salio.status(), await salio.text()).toBe(200);
+    }
+    const { paradas } = await detalleDeLaCarga(carga.id);
+    for (const p of paradas.filter((x) => x.resultado === "PENDIENTE")) {
+      const r = await proveedor.request.patch(URL_PARADAS, {
+        data: { paradaId: p.paradaId, resultado: "NO_ENTREGADO", motivoNoEntrega: "OTRO", detalle: MOTIVO_LIMPIEZA },
+      });
+      expect(r.status(), await r.text()).toBe(200);
+    }
+    cerradas++;
+  }
+  return cerradas;
+}
+
+/**
+ * Deja "Para entregar" y "Para retirar" sin pedidos: lo que ya está cobrado se entrega en el local (no
+ * mueve plata ni stock; el POS de 14.20 cobra en efectivo y deja el pedido Facturado) y lo que debe se
+ * anula, con la NC por el total (la deuda baja y el stock vuelve). Devuelve cuántos pedidos tocó.
+ */
+async function vaciarParaEntregar(): Promise<number> {
+  let tocados = 0;
+  for (const formaEntrega of ["REPARTO", "RETIRO"] as const) {
+    for (let vuelta = 0; vuelta < 10; vuelta++) {
+      const { data } = await jsonOk<{ data: FilaParaEntregarApi[] }>(
+        await proveedor.request.get(`${URL_ENTREGAS}?formaEntrega=${formaEntrega}&limit=100`),
+      );
+      if (data.length === 0) break;
+      for (const p of data) {
+        const r =
+          p.montoACobrar > 0
+            ? await proveedor.request.patch(URL_PEDIDOS_PROVEEDOR, {
+                headers: headerDeposito(),
+                data: { id: p.pedidoId, accion: "ANULAR", motivo: MOTIVO_LIMPIEZA },
+              })
+            : await proveedor.request.post(URL_LOCAL, {
+                data: { pedidoId: p.pedidoId, resultado: "ENTREGADO", retiroNombre: MOTIVO_LIMPIEZA },
+              });
+        expect(r.status(), `${p.numero}: ${await r.text()}`).toBe(200);
+        tocados++;
+      }
+    }
+  }
+  return tocados;
+}
+
+/** Sin cargas abiertas con paradas pendientes ni pedidos para entregar, para retirar o en reparto. */
+async function hayEntregasAbiertas(): Promise<{ cargas: number; pedidos: number }> {
+  const cargas = await jsonOk<{ data: { id: number; paradas: number; pendientes: number }[] }>(
+    await proveedor.request.get(`${URL_CARGAS}?estado=ARMADO,EN_CURSO&limit=100`),
+  );
+  const pedidos = await jsonOk<{ pagination: { total: number } }>(
+    await proveedor.request.get(`${URL_PEDIDOS_PROVEEDOR}?estado=FACTURADO,EN_REPARTO,NO_ENTREGADO&limit=1`),
+  );
+  return {
+    cargas: cargas.data.filter((c) => c.paradas > 0).length,
+    pedidos: pedidos.pagination.total,
+  };
+}
+
+/**
+ * Deja las entregas como estaban (a prueba de corridas cortadas): sin cargas abiertas ni pedidos para
+ * entregar, la deuda de la tienda cobrada, el stock de los dos artículos y la configuración de pedidos
+ * (retiro y contra entrega) como antes. No toca la caja: la cierra `cerrarCajaSiLaAbrioLaFase()`.
+ */
+async function restaurarEntregas() {
+  if (!entregasOriginales) return;
+  await cerrarCargasAbiertasDeLaFase();
+  await vaciarParaEntregar();
+  await cobrarLoQueDebeLaTienda();
+  const { stock, permiteRetiro, aceptaContraEntrega } = entregasOriginales;
+  await leerPerfilEntregas();
+  await fijarStock(GALLETITAS.barras, stock.galletitas);
+  await fijarStock(ALFAJOR.barras, stock.alfajor);
+  const perfil = await leerPerfilEntregas();
+  if (perfil.permiteRetiro !== permiteRetiro || perfil.aceptaContraEntrega !== aceptaContraEntrega) {
+    const r = await proveedor.request.patch("/api/portal-proveedor/perfil", {
+      data: { permiteRetiro, aceptaContraEntrega },
+    });
+    expect(r.status(), await r.text()).toBe(200);
+  }
+  entregasOriginales = null;
+}
+
 // ── La fase ──────────────────────────────────────────────────────────────────
 
 test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
@@ -1149,6 +1563,9 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     // SPEC-PROV-007 (D15): sin la zona de la fase, con la configuración de reparto y el retiro como estaban
     // (el resto de la fase y de la suite siguen "sin zonas", D6)
     await restaurarReparto().catch(() => {});
+    // SPEC-PROV-008 (D23): sin cargas ni pedidos para entregar, la deuda de la tienda cobrada, el stock y
+    // la configuración de retiro y contra entrega como estaban (antes de cerrar la caja, que usan la NC y el cobro)
+    await restaurarEntregas().catch(() => {});
     // SPEC-PROV-006: el stock y los días de vigencia del perfil vuelven a como estaban
     await restaurarStockDeLaVenta().catch(() => {});
     // y la caja del proveedor, si la abrió la fase y el paso de limpieza no llegó a cerrarla
@@ -3181,5 +3598,614 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     expect(pagina.repartoEnTuZona).toBeNull();
     zonaE2E = null;
     await vaciarCarrito();
+  });
+
+  // ── Entregas y hoja de carga (SPEC-PROV-008, D23) ──────────────────────────
+
+  type Factura = { comprobanteId: number; total: number };
+  let pedidoCarga1: PedidoEnviado | null = null;
+  let pedidoCarga2: PedidoEnviado | null = null;
+  let facturaCarga1: Factura | null = null;
+  let facturaCarga2: Factura | null = null;
+  let cargaE2E: { id: number; numero: number } | null = null;
+  let pedidoRetiro: PedidoEnviado | null = null;
+  let facturaRetiro: Factura | null = null;
+
+  /** Hoy en hora Argentina, "AAAA-MM-DD" (la fecha que propone "Armar carga"). */
+  const hoyArgentinaE2E = () =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
+
+  /** Mis pedidos de la tienda con la búsqueda hecha: la fila del pedido. */
+  async function filaEnMisPedidos(numeroTexto: string) {
+    await tienda.goto("/compras/marketplace/pedidos");
+    await tienda
+      .getByPlaceholder(/Buscar en esta página/)
+      .filter({ visible: true })
+      .first()
+      .fill(numeroTexto);
+    const f = fila(tienda, numeroTexto);
+    await expect(f).toBeVisible({ timeout: 30000 });
+    return f;
+  }
+
+  /** El detalle del pedido en el portal del proveedor, con su cabecera cargada. */
+  async function abrirPedidoDelProveedor(pedido: PedidoEnviado) {
+    await proveedor.goto(`/portal-proveedor/pedidos/${pedido.id}`);
+    await expect(proveedor.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({ timeout: 30000 });
+  }
+
+  /** El detalle del pedido en Mis pedidos de la tienda, con su cabecera cargada. */
+  async function abrirPedidoDeLaTienda(pedido: PedidoEnviado) {
+    await tienda.goto(`/compras/marketplace/pedidos/${pedido.id}`);
+    await expect(tienda.getByRole("heading", { name: pedido.numeroTexto })).toBeVisible({ timeout: 30000 });
+  }
+
+  /** El detalle de la carga en el portal, con su cabecera cargada. */
+  async function abrirCarga(carga: { id: number; numero: number }) {
+    await proveedor.goto(`/portal-proveedor/entregas/cargas/${carga.id}`);
+    await expect(proveedor.getByRole("heading", { name: `Carga N.º ${carga.numero}` })).toBeVisible({
+      timeout: 60000,
+    });
+  }
+
+  /** Abre la pestaña "Paradas" de la carga y devuelve la parada de ese pedido. */
+  async function paradaDelPedido(pedido: PedidoEnviado) {
+    const tab = proveedor.getByRole("tab", { name: /^Paradas/ });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    const parada = proveedor.locator('[data-testid^="parada-"]').filter({ hasText: pedido.numeroTexto });
+    await expect(parada).toBeVisible({ timeout: 30000 });
+    return parada;
+  }
+
+  test("preparación de las entregas: sin pedidos ni cargas abiertas, contra entrega y retiro ofrecidos, stock para facturar, la deuda de la tienda cobrada y la caja abierta", async () => {
+    test.setTimeout(480_000);
+
+    await restaurarEntornoDePedidos();
+    expect((await perfilDelProveedor()).revisarTodosLosPedidos).toBe(false);
+    const perfil = await leerPerfilEntregas();
+    expect(perfil.depositoPedidosId, "el proveedor necesita su depósito de pedidos").not.toBeNull();
+
+    // Stock para facturar: si una corrida anterior dejó poco, se completa a 50 y se restaura al final
+    for (const articulo of [GALLETITAS, ALFAJOR]) {
+      const stock = await stockDeArticulo(articulo.barras);
+      expect(stock.reservadas, `sin pedidos abiertos no hay reservas de ${articulo.descripcion}`).toBe(0);
+      if (stock.stock < 20) await fijarStock(articulo.barras, 50);
+    }
+    const galletitas = await stockDeArticulo(GALLETITAS.barras);
+    const alfajor = await stockDeArticulo(ALFAJOR.barras);
+    expect(galletitas.stock).toBeGreaterThanOrEqual(20);
+    expect(alfajor.stock).toBeGreaterThanOrEqual(20);
+
+    // Lo de antes, para restaurarlo (también en el `afterAll`), y la configuración que usa la fase
+    entregasOriginales = {
+      stock: { galletitas: galletitas.stock, alfajor: alfajor.stock },
+      permiteRetiro: perfil.permiteRetiro,
+      aceptaContraEntrega: perfil.aceptaContraEntrega,
+    };
+    if (!perfil.permiteRetiro || !perfil.aceptaContraEntrega) {
+      const r = await proveedor.request.patch("/api/portal-proveedor/perfil", {
+        data: { permiteRetiro: true, aceptaContraEntrega: true },
+      });
+      expect(r.status(), await r.text()).toBe(200);
+    }
+    const configurado = await leerPerfilEntregas();
+    expect(configurado).toMatchObject({ permiteRetiro: true, aceptaContraEntrega: true });
+
+    // El NC y el cobro van a la caja abierta del depósito
+    await asegurarCajaAbiertaDelProveedor();
+
+    // Corridas anteriores: cargas abiertas, pedidos facturados sin entregar (el POS de 14.20 deja uno
+    // por corrida) y deuda de la tienda. La fase parte de "Para entregar" vacío y sin deuda.
+    await cerrarCargasAbiertasDeLaFase();
+    await vaciarParaEntregar();
+    await cobrarLoQueDebeLaTienda();
+    expect(await hayEntregasAbiertas()).toEqual({ cargas: 0, pedidos: 0 });
+    const { facturasPendientes, resumen } = await leerCtaCteDeLaTienda();
+    expect(facturasPendientes, "la tienda no tiene que deber nada al empezar").toHaveLength(0);
+    expect(resumen.vencido).toBe(0);
+
+    // Lo que dejó la limpieza (NC de pedidos con deuda) se restaura: parte de lo mismo que se midió
+    await fijarStock(GALLETITAS.barras, galletitas.stock);
+    await fijarStock(ALFAJOR.barras, alfajor.stock);
+
+    pedidoCarga1 = pedidoCarga2 = pedidoRetiro = null;
+    facturaCarga1 = facturaCarga2 = facturaRetiro = null;
+    cargaE2E = null;
+  });
+
+  test("14.27 la tienda pide dos pedidos y el proveedor los factura (contra entrega, reparto): el stock baja lo facturado y quedan para entregar", async () => {
+    test.setTimeout(480_000);
+    expect(entregasOriginales, "la preparación de las entregas tiene que haber corrido").not.toBeNull();
+    const antesG = await stockDeArticulo(GALLETITAS.barras);
+    const antesA = await stockDeArticulo(ALFAJOR.barras);
+
+    // La tienda pide 3 y 2 galletitas (Pendiente, con reserva)
+    const p1 = await enviarPedidoDeLaTienda([{ barras: GALLETITAS.barras, cantidad: 3 }], "REPARTO");
+    const p2 = await enviarPedidoDeLaTienda([{ barras: GALLETITAS.barras, cantidad: 2 }], "REPARTO");
+    pedidoCarga1 = p1;
+    pedidoCarga2 = p2;
+    expect((await stockDeArticulo(GALLETITAS.barras)).reservadas).toBe(antesG.reservadas + 5);
+
+    // El proveedor los factura desde su depósito: el primero suma 1 alfajor al facturar
+    facturaCarga1 = await facturarPedidoDelProveedor(p1, [{ barras: ALFAJOR.barras, cantidad: 1, precio: ALFAJOR.precio }]);
+    facturaCarga2 = await facturarPedidoDelProveedor(p2);
+    expect(facturaCarga1.total).toBeCloseTo(3 * GALLETITAS.precio + ALFAJOR.precio, 2);
+    expect(facturaCarga2.total).toBeCloseTo(2 * GALLETITAS.precio, 2);
+
+    // Facturados: contra entrega, con la factura sin cobrar (la cuenta corriente la debe entera)
+    for (const [pedido, factura] of [
+      [p1, facturaCarga1],
+      [p2, facturaCarga2],
+    ] as const) {
+      const proveedorApi = await pedidoParaEntregas(pedido.id);
+      expect(proveedorApi.estado).toBe("FACTURADO");
+      expect(proveedorApi.condicionPago).toBe(CONDICION_E2E);
+      expect(proveedorApi.venta?.comprobanteId).toBe(factura.comprobanteId);
+      expect(proveedorApi.venta?.pago?.estado).toBe("PENDIENTE");
+      expect(proveedorApi.venta?.pago?.pendiente).toBeCloseTo(factura.total, 2);
+      expect((await pedidoDeLaTiendaParaEntregas(pedido.id)).estado).toBe("FACTURADO");
+    }
+
+    // El stock bajó lo facturado (5 galletitas y 1 alfajor) y la reserva quedó en 0
+    const despuesG = await stockDeArticulo(GALLETITAS.barras);
+    const despuesA = await stockDeArticulo(ALFAJOR.barras);
+    expect(despuesG.stock).toBe(antesG.stock - 5);
+    expect(despuesG.reservadas).toBe(antesG.reservadas);
+    expect(despuesA.stock).toBe(antesA.stock - 1);
+
+    // Los dos aparecen en "Para entregar" con su monto a cobrar (el saldo pendiente de la factura)
+    const { data } = await jsonOk<{ data: FilaParaEntregarApi[] }>(
+      await proveedor.request.get(`${URL_ENTREGAS}?formaEntrega=REPARTO&limit=100`),
+    );
+    expect(data.map((f) => f.numero).sort()).toEqual([p1.numeroTexto, p2.numeroTexto].sort());
+    expect(data.find((f) => f.pedidoId === p1.id)?.montoACobrar).toBeCloseTo(facturaCarga1.total, 2);
+    expect(data.find((f) => f.pedidoId === p2.id)?.montoACobrar).toBeCloseTo(facturaCarga2.total, 2);
+  });
+
+  test("14.28 en Entregas › Para entregar elige los dos y 'Armar carga': el detalle trae el total por artículo, las paradas con 'Cobrar $…' y la hoja se imprime en A4 y en ticket", async () => {
+    test.setTimeout(480_000);
+    expect(pedidoCarga1 && pedidoCarga2 && facturaCarga1 && facturaCarga2, "14.27 tiene que haber facturado").toBeTruthy();
+    const [p1, p2] = [pedidoCarga1!, pedidoCarga2!];
+    const [f1, f2] = [facturaCarga1!, facturaCarga2!];
+
+    await proveedor.goto("/portal-proveedor/entregas");
+    const tabPara = proveedor.getByRole("tab", { name: "Para entregar" });
+    await expect(tabPara).toHaveAttribute("aria-selected", "true", { timeout: 60000 });
+    const fila1 = fila(proveedor, p1.numeroTexto);
+    const fila2 = fila(proveedor, p2.numeroTexto);
+    await expect(fila1).toBeVisible({ timeout: 60000 });
+    await expect(fila2).toBeVisible({ timeout: 30000 });
+    for (const [f, factura] of [
+      [fila1, f1],
+      [fila2, f2],
+    ] as const) {
+      await expect(f).toContainText("Tienda E2E");
+      await expect(f).toContainText("Contra entrega");
+      await expect(f).toContainText(pesos(factura.total));
+    }
+
+    // Selección masiva → "Armar carga" (modal con fecha, zona, vehículo y chofer)
+    await fila1.getByRole("checkbox").check({ force: true });
+    await fila2.getByRole("checkbox").check({ force: true });
+    await proveedor.getByRole("button", { name: "Más opciones: 2 seleccionados" }).click();
+    // Con el teclado: el menú se abre pegado al borde y a veces queda bajo el menú lateral, y un clic
+    // caería sobre un enlace del sidebar.
+    await proveedor.getByRole("menuitem", { name: "Armar carga", exact: true }).press("Enter");
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("2 pedidos elegidos")).toBeVisible({ timeout: 15000 });
+    await modal.getByLabel("Vehículo").fill(VEHICULO_E2E);
+    await modal.getByLabel("Chofer").fill(CHOFER_E2E);
+    const alta = esperarMetodo(proveedor, "POST", URL_CARGAS);
+    await modal.getByRole("button", { name: "Armar carga", exact: true }).click();
+    const carga = await jsonOk<{ id: number; numero: number }>(await alta);
+    cargaE2E = { id: carga.id, numero: carga.numero };
+
+    // Cae en el detalle de la carga, Armada, con sus dos paradas
+    await proveedor.waitForURL(`**/portal-proveedor/entregas/cargas/${carga.id}`, { timeout: 60000 });
+    await expect(proveedor.getByRole("heading", { name: `Carga N.º ${carga.numero}` })).toBeVisible({
+      timeout: 60000,
+    });
+    await expect(proveedor.getByText("Armada", { exact: true }).first()).toBeVisible();
+    await expect(proveedor.getByText(VEHICULO_E2E, { exact: true })).toBeVisible();
+    await expect(proveedor.getByText(CHOFER_E2E, { exact: true })).toBeVisible();
+
+    // Los dos pedidos pasaron a En reparto (proveedor y tienda)
+    const detalle = await detalleDeLaCarga(carga.id);
+    expect(detalle.carga.estado).toBe("ARMADO");
+    expect(detalle.paradas.map((p) => p.pedido.id).sort()).toEqual([p1.id, p2.id].sort());
+    expect((await pedidoParaEntregas(p1.id)).estado).toBe("EN_REPARTO");
+    expect((await pedidoParaEntregas(p2.id)).estado).toBe("EN_REPARTO");
+    expect((await pedidoDeLaTiendaParaEntregas(p1.id)).estado).toBe("EN_REPARTO");
+
+    // Pestaña "Carga": el total por artículo de lo facturado (5 galletitas y 1 alfajor)
+    const tabla = proveedor.getByTestId("total-por-articulo");
+    await expect(tabla).toBeVisible({ timeout: 30000 });
+    const filaArticulo = (descripcion: string) =>
+      tabla.getByRole("row").filter({ hasText: descripcion }).getByRole("cell").last();
+    await expect(filaArticulo(GALLETITAS.descripcion)).toHaveText(/^5\b/);
+    await expect(filaArticulo(ALFAJOR.descripcion)).toHaveText(/^1\b/);
+    const totales = Object.fromEntries(detalle.totalPorArticulo.map((a) => [a.descripcion, a.cantidad]));
+    expect(totales).toMatchObject({ [GALLETITAS.descripcion]: 5, [ALFAJOR.descripcion]: 1 });
+
+    // Pestaña "Paradas": cada una con su cliente, su condición y "Cobrar $…"
+    for (const [pedido, factura] of [
+      [p1, f1],
+      [p2, f2],
+    ] as const) {
+      const parada = await paradaDelPedido(pedido);
+      await expect(parada).toContainText("Tienda E2E");
+      await expect(parada).toContainText("Contra entrega");
+      await expect(parada).toContainText(`Cobrar ${pesos(factura.total)}`);
+    }
+
+    // La hoja se imprime en A4 (PDF) y en ticket (HTML de 80 mm); los botones apuntan a esas URL
+    await expect(proveedor.getByRole("link", { name: /Imprimir A4/ })).toHaveAttribute(
+      "href",
+      new RegExp(`/cargas/${carga.id}/imprimir\\?formato=a4`),
+    );
+    await expect(proveedor.getByRole("link", { name: /Imprimir ticket/ })).toHaveAttribute(
+      "href",
+      new RegExp(`/cargas/${carga.id}/imprimir\\?formato=ticket`),
+    );
+    const a4 = await proveedor.request.get(`${URL_CARGAS}/${carga.id}/imprimir?formato=a4`);
+    expect(a4.status()).toBe(200);
+    expect(a4.headers()["content-type"]).toContain("application/pdf");
+    expect(a4.headers()["content-disposition"]).toContain(`hoja-de-carga-${carga.numero}.pdf`);
+    const pdf = await a4.body();
+    expect(pdf.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    expect(pdf.length).toBeGreaterThan(1000);
+    const ticket = await proveedor.request.get(`${URL_CARGAS}/${carga.id}/imprimir?formato=ticket`);
+    expect(ticket.status()).toBe(200);
+    expect(ticket.headers()["content-type"]).toContain("text/html");
+    const html = await ticket.text();
+    expect(html).toContain(`Hoja de carga N.º ${carga.numero}`);
+    for (const [pedido, factura] of [
+      [p1, f1],
+      [p2, f2],
+    ] as const) {
+      expect(html).toContain(pedido.numeroTexto);
+      expect(html).toContain(`Cobrar ${pesos(factura.total)}`);
+    }
+  });
+
+  test("14.29 'Salió': la carga queda en curso y se pueden marcar sus paradas", async () => {
+    test.setTimeout(300_000);
+    expect(cargaE2E, "14.28 tiene que haber armado la carga").not.toBeNull();
+    const carga = cargaE2E!;
+
+    await abrirCarga(carga);
+    await expect(proveedor.getByText("Armada", { exact: true }).first()).toBeVisible();
+    await proveedor.getByRole("button", { name: "Salió", exact: true }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal).toContainText("La carga salió");
+    const salida = esperarMetodo(proveedor, "PATCH", URL_CARGAS);
+    await modal.getByRole("button", { name: "Salió", exact: true }).click();
+    expect((await salida).status()).toBe(200);
+
+    await expect(proveedor.getByText("En curso", { exact: true }).first()).toBeVisible({ timeout: 15000 });
+    await expect(proveedor.getByRole("button", { name: "Salió", exact: true })).toHaveCount(0);
+    await expect(proveedor.getByRole("button", { name: "Cerrar carga", exact: true })).toBeVisible();
+    const detalle = await detalleDeLaCarga(carga.id);
+    expect(detalle.carga.estado).toBe("EN_CURSO");
+    expect(detalle.paradas.every((p) => p.resultado === "PENDIENTE")).toBe(true);
+    // Los pedidos siguen en reparto y la tienda los ve así
+    expect((await pedidoParaEntregas(pedidoCarga1!.id)).estado).toBe("EN_REPARTO");
+    await abrirPedidoDeLaTienda(pedidoCarga1!);
+    await expect(tienda.getByText("En reparto", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+  });
+
+  test("14.30 el primer pedido se marca 'Entregado' con cobro en efectivo por el total: la factura queda 'Pagada' en el proveedor y en Mis pedidos de la tienda", async () => {
+    test.setTimeout(480_000);
+    expect(cargaE2E && pedidoCarga1 && facturaCarga1, "14.29 tiene que haber hecho salir la carga").toBeTruthy();
+    const carga = cargaE2E!;
+    const [p1, f1] = [pedidoCarga1!, facturaCarga1!];
+
+    await abrirCarga(carga);
+    const parada = await paradaDelPedido(p1);
+    await parada.getByRole("button", { name: /^Marcar la parada/ }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Marcar la parada", { exact: true })).toBeVisible({ timeout: 15000 });
+    // Contra entrega: el cobro viene tildado, en efectivo, por lo que debe la factura
+    await expect(modal.getByRole("radio", { name: "Entregado", exact: true })).toBeChecked();
+    await expect(modal.getByLabel("Efectivo")).toHaveValue(String(f1.total));
+    await expect(modal.getByText("Total cobrado:")).toContainText(pesos(f1.total));
+    const marca = esperarMetodo(proveedor, "PATCH", URL_PARADAS);
+    await modal.getByRole("button", { name: "Confirmar la parada" }).click();
+    const resultado = await jsonOk<ResultadoEntregaApi>(await marca);
+    expect(resultado).toMatchObject({ pedidoId: p1.id, estadoPedido: "ENTREGADO", notaCredito: null, cargaCerrada: false });
+    expect(resultado.cobro?.aplicado).toBeCloseTo(f1.total, 2);
+    expect(resultado.cobro?.excedente).toBe(0);
+    await expect(modal.getByTestId("resultado-cobro")).toContainText(`${pesos(f1.total)} aplicados a la factura`);
+    await modal.getByRole("button", { name: "Listo" }).click();
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+
+    // La parada figura Entregada, la carga sigue en curso y "Cerrar carga" suma lo cobrado en efectivo
+    await expect(parada).toContainText("Entregado", { timeout: 30000 });
+    await expect(proveedor.getByText("En curso", { exact: true }).first()).toBeVisible();
+    await proveedor.getByRole("tab", { name: "Cerrar carga" }).click();
+    const totales = proveedor.getByTestId("totales-carga");
+    await expect(totales).toBeVisible({ timeout: 15000 });
+    await expect(totales).toContainText("Efectivo a rendir");
+    await expect(totales).toContainText(pesos(f1.total));
+
+    // El pedido del proveedor: Entregado y la factura "Pagada"
+    await abrirPedidoDelProveedor(p1);
+    await expect(proveedor.getByText("Entregado", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await expect(proveedor.getByTestId("estado-pago-factura")).toHaveText("Pagada", { timeout: 30000 });
+    await expect(proveedor.getByTestId("entrega-del-pedido")).toContainText("Ver la carga");
+    const api = await pedidoParaEntregas(p1.id);
+    expect(api.estado).toBe("ENTREGADO");
+    expect(api.venta?.pago).toMatchObject({ estado: "PAGADA", pendiente: 0 });
+
+    // La tienda lo ve Entregado y la factura Pagada, en el detalle y en la lista
+    await abrirPedidoDeLaTienda(p1);
+    await expect(tienda.getByText("Entregado", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await expect(tienda.getByTestId("estado-pago-factura")).toHaveText("Pagada", { timeout: 30000 });
+    const enLista = await filaEnMisPedidos(p1.numeroTexto);
+    await expect(enLista).toContainText("Entregado");
+    const detalleTienda = await pedidoDeLaTiendaParaEntregas(p1.id);
+    expect(detalleTienda.estado).toBe("ENTREGADO");
+    expect(detalleTienda.factura?.pago).toMatchObject({ estado: "PAGADA", pendiente: 0 });
+
+    // La cuenta corriente: la factura ya no debe nada
+    const { facturasPendientes } = await leerCtaCteDeLaTienda();
+    expect(facturasPendientes.map((f) => f.id)).not.toContain(f1.comprobanteId);
+  });
+
+  test("14.31 el segundo se marca 'Entregado parcial' con 1 unidad FALTANTE: hay NC por esa diferencia, el stock vuelve, queda 'Entregado parcial' y la carga se cierra sola", async () => {
+    test.setTimeout(480_000);
+    expect(cargaE2E && pedidoCarga2 && facturaCarga2, "14.29 tiene que haber hecho salir la carga").toBeTruthy();
+    const carga = cargaE2E!;
+    const [p2, f2] = [pedidoCarga2!, facturaCarga2!];
+    const antesG = await stockDeArticulo(GALLETITAS.barras);
+    const antesA = await stockDeArticulo(ALFAJOR.barras);
+
+    await abrirCarga(carga);
+    const parada = await paradaDelPedido(p2);
+    await parada.getByRole("button", { name: /^Marcar la parada/ }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Marcar la parada", { exact: true })).toBeVisible({ timeout: 15000 });
+    await modal.locator("label").filter({ hasText: /^Entregado parcial$/ }).click();
+    await expect(modal.getByRole("radio", { name: "Entregado parcial" })).toBeChecked();
+    // Entregó 1 de las 2 galletitas facturadas, por faltante; en un parcial el cobro arranca en "No cobrado"
+    const renglonId = (await detalleDeLaCarga(carga.id)).paradas.find((p) => p.pedido.id === p2.id)?.renglones[0]
+      .detalleId;
+    expect(renglonId, "la parada tiene el renglón de las galletitas").toBeTruthy();
+    await modal.getByTestId(`renglon-${renglonId}`).getByRole("textbox").fill("1", { timeout: 30000 });
+    await elegirOpcion(proveedor, "Motivo", "Faltante");
+    await expect(modal.getByText(/^No cobrado: lo que falta queda en la cuenta corriente/)).toBeVisible();
+    const marca = esperarMetodo(proveedor, "PATCH", URL_PARADAS);
+    await modal.getByRole("button", { name: "Confirmar la parada" }).click();
+    const resultado = await jsonOk<ResultadoEntregaApi>(await marca);
+
+    // La NC es por la diferencia (1 galletita, con el precio de la factura) y no hay baja (FALTANTE)
+    expect(resultado).toMatchObject({ pedidoId: p2.id, estadoPedido: "ENTREGADO_PARCIAL", cobro: null, bajas: 0, cargaCerrada: true });
+    expect(resultado.pendientes).toHaveLength(0);
+    expect(resultado.notaCredito).not.toBeNull();
+    expect(resultado.notaCredito!.esDevolucion).toBe(false);
+    expect(resultado.notaCredito!.total).toBeCloseTo(GALLETITAS.precio, 2);
+    const nc = resultado.notaCredito!;
+    await expect(modal.getByTestId("resultado-nc")).toContainText(
+      `Nota de crédito N.º ${nc.numero} por ${pesos(GALLETITAS.precio)}`,
+    );
+    await expect(modal.getByTestId("resultado-entrega")).toContainText("Entregado parcial");
+    await expect(modal.getByTestId("resultado-entrega")).toContainText("La carga se cerró");
+    await modal.getByRole("button", { name: "Listo" }).click();
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+
+    // El stock de esa unidad volvió (exacto) y el alfajor no se movió
+    const despuesG = await stockDeArticulo(GALLETITAS.barras);
+    const despuesA = await stockDeArticulo(ALFAJOR.barras);
+    expect(despuesG.stock).toBe(antesG.stock + 1);
+    expect(despuesA.stock).toBe(antesA.stock);
+
+    // La NC está en la cuenta corriente y la factura debe lo que no se entregó descontado: 1 galletita menos
+    const cta = await jsonOk<{ items: { id: number; tipo: string; haber: number }[] }>(
+      await proveedor.request.get(`${URL_CTA_CTE}?clienteId=${await clienteDeLaTienda()}`),
+    );
+    expect(cta.items.find((i) => i.id === nc.id)).toMatchObject({ tipo: "Nota de Crédito" });
+    expect(cta.items.find((i) => i.id === nc.id)?.haber).toBeCloseTo(GALLETITAS.precio, 2);
+
+    // El pedido queda "Entregado parcial", con su NC, y la factura con el saldo sin cobrar
+    await abrirPedidoDelProveedor(p2);
+    await expect(proveedor.getByText("Entregado parcial", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await expect(proveedor.getByTestId("entrega-nc")).toBeVisible({ timeout: 30000 });
+    const api = await pedidoParaEntregas(p2.id);
+    expect(api.estado).toBe("ENTREGADO_PARCIAL");
+    // La NC se imputa a la factura: ya no debe el total pero sigue debiendo el resto ("Pago parcial")
+    expect(api.venta?.pago?.estado).toBe("PARCIAL");
+    expect(api.venta?.pago?.pendiente).toBeCloseTo(f2.total - GALLETITAS.precio, 2);
+    await abrirPedidoDeLaTienda(p2);
+    await expect(tienda.getByText("Entregado parcial", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    expect((await pedidoDeLaTiendaParaEntregas(p2.id)).estado).toBe("ENTREGADO_PARCIAL");
+
+    // La carga se cerró sola: todas las paradas tienen resultado
+    const detalle = await detalleDeLaCarga(carga.id);
+    expect(detalle.carga.estado).toBe("CERRADO");
+    expect(detalle.paradas.map((p) => p.resultado).sort()).toEqual(["ENTREGADO", "ENTREGADO_PARCIAL"]);
+    await abrirCarga(carga);
+    await expect(proveedor.getByText("Cerrada", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await proveedor.getByRole("tab", { name: "Cerrar carga" }).click();
+    await expect(proveedor.getByText("La carga está cerrada: todas las paradas tienen resultado.")).toBeVisible();
+    await expect(proveedor.getByRole("button", { name: "Confirmar la parada 1" })).toHaveCount(0);
+  });
+
+  test("14.32 un pedido para retirar aparece en 'Para retirar': 'Entregar en el local' sin cobro lo deja Entregado y la factura 'Pendiente'", async () => {
+    test.setTimeout(480_000);
+    expect(entregasOriginales, "la preparación de las entregas tiene que haber corrido").not.toBeNull();
+
+    // La tienda pide para retirar y el proveedor factura
+    const pedido = await enviarPedidoDeLaTienda([{ barras: GALLETITAS.barras, cantidad: 1 }], "RETIRO");
+    pedidoRetiro = pedido;
+    facturaRetiro = await facturarPedidoDelProveedor(pedido);
+    const factura = facturaRetiro;
+    expect(factura.total).toBeCloseTo(GALLETITAS.precio, 2);
+    expect((await pedidoParaEntregas(pedido.id)).estado).toBe("FACTURADO");
+
+    // Un pedido para retirar no sale en el reparto: no está en "Para entregar" y una carga lo rechaza (R13)
+    const reparto = await jsonOk<{ data: FilaParaEntregarApi[] }>(
+      await proveedor.request.get(`${URL_ENTREGAS}?formaEntrega=REPARTO&limit=100`),
+    );
+    expect(reparto.data.map((f) => f.pedidoId)).not.toContain(pedido.id);
+    const sinCarga = await proveedor.request.post(URL_CARGAS, {
+      data: { pedidoIds: [pedido.id], fecha: hoyArgentinaE2E() },
+    });
+    expect(sinCarga.status()).toBe(409);
+    expect(await sinCarga.text()).toContain("Este pedido es para retirar en el local");
+
+    // "Para retirar": la fila con su cliente, la condición y lo que hay que cobrar
+    await proveedor.goto("/portal-proveedor/entregas");
+    const tab = proveedor.getByRole("tab", { name: "Para retirar" });
+    await expect(tab).toBeVisible({ timeout: 60000 });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    const filaRetiro = fila(proveedor, pedido.numeroTexto);
+    await expect(filaRetiro).toBeVisible({ timeout: 60000 });
+    await expect(filaRetiro).toContainText("Tienda E2E");
+    await expect(filaRetiro).toContainText("Contra entrega");
+    await expect(filaRetiro).toContainText(pesos(factura.total));
+
+    // "Entregar en el local": el cobro viene tildado (contra entrega); se destilda → "No cobrado"
+    await filaRetiro.getByRole("button", { name: `Entregar en el local ${pedido.numeroTexto}` }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Entregar en el local", { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(modal.getByLabel("Efectivo")).toHaveValue(String(factura.total));
+    await modal.locator("label").filter({ hasText: "Registrar cobro" }).click();
+    await expect(modal.getByText(/^No cobrado: lo que falta queda en la cuenta corriente/)).toBeVisible();
+    await modal.getByLabel("Retiró (opcional)").fill("Retira E2E");
+    const entrega = esperarMetodo(proveedor, "POST", URL_LOCAL);
+    await modal.getByRole("button", { name: "Confirmar la entrega" }).click();
+    const resultado = await jsonOk<ResultadoEntregaApi>(await entrega);
+    expect(resultado).toMatchObject({
+      paradaId: null,
+      pedidoId: pedido.id,
+      estadoPedido: "ENTREGADO",
+      cobro: null,
+      notaCredito: null,
+      cargaCerrada: false,
+    });
+    await expect(modal.getByTestId("resultado-entrega")).toContainText("Entregado");
+    await modal.getByRole("button", { name: "Listo" }).click();
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+    // Ya no está para retirar
+    await proveedor.reload();
+    await proveedor.getByRole("tab", { name: "Para retirar" }).click();
+    await expect(proveedor.getByRole("row").filter({ hasText: pedido.numeroTexto })).toHaveCount(0, { timeout: 30000 });
+
+    // Entregado, con la factura "Pendiente" (sin cobro, queda en la cuenta corriente de la tienda)
+    await abrirPedidoDelProveedor(pedido);
+    await expect(proveedor.getByText("Entregado", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await expect(proveedor.getByTestId("estado-pago-factura")).toHaveText("Pendiente", { timeout: 30000 });
+    const api = await pedidoParaEntregas(pedido.id);
+    expect(api.estado).toBe("ENTREGADO");
+    expect(api.venta?.pago?.estado).toBe("PENDIENTE");
+    expect(api.venta?.pago?.pendiente).toBeCloseTo(factura.total, 2);
+    // La tienda lo ve entregado en el local y la factura pendiente
+    await abrirPedidoDeLaTienda(pedido);
+    await expect(tienda.getByText("Entregado", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await expect(tienda.getByTestId("estado-pago-factura")).toHaveText("Pendiente", { timeout: 30000 });
+    await expect(tienda.getByTestId("linea-de-tiempo")).toContainText("Retiraste tu pedido en el local");
+    const { facturasPendientes } = await leerCtaCteDeLaTienda();
+    expect(facturasPendientes.map((f) => f.id)).toContain(factura.comprobanteId);
+  });
+
+  test("14.33 un pedido facturado que no salió se anula con 'Anular pedido': queda 'Anulado', con NC por el total y el stock de vuelta", async () => {
+    test.setTimeout(480_000);
+    expect(entregasOriginales, "la preparación de las entregas tiene que haber corrido").not.toBeNull();
+    const antes = await stockDeArticulo(GALLETITAS.barras);
+
+    // La tienda pide 2 galletitas y el proveedor factura: baja el stock; el pedido espera en "Para entregar"
+    const pedido = await enviarPedidoDeLaTienda([{ barras: GALLETITAS.barras, cantidad: 2 }], "REPARTO");
+    const factura = await facturarPedidoDelProveedor(pedido);
+    expect((await stockDeArticulo(GALLETITAS.barras)).stock).toBe(antes.stock - 2);
+    const total = factura.total;
+
+    await abrirPedidoDelProveedor(pedido);
+    await expect(proveedor.getByText("Facturado", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await proveedor.getByTestId("anular-pedido").click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByTestId("anular-aviso")).toContainText(`por el total del pedido (${pesos(total)})`, {
+      timeout: 15000,
+    });
+    await modal.getByLabel("Motivo (opcional)").fill("El cliente canceló el pedido");
+    const anulacion = esperarMetodo(proveedor, "PATCH", URL_PEDIDOS_PROVEEDOR);
+    await modal.getByRole("button", { name: "Anular pedido", exact: true }).click();
+    expect((await anulacion).status()).toBe(200);
+
+    // La NC por el total y el pedido anulado
+    await expect(modal.getByTestId("resultado-anulacion")).toContainText("El pedido quedó anulado", { timeout: 30000 });
+    await expect(modal.getByTestId("anulacion-nc")).toContainText(`Nota de crédito N.º`);
+    await expect(modal.getByTestId("anulacion-nc")).toContainText(`por ${pesos(total)}`);
+    await modal.getByRole("button", { name: "Cerrar" }).click();
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+    await expect(proveedor.getByText("Anulado", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    await expect(proveedor.getByTestId("anular-pedido")).toHaveCount(0);
+    await expect(proveedor.getByTestId("aviso-anulado")).toContainText("El cliente canceló el pedido");
+
+    // El stock volvió: exactamente el de antes de facturar
+    const despues = await stockDeArticulo(GALLETITAS.barras);
+    expect(despues.stock).toBe(antes.stock);
+    expect(despues.reservadas).toBe(antes.reservadas);
+
+    // La NC saldó la deuda de esa factura y ya no está para entregar
+    const api = await pedidoParaEntregas(pedido.id);
+    expect(api.estado).toBe("ANULADO");
+    const { facturasPendientes } = await leerCtaCteDeLaTienda();
+    expect(facturasPendientes.map((f) => f.id)).not.toContain(factura.comprobanteId);
+    const { data } = await jsonOk<{ data: FilaParaEntregarApi[] }>(
+      await proveedor.request.get(`${URL_ENTREGAS}?formaEntrega=REPARTO&limit=100`),
+    );
+    expect(data.map((f) => f.pedidoId)).not.toContain(pedido.id);
+
+    // La tienda lo ve Anulado
+    await abrirPedidoDeLaTienda(pedido);
+    await expect(tienda.getByText("Anulado", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    expect((await pedidoDeLaTiendaParaEntregas(pedido.id)).estado).toBe("ANULADO");
+  });
+
+  test("limpieza de las entregas: la tienda paga lo que quedó debiendo, sin pedidos ni cargas abiertas, stock, retiro y contra entrega como estaban, y la caja cerrada si la abrió la fase", async () => {
+    test.setTimeout(480_000);
+    expect(entregasOriginales, "la preparación de las entregas tiene que haber corrido").not.toBeNull();
+    expect(pedidoCarga2 && facturaCarga2 && pedidoRetiro && facturaRetiro, "14.31 y 14.32 tienen que haber corrido").toBeTruthy();
+    const original = entregasOriginales!;
+
+    // La deuda que dejó la fase: el retiro sin cobro y el saldo del parcial. Se cobra por la API de cuenta
+    // corriente, aplicada a cada factura (un contra entrega vence el día de la entrega: mañana sería deuda vencida)
+    const facturas = [facturaRetiro!.comprobanteId, facturaCarga2!.comprobanteId];
+    const deuda = await leerCtaCteDeLaTienda();
+    expect(deuda.facturasPendientes.map((f) => f.id).sort()).toEqual([...facturas].sort());
+    expect(await cobrarLoQueDebeLaTienda(facturas)).toBe(2);
+    for (const pedido of [pedidoRetiro!, pedidoCarga2!]) {
+      expect((await pedidoParaEntregas(pedido.id)).venta?.pago).toMatchObject({ estado: "PAGADA", pendiente: 0 });
+      expect((await pedidoDeLaTiendaParaEntregas(pedido.id)).factura?.pago).toMatchObject({ estado: "PAGADA" });
+    }
+    const saldada = await leerCtaCteDeLaTienda();
+    expect(saldada.facturasPendientes).toHaveLength(0);
+    expect(saldada.resumen.vencido).toBe(0);
+
+    // Sin pedidos abiertos de la tienda, sin cargas abiertas ni pedidos para entregar, retirar o en reparto
+    await restaurarEntornoDePedidos();
+    await restaurarEntregas();
+    expect(entregasOriginales).toBeNull();
+    expect(await hayEntregasAbiertas()).toEqual({ cargas: 0, pedidos: 0 });
+    expect(await cancelarPedidosAbiertos()).toBe(0);
+    const final = await leerCtaCteDeLaTienda();
+    expect(final.facturasPendientes).toHaveLength(0);
+    expect(final.resumen.vencido).toBe(0);
+
+    // El stock de los dos artículos y la configuración de pedidos, como antes de la fase
+    const galletitas = await stockDeArticulo(GALLETITAS.barras);
+    const alfajor = await stockDeArticulo(ALFAJOR.barras);
+    expect(galletitas).toMatchObject({ stock: original.stock.galletitas, reservadas: 0 });
+    expect(alfajor).toMatchObject({ stock: original.stock.alfajor, reservadas: 0 });
+    expect(await leerPerfilEntregas()).toMatchObject({
+      permiteRetiro: original.permiteRetiro,
+      aceptaContraEntrega: original.aceptaContraEntrega,
+    });
+
+    // La caja del proveedor, si la abrió la fase, se cierra
+    await cerrarCajaSiLaAbrioLaFase();
+    expect(cajaAbiertaPorLaFase).toBe(false);
   });
 });

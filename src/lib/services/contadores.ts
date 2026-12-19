@@ -3,6 +3,22 @@ import { Prisma } from "../../../prisma/generated/prisma";
 import { bloquearClave } from "@/lib/db/lock";
 
 /**
+ * Toma el lock de la numeración de un tipo de comprobante hasta el fin de la transacción.
+ *
+ * `getNextNumeroComprobante()` ya lo toma; se llama antes, aparte, cuando la transacción tiene que
+ * serializarse con los demás comprobantes de ese tipo desde un paso previo. Las entregas lo hacen
+ * con los recibos (SPEC-PROV-008, R4): así ven los cobros ya registrados antes de calcular lo que
+ * debe la factura, y toman los locks en el mismo orden que un cobro suelto (contador → caja).
+ */
+export async function bloquearContador(
+  tx: Prisma.TransactionClient,
+  tenantId: bigint,
+  tipoComprobante: number,
+): Promise<void> {
+  await bloquearClave(tx, `contador:${tenantId}:${tipoComprobante}`);
+}
+
+/**
  * Obtiene y reserva el próximo número de comprobante para un tipo específico.
  * Incrementa el contador en la base de datos.
  *
@@ -29,7 +45,7 @@ export async function getNextNumeroComprobante(
   // del mismo comercio y tipo podían crear dos contadores o repetir el número.
   // La clave va sin sucursal a propósito: la búsqueda de abajo, sin sucursal,
   // encuentra el contador de cualquiera, así que tienen que competir por el mismo lock.
-  await bloquearClave(tx, `contador:${tenantId}:${tipoComprobante}`);
+  await bloquearContador(tx, tenantId, tipoComprobante);
 
   // Buscar contador existente
   // Nota: Mantenemos la lógica actual que ignora SucursalId si no se pasa,

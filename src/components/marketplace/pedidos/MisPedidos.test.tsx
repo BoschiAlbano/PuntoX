@@ -173,6 +173,27 @@ describe("MisPedidos", () => {
     );
   });
 
+  it.each([
+    ["EN_REPARTO", "En reparto"],
+    ["ENTREGADO", "Entregado"],
+    ["ENTREGADO_PARCIAL", "Entregado parcial"],
+    ["NO_ENTREGADO", "No entregado"],
+    ["ANULADO", "Anulado"],
+  ])("un pedido %s muestra su chip y se puede filtrar por ese estado (SPEC-PROV-008)", async (estado, texto) => {
+    const fetchMock = simularApi(
+      rutaPedidos(lista([pedidoFila(1, { estado: estado as never, estadoTexto: texto })])),
+      rutaVinculos,
+    );
+    renderConQuery(<MisPedidos />);
+    expect(within(await screen.findByTestId("fila-1")).getByText(texto)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /filtrar por estado/i }));
+    fireEvent.click(await screen.findByRole("option", { name: texto }));
+    await waitFor(() =>
+      expect(urlsDePedidos(fetchMock).some((u) => u.includes(`estado=${estado}`) && u.includes("page=1"))).toBe(true),
+    );
+  });
+
   it("marca 'Reserva vencida' solo en los pedidos que la tienen", async () => {
     simularApi(
       rutaPedidos(lista([pedidoFila(1, { reservaVencida: true }), pedidoFila(2)])),

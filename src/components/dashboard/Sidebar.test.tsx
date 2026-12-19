@@ -66,11 +66,13 @@ vi.mock("@/store/useUserStore", () => ({
             ? estado.permisos.includes("publicaciones:page")
             : ruta.startsWith("/portal-proveedor/pedidos")
               ? estado.permisos.includes("pedidos_b2b:page")
-              : ruta.startsWith("/portal-proveedor/reparto")
-                ? estado.permisos.includes("reparto:page")
-                : ruta.startsWith("/compras/marketplace")
-                  ? estado.permisos.includes("marketplace:page")
-                  : estado.permisos.includes("ventas:page")),
+              : ruta.startsWith("/portal-proveedor/entregas")
+                ? estado.permisos.includes("entregas:page")
+                : ruta.startsWith("/portal-proveedor/reparto")
+                  ? estado.permisos.includes("reparto:page")
+                  : ruta.startsWith("/compras/marketplace")
+                    ? estado.permisos.includes("marketplace:page")
+                    : estado.permisos.includes("ventas:page")),
     tenant: { OnboardingCompleto: true, Tipo: estado.tipo }, // sin esto los links apuntan a "#"
     isSuperAdmin: estado.superAdmin,
     // `permisos = null` simula un ADMINISTRADOR (acceso a todo)
@@ -379,6 +381,42 @@ describe("Sidebar", () => {
         pedidos.compareDocumentPosition(reparto) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     }, 20_000);
+
+    it("un proveedor ve 'Entregas' entre 'Pedidos' y 'Reparto' y una tienda no (PROV-008)", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      const entregas = await screen.findByRole("link", { name: /^entregas$/i });
+      expect(entregas).toHaveAttribute("href", "/portal-proveedor/entregas");
+      const pedidos = screen.getByRole("link", { name: /^pedidos$/i });
+      const reparto = screen.getByRole("link", { name: /^reparto$/i });
+      expect(
+        pedidos.compareDocumentPosition(entregas) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        entregas.compareDocumentPosition(reparto) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }, 20_000);
+
+    it("una tienda no ve 'Entregas' (PROV-008)", async () => {
+      estado.tipo = "TIENDA";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      expect(await screen.findByRole("link", { name: /^mis pedidos$/i })).toBeInTheDocument();
+      expect(screen.queryByText(/^entregas$/i)).toBeNull();
+    });
+
+    it("un empleado de un proveedor con solo entregas:page ve 'Entregas' y no 'Reparto'", async () => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = ["entregas:page"];
+      estado.admin = false;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      fireEvent.click(seccionProveedor()!);
+      expect(await screen.findByRole("link", { name: /^entregas$/i })).toBeInTheDocument();
+      expect(screen.queryByText(/^reparto$/i)).toBeNull();
+    });
 
     it("una tienda no ve 'Reparto' (PROV-007)", async () => {
       estado.tipo = "TIENDA";

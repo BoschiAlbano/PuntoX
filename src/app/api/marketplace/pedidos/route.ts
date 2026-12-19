@@ -32,6 +32,7 @@ import {
   SELECT_COMPROBANTE_PEDIDO,
   tipoDeLaFactura,
 } from "@/lib/pedidos/facturaDelPedido";
+import { estadoPagoDeFactura } from "@/lib/pedidos/estadoPago";
 import { entregaDelPedido, SELECT_ENTREGA_PEDIDO } from "@/lib/pedidos/entrega";
 import { formatearNumeroPedido } from "@/lib/pedidos/numero";
 import {
@@ -129,6 +130,7 @@ export async function GET(req: NextRequest) {
           Id: true,
           NumeroPedido: true,
           ProveedorTenantId: true,
+          PersonaClienteId: true,
           Origen: true,
           Estado: true,
           CondicionPago: true,
@@ -185,6 +187,17 @@ export async function GET(req: NextRequest) {
       // corrigiendo" y sin link. Nada interno del proveedor (quién facturó, notas).
       const comprobante = pedido.ComprobanteVenta;
       const corrigiendo = pedido.Estado === "FACTURADO" && pedido.AvisoFacturaPendiente;
+      // D10: estado de pago de la factura. La cuenta corriente es la del cliente vinculado de este
+      // pedido en el proveedor; ambos ids salen del pedido ya filtrado por la tienda de la sesión.
+      const pago =
+        comprobante && !comprobante.EstaEliminado
+          ? await estadoPagoDeFactura(
+              prisma,
+              pedido.ProveedorTenantId,
+              pedido.PersonaClienteId,
+              comprobante.Id,
+            )
+          : null;
       const factura = comprobante
         ? {
             numero: numeroDeLaFactura(comprobante),
@@ -195,6 +208,7 @@ export async function GET(req: NextRequest) {
               ? null
               : await linkDeLaFactura(comprobante, pedido.ProveedorTenantId, req.nextUrl.origin),
             corrigiendo,
+            pago,
           }
         : null;
       const renglones = pedido.Detalles.map((d) => ({
