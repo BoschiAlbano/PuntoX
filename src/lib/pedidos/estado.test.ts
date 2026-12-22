@@ -507,12 +507,12 @@ describe("registrarEventoPedido", () => {
 });
 
 describe("visibilidad para la tienda (D19)", () => {
-  it.each(["ENVIAR", "ACEPTAR", "RECHAZAR", "CANCELAR", "FACTURAR", "FECHA_ENTREGA", "ARMAR_CARGA", "ENTREGAR", "NO_ENTREGAR", "ANULAR", "COBRO_REGISTRADO"] as const)(
+  it.each(["ENVIAR", "ACEPTAR", "RECHAZAR", "CANCELAR", "FACTURAR", "FECHA_ENTREGA", "ARMAR_CARGA", "ENTREGAR", "NO_ENTREGAR", "ANULAR", "COBRO_REGISTRADO", "RECEPCION_CONFIRMADA", "DIFERENCIA_INFORMADA", "ACEPTAR_DIFERENCIA", "RECHAZAR_DIFERENCIA"] as const)(
     "%s la ve la tienda",
     (accion) => expect(esVisibleParaTienda(accion)).toBe(true),
   );
 
-  it.each(["ENTREGADO_EN_CALLE", "AGREGAR", "CAMBIAR_FORMA_ENTREGA", "RESERVA_VENCIDA", "VOLVER_A_RESERVAR", "AVISO_FACTURA", "NC_POR_EMITIR", "NC_EMITIDA", "PAPELES_ENTREGADOS", "RECEPCION_CONFIRMADA", "DESHACER_ENTREGA", "QUITAR_DE_CARGA"] as const)(
+  it.each(["ENTREGADO_EN_CALLE", "AGREGAR", "CAMBIAR_FORMA_ENTREGA", "RESERVA_VENCIDA", "VOLVER_A_RESERVAR", "AVISO_FACTURA", "NC_POR_EMITIR", "NC_EMITIDA", "PAPELES_ENTREGADOS", "DESHACER_ENTREGA", "QUITAR_DE_CARGA"] as const)(
     "%s es solo del proveedor",
     (accion) => expect(esVisibleParaTienda(accion)).toBe(false),
   );
@@ -525,6 +525,18 @@ describe("visibilidad para la tienda (D19)", () => {
     }
     expect(tx.pedidoB2BEvento.create).toHaveBeenCalledTimes(3);
     expect(tx.pedidoB2BEvento.create.mock.calls.every((c) => c[0].data.EstadoNuevo === null)).toBe(true);
+  });
+
+  it("los hechos de la recepción (confirmada y ciclo de la diferencia) no cambian el estado y los ve la tienda", async () => {
+    tx.pedidoB2B.count.mockResolvedValue(1);
+    const acciones = ["RECEPCION_CONFIRMADA", "DIFERENCIA_INFORMADA", "ACEPTAR_DIFERENCIA", "RECHAZAR_DIFERENCIA"] as const;
+    for (const accion of acciones) {
+      expect(ACCIONES_HECHO).toContain(accion);
+      await registrarEventoPedido(db, { pedidoId: 5, tenantId: PROVEEDOR, accion, usuarioId: 1 });
+    }
+    const datos = tx.pedidoB2BEvento.create.mock.calls.map((c) => c[0].data);
+    expect(datos).toHaveLength(4);
+    expect(datos.every((d) => d.EstadoNuevo === null && d.EstadoAnterior === null && d.VisibleTienda === true)).toBe(true);
   });
 
   it("FACTURAR es una transición, no un hecho: no va por registrarEventoPedido", async () => {

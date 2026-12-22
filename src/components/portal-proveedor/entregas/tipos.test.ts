@@ -5,10 +5,14 @@ import { describe, expect, it } from "vitest";
 import {
   avisoCobroMayor,
   formatearDia,
+  hayMenosQueLoFacturado,
   hoyArgentinaTexto,
   moverEn,
+  recibioMenos,
   textoCobrar,
   textoCobroRegistrado,
+  textoTiendaConfirmo,
+  textoTiendaConfirmoRenglon,
   textosPendientes,
   totalesPorMedio,
 } from "./tipos";
@@ -100,5 +104,48 @@ describe("fechas", () => {
   it("hoy es la fecha de Argentina, no la de UTC", () => {
     // 02:00 UTC del 16/12 son las 23:00 del 15/12 en Argentina
     expect(hoyArgentinaTexto(new Date("2026-12-16T02:00:00Z"))).toBe("2026-12-15");
+  });
+});
+
+describe("lo que confirmó la tienda (SPEC-PROV-009, D22)", () => {
+  const COCA = { detalleId: 11, articuloId: 1, descripcion: "Coca-Cola", unidad: "Caja", cantidadFacturada: 5 };
+  const SPRITE = { detalleId: 12, articuloId: 2, descripcion: "Sprite", unidad: "Caja", cantidadFacturada: 3 };
+  const recepcion = (...recibidas: [number, number][]) => ({
+    fecha: "2026-12-05T15:00:00.000Z",
+    renglones: recibidas.map(([detalleId, cantidadRecibida]) => ({ detalleId, cantidadRecibida, motivo: null })),
+  });
+
+  it("'La tienda confirmó 4 de 5' por renglón y para toda la parada", () => {
+    const r = recepcion([11, 4], [12, 3]);
+    expect(textoTiendaConfirmoRenglon(r, COCA)).toBe("La tienda confirmó 4 de 5");
+    expect(textoTiendaConfirmo(r, [COCA, SPRITE])).toBe("La tienda confirmó 7 de 8");
+  });
+
+  it("con decimales los muestra con coma y sin ceros de más", () => {
+    expect(textoTiendaConfirmoRenglon(recepcion([11, 2.5]), COCA)).toBe("La tienda confirmó 2,5 de 5");
+  });
+
+  it("sin cantidades contadas (marcó recibido sin cargar la compra) solo dice que confirmó", () => {
+    expect(textoTiendaConfirmo({ fecha: null, renglones: [] }, [COCA])).toBe("La tienda confirmó la recepción");
+    expect(textoTiendaConfirmoRenglon({ fecha: null, renglones: [] }, COCA)).toBeNull();
+  });
+
+  it("sin recepción no dice nada", () => {
+    expect(textoTiendaConfirmo(undefined, [COCA])).toBeNull();
+    expect(textoTiendaConfirmoRenglon(null, COCA)).toBeNull();
+    expect(recibioMenos(undefined, COCA)).toBe(false);
+    expect(hayMenosQueLoFacturado(undefined, [COCA])).toBe(false);
+  });
+
+  it("detecta si contó menos de lo facturado, renglón por renglón", () => {
+    const r = recepcion([11, 4], [12, 3]);
+    expect(recibioMenos(r, COCA)).toBe(true);
+    expect(recibioMenos(r, SPRITE)).toBe(false);
+    expect(hayMenosQueLoFacturado(r, [COCA, SPRITE])).toBe(true);
+    expect(hayMenosQueLoFacturado(recepcion([11, 5], [12, 3]), [COCA, SPRITE])).toBe(false);
+  });
+
+  it("un renglón que la tienda no contó no cuenta como menos", () => {
+    expect(recibioMenos(recepcion([12, 3]), COCA)).toBe(false);
   });
 });

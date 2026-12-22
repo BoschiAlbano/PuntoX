@@ -26,11 +26,12 @@ import { AlertTriangle, PackageCheck } from "lucide-react";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { formatearPesos } from "@/lib/pedidos/numero";
 import { inputClassNames, modalClassNames } from "@/components/portal-proveedor/publicaciones/modalEstilos";
-import { formatearCantidad } from "@/components/portal-proveedor/pedidos/tipos";
+import { formatearCantidad, formatearDiaMes } from "@/components/portal-proveedor/pedidos/tipos";
 import {
   armarEntrega,
   cantidadEntregadaDe,
   lineaDe,
+  lineasPrecargadas,
   totalCobrado,
   type LineaFormulario,
   type ResultadoFormulario,
@@ -42,13 +43,19 @@ import {
   TEXTO_CONDICION_PAGO,
   TEXTO_MOTIVO_DIFERENCIA,
   TEXTO_MOTIVO_NO_ENTREGA,
+  TEXTO_NO_ENTREGADO_CON_RECEPCION,
   aCentavos,
   avisoCobroMayor,
+  hayMenosQueLoFacturado,
+  recibioMenos,
   textoCobrar,
+  textoTiendaConfirmo,
+  textoTiendaConfirmoRenglon,
   type CobroEnviado,
   type CondicionPago,
   type MotivoDiferencia,
   type MotivoNoEntrega,
+  type RecepcionTiendaParada,
   type RenglonParada,
   type ResultadoEntrega,
 } from "./tipos";
@@ -82,6 +89,11 @@ interface Props {
   renglonesEstado?: "cargando" | "error" | "listo";
   /** Resultado con el que abre el formulario. */
   resultadoInicial?: ResultadoFormulario;
+  /**
+   * Lo que confirmó la tienda de este pedido (SPEC-PROV-009, D22). Con recepción se muestra "La tienda
+   * confirmó 4 de 5", se precargan esas cantidades y "No entregado" no se ofrece (D17).
+   */
+  recepcionTienda?: RecepcionTiendaParada | null;
   onClose: () => void;
   /** Se llama apenas el servidor confirma (antes de cerrar). */
   onHecho?: (entrega: EntregaConfirmada) => void;
@@ -92,6 +104,7 @@ function Contenido({
   renglones,
   renglonesEstado = "listo",
   resultadoInicial = "ENTREGADO",
+  recepcionTienda,
   onClose,
   onHecho,
 }: Omit<Props, "destino"> & { destino: DestinoEntrega }) {
@@ -100,14 +113,32 @@ function Contenido({
   const local = useEntregarEnLocal();
   const enCurso = marcar.isPending || local.isPending;
 
-  const [resultado, setResultado] = useState<ResultadoFormulario>(resultadoInicial);
-  const [lineas, setLineas] = useState<Record<number, LineaFormulario>>({});
+  // La tienda ya confirmó (D22): si contó menos, se abre en "Entregado parcial" con sus cantidades
+  // precargadas (el proveedor las puede cambiar); y "No entregado" no se ofrece (D17)
+  const confirmoLaTienda = !esLocal && !!recepcionTienda;
+  const contoMenos = confirmoLaTienda && hayMenosQueLoFacturado(recepcionTienda, renglones ?? []);
+  const apertura: ResultadoFormulario =
+    resultadoInicial === "NO_ENTREGADO" && confirmoLaTienda
+      ? contoMenos
+        ? "ENTREGADO_PARCIAL"
+        : "ENTREGADO"
+      : resultadoInicial === "ENTREGADO" && contoMenos
+        ? "ENTREGADO_PARCIAL"
+        : resultadoInicial;
+
+  const [resultado, setResultado] = useState<ResultadoFormulario>(apertura);
+  const [lineas, setLineas] = useState<Record<number, LineaFormulario>>(() =>
+    confirmoLaTienda ? lineasPrecargadas(renglones ?? [], recepcionTienda) : {},
+  );
   const [motivoNoEntrega, setMotivoNoEntrega] = useState<MotivoNoEntrega | "">("");
   const [detalle, setDetalle] = useState("");
   const [retiroNombre, setRetiroNombre] = useState("");
   const porDefectoCobra = destino.condicionPago === "CONTRA_ENTREGA" && destino.montoACobrar > 0;
-  const [cobrar, setCobrar] = useState(porDefectoCobra);
-  const [efectivo, setEfectivo] = useState(porDefectoCobra ? String(destino.montoACobrar) : "");
+  // Si la tienda contó menos y el formulario abrió en un parcial, el saldo cambia con la NC: el cobro
+  // arranca en "No cobrado" y se carga a mano
+  const cobraDeEntrada = porDefectoCobra && apertura === resultadoInicial;
+  const [cobrar, setCobrar] = useState(cobraDeEntrada);
+  const [efectivo, setEfectivo] = useState(cobraDeEntrada ? String(destino.montoACobrar) : "");
   const [transferencia, setTransferencia] = useState("");
   const [cheque, setCheque] = useState("");
   const [mensajeError, setMensajeError] = useState<string | null>(null);
@@ -217,6 +248,22 @@ function Contenido({
               {TEXTO_CONDICION_PAGO[destino.condicionPago]} · {textoCobrar(destino)}
             </p>
 
+            {confirmoLaTienda && (
+              <section
+                aria-label="Lo que confirmó la tienda"
+                data-testid="recepcion-tienda"
+                className="flex flex-col gap-1 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"
+              >
+                <p className="font-bold">{textoTiendaConfirmo(recepcionTienda, lista)}</p>
+                <p>
+                  {recepcionTienda?.fecha ? `Confirmó la recepción el ${formatearDiaMes(recepcionTienda.fecha)}. ` : ""}
+                  {contoMenos
+                    ? "Contó menos de lo facturado: abrimos el formulario con sus cantidades y podés cambiarlas. Si marcás el pedido entregado completo, lo que contó la tienda queda como diferencia informada para que la resuelvas."
+                    : "Contó todo lo facturado."}
+                </p>
+              </section>
+            )}
+
             <RadioGroup
               label="¿Qué pasó?"
               orientation="horizontal"
@@ -225,8 +272,17 @@ function Contenido({
             >
               <Radio value="ENTREGADO">Entregado</Radio>
               <Radio value="ENTREGADO_PARCIAL">Entregado parcial</Radio>
-              {!esLocal && <Radio value="NO_ENTREGADO">No entregado</Radio>}
+              {!esLocal && (
+                <Radio value="NO_ENTREGADO" isDisabled={confirmoLaTienda}>
+                  No entregado
+                </Radio>
+              )}
             </RadioGroup>
+            {confirmoLaTienda && (
+              <p data-testid="no-entregado-bloqueado" className="-mt-2 text-xs text-slate-500">
+                {TEXTO_NO_ENTREGADO_CON_RECEPCION}
+              </p>
+            )}
 
             {resultado === "ENTREGADO_PARCIAL" && (
               <section aria-label="Renglones del parcial" className="flex flex-col gap-2">
@@ -255,6 +311,14 @@ function Contenido({
                         <p className="text-xs text-slate-400">
                           Facturado: {formatearCantidad(r.cantidadFacturada)} {r.unidad.toLowerCase()}
                         </p>
+                        {confirmoLaTienda && textoTiendaConfirmoRenglon(recepcionTienda, r) && (
+                          <p
+                            data-testid={`tienda-confirmo-${r.detalleId}`}
+                            className={`text-xs font-semibold ${recibioMenos(recepcionTienda, r) ? "text-amber-700" : "text-slate-500"}`}
+                          >
+                            {textoTiendaConfirmoRenglon(recepcionTienda, r)}
+                          </p>
+                        )}
                       </div>
                       <Input
                         size="sm"

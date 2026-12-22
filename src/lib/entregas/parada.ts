@@ -4,7 +4,7 @@
  * - `marcarParada()`: entregado, entregado parcial o no entregado de una parada (D5 a D8).
  * - `corregirParada()`: deshace el resultado de una parada sin consecuencias (D21, T13b).
  * - `entregarEnLocal()`: lo que el cliente pasa a buscar, sin carga ni parada (D18, R12).
- * - `recepcionDeLaTienda()`: lo que confirmó la tienda (D17/D19); hoy "sin recepción".
+ * - `recepcionDeLaTienda()`: lo que confirmó la tienda (D17/D19, SPEC-PROV-009 D22).
  *
  * Una parada, una transacción (R1): resultado, NC o devolución, baja, cobro, vencimiento,
  * estado del pedido y evento se confirman juntos o no queda nada. El estado del pedido lo
@@ -19,6 +19,7 @@ import type {
   CondicionPagoPedido,
   EstadoPedidoB2B,
   MotivoDiferencia,
+  MotivoDiferenciaRecepcion,
   MotivoNoEntrega,
   Prisma,
   TipoPendienteCaja,
@@ -129,12 +130,23 @@ export interface CorregirParadaParams {
   paradaId: Id;
 }
 
-/** Lo que confirmó la tienda al recibir (spec 12, D17). */
-export interface RecepcionTienda {
-  renglones: { detalleId: bigint; cantidadConfirmada: number }[];
+/** Lo que contó la tienda de un renglón (SPEC-PROV-009, D22). */
+export interface RenglonRecepcionTienda {
+  detalleId: bigint;
+  /** En unidades del proveedor. */
+  cantidadRecibida: number;
+  /** Por qué recibió menos, si lo dijo (en reparto se guarda pero no es una diferencia). */
+  motivo: MotivoDiferenciaRecepcion | null;
 }
 
-/** Costuras para los tests (la recepción de la tienda todavía no existe). */
+/** Lo que confirmó la tienda al recibir (spec 12, D17, D22). */
+export interface RecepcionTienda {
+  /** Cuándo confirmó la recepción. */
+  fecha: Date | null;
+  renglones: RenglonRecepcionTienda[];
+}
+
+/** Costuras para los tests (leer la recepción de la tienda). */
 export interface DependenciasEntrega {
   recepcionDeLaTienda?: typeof recepcionDeLaTienda;
 }
@@ -167,6 +179,12 @@ export interface ResultadoEntrega {
   bajas: number;
   /** La carga se cerró sola con esta parada (D3). Siempre `false` en una entrega en el local. */
   cargaCerrada: boolean;
+  /**
+   * La tienda ya había confirmado la recepción y contó menos de lo entregado: la parada dejó la
+   * diferencia `INFORMADA` y el evento `DIFERENCIA_INFORMADA` (SPEC-PROV-009 D22). Quien llama
+   * avisa al proveedor en la campanita (D23, T10).
+   */
+  diferenciaInformada: boolean;
 }
 
 export interface ResultadoCorreccion {
@@ -180,18 +198,38 @@ export interface ResultadoCorreccion {
 // ---------------------------------------------------------------------------
 
 /**
- * Lo que confirmó la tienda del pedido. La spec 12 todavía no existe: hoy no hay nada que leer,
- * así que devuelve `null` ("sin recepción"). La regla ya está cableada: con recepción, la parada
- * no se puede marcar "No entregado" (D17). La precarga de las cantidades se prende con la spec 12.
+ * Lo que confirmó la tienda del pedido, o `null` si todavía no confirmó la recepción
+ * (`RecepcionConfirmada = false`). Con recepción, la parada no se puede marcar "No entregado"
+ * (D17) y la pantalla de la parada muestra y precarga lo que contó la tienda (D22). Solo lee los
+ * campos de recepción del pedido compartido (R4): nunca toca el comercio de la tienda. Quien llama
+ * ya filtró el pedido por el comercio de la sesión.
  */
 export async function recepcionDeLaTienda(
   pedido: { Id: bigint },
   tx?: Tx,
 ): Promise<RecepcionTienda | null> {
-  // La spec 12 lee acá lo confirmado de este pedido
-  void pedido;
-  void tx;
-  return null;
+  const db: Pick<Tx, "pedidoB2B"> = tx ?? prisma;
+  const leido = await db.pedidoB2B.findFirst({
+    where: { Id: pedido.Id },
+    select: {
+      RecepcionConfirmada: true,
+      FechaRecepcion: true,
+      Detalles: {
+        orderBy: { Id: "asc" },
+        select: { Id: true, CantidadRecibida: true, MotivoDiferenciaRecepcion: true },
+      },
+    },
+  });
+  if (!leido?.RecepcionConfirmada) return null;
+  return {
+    fecha: leido.FechaRecepcion,
+    // Un renglón que la tienda no contó (por ejemplo, si marcó recibido sin cargar la compra) no suma
+    renglones: leido.Detalles.filter((d) => d.CantidadRecibida !== null).map((d) => ({
+      detalleId: d.Id,
+      cantidadRecibida: Number(d.CantidadRecibida),
+      motivo: d.MotivoDiferenciaRecepcion,
+    })),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -216,13 +254,16 @@ function pluralizar(unidad: string, cantidad: number): string {
   return u;
 }
 
+/** Lo mínimo de un renglón para decir "2 cajas de Coca-Cola". */
+type FilaConDiferencia = Pick<FilaEntrega, "diferencia" | "unidad" | "descripcion">;
+
 /** "2 cajas de Coca-Cola" */
-function cantidadYUnidad(fila: FilaEntrega): string {
+function cantidadYUnidad(fila: FilaConDiferencia): string {
   return `${fila.diferencia} ${pluralizar(fila.unidad, fila.diferencia)} de ${fila.descripcion}`;
 }
 
 /** "2 cajas de Coca-Cola, 1 unidad de Sprite y otros 2" (para los avisos, hasta 3 renglones). */
-function resumenDiferencias(filas: FilaEntrega[]): string {
+export function resumenDiferencias(filas: FilaConDiferencia[]): string {
   const textos = filas.filter((f) => f.diferencia > 0).map(cantidadYUnidad);
   if (textos.length <= 3) {
     return textos.length > 1 ? `${textos.slice(0, -1).join(", ")} y ${textos[textos.length - 1]}` : textos[0] ?? "";
@@ -442,6 +483,8 @@ const SELECT_PEDIDO = {
   PersonaClienteId: true,
   ComprobanteVentaId: true,
   RepartoId: true,
+  /** SPEC-PROV-009: la diferencia que informó la tienda (D10, D11). */
+  EstadoDiferencia: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
   Detalles: {
     orderBy: { Id: "asc" },
@@ -451,6 +494,9 @@ const SELECT_PEDIDO = {
       DescripcionSnapshot: true,
       NombreUnidadVentaSnapshot: true,
       CantidadFacturada: true,
+      CantidadEntregada: true,
+      CantidadRecibida: true,
+      MotivoDiferenciaRecepcion: true,
     },
   },
 } satisfies Prisma.PedidoB2BSelect;
@@ -503,6 +549,8 @@ interface ContextoEntrega {
   repartoId: bigint | null;
   enLocal: boolean;
   retiroNombre?: string | null;
+  /** Lo que confirmó la tienda antes de esta entrega (D22); `null` si no confirmó o es en el local. */
+  recepcion?: RecepcionTienda | null;
   arcaHabilitada: boolean;
   ahora: Date;
 }
@@ -605,6 +653,28 @@ async function registrarBajasDeRepartoRoto(tx: Tx, c: ContextoEntrega, filas: Fi
 }
 
 /**
+ * Lo que entregó el proveedor y la tienda contó de menos, por renglón (SPEC-PROV-009, D22).
+ * Se compara con lo entregado final del renglón: un parcial ya descontó lo que cubre su NC, así que
+ * la diferencia es solo lo que ninguna NC cubre. Un renglón que la tienda no contó no cuenta, y
+ * contar de más no es una diferencia.
+ */
+export function diferenciasDeRecepcion(
+  filas: FilaEntrega[],
+  recepcion: RecepcionTienda | null | undefined,
+): FilaEntrega[] {
+  if (!recepcion) return [];
+  const contado = new Map(recepcion.renglones.map((r) => [r.detalleId.toString(), r.cantidadRecibida]));
+  const resultado: FilaEntrega[] = [];
+  for (const f of filas) {
+    const recibida = contado.get(f.detalleId.toString());
+    if (recibida === undefined) continue;
+    const diferencia = redondear2(Math.max(f.entregada - recibida, 0));
+    if (diferencia > TOLERANCIA) resultado.push({ ...f, diferencia });
+  }
+  return resultado;
+}
+
+/**
  * Hace todo lo de una entrega (entera o parcial) dentro de la transacción del llamador:
  * cantidades, NC o devolución con su baja, cobro, vencimiento del contra entrega, estado del
  * pedido y eventos. Ver PD6.
@@ -622,6 +692,8 @@ async function aplicarEntrega(
   // 1. Cantidades (controles antes de escribir)
   const { filas, hayDiferencia } = calcularFilas(pedido.Detalles, c.renglones, c.resultado);
   if (c.cobro) validarCobro(c.cobro, pedido.CondicionPago);
+  // D22: lo que la tienda contó de menos que lo entregado y ninguna NC cubre
+  const diferenciasTienda = diferenciasDeRecepcion(filas, c.recepcion);
 
   // Antes de cualquier escritura de caja: el orden de locks es timeout → caja → origen → contador
   const caja =
@@ -895,11 +967,25 @@ async function aplicarEntrega(
       UsuarioEntregaId: usuarioId,
       // PROV-D24/PD8: la NC de la entrega parcial queda también en el pedido
       ...(ncEmitida ? { NotaCreditoId: ncEmitida.Id } : {}),
+      // SPEC-PROV-009 D22: la tienda contó menos de lo entregado → diferencia para resolver
+      ...(diferenciasTienda.length > 0 ? { EstadoDiferencia: "INFORMADA" as const } : {}),
       ...(c.enLocal
         ? { EntregaEnLocal: true, RetiroNombre: c.retiroNombre?.trim() ? c.retiroNombre.trim().slice(0, 100) : null }
         : {}),
     },
   });
+
+  // La diferencia de la tienda es un hecho aparte (D22): el motivo que contó la tienda está en el renglón
+  if (diferenciasTienda.length > 0) {
+    await registrarEventoPedido(tx, {
+      pedidoId: pedido.Id,
+      tenantId,
+      accion: "DIFERENCIA_INFORMADA",
+      usuarioId,
+      repartoId: c.repartoId,
+      detalle: `La tienda informó una diferencia: ${resumenDiferencias(diferenciasTienda)}`,
+    });
+  }
 
   // 7. La parada guarda la NC y el cobro (D12 mira estos campos para corregir)
   if (c.paradaId !== null) {
@@ -912,7 +998,14 @@ async function aplicarEntrega(
     });
   }
 
-  return { notaCredito, cobro, pendientes, bajas, estadoNuevo };
+  return {
+    notaCredito,
+    cobro,
+    pendientes,
+    bajas,
+    estadoNuevo,
+    diferenciaInformada: diferenciasTienda.length > 0,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1043,10 +1136,13 @@ export async function marcarParada(
         pendientes: [],
         bajas: 0,
         cargaCerrada,
+        diferenciaInformada: false,
       };
     }
 
     exigirTransicion(pedido, resultado === "ENTREGADO" ? "ENTREGAR" : "ENTREGAR_PARCIAL");
+    // D22: si la tienda ya confirmó, lo que contó puede dejar una diferencia por resolver
+    const recepcionTienda = await recepcion({ Id: pedido.Id }, tx);
     const hecho = await aplicarEntrega(tx, {
       tenantId,
       usuarioId,
@@ -1057,6 +1153,7 @@ export async function marcarParada(
       paradaId,
       repartoId: parada.RepartoId,
       enLocal: false,
+      recepcion: recepcionTienda,
       arcaHabilitada,
       ahora,
     });

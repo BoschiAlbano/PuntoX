@@ -11,6 +11,8 @@
  * SPEC-PROV-008 (D5 a D8, D15): los estados nuevos, la tarjeta "Entrega y cobro" (carga, resultado,
  * NC, cobro y pendientes para la caja), "Entregar en el local" (D18, pide `entregas:set`) y "Anular pedido" en un pedido facturado o no entregado
  * (pide además `ventas:set`, porque emite la NC).
+ * SPEC-PROV-009 (D10, D11, D14): la tarjeta "Recepción de la tienda" con las diferencias informadas
+ * y las acciones "Aceptar con NC" y "Rechazar".
  */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -44,6 +46,7 @@ import { EntregaDelPedido } from "./EntregaDelPedido";
 import { EstadoPedidoChip } from "./EstadoPedidoChip";
 import { LineaDeTiempo, textoAutorPedido } from "./LineaDeTiempo";
 import { RechazarPedidoModal } from "./RechazarPedidoModal";
+import { RecepcionDeLaTienda } from "./RecepcionDeLaTienda";
 import {
   ESTADOS_CON_FACTURA,
   TEXTO_CONDICION_PAGO,
@@ -636,6 +639,8 @@ export function PedidoDetalle({ id }: { id: number }) {
       </div>
 
       <TarjetaFactura pedido={pedido} />
+
+      <RecepcionDeLaTienda pedido={pedido} />
 
       <EntregaDelPedido eventos={pedido.lineaDeTiempo} pendientes={pendientes} />
 

@@ -11,6 +11,7 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { corregirParada, marcarParada, type ResultadoEntrega } from "@/lib/entregas/parada";
 import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
+import { avisarDiferenciaInformadaEnParada } from "@/lib/marketplace/recepcion/avisos";
 import { PermisoError } from "@/lib/requirePermiso";
 import { createError } from "@/lib/errors/types";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
@@ -19,6 +20,7 @@ vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: { pedidoB2B: { findFirst: vi.fn() } } }));
 vi.mock("@/lib/entregas/parada", () => ({ corregirParada: vi.fn(), marcarParada: vi.fn() }));
 vi.mock("@/lib/facturacion/autorizarPostCommit", () => ({ autorizarPostCommit: vi.fn() }));
+vi.mock("@/lib/marketplace/recepcion/avisos", () => ({ avisarDiferenciaInformadaEnParada: vi.fn() }));
 
 const URL_BASE = "http://localhost:3000/api/portal-proveedor/entregas/paradas";
 const TENANT = 7;
@@ -43,6 +45,7 @@ function resultadoBase(extra: Partial<ResultadoEntrega> = {}): ResultadoEntrega 
     pendientes: [],
     bajas: 0,
     cargaCerrada: false,
+    diferenciaInformada: false,
     ...extra,
   };
 }
@@ -327,5 +330,36 @@ describe("PATCH /api/portal-proveedor/entregas/paradas — corregir", () => {
     vi.mocked(corregirParada).mockRejectedValue(createError.notFound("Parada no encontrada"));
     const res = await PATCH(req({ accion: "CORREGIR", paradaId: 40 }));
     expect(res.status).toBe(404);
+  });
+});
+
+describe("PATCH /api/portal-proveedor/entregas/paradas — aviso de la diferencia informada (SPEC-PROV-009, D22, D23, T10)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(avisarDiferenciaInformadaEnParada).mockResolvedValue(undefined);
+  });
+
+  it("si la parada dejó la diferencia informada, avisa al proveedor con el pedido", async () => {
+    vi.mocked(marcarParada).mockResolvedValue(resultadoBase({ diferenciaInformada: true }));
+    const res = await PATCH(req({ paradaId: 40, resultado: "ENTREGADO" }));
+
+    expect(res.status).toBe(200);
+    expect(avisarDiferenciaInformadaEnParada).toHaveBeenCalledTimes(1);
+    expect(avisarDiferenciaInformadaEnParada).toHaveBeenCalledWith({ pedidoId: 101 });
+  });
+
+  it("sin diferencia informada no avisa", async () => {
+    const res = await PATCH(req({ paradaId: 40, resultado: "ENTREGADO" }));
+    expect(res.status).toBe(200);
+    expect(avisarDiferenciaInformadaEnParada).not.toHaveBeenCalled();
+  });
+
+  it("si el aviso falla, la respuesta sigue siendo 200", async () => {
+    vi.mocked(marcarParada).mockResolvedValue(resultadoBase({ diferenciaInformada: true }));
+    vi.mocked(avisarDiferenciaInformadaEnParada).mockRejectedValue(new Error("caída"));
+    const res = await PATCH(req({ paradaId: 40, resultado: "ENTREGADO" }));
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).pedidoId).toBe(101);
   });
 });

@@ -25,6 +25,8 @@ export const TIPOS_CREDITO_VENTA: readonly number[] = [
 export const TIPO_COMPROBANTE_COMPRA = {
   COMPRA: 8,
   CTA_CORRIENTE_PROVEEDOR: 9,
+  /** Nota de crédito del proveedor (SPEC-PROV-009, D18). El 11 es la devolución y el 12 queda para el remito de entrega. */
+  NOTA_CREDITO_PROVEEDOR: 13,
 } as const;
 
 // Constantes para tipos de pago
@@ -111,6 +113,7 @@ export const TIPO_COMPROBANTE_COMPRA_LABELS: Record<number, string> = {
   [TIPO_COMPROBANTE_COMPRA.COMPRA]: "Compra",
   [TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR]:
     "Cuenta Corriente Proveedor",
+  [TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR]: "Nota de crédito",
 };
 
 export const ESTADO_FACTURA_LABELS: Record<number, string> = {

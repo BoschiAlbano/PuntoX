@@ -62,6 +62,7 @@ import {
 import { test, loginAsE2ETenant, loginAsE2EProveedor, credenciales } from "../fixtures/auth";
 import { E2E_PROVEEDOR, E2E_TENANT } from "../fixtures/e2e-tenant";
 import { armarCuit, mismoCuit, soloDigitos } from "../fixtures/cuit";
+import { TIPO_COMPROBANTE_COMPRA } from "../../src/lib/constants/comprobantes";
 // La misma función pura que usan el carrito, el envío y la vista previa (SPEC-PROV-007, R1):
 // el test calcula lo esperado con la hora real, sin depender del reloj ni de una fecha fija.
 import {
@@ -339,16 +340,18 @@ async function jsonOk<T>(r: APIResponse | Response): Promise<T> {
 async function asegurarMaestro(
   ruta: "marcas" | "rubros" | "unidades-medidas",
   descripcion: string,
+  /** El comercio dueño del maestro: por defecto el proveedor (la recepción de la tienda también lo usa). */
+  comercio: Page = proveedor,
 ): Promise<number> {
   const lista = await jsonOk<{ data: { Id: number; Descripcion: string }[] }>(
-    await proveedor.request.get(
+    await comercio.request.get(
       `/api/${ruta}?q=${encodeURIComponent(descripcion)}&limit=50`,
     ),
   );
   const existente = lista.data.find((m) => m.Descripcion === descripcion);
   if (existente) return existente.Id;
   const creado = await jsonOk<{ Id: number }>(
-    await proveedor.request.post(`/api/${ruta}`, {
+    await comercio.request.post(`/api/${ruta}`, {
       data: { Descripcion: descripcion },
     }),
   );
@@ -1514,6 +1517,61 @@ async function hayEntregasAbiertas(): Promise<{ cargas: number; pedidos: number 
 }
 
 /**
+ * Prepara el entorno de las entregas (14.27 en adelante y la recepción de la tienda): sin pedidos ni cargas
+ * abiertas, contra entrega y retiro ofrecidos, stock para facturar, la deuda de la tienda cobrada y la caja
+ * del proveedor abierta. Guarda lo de antes en `entregasOriginales` para `restaurarEntregas()`.
+ */
+async function prepararLasEntregas() {
+  await restaurarEntornoDePedidos();
+  expect((await perfilDelProveedor()).revisarTodosLosPedidos).toBe(false);
+  const perfil = await leerPerfilEntregas();
+  expect(perfil.depositoPedidosId, "el proveedor necesita su depósito de pedidos").not.toBeNull();
+
+  // Stock para facturar: si una corrida anterior dejó poco, se completa a 50 y se restaura al final
+  for (const articulo of [GALLETITAS, ALFAJOR]) {
+    const stock = await stockDeArticulo(articulo.barras);
+    expect(stock.reservadas, `sin pedidos abiertos no hay reservas de ${articulo.descripcion}`).toBe(0);
+    if (stock.stock < 20) await fijarStock(articulo.barras, 50);
+  }
+  const galletitas = await stockDeArticulo(GALLETITAS.barras);
+  const alfajor = await stockDeArticulo(ALFAJOR.barras);
+  expect(galletitas.stock).toBeGreaterThanOrEqual(20);
+  expect(alfajor.stock).toBeGreaterThanOrEqual(20);
+
+  // Lo de antes, para restaurarlo (también en el `afterAll`), y la configuración que usa la fase
+  entregasOriginales = {
+    stock: { galletitas: galletitas.stock, alfajor: alfajor.stock },
+    permiteRetiro: perfil.permiteRetiro,
+    aceptaContraEntrega: perfil.aceptaContraEntrega,
+  };
+  if (!perfil.permiteRetiro || !perfil.aceptaContraEntrega) {
+    const r = await proveedor.request.patch("/api/portal-proveedor/perfil", {
+      data: { permiteRetiro: true, aceptaContraEntrega: true },
+    });
+    expect(r.status(), await r.text()).toBe(200);
+  }
+  const configurado = await leerPerfilEntregas();
+  expect(configurado).toMatchObject({ permiteRetiro: true, aceptaContraEntrega: true });
+
+  // El NC y el cobro van a la caja abierta del depósito
+  await asegurarCajaAbiertaDelProveedor();
+
+  // Corridas anteriores: cargas abiertas, pedidos facturados sin entregar (el POS de 14.20 deja uno
+  // por corrida) y deuda de la tienda. La fase parte de "Para entregar" vacío y sin deuda.
+  await cerrarCargasAbiertasDeLaFase();
+  await vaciarParaEntregar();
+  await cobrarLoQueDebeLaTienda();
+  expect(await hayEntregasAbiertas()).toEqual({ cargas: 0, pedidos: 0 });
+  const { facturasPendientes, resumen } = await leerCtaCteDeLaTienda();
+  expect(facturasPendientes, "la tienda no tiene que deber nada al empezar").toHaveLength(0);
+  expect(resumen.vencido).toBe(0);
+
+  // Lo que dejó la limpieza (NC de pedidos con deuda) se restaura: parte de lo mismo que se midió
+  await fijarStock(GALLETITAS.barras, galletitas.stock);
+  await fijarStock(ALFAJOR.barras, alfajor.stock);
+}
+
+/**
  * Deja las entregas como estaban (a prueba de corridas cortadas): sin cargas abiertas ni pedidos para
  * entregar, la deuda de la tienda cobrada, el stock de los dos artículos y la configuración de pedidos
  * (retiro y contra entrega) como antes. No toca la caja: la cierra `cerrarCajaSiLaAbrioLaFase()`.
@@ -1535,6 +1593,348 @@ async function restaurarEntregas() {
     expect(r.status(), await r.text()).toBe(200);
   }
   entregasOriginales = null;
+}
+
+// ── Helpers de la recepción en la tienda (SPEC-PROV-009, D25) ────────────────
+
+/**
+ * Artículo de la tienda E2E con el que se asocian las galletitas del proveedor. Persiste entre corridas (como los
+ * "E2E Pub" del proveedor) y la limpieza lo deja siempre igual: costo $1.000, lista con 50 % y sin stock.
+ */
+const REC_ARTICULO = {
+  descripcion: "E2E Rec Galletitas unidad",
+  barras: "E2EREC0001",
+  costo: 1000,
+  ganancia: 50,
+  precio: 1500,
+} as const;
+const REC_MARCA = "Marca E2E Rec";
+const REC_RUBRO = "Rubro E2E Rec";
+const REC_UNIDAD = "Unidad E2E Rec";
+/**
+ * Unidades de la tienda por cada unidad del proveedor: el proveedor publica las galletitas como "Unidad" (el factor
+ * sugerido es 1) y la tienda las vende sueltas, de a 6 por paquete: cambia el factor en la recepción.
+ */
+const REC_FACTOR = 6;
+
+/** Lo que usan los pasos de `GET /api/marketplace/pedidos/{id}/recepcion` (la pantalla y los pendientes de registro). */
+type RecepcionApi = {
+  pantalla: {
+    pedido: { recepcionConfirmada: boolean; comprobanteCompraId: number | null; estadoDiferencia: string | null };
+    proveedor: { local: { id: number; razonSocial: string } | null };
+    conteo: { guardado: boolean };
+    puedeConfirmar: boolean;
+    motivoNoPuedeConfirmar: string | null;
+    puedeContar: boolean;
+    renglones: {
+      detalleId: number;
+      asociacion: "ASOCIACION" | "CODIGO_BARRAS" | "SIN_ASOCIAR";
+      factor: number;
+      factorSugerido: number;
+      recibido: number | null;
+      unidadesQueEntran: number;
+      articuloTienda: { id: number } | null;
+    }[];
+  };
+  pendientes: {
+    recepcionConfirmada: boolean;
+    pago: { monto: number; tipoPago: number; medio: string; cobroProveedorId: number | null } | null;
+    notasCredito: { id: number; numeroTexto: string; total: number }[];
+    saldoSegunProveedor: { saldo: number };
+  } | null;
+};
+
+type CtaCteProveedorApi = {
+  items: { id: number; tipo: string; debe: number; haber: number; pedidoB2BId?: number }[];
+  saldoTotal: number;
+};
+
+const urlRecepcionApi = (pedidoId: number) => `/api/marketplace/pedidos/${pedidoId}/recepcion`;
+
+const pantallaDeLaRecepcion = async (pedidoId: number) =>
+  jsonOk<RecepcionApi>(await tienda.request.get(urlRecepcionApi(pedidoId)));
+
+const ctaCteConElProveedor = async (proveedorLocalId: number) =>
+  jsonOk<CtaCteProveedorApi>(await tienda.request.get(`/api/proveedores/cta-cte?proveedorId=${proveedorLocalId}`));
+
+/** Pedidos de esta corrida con recepción de la tienda: la limpieza les saca la compra. */
+let pedidosDeLaRecepcion: number[] = [];
+/** La caja de la tienda E2E antes de la recepción (se deja igual) y lo que había en la cuenta con el proveedor. */
+let cajaTiendaAlEmpezar: "abierta" | "cerrada" | null = null;
+
+// -- La caja de la tienda (la recepción cuenta sin caja y confirma con la caja abierta) --
+
+const cajaCerradaDeLaTienda = () => tienda.getByText(/^(La|Tu) caja está cerrada$/);
+const botonCerrarCajaDeLaTienda = () => tienda.getByRole("button", { name: "Cerrar Caja", exact: true });
+
+/** Va a /caja de la tienda y espera a saber si está abierta o cerrada. */
+async function irALaCajaDeLaTienda(): Promise<"abierta" | "cerrada"> {
+  await tienda.goto("/caja");
+  await expect(cajaCerradaDeLaTienda().or(botonCerrarCajaDeLaTienda())).toBeVisible({ timeout: 60000 });
+  return (await cajaCerradaDeLaTienda().isVisible()) ? "cerrada" : "abierta";
+}
+
+/** La caja abierta de la tienda E2E (lectura por Prisma; `null` si está cerrada). */
+async function cajaAbiertaDeLaTienda() {
+  return conPrisma(async (prisma) => {
+    const caja = await prisma.caja.findFirst({
+      where: { Tenant: { Nombre: E2E_TENANT.tenantName, Tipo: "TIENDA" }, FechaCierre: null, EstaEliminado: false },
+      orderBy: { Id: "desc" },
+      select: { Id: true, MontoInicial: true, TotalEntradaEfectivo: true, TotalSalidaEfectivo: true },
+    });
+    return caja
+      ? {
+          id: Number(caja.Id),
+          montoInicial: Number(caja.MontoInicial),
+          entradaEfectivo: Number(caja.TotalEntradaEfectivo),
+          salidaEfectivo: Number(caja.TotalSalidaEfectivo),
+        }
+      : null;
+  });
+}
+
+async function abrirLaCajaDeLaTienda() {
+  const abrir = /^Abrir (Caja|mi caja)$/;
+  await tienda.getByRole("button", { name: abrir }).first().click();
+  const modal = tienda.getByRole("dialog");
+  await expect(modal.getByRole("heading", { name: abrir })).toBeVisible();
+  const monto = modal.getByLabel("Monto inicial para abrir la caja");
+  // Solo se puede escribir si "Ingreso manual de caja inicial" está activado
+  if (await monto.isEnabled()) await monto.fill("5000");
+  await modal.getByRole("button", { name: abrir }).click();
+  await expect(botonCerrarCajaDeLaTienda()).toBeVisible({ timeout: 30000 });
+}
+
+/** Cierra la caja de la tienda contando exactamente lo que el arqueo espera (como la fase 13). */
+async function cerrarLaCajaDeLaTienda() {
+  const caja = await cajaAbiertaDeLaTienda();
+  expect(caja, "la caja de la tienda tiene que estar abierta para cerrarla").not.toBeNull();
+  const esperado = Math.round((caja!.montoInicial + caja!.entradaEfectivo - caja!.salidaEfectivo) * 100) / 100;
+  await botonCerrarCajaDeLaTienda().click();
+  const modal = tienda.getByRole("dialog");
+  await expect(modal.getByText("Cierre de Caja")).toBeVisible({ timeout: 15000 });
+  // El esperado puede ser negativo si una compra o un gasto en efectivo superó lo que había: se cuenta 0
+  await modal
+    .getByLabel("Efectivo contado en la caja")
+    .fill(String(Math.max(esperado, 0)).replace(".", ","));
+  // Si lo contado no coincide, el cierre exige el motivo
+  const motivo = modal.getByLabel("Motivo de la diferencia");
+  await tienda.waitForTimeout(500);
+  if (await motivo.isVisible()) await motivo.fill("Cierre de prueba E2E");
+  await modal.getByRole("button", { name: "Confirmar Cierre" }).click();
+  await expect(tienda.getByText("La caja se cerró exitosamente").first()).toBeVisible({ timeout: 30000 });
+  await expect(cajaCerradaDeLaTienda()).toBeVisible({ timeout: 30000 });
+}
+
+/** Deja la caja de la tienda como estaba antes de la recepción (abierta o cerrada). */
+async function restaurarLaCajaDeLaTienda() {
+  if (cajaTiendaAlEmpezar === null) return;
+  const ahora = await irALaCajaDeLaTienda();
+  if (cajaTiendaAlEmpezar === "abierta" && ahora === "cerrada") await abrirLaCajaDeLaTienda();
+  if (cajaTiendaAlEmpezar === "cerrada" && ahora === "abierta") await cerrarLaCajaDeLaTienda();
+  cajaTiendaAlEmpezar = null;
+}
+
+// -- Lo que se lee y se limpia por Prisma (la tienda E2E y su artículo de la recepción) --
+
+/** El artículo de la tienda de la recepción: stock total, costo y precio por lista (lectura por Prisma). */
+async function articuloRecDeLaTienda() {
+  return conPrisma(async (prisma) => {
+    const tenant = await prisma.tenant.findFirst({
+      where: { Nombre: E2E_TENANT.tenantName, Tipo: "TIENDA" },
+      select: { Id: true },
+    });
+    const articulo = await prisma.articulo.findFirst({
+      where: { TenantId: tenant!.Id, CodigoBarra: REC_ARTICULO.barras },
+      select: {
+        Id: true,
+        PrecioCosto: true,
+        ArticuloStock: { select: { Stock: true } },
+        Precios: { select: { PrecioFinal: true, PorcentajeGanancia: true } },
+      },
+    });
+    expect(articulo, `falta el artículo ${REC_ARTICULO.barras} de la tienda`).toBeTruthy();
+    return {
+      id: Number(articulo!.Id),
+      stock: articulo!.ArticuloStock.reduce((suma, s) => suma + Number(s.Stock), 0),
+      costo: Number(articulo!.PrecioCosto),
+      precios: articulo!.Precios.map((p) => Number(p.PrecioFinal)),
+    };
+  });
+}
+
+/** Comprobantes que la tienda cargó por un pedido (compra, NC de proveedor y pagos), con el cobro que registran. */
+async function comprobantesDeLaTienda(pedidoId: number) {
+  return conPrisma(async (prisma) => {
+    const tenant = await prisma.tenant.findFirst({
+      where: { Nombre: E2E_TENANT.tenantName, Tipo: "TIENDA" },
+      select: { Id: true },
+    });
+    const filas = await prisma.comprobante.findMany({
+      where: {
+        TenantId: tenant!.Id,
+        OR: [
+          { Comprobante_Compra: { PedidoB2BId: BigInt(pedidoId) } },
+          { Comprobante_CtaCteProveedor: { PedidoB2BId: BigInt(pedidoId) } },
+        ],
+      },
+      orderBy: { Id: "asc" },
+      select: {
+        TipoComprobante: true,
+        Total: true,
+        Comprobante_Compra: { select: { Observacion: true, CompraOrigenId: true, MueveStock: true } },
+        Comprobante_CtaCteProveedor: { select: { CobroProveedorId: true } },
+      },
+    });
+    return filas.map((f) => ({
+      tipo: f.TipoComprobante,
+      total: Number(f.Total),
+      observacion: f.Comprobante_Compra?.Observacion ?? null,
+      cobroProveedorId:
+        f.Comprobante_CtaCteProveedor?.CobroProveedorId != null
+          ? Number(f.Comprobante_CtaCteProveedor.CobroProveedorId)
+          : null,
+      muevesStock: f.Comprobante_Compra?.MueveStock ?? null,
+    }));
+  });
+}
+
+/** Cuánto efectivo salió de la caja abierta de la tienda (lectura por la API de caja). */
+const salidaEfectivoDeLaTienda = async () => (await cajaAbiertaDeLaTienda())?.salidaEfectivo ?? 0;
+
+/** Los acumuladores de salida de la caja por medio de pago (tarjeta, cheque, efectivo y transferencia). */
+const CAMPO_SALIDA_DE_CAJA = {
+  1: "TotalSalidaEfectivo",
+  2: "TotalSalidaTarjeta",
+  3: "TotalSalidaCheque",
+  5: "TotalSalidaTransf",
+} as const;
+
+/**
+ * Deja la tienda como estaba antes de la recepción (a prueba de corridas cortadas): saca las compras, NC de
+ * proveedor y pagos de los pedidos de la fase (los de esta corrida y los que una corrida cortada dejó con compras
+ * del artículo de la fase), devuelve a la caja lo que salió en efectivo, borra las asociaciones del artículo y lo
+ * deja con costo $1.000, precio de lista $1.500 y sin stock. Los pedidos quedan como recibidos sin compra.
+ */
+async function limpiarLaRecepcionDeLaFase() {
+  return conPrisma(async (prisma) => {
+    const tenant = await prisma.tenant.findFirst({
+      where: { Nombre: E2E_TENANT.tenantName, Tipo: "TIENDA" },
+      select: { Id: true },
+    });
+    const tenantId = tenant!.Id;
+    const articulo = await prisma.articulo.findFirst({
+      where: { TenantId: tenantId, CodigoBarra: REC_ARTICULO.barras },
+      select: { Id: true },
+    });
+    if (!articulo) return { comprobantes: 0, asociaciones: 0 };
+
+    const deLaCorrida = pedidosDeLaRecepcion.map((id) => BigInt(id));
+    const dejadosAntes = await prisma.comprobante_Compra.findMany({
+      where: {
+        PedidoB2BId: { not: null },
+        Comprobante: { TenantId: tenantId, DetalleComprobante: { some: { ArticuloId: articulo.Id } } },
+      },
+      select: { PedidoB2BId: true },
+    });
+    // Una corrida cortada puede dejar un pedido "En reparto" ya recibido (su carga sigue abierta: el proveedor no
+    // podría cerrarla como "No entregado"): vuelve a no estar recibido, como lo dejó el proveedor
+    const enReparto = await prisma.pedidoB2B.findMany({
+      where: { TiendaTenantId: tenantId, Estado: "EN_REPARTO", RecepcionConfirmada: true },
+      select: { Id: true },
+    });
+    const idsEnReparto = enReparto.map((p) => p.Id);
+    const pedidoIds = [
+      ...new Set<bigint>([...deLaCorrida, ...dejadosAntes.map((c) => c.PedidoB2BId as bigint), ...idsEnReparto]),
+    ];
+
+    const comprobantes = await prisma.comprobante.findMany({
+      where: {
+        TenantId: tenantId,
+        OR: [
+          { Comprobante_Compra: { PedidoB2BId: { in: pedidoIds } } },
+          { Comprobante_CtaCteProveedor: { PedidoB2BId: { in: pedidoIds } } },
+        ],
+      },
+      select: {
+        Id: true,
+        FormaPago: { where: { EstaEliminado: false }, select: { TipoPago: true, Monto: true } },
+        Movimiento: { select: { Id: true, CajaId: true } },
+      },
+    });
+    const ids = comprobantes.map((c) => c.Id);
+    const movimientoIds = comprobantes.flatMap((c) => c.Movimiento.map((m) => m.Id));
+
+    // Lo que salió de cada caja por medio de pago, para devolverlo
+    const salidas = new Map<string, { cajaId: bigint; tipoPago: number; monto: number }>();
+    for (const c of comprobantes) {
+      const cajaId = c.Movimiento[0]?.CajaId;
+      if (!cajaId) continue;
+      for (const f of c.FormaPago) {
+        if (!(f.TipoPago in CAMPO_SALIDA_DE_CAJA)) continue;
+        const clave = `${cajaId}:${f.TipoPago}`;
+        const actual = salidas.get(clave) ?? { cajaId, tipoPago: f.TipoPago, monto: 0 };
+        actual.monto += Number(f.Monto);
+        salidas.set(clave, actual);
+      }
+    }
+
+    const asociaciones = await prisma.$transaction(
+      async (tx) => {
+        for (const s of salidas.values()) {
+          const campo = CAMPO_SALIDA_DE_CAJA[s.tipoPago as keyof typeof CAMPO_SALIDA_DE_CAJA];
+          await tx.caja.update({ where: { Id: s.cajaId }, data: { [campo]: { decrement: s.monto } } });
+          await tx.detalleCaja.updateMany({
+            where: { CajaId: s.cajaId, TipoPago: s.tipoPago, TenantId: tenantId },
+            data: { Monto: { increment: s.monto } },
+          });
+        }
+        // El pedido apunta a la compra (Restrict): se suelta antes de borrarla
+        await tx.pedidoB2B.updateMany({
+          where: { Id: { in: pedidoIds }, TiendaTenantId: tenantId },
+          data: { ComprobanteCompraId: null },
+        });
+        await tx.pedidoB2B.updateMany({
+          where: { Id: { in: idsEnReparto }, TiendaTenantId: tenantId },
+          data: {
+            RecepcionConfirmada: false,
+            FechaRecepcion: null,
+            UsuarioRecepcionId: null,
+            EstadoDiferencia: null,
+            ComentarioRechazo: null,
+            NotaCreditoDiferenciaId: null,
+            RecepcionContada: false,
+            FechaConteo: null,
+            UsuarioConteoId: null,
+          },
+        });
+        await tx.detallePedidoB2B.updateMany({
+          where: { PedidoId: { in: idsEnReparto } },
+          data: { CantidadRecibida: null, MotivoDiferenciaRecepcion: null, ComentarioRecepcion: null },
+        });
+        await tx.movimiento_CuentaCorrienteProveedor.deleteMany({ where: { Id: { in: movimientoIds } } });
+        await tx.formaPago.deleteMany({ where: { ComprobanteId: { in: ids }, TenantId: tenantId } });
+        await tx.movimiento.deleteMany({ where: { ComprobanteId: { in: ids }, TenantId: tenantId } });
+        await tx.detalleComprobante.deleteMany({ where: { ComprobanteId: { in: ids }, TenantId: tenantId } });
+        await tx.comprobante_Compra.deleteMany({ where: { Id: { in: ids } } });
+        await tx.comprobante_CtaCteProveedor.deleteMany({ where: { Id: { in: ids } } });
+        await tx.comprobante.deleteMany({ where: { Id: { in: ids }, TenantId: tenantId } });
+
+        const borradas = await tx.asociacionArticuloProveedor.deleteMany({
+          where: { TenantId: tenantId, ArticuloId: articulo.Id },
+        });
+        await tx.articulo.update({ where: { Id: articulo.Id }, data: { PrecioCosto: REC_ARTICULO.costo } });
+        await tx.articuloStock.updateMany({ where: { ArticuloId: articulo.Id }, data: { Stock: 0 } });
+        await tx.precioLista.updateMany({
+          where: { ArticuloId: articulo.Id },
+          data: { PrecioFinal: REC_ARTICULO.precio, PorcentajeGanancia: REC_ARTICULO.ganancia },
+        });
+        return borradas.count;
+      },
+      { timeout: 60_000 },
+    );
+    return { comprobantes: ids.length, asociaciones };
+  });
 }
 
 // ── La fase ──────────────────────────────────────────────────────────────────
@@ -1563,6 +1963,9 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     // SPEC-PROV-007 (D15): sin la zona de la fase, con la configuración de reparto y el retiro como estaban
     // (el resto de la fase y de la suite siguen "sin zonas", D6)
     await restaurarReparto().catch(() => {});
+    // SPEC-PROV-009: sin compras, NC ni pagos de la recepción, sin asociaciones y con el artículo de la tienda como
+    // estaba (antes de las entregas: un pedido en reparto ya recibido no se puede cerrar como "No entregado")
+    await limpiarLaRecepcionDeLaFase().catch(() => {});
     // SPEC-PROV-008 (D23): sin cargas ni pedidos para entregar, la deuda de la tienda cobrada, el stock y
     // la configuración de retiro y contra entrega como estaban (antes de cerrar la caja, que usan la NC y el cobro)
     await restaurarEntregas().catch(() => {});
@@ -1570,6 +1973,8 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     await restaurarStockDeLaVenta().catch(() => {});
     // y la caja del proveedor, si la abrió la fase y el paso de limpieza no llegó a cerrarla
     await cerrarCajaSiLaAbrioLaFase().catch(() => {});
+    // y la de la tienda, abierta o cerrada como estaba antes de la recepción
+    await restaurarLaCajaDeLaTienda().catch(() => {});
     if (diasVigenciaOriginal !== null) {
       await proveedor.request
         .patch("/api/portal-proveedor/perfil", {
@@ -3661,53 +4066,7 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
   test("preparación de las entregas: sin pedidos ni cargas abiertas, contra entrega y retiro ofrecidos, stock para facturar, la deuda de la tienda cobrada y la caja abierta", async () => {
     test.setTimeout(480_000);
 
-    await restaurarEntornoDePedidos();
-    expect((await perfilDelProveedor()).revisarTodosLosPedidos).toBe(false);
-    const perfil = await leerPerfilEntregas();
-    expect(perfil.depositoPedidosId, "el proveedor necesita su depósito de pedidos").not.toBeNull();
-
-    // Stock para facturar: si una corrida anterior dejó poco, se completa a 50 y se restaura al final
-    for (const articulo of [GALLETITAS, ALFAJOR]) {
-      const stock = await stockDeArticulo(articulo.barras);
-      expect(stock.reservadas, `sin pedidos abiertos no hay reservas de ${articulo.descripcion}`).toBe(0);
-      if (stock.stock < 20) await fijarStock(articulo.barras, 50);
-    }
-    const galletitas = await stockDeArticulo(GALLETITAS.barras);
-    const alfajor = await stockDeArticulo(ALFAJOR.barras);
-    expect(galletitas.stock).toBeGreaterThanOrEqual(20);
-    expect(alfajor.stock).toBeGreaterThanOrEqual(20);
-
-    // Lo de antes, para restaurarlo (también en el `afterAll`), y la configuración que usa la fase
-    entregasOriginales = {
-      stock: { galletitas: galletitas.stock, alfajor: alfajor.stock },
-      permiteRetiro: perfil.permiteRetiro,
-      aceptaContraEntrega: perfil.aceptaContraEntrega,
-    };
-    if (!perfil.permiteRetiro || !perfil.aceptaContraEntrega) {
-      const r = await proveedor.request.patch("/api/portal-proveedor/perfil", {
-        data: { permiteRetiro: true, aceptaContraEntrega: true },
-      });
-      expect(r.status(), await r.text()).toBe(200);
-    }
-    const configurado = await leerPerfilEntregas();
-    expect(configurado).toMatchObject({ permiteRetiro: true, aceptaContraEntrega: true });
-
-    // El NC y el cobro van a la caja abierta del depósito
-    await asegurarCajaAbiertaDelProveedor();
-
-    // Corridas anteriores: cargas abiertas, pedidos facturados sin entregar (el POS de 14.20 deja uno
-    // por corrida) y deuda de la tienda. La fase parte de "Para entregar" vacío y sin deuda.
-    await cerrarCargasAbiertasDeLaFase();
-    await vaciarParaEntregar();
-    await cobrarLoQueDebeLaTienda();
-    expect(await hayEntregasAbiertas()).toEqual({ cargas: 0, pedidos: 0 });
-    const { facturasPendientes, resumen } = await leerCtaCteDeLaTienda();
-    expect(facturasPendientes, "la tienda no tiene que deber nada al empezar").toHaveLength(0);
-    expect(resumen.vencido).toBe(0);
-
-    // Lo que dejó la limpieza (NC de pedidos con deuda) se restaura: parte de lo mismo que se midió
-    await fijarStock(GALLETITAS.barras, galletitas.stock);
-    await fijarStock(ALFAJOR.barras, alfajor.stock);
+    await prepararLasEntregas();
 
     pedidoCarga1 = pedidoCarga2 = pedidoRetiro = null;
     facturaCarga1 = facturaCarga2 = facturaRetiro = null;
@@ -4207,5 +4566,598 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     // La caja del proveedor, si la abrió la fase, se cierra
     await cerrarCajaSiLaAbrioLaFase();
     expect(cajaAbiertaPorLaFase).toBe(false);
+  });
+
+  // ── Recepción en la tienda (SPEC-PROV-009, D25) ────────────────────────────
+
+  type PedidoRecibido = { pedido: PedidoEnviado; factura: Factura; carga: { id: number; numero: number } };
+  let recA: PedidoRecibido | null = null;
+  let recB: PedidoRecibido | null = null;
+  let proveedorLocalId: number | null = null;
+  /** Lo que la tienda le debía al proveedor antes de la recepción: los pasos miden contra esto. */
+  let saldoAlEmpezar = 0;
+  /** Lo que se recibe de la factura A: 4 galletitas facturadas, la tienda cuenta 3. */
+  const FACTURADAS_A = 4;
+  const RECIBIDAS_A = 3;
+
+  const urlDelPedidoRecepcion = (pedidoId: number) => `/compras/marketplace/pedidos/${pedidoId}/recepcion`;
+
+  /** El pedido pasa por el camino del proveedor hasta "En reparto": factura, carga armada y "Salió". */
+  async function facturarYSacarAReparto(pedido: PedidoEnviado): Promise<PedidoRecibido> {
+    pedidosDeLaRecepcion.push(pedido.id);
+    const factura = await facturarPedidoDelProveedor(pedido);
+    const carga = await jsonOk<{ id: number; numero: number }>(
+      await proveedor.request.post(URL_CARGAS, {
+        data: { pedidoIds: [pedido.id], fecha: hoyArgentinaE2E(), vehiculo: VEHICULO_E2E, chofer: CHOFER_E2E },
+      }),
+    );
+    const salio = await proveedor.request.patch(URL_CARGAS, { data: { id: carga.id, accion: "SALIR" } });
+    expect(salio.status(), await salio.text()).toBe(200);
+    expect((await pedidoDeLaTiendaParaEntregas(pedido.id)).estado).toBe("EN_REPARTO");
+    return { pedido, factura, carga };
+  }
+
+  /** La parada del pedido en su carga (para marcarla por la API). */
+  async function paradaIdDe(recibido: PedidoRecibido) {
+    const parada = (await detalleDeLaCarga(recibido.carga.id)).paradas.find((p) => p.pedido.id === recibido.pedido.id);
+    expect(parada, `la carga ${recibido.carga.numero} tiene la parada de ${recibido.pedido.numeroTexto}`).toBeTruthy();
+    return parada!.paradaId;
+  }
+
+  /** El artículo de la tienda de la recepción (marca, rubro, unidad y precio en todas sus listas), idempotente. */
+  async function asegurarArticuloRec() {
+    const marcaId = await asegurarMaestro("marcas", REC_MARCA, tienda);
+    const rubroId = await asegurarMaestro("rubros", REC_RUBRO, tienda);
+    const unidadMedidaId = await asegurarMaestro("unidades-medidas", REC_UNIDAD, tienda);
+    let { data: listas } = await jsonOk<{ data: ListaProveedor[] }>(await tienda.request.get("/api/listas-precios"));
+    if (listas.length === 0) {
+      const creada = await jsonOk<ListaProveedor>(
+        await tienda.request.post("/api/listas-precios", { data: { Nombre: "Lista E2E Rec", PorDefecto: true } }),
+      );
+      listas = [{ Id: creada.Id, Nombre: creada.Nombre, PorDefecto: true }];
+    }
+    const preciosLista = listas.map((l) => ({
+      ListaPrecioId: l.Id,
+      PorcentajeGanancia: REC_ARTICULO.ganancia,
+      PrecioFinal: REC_ARTICULO.precio,
+    }));
+    const existentes = await jsonOk<{ data: { Id: number; CodigoBarra: string; EstaEliminado: boolean }[] }>(
+      await tienda.request.get(
+        `/api/productos?q=${encodeURIComponent(REC_ARTICULO.barras)}&limit=20&incluirInactivos=true`,
+      ),
+    );
+    const actual = existentes.data.find((a) => a.CodigoBarra === REC_ARTICULO.barras);
+    if (actual) {
+      if (actual.EstaEliminado) {
+        await jsonOk(
+          await tienda.request.patch("/api/productos", {
+            data: { Id: actual.Id, EstaEliminado: false, PreciosLista: preciosLista },
+          }),
+        );
+      }
+      return;
+    }
+    const { ultimoCodigo } = await jsonOk<{ ultimoCodigo: number }>(
+      await tienda.request.get("/api/productos/ultimo-codigo"),
+    );
+    await jsonOk(
+      await tienda.request.post("/api/productos", {
+        data: {
+          MarcaId: marcaId,
+          RubroId: rubroId,
+          UnidadMedidaId: unidadMedidaId,
+          IvaId: 1,
+          Codigo: ultimoCodigo,
+          CodigoBarra: REC_ARTICULO.barras,
+          Descripcion: REC_ARTICULO.descripcion,
+          TipoVenta: "UNIDAD",
+          DescuentaStock: true,
+          Stock: 0,
+          PrecioCosto: REC_ARTICULO.costo,
+          PreciosLista: preciosLista,
+        },
+      }),
+    );
+  }
+
+  /** El proveedor E2E como proveedor local de la tienda (el de la cuenta corriente donde se carga la compra). */
+  async function proveedorLocalDeLaTienda(): Promise<number> {
+    entregaTienda ??= await leerEntregaDeLaTienda();
+    const id = await conPrisma(async (prisma) => {
+      const p = await prisma.proveedor.findFirst({
+        where: {
+          ProveedorTenantId: BigInt(entregaTienda!.proveedorTenantId),
+          Tenant: { Nombre: E2E_TENANT.tenantName },
+          EstaEliminado: false,
+        },
+        select: { Id: true },
+      });
+      return p ? Number(p.Id) : null;
+    });
+    expect(id, "la tienda E2E tiene al proveedor E2E como proveedor local").not.toBeNull();
+    return id!;
+  }
+
+  const saldoConElProveedor = async () => (await ctaCteConElProveedor(proveedorLocalId!)).saldoTotal;
+
+  /** Abre la recepción del pedido con la tabla cargada y devuelve el id de su único renglón. */
+  async function abrirRecepcion(recibido: PedidoRecibido): Promise<number> {
+    await tienda.goto(urlDelPedidoRecepcion(recibido.pedido.id));
+    await expect(tienda.getByTestId("tabla-recepcion")).toBeVisible({ timeout: 60000 });
+    const { pantalla } = await pantallaDeLaRecepcion(recibido.pedido.id);
+    expect(pantalla.renglones).toHaveLength(1);
+    return pantalla.renglones[0].detalleId;
+  }
+
+  const etiquetaGalletitas = GALLETITAS.descripcion;
+  const campoRecibido = () => tienda.getByLabel(`Recibido de ${etiquetaGalletitas}`, { exact: true });
+  const campoFactor = () => tienda.getByLabel(`Factor de ${etiquetaGalletitas}`, { exact: true });
+  const campoMotivo = () => tienda.getByLabel(`Motivo de ${etiquetaGalletitas}`, { exact: true });
+
+  /** La tienda asocia las galletitas del proveedor con su artículo "E2E Rec": lo busca y lo elige. */
+  async function asociarConElArticuloRec() {
+    const buscador = tienda.getByLabel(`Buscar artículo para ${etiquetaGalletitas}`, { exact: true });
+    await buscador.fill(REC_ARTICULO.descripcion);
+    const opcion = tienda
+      .getByRole("listbox")
+      .getByRole("button", { name: new RegExp(REC_ARTICULO.descripcion) })
+      .first();
+    await expect(opcion).toBeVisible({ timeout: 30000 });
+    await opcion.click();
+    await expect(tienda.getByText("Elegido recién", { exact: false })).toBeVisible({ timeout: 15000 });
+  }
+
+  test("preparación de la recepción: sin entregas abiertas, el artículo de la tienda con su costo y sin stock, y la caja de la tienda registrada", async () => {
+    test.setTimeout(480_000);
+
+    // La tienda: el artículo y lo que dejó una corrida cortada, sin compras ni asociaciones (primero: un pedido
+    // "En reparto" ya recibido no se puede cerrar como "No entregado" al limpiar las entregas)
+    await asegurarArticuloRec();
+    await limpiarLaRecepcionDeLaFase();
+    recA = recB = null;
+    pedidosDeLaRecepcion = [];
+
+    // Pedidos, cargas, deuda y stock del proveedor como en la preparación de las entregas
+    await prepararLasEntregas();
+    const articulo = await articuloRecDeLaTienda();
+    expect(articulo).toMatchObject({ stock: 0, costo: REC_ARTICULO.costo });
+    expect(articulo.precios.length).toBeGreaterThan(0);
+    expect(articulo.precios.every((p) => p === REC_ARTICULO.precio)).toBe(true);
+
+    // La caja de la tienda: así estaba y así se deja
+    cajaTiendaAlEmpezar = await irALaCajaDeLaTienda();
+
+    proveedorLocalId = await proveedorLocalDeLaTienda();
+    saldoAlEmpezar = await saldoConElProveedor();
+  });
+
+  test("14.34 el proveedor factura 4 galletitas y arma la carga: el pedido sale 'En reparto' y la tienda ve 'Tu pedido está en camino' con 'Contar / Confirmar recepción'", async () => {
+    test.setTimeout(480_000);
+    expect(proveedorLocalId, "la preparación de la recepción tiene que haber corrido").not.toBeNull();
+
+    const pedido = await enviarPedidoDeLaTienda([{ barras: GALLETITAS.barras, cantidad: FACTURADAS_A }], "REPARTO");
+    recA = await facturarYSacarAReparto(pedido);
+    expect(recA.factura.total).toBeCloseTo(FACTURADAS_A * GALLETITAS.precio, 2);
+
+    await abrirPedidoDeLaTienda(pedido);
+    await expect(tienda.getByText("En reparto", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+    const pendiente = tienda.getByTestId("recepcion-pendiente");
+    await expect(pendiente).toBeVisible({ timeout: 30000 });
+    await expect(pendiente).toContainText("Tu pedido está en camino");
+    await expect(pendiente.getByRole("button", { name: "Contar / Confirmar recepción" })).toHaveAttribute(
+      "href",
+      urlDelPedidoRecepcion(pedido.id),
+    );
+    await expect(tienda.getByTestId("conteo-guardado")).toHaveCount(0);
+
+    // Nada se cargó todavía: ni compra ni stock ni asociación
+    const { pantalla, pendientes } = await pantallaDeLaRecepcion(pedido.id);
+    expect(pantalla.pedido).toMatchObject({ recepcionConfirmada: false, comprobanteCompraId: null });
+    expect(pantalla.renglones[0]).toMatchObject({ asociacion: "SIN_ASOCIAR", articuloTienda: null });
+    expect(pendientes).toBeNull();
+    expect(await comprobantesDeLaTienda(pedido.id)).toHaveLength(0);
+    expect((await articuloRecDeLaTienda()).stock).toBe(0);
+  });
+
+  test("14.35 con la caja de la tienda cerrada se puede 'Guardar conteo' (asociar, factor 6, recibió 3 por FALTANTE) pero no confirmar", async () => {
+    test.setTimeout(480_000);
+    expect(recA, "14.34 tiene que haber sacado el pedido a reparto").not.toBeNull();
+    const a = recA!;
+
+    // Sin caja: si estaba abierta, se cierra (se restaura al final)
+    if ((await irALaCajaDeLaTienda()) === "abierta") await cerrarLaCajaDeLaTienda();
+    expect(await cajaAbiertaDeLaTienda()).toBeNull();
+
+    const renglonId = await abrirRecepcion(a);
+    await expect(tienda.getByTestId(`sin-asociar-${renglonId}`)).toBeVisible();
+    // Sin asociar no se puede confirmar: lo que falta es asociar
+    await expect(tienda.getByTestId("que-falta")).toContainText("Falta asociar 1 artículo");
+    await expect(tienda.getByRole("button", { name: "Confirmar recepción", exact: true })).toBeDisabled();
+
+    await asociarConElArticuloRec();
+    await expect(tienda.getByTestId(`sin-asociar-${renglonId}`)).toHaveCount(0);
+
+    // Factor 6 (cada unidad del proveedor trae 6) y recibió 3 de 4: la que falta pide motivo
+    await campoFactor().fill(String(REC_FACTOR));
+    await campoRecibido().fill(String(RECIBIDAS_A));
+    await campoMotivo().selectOption("FALTANTE");
+    await expect(tienda.getByTestId(`unidades-${renglonId}`)).toHaveText(`Entran ${RECIBIDAS_A * REC_FACTOR} unidades`);
+    // El costo nuevo es lo facturado sobre las unidades que trae lo facturado: $38.400 / 24 = $1.600 (sube 60 %)
+    await expect(tienda.getByTestId(`costo-${renglonId}`)).toContainText(pesos(REC_ARTICULO.costo));
+    await expect(tienda.getByTestId(`costo-${renglonId}`)).toContainText(pesos(GALLETITAS.precio / REC_FACTOR));
+    await expect(tienda.getByTestId(`aviso-costo-${renglonId}`)).toHaveText("Sube 60 %");
+
+    // La caja cerrada impide confirmar, y dice quién puede
+    await expect(tienda.getByTestId("motivo-no-confirma")).toContainText(/caja abierta/i);
+    await expect(tienda.getByRole("button", { name: "Confirmar recepción", exact: true })).toBeDisabled();
+
+    const guarda = esperarMetodo(tienda, "POST", urlRecepcionApi(a.pedido.id));
+    await tienda.getByRole("button", { name: "Guardar conteo", exact: true }).click();
+    expect((await guarda).status()).toBe(200);
+    await expect(tienda.getByTestId("conteo-guardado")).toBeVisible({ timeout: 30000 });
+
+    // Quedó guardado, sin compra, sin stock y sin caja movida
+    const { pantalla } = await pantallaDeLaRecepcion(a.pedido.id);
+    expect(pantalla.conteo.guardado).toBe(true);
+    expect(pantalla.pedido.recepcionConfirmada).toBe(false);
+    expect(pantalla.puedeContar).toBe(true);
+    expect(pantalla.puedeConfirmar).toBe(false);
+    expect(await comprobantesDeLaTienda(a.pedido.id)).toHaveLength(0);
+    expect(await cajaAbiertaDeLaTienda()).toBeNull();
+    expect((await articuloRecDeLaTienda()).stock).toBe(0);
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar, 2);
+
+    // El detalle del pedido muestra que ya hay conteo
+    await abrirPedidoDeLaTienda(a.pedido);
+    await expect(tienda.getByTestId("conteo-guardado")).toContainText("Conteo guardado", { timeout: 30000 });
+  });
+
+  test("14.36 con la caja abierta, 'Confirmar recepción' estando el pedido en reparto: entran 18 unidades, sube el costo, la compra va a la cuenta corriente y el pedido sigue 'En reparto'", async () => {
+    test.setTimeout(480_000);
+    expect(recA, "14.35 tiene que haber guardado el conteo").not.toBeNull();
+    const a = recA!;
+
+    // Abre la caja de la tienda: ahora se puede confirmar el conteo ya cargado
+    expect(await irALaCajaDeLaTienda()).toBe("cerrada");
+    await abrirLaCajaDeLaTienda();
+    expect(await cajaAbiertaDeLaTienda()).not.toBeNull();
+
+    const renglonId = await abrirRecepcion(a);
+    await expect(tienda.getByTestId("conteo-guardado")).toBeVisible();
+    await expect(campoRecibido()).toHaveValue(String(RECIBIDAS_A));
+    await expect(campoFactor()).toHaveValue(String(REC_FACTOR));
+    await expect(tienda.getByTestId(`unidades-${renglonId}`)).toHaveText(`Entran ${RECIBIDAS_A * REC_FACTOR} unidades`);
+    await expect(tienda.getByTestId("pago-recepcion")).toBeVisible();
+    await expect(tienda.getByTestId("motivo-no-confirma")).toHaveCount(0);
+
+    const confirmar = tienda.getByRole("button", { name: "Confirmar recepción", exact: true });
+    await expect(confirmar).toBeEnabled({ timeout: 15000 });
+    const confirma = esperarMetodo(tienda, "POST", urlRecepcionApi(a.pedido.id));
+    await confirmar.click();
+    expect((await confirma).status()).toBe(200);
+    await tienda.waitForURL(`**/compras/marketplace/pedidos/${a.pedido.id}`, { timeout: 60000 });
+
+    // El detalle: "Recibido el …", el link a la cuenta corriente y el saldo según el proveedor
+    const confirmada = tienda.getByTestId("recepcion-confirmada");
+    await expect(confirmada).toBeVisible({ timeout: 30000 });
+    await expect(confirmada.getByTestId("recibido-el")).toContainText("Recibido el");
+    await expect(confirmada.getByTestId("link-cuenta-corriente")).toBeVisible();
+    await expect(confirmada.getByTestId("saldo-segun-proveedor")).toContainText(pesos(a.factura.total));
+    // En reparto no hay diferencia que informar: el proveedor todavía no marcó la entrega (D22)
+    await expect(confirmada.getByTestId("estado-diferencia")).toHaveCount(0);
+    await expect(tienda.getByText("En reparto", { exact: true }).first()).toBeVisible();
+
+    // Una compra por la factura completa y el stock con lo recibido por el factor
+    const { pantalla } = await pantallaDeLaRecepcion(a.pedido.id);
+    expect(pantalla.pedido).toMatchObject({ recepcionConfirmada: true, estadoDiferencia: null });
+    expect(pantalla.pedido.comprobanteCompraId).not.toBeNull();
+    const comprobantes = await comprobantesDeLaTienda(a.pedido.id);
+    expect(comprobantes).toHaveLength(1);
+    expect(comprobantes[0]).toMatchObject({ tipo: TIPO_COMPROBANTE_COMPRA.COMPRA });
+    expect(comprobantes[0].total).toBeCloseTo(a.factura.total, 2);
+    const articulo = await articuloRecDeLaTienda();
+    expect(articulo.stock).toBe(RECIBIDAS_A * REC_FACTOR);
+    // El costo pasó a $1.600 y el precio de cada lista a $2.400 (50 % de ganancia sobre el costo nuevo)
+    expect(articulo.costo).toBeCloseTo(GALLETITAS.precio / REC_FACTOR, 2);
+    expect(articulo.precios.every((p) => Math.abs(p - (GALLETITAS.precio / REC_FACTOR) * 1.5) < 0.01)).toBe(true);
+
+    // La deuda con el proveedor subió lo facturado, y la compra lleva la marca de Marketplace
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar + a.factura.total, 2);
+    const cta = await ctaCteConElProveedor(proveedorLocalId!);
+    expect(cta.items.find((i) => i.pedidoB2BId === a.pedido.id)).toMatchObject({ tipo: "Compra" });
+    await confirmada.getByTestId("link-cuenta-corriente").click();
+    await expect(tienda.getByTestId(`marca-marketplace-${a.pedido.id}`).first()).toBeVisible({ timeout: 60000 });
+
+    // Confirmar de nuevo se rechaza (R3) y no duplica nada
+    const otra = await tienda.request.post(urlRecepcionApi(a.pedido.id), {
+      data: { accion: "CONFIRMAR", renglones: [] },
+    });
+    expect(otra.status()).toBeGreaterThanOrEqual(400);
+    expect(await comprobantesDeLaTienda(a.pedido.id)).toHaveLength(1);
+    expect((await articuloRecDeLaTienda()).stock).toBe(RECIBIDAS_A * REC_FACTOR);
+  });
+
+  test("14.37 el proveedor ve 'La tienda confirmó 3 de 4', marca 'Entregado parcial' con la parada precargada y 'No entregado' bloqueado; la tienda registra la nota de crédito una sola vez", async () => {
+    test.setTimeout(480_000);
+    expect(recA, "14.36 tiene que haber confirmado la recepción").not.toBeNull();
+    const a = recA!;
+    const paradaId = await paradaIdDe(a);
+
+    // El detalle del pedido del proveedor lo dice, con la recepción de la tienda
+    await abrirPedidoDelProveedor(a.pedido);
+    const tarjeta = proveedor.getByTestId("recepcion-tienda");
+    await expect(tarjeta).toBeVisible({ timeout: 30000 });
+    await expect(tarjeta.getByTestId("recepcion-confirmada")).toContainText("Recepción confirmada por la tienda");
+
+    // La parada: "La tienda confirmó 3 de 4"; el modal abre precargado y sin "No entregado"
+    await abrirCarga(a.carga);
+    const parada = await paradaDelPedido(a.pedido);
+    await expect(parada.getByTestId(`tienda-confirmo-${paradaId}`)).toHaveText(
+      `La tienda confirmó ${RECIBIDAS_A} de ${FACTURADAS_A}`,
+    );
+    await parada.getByRole("button", { name: /^Marcar la parada/ }).click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByText("Marcar la parada", { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(modal.getByTestId("recepcion-tienda")).toContainText(
+      `La tienda confirmó ${RECIBIDAS_A} de ${FACTURADAS_A}`,
+    );
+    await expect(modal.getByRole("radio", { name: "Entregado parcial" })).toBeChecked();
+    await expect(modal.getByRole("radio", { name: "No entregado" })).toBeDisabled();
+    await expect(modal.getByTestId("no-entregado-bloqueado")).toContainText(
+      "La tienda ya confirmó la recepción: no se puede marcar como no entregado.",
+    );
+    const renglonParada = (await detalleDeLaCarga(a.carga.id)).paradas.find((p) => p.pedido.id === a.pedido.id)?.renglones[0]
+      .detalleId;
+    expect(renglonParada, "la parada tiene el renglón de las galletitas").toBeTruthy();
+    await expect(modal.getByTestId(`renglon-${renglonParada}`).getByRole("textbox")).toHaveValue(String(RECIBIDAS_A));
+    // Contra entrega: en un parcial el cobro arranca en "No cobrado"
+    await expect(modal.getByRole("checkbox", { name: "Registrar cobro" })).not.toBeChecked();
+
+    const marca = esperarMetodo(proveedor, "PATCH", URL_PARADAS);
+    await modal.getByRole("button", { name: "Confirmar la parada" }).click();
+    const resultado = await jsonOk<ResultadoEntregaApi>(await marca);
+    expect(resultado).toMatchObject({
+      pedidoId: a.pedido.id,
+      estadoPedido: "ENTREGADO_PARCIAL",
+      cobro: null,
+      bajas: 0,
+      cargaCerrada: true,
+    });
+    expect(resultado.notaCredito).not.toBeNull();
+    expect(resultado.notaCredito!.total).toBeCloseTo(GALLETITAS.precio, 2);
+    await modal.getByRole("button", { name: "Listo" }).click();
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+    expect((await detalleDeLaCarga(a.carga.id)).carga.estado).toBe("CERRADO");
+
+    // La tienda: la NC del proveedor está para registrar, por la diferencia
+    await abrirPedidoDeLaTienda(a.pedido);
+    let { pendientes } = await pantallaDeLaRecepcion(a.pedido.id);
+    expect(pendientes?.notasCredito).toHaveLength(1);
+    const nc = pendientes!.notasCredito[0];
+    expect(nc.total).toBeCloseTo(GALLETITAS.precio, 2);
+    const filaNc = tienda.getByTestId(`nc-pendiente-${nc.id}`);
+    await expect(filaNc).toBeVisible({ timeout: 30000 });
+    await expect(filaNc).toContainText(pesos(GALLETITAS.precio));
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar + a.factura.total, 2);
+
+    // "Registrar nota de crédito" no mueve stock ni caja y baja lo que debe
+    const salidaAntes = await salidaEfectivoDeLaTienda();
+    await filaNc.getByRole("button", { name: "Registrar nota de crédito" }).click();
+    const dialogo = tienda.getByRole("dialog");
+    await expect(dialogo).toContainText("No mueve stock ni plata");
+    const registra = esperarMetodo(tienda, "POST", `/api/marketplace/pedidos/${a.pedido.id}/nota-credito`);
+    await dialogo.getByRole("button", { name: "Registrar nota de crédito" }).click();
+    expect((await registra).status()).toBe(201);
+    await expect(tienda.getByTestId(`nc-pendiente-${nc.id}`)).toHaveCount(0, { timeout: 30000 });
+
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar + a.factura.total - GALLETITAS.precio, 2);
+    expect((await articuloRecDeLaTienda()).stock).toBe(RECIBIDAS_A * REC_FACTOR);
+    expect(await salidaEfectivoDeLaTienda()).toBeCloseTo(salidaAntes, 2);
+    const comprobantes = await comprobantesDeLaTienda(a.pedido.id);
+    expect(comprobantes.map((c) => c.tipo).sort()).toEqual(
+      [TIPO_COMPROBANTE_COMPRA.COMPRA, TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR].sort(),
+    );
+
+    // Registrarla de nuevo se rechaza (R11) y no baja el saldo dos veces
+    const repetida = await tienda.request.post(`/api/marketplace/pedidos/${a.pedido.id}/nota-credito`, {
+      data: { ncId: nc.id },
+    });
+    expect(repetida.status()).toBe(409);
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar + a.factura.total - GALLETITAS.precio, 2);
+    ({ pendientes } = await pantallaDeLaRecepcion(a.pedido.id));
+    expect(pendientes?.notasCredito).toHaveLength(0);
+  });
+
+  test("14.38 el proveedor cobra lo que quedó debiendo la tienda: 'Registrar pago' sale de la caja de la tienda una sola vez y la deuda queda en cero", async () => {
+    test.setTimeout(480_000);
+    expect(recA, "14.37 tiene que haber registrado la nota de crédito").not.toBeNull();
+    const a = recA!;
+    const debia = a.factura.total - GALLETITAS.precio;
+
+    // El proveedor cobra en efectivo lo que la factura todavía debe (la NC ya la bajó)
+    expect(await cobrarLoQueDebeLaTienda([a.factura.comprobanteId])).toBe(1);
+    expect((await pedidoParaEntregas(a.pedido.id)).venta?.pago).toMatchObject({ estado: "PAGADA", pendiente: 0 });
+
+    await abrirPedidoDeLaTienda(a.pedido);
+    const pago = tienda.getByTestId("pago-pendiente");
+    await expect(pago).toBeVisible({ timeout: 30000 });
+    await expect(pago).toContainText(pesos(debia));
+    // Todavía debe lo mismo en su cuenta: el cobro del proveedor no cambia nada hasta que lo registre
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar + debia, 2);
+    const salidaAntes = await salidaEfectivoDeLaTienda();
+
+    await pago.getByRole("button", { name: "Registrar pago" }).click();
+    const dialogo = tienda.getByRole("dialog");
+    await expect(dialogo).toContainText("sale de tu caja abierta");
+    await expect(dialogo.getByLabel("Monto")).toHaveValue(String(debia));
+    const registra = esperarMetodo(tienda, "POST", `/api/marketplace/pedidos/${a.pedido.id}/pago`);
+    await dialogo.getByRole("button", { name: "Registrar pago" }).click();
+    expect((await registra).status()).toBe(201);
+    await expect(tienda.getByTestId("pago-pendiente")).toHaveCount(0, { timeout: 30000 });
+
+    // Un solo pago, atado al cobro del proveedor, que sale del efectivo de la caja; la deuda queda en cero
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar, 2);
+    expect(await salidaEfectivoDeLaTienda()).toBeCloseTo(salidaAntes + debia, 2);
+    const pagos = (await comprobantesDeLaTienda(a.pedido.id)).filter(
+      (c) => c.tipo === TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,
+    );
+    expect(pagos).toHaveLength(1);
+    expect(pagos[0].total).toBeCloseTo(debia, 2);
+    expect(pagos[0].cobroProveedorId).not.toBeNull();
+    await expect(tienda.getByTestId("saldo-segun-proveedor")).toContainText(pesos(0));
+
+    // Registrarlo otra vez se rechaza (R11): no sale otra vez de la caja ni baja el saldo
+    const repetido = await tienda.request.post(`/api/marketplace/pedidos/${a.pedido.id}/pago`, { data: {} });
+    expect(repetido.status()).toBe(409);
+    expect(await repetido.text()).toContain("Ese pago ya está registrado");
+    expect(await salidaEfectivoDeLaTienda()).toBeCloseTo(salidaAntes + debia, 2);
+    expect(
+      (await comprobantesDeLaTienda(a.pedido.id)).filter(
+        (c) => c.tipo === TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("14.39 un segundo pedido entregado con 1 galletita rota: la tienda informa la diferencia (ROTURA), el proveedor la 'Acepta con NC' (no volvió, baja) y la tienda registra la nota de crédito", async () => {
+    test.setTimeout(600_000);
+    expect(recA, "14.38 tiene que haber cobrado el primer pedido").not.toBeNull();
+    const stockAntes = (await articuloRecDeLaTienda()).stock;
+    const saldoAntes = await saldoConElProveedor();
+
+    // 2 galletitas: el proveedor las factura, las manda y marca la entrega completa (sin cobro)
+    const pedido = await enviarPedidoDeLaTienda([{ barras: GALLETITAS.barras, cantidad: 2 }], "REPARTO");
+    const b = await facturarYSacarAReparto(pedido);
+    recB = b;
+    const marcado = await proveedor.request.patch(URL_PARADAS, {
+      data: { accion: "MARCAR", paradaId: await paradaIdDe(b), resultado: "ENTREGADO" },
+    });
+    expect(marcado.status(), await marcado.text()).toBe(200);
+    expect((await pedidoDeLaTiendaParaEntregas(pedido.id)).estado).toBe("ENTREGADO");
+
+    // La tienda recibe 1 de 2: el renglón ya está asociado (con su factor), no se vuelve a preguntar
+    const renglonId = await abrirRecepcion(b);
+    await expect(tienda.getByTestId(`sin-asociar-${renglonId}`)).toHaveCount(0);
+    await expect(tienda.getByText(REC_ARTICULO.descripcion, { exact: true })).toBeVisible();
+    await expect(campoFactor()).toHaveValue(String(REC_FACTOR));
+    await campoRecibido().fill("1");
+    await campoMotivo().selectOption("ROTURA");
+    await tienda.getByLabel(`Comentario de ${etiquetaGalletitas}`, { exact: true }).fill("Una caja llegó rota");
+    await expect(tienda.getByTestId(`unidades-${renglonId}`)).toHaveText(`Entran ${REC_FACTOR} unidades`);
+    const confirmar = tienda.getByRole("button", { name: "Confirmar recepción", exact: true });
+    await expect(confirmar).toBeEnabled({ timeout: 15000 });
+    const confirma = esperarMetodo(tienda, "POST", urlRecepcionApi(pedido.id));
+    await confirmar.click();
+    expect((await confirma).status()).toBe(200);
+    await tienda.waitForURL(`**/compras/marketplace/pedidos/${pedido.id}`, { timeout: 60000 });
+
+    // Entregado: la diferencia queda informada, entra lo recibido y la compra es por lo facturado
+    const informada = tienda.getByTestId("estado-diferencia");
+    await expect(informada).toBeVisible({ timeout: 30000 });
+    await expect(informada).toContainText("Informada");
+    expect((await articuloRecDeLaTienda()).stock).toBe(stockAntes + REC_FACTOR);
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAntes + b.factura.total, 2);
+    expect((await pantallaDeLaRecepcion(pedido.id)).pantalla.pedido.estadoDiferencia).toBe("INFORMADA");
+
+    // El proveedor ve "Diferencias informadas" con lo entregado, lo recibido y el motivo
+    await abrirPedidoDelProveedor(pedido);
+    const informadas = proveedor.getByTestId("diferencias-informadas");
+    await expect(informadas).toBeVisible({ timeout: 30000 });
+    const diferencias = informadas.getByTestId("tabla-diferencias");
+    await expect(diferencias).toContainText(GALLETITAS.descripcion);
+    await expect(diferencias).toContainText("Rotura");
+    await expect(diferencias).toContainText("Una caja llegó rota");
+    // "Aceptar con NC": la mercadería rota no volvió al depósito, así que se da de baja
+    await proveedor.getByTestId("aceptar-diferencia").click();
+    const modal = proveedor.getByRole("dialog");
+    await expect(modal.getByTestId("aceptar-diferencia-aviso")).toBeVisible();
+    await expect(modal.getByRole("button", { name: "Aceptar con NC" })).toBeDisabled();
+    await modal.locator("label").filter({ hasText: /^No volvió$/ }).click();
+    const acepta = proveedor.waitForResponse(
+      (r) => r.request().method() !== "GET" && new URL(r.url()).pathname.startsWith("/api/portal-proveedor/pedidos"),
+      { timeout: 60000 },
+    );
+    await modal.getByRole("button", { name: "Aceptar con NC" }).click();
+    expect((await acepta).status()).toBe(200);
+    const resultado = modal.getByTestId("resultado-diferencia");
+    await expect(resultado).toBeVisible({ timeout: 30000 });
+    await expect(resultado.getByTestId("diferencia-nc")).toContainText(pesos(GALLETITAS.precio));
+    await expect(resultado.getByTestId("diferencia-baja")).toBeVisible();
+    await modal.getByRole("button", { name: "Cerrar" }).click();
+    await expect(proveedor.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+
+    // La tienda ve la diferencia aceptada y la NC lista para registrar
+    await abrirPedidoDeLaTienda(pedido);
+    await expect(tienda.getByTestId("estado-diferencia")).toContainText("Aceptada con NC", { timeout: 30000 });
+    const { pendientes } = await pantallaDeLaRecepcion(pedido.id);
+    expect(pendientes?.notasCredito).toHaveLength(1);
+    const nc = pendientes!.notasCredito[0];
+    expect(nc.total).toBeCloseTo(GALLETITAS.precio, 2);
+    await tienda.getByTestId(`nc-pendiente-${nc.id}`).getByRole("button", { name: "Registrar nota de crédito" }).click();
+    const dialogo = tienda.getByRole("dialog");
+    const registra = esperarMetodo(tienda, "POST", `/api/marketplace/pedidos/${pedido.id}/nota-credito`);
+    await dialogo.getByRole("button", { name: "Registrar nota de crédito" }).click();
+    expect((await registra).status()).toBe(201);
+    await expect(tienda.getByTestId(`nc-pendiente-${nc.id}`)).toHaveCount(0, { timeout: 30000 });
+
+    // Debe lo facturado menos la NC, el stock no se movió y la diferencia sigue aceptada
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAntes + b.factura.total - GALLETITAS.precio, 2);
+    expect((await articuloRecDeLaTienda()).stock).toBe(stockAntes + REC_FACTOR);
+    expect((await pantallaDeLaRecepcion(pedido.id)).pantalla.pedido.estadoDiferencia).toBe("ACEPTADA");
+  });
+
+  test("14.40 'Artículos asociados' lista la asociación creada al confirmar: las galletitas del proveedor con 'E2E Rec Galletitas unidad' y factor 6", async () => {
+    test.setTimeout(300_000);
+    expect(recA, "14.36 tiene que haber confirmado la recepción").not.toBeNull();
+
+    await tienda.goto("/compras/marketplace/asociaciones");
+    await expect(tienda.getByRole("heading", { name: /Asociados/ })).toBeVisible({ timeout: 60000 });
+    const buscador = tienda
+      .getByPlaceholder(/Buscar por artículo del proveedor o tuyo/)
+      .filter({ visible: true })
+      .first();
+    await buscador.fill(REC_ARTICULO.descripcion);
+    const filaAsociacion = fila(tienda, REC_ARTICULO.descripcion);
+    await expect(filaAsociacion).toBeVisible({ timeout: 30000 });
+    await expect(filaAsociacion).toContainText(GALLETITAS.descripcion);
+    await expect(filaAsociacion).toContainText(String(REC_FACTOR));
+    await expect(filaAsociacion.getByRole("button", { name: /^Editar la asociación de/ })).toBeVisible();
+
+    // Por la API: una sola asociación, la del proveedor E2E, con el factor elegido
+    const { data } = await jsonOk<{
+      data: { articulo: { descripcion: string }; factor: number; descripcionProveedor: string | null }[];
+    }>(await tienda.request.get(`/api/marketplace/asociaciones?q=${encodeURIComponent(REC_ARTICULO.descripcion)}`));
+    expect(data).toHaveLength(1);
+    expect(data[0]).toMatchObject({ factor: REC_FACTOR, descripcionProveedor: GALLETITAS.descripcion });
+  });
+
+  test("limpieza de la recepción: se cobra lo que debía el segundo pedido, sin compras ni asociaciones, el artículo con su costo y sin stock, y la caja de la tienda como estaba", async () => {
+    test.setTimeout(480_000);
+    expect(recA && recB, "14.36 y 14.39 tienen que haber corrido").toBeTruthy();
+
+    // El proveedor cobra lo que quedó debiendo el segundo pedido; se restauran las entregas y su caja
+    await restaurarEntregas();
+    await restaurarEntornoDePedidos();
+    await cerrarCajaSiLaAbrioLaFase();
+    expect(cajaAbiertaPorLaFase).toBe(false);
+
+    // La tienda: sin compras, NC ni pagos de los pedidos; sin asociaciones; costo, precio y stock de antes
+    const limpiado = await limpiarLaRecepcionDeLaFase();
+    expect(limpiado.comprobantes).toBeGreaterThanOrEqual(5);
+    expect(limpiado.asociaciones).toBe(1);
+    const articulo = await articuloRecDeLaTienda();
+    expect(articulo).toMatchObject({ stock: 0, costo: REC_ARTICULO.costo });
+    expect(articulo.precios.every((p) => p === REC_ARTICULO.precio)).toBe(true);
+    for (const r of [recA!, recB!]) expect(await comprobantesDeLaTienda(r.pedido.id)).toHaveLength(0);
+    expect(await saldoConElProveedor()).toBeCloseTo(saldoAlEmpezar, 2);
+    const { data } = await jsonOk<{ data: unknown[] }>(
+      await tienda.request.get(`/api/marketplace/asociaciones?q=${encodeURIComponent(REC_ARTICULO.descripcion)}`),
+    );
+    expect(data).toHaveLength(0);
+
+    // La caja de la tienda, abierta o cerrada como estaba
+    await restaurarLaCajaDeLaTienda();
+    expect(cajaTiendaAlEmpezar).toBeNull();
+    pedidosDeLaRecepcion = [];
+    recA = recB = null;
   });
 });

@@ -3,6 +3,7 @@
  */
 import type {
   CondicionPagoDto,
+  EstadoDiferenciaDto,
   EstadoPedidoDto,
   FormaEntregaDto,
 } from "@/hooks/useMarketplace";
@@ -133,6 +134,14 @@ export function textoEventoTienda(accion: string, textoServidor: string, proveed
       return `${proveedor} anuló el pedido`;
     case "COBRO_REGISTRADO":
       return `${proveedor} registró un cobro`;
+    case "RECEPCION_CONFIRMADA":
+      return "Confirmaste la recepción del pedido";
+    case "DIFERENCIA_INFORMADA":
+      return "Informaste una diferencia en la recepción";
+    case "ACEPTAR_DIFERENCIA":
+      return `${proveedor} aceptó la diferencia con una nota de crédito`;
+    case "RECHAZAR_DIFERENCIA":
+      return `${proveedor} rechazó la diferencia`;
     default:
       return textoServidor;
   }
@@ -156,4 +165,78 @@ export function avisoDeEntrega(
   if (!buscadas) return null;
   const evento = [...eventos].reverse().find((e) => buscadas.includes(e.accion) && e.detalle);
   return evento?.detalle ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Recepción en la tienda (SPEC-PROV-009)
+// ---------------------------------------------------------------------------
+
+/** Marca de "Mis pedidos" para un pedido entregado que la tienda todavía no confirmó (D12). */
+export const TEXTO_SIN_CONFIRMAR = "Sin confirmar";
+
+/** Estados en los que corresponde que la tienda confirme la recepción (D1). */
+export const ESTADOS_PARA_RECIBIR: readonly EstadoPedidoDto[] = [
+  "EN_REPARTO",
+  "ENTREGADO",
+  "ENTREGADO_PARCIAL",
+];
+
+/** `true` si el pedido está entregado y la tienda no confirmó la recepción (la marca "Sin confirmar"). */
+export function estaSinConfirmar(pedido: {
+  estado: EstadoPedidoDto;
+  recepcionConfirmada?: boolean;
+}): boolean {
+  return (
+    (pedido.estado === "ENTREGADO" || pedido.estado === "ENTREGADO_PARCIAL") &&
+    pedido.recepcionConfirmada === false
+  );
+}
+
+/** "Diferencia informada", "Aceptada con NC" o "Rechazada" en la lista (D10, D11). */
+export function textoEstadoDiferencia(estado: EstadoDiferenciaDto): string {
+  switch (estado) {
+    case "INFORMADA":
+      return "Diferencia informada";
+    case "ACEPTADA":
+      return "Aceptada con NC";
+    case "RECHAZADA":
+      return "Rechazada";
+  }
+}
+
+/** Color del chip del estado de la diferencia. */
+export function colorEstadoDiferencia(estado: EstadoDiferenciaDto): ColorChip {
+  switch (estado) {
+    case "INFORMADA":
+      return "warning";
+    case "ACEPTADA":
+      return "success";
+    case "RECHAZADA":
+      return "danger";
+  }
+}
+
+/**
+ * El estado de la diferencia en el detalle (D16): "Informada", "Aceptada con NC 0003-00000890"
+ * (con el número si se conoce) o "Rechazada: comentario".
+ */
+export function textoDiferenciaDetalle(
+  estado: EstadoDiferenciaDto,
+  extra: { numeroNc?: string | null; comentario?: string | null } = {},
+): string {
+  if (estado === "INFORMADA") return "Informada";
+  if (estado === "ACEPTADA") {
+    return extra.numeroNc ? `Aceptada con NC ${extra.numeroNc}` : "Aceptada con NC";
+  }
+  const comentario = extra.comentario?.trim();
+  return comentario ? `Rechazada: ${comentario}` : "Rechazada";
+}
+
+/** La URL de la cuenta corriente del proveedor local (pantalla existente de proveedores). */
+export function urlCuentaCorrienteProveedor(proveedor: { id: number; razonSocial: string }): string {
+  const params = new URLSearchParams({
+    proveedorId: String(proveedor.id),
+    nombre: proveedor.razonSocial,
+  });
+  return `/proveedores/cuentas-corrientes?${params.toString()}`;
 }

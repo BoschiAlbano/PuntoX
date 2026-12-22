@@ -285,6 +285,66 @@ describe("PedidosBandeja", () => {
     );
   });
 
+  it("'Con diferencias' (SPEC-PROV-009) manda conDiferencias y se limpia con 'Limpiar filtros'", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+    // Por defecto no filtra
+    expect(useGenericApi.mock.calls[0][0].extraParams).not.toHaveProperty("conDiferencias");
+    const boton = screen.getByRole("button", { name: "Con diferencias" });
+    expect(boton).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(boton);
+
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          extraParams: expect.objectContaining({ estado: "EN_REVISION", conDiferencias: true }),
+        }),
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Con diferencias" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({ extraParams: expect.not.objectContaining({ conDiferencias: true }) }),
+      ),
+    );
+  });
+
+  it("'Con diferencias' vale en todas las pestañas y se conserva al cambiar", async () => {
+    const user = userEvent.setup();
+    renderPantalla();
+
+    await user.click(screen.getByRole("button", { name: "Con diferencias" }));
+    await user.click(screen.getByRole("tab", { name: /^entregados$/i }));
+
+    await waitFor(() =>
+      expect(useGenericApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          extraParams: expect.objectContaining({ estado: "ENTREGADO,ENTREGADO_PARCIAL", conDiferencias: true }),
+        }),
+      ),
+    );
+  });
+
+  it("marca con 'Diferencia informada' solo la fila con la diferencia sin resolver", async () => {
+    const user = userEvent.setup();
+    datos.porEstado["ENTREGADO,ENTREGADO_PARCIAL"] = [
+      fila(9, { estado: "ENTREGADO", estadoTexto: "Entregado", estadoDiferencia: "INFORMADA" }),
+      fila(10, { estado: "ENTREGADO", estadoTexto: "Entregado", estadoDiferencia: "ACEPTADA" }),
+      fila(13, { estado: "ENTREGADO", estadoTexto: "Entregado", estadoDiferencia: null }),
+    ];
+    renderPantalla();
+
+    await user.click(screen.getByRole("tab", { name: /^entregados$/i }));
+
+    const t = tabla();
+    expect(await t.findByTestId("diferencia-informada-9")).toHaveTextContent("Diferencia informada");
+    expect(t.queryByTestId("diferencia-informada-10")).not.toBeInTheDocument();
+    expect(t.queryByTestId("diferencia-informada-13")).not.toBeInTheDocument();
+  });
+
   it("filtra por origen", async () => {
     const user = userEvent.setup();
     renderPantalla();

@@ -16,6 +16,7 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { entregarEnLocal } from "@/lib/entregas/parada";
 import { handleError } from "@/lib/errors/handler";
+import { avisarDiferenciaInformadaEnParada } from "@/lib/marketplace/recepcion/avisos";
 import { entregarEnLocalSchema } from "@/lib/validations/entregas.schema";
 import { conResultadoFiscal } from "../respuestaEntrega";
 
@@ -43,6 +44,16 @@ export async function POST(req: NextRequest) {
       cobro: datos.cobro,
       retiroNombre: datos.retiroNombre,
     });
+
+    // La tienda ya había confirmado y contó menos: el proveedor se entera (D22, D23). Después del
+    // commit y sin romper la respuesta.
+    if (resultado.diferenciaInformada) {
+      try {
+        await avisarDiferenciaInformadaEnParada({ pedidoId: resultado.pedidoId });
+      } catch (error) {
+        console.error("[entregas] No se pudo avisar la diferencia informada:", error);
+      }
+    }
 
     return NextResponse.json(
       await conResultadoFiscal(resultado, { tenantId: TenantId, usuarioId: UsuarioId }),

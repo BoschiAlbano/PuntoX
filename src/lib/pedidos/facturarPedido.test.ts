@@ -516,6 +516,7 @@ describe("alConfirmar", () => {
         Id: 12n,
         Codigo: 1200,
         CodigoBarra: "7791200",
+        CodigoBarraGenerado: true,
         Descripcion: "Fanta",
         Publicacion: { EstaEliminado: false, NombreUnidadVenta: "Caja", UnidadesPorBulto: 6 },
       },
@@ -534,6 +535,7 @@ describe("alConfirmar", () => {
           CodigoSnapshot: 1200,
           DescripcionSnapshot: "Fanta",
           CodigoBarraSnapshot: "7791200",
+          CodigoBarraGeneradoSnapshot: true,
           NombreUnidadVentaSnapshot: "Caja",
           UnidadesPorBultoSnapshot: 6,
           CantidadPedida: 0,
@@ -558,6 +560,8 @@ describe("alConfirmar", () => {
     expect(db.detallePedidoB2B.createMany.mock.calls[0][0].data[0]).toMatchObject({
       NombreUnidadVentaSnapshot: "Unidad",
       UnidadesPorBultoSnapshot: 1,
+      // Sin el dato en el artículo, la foto queda en false como los pedidos viejos
+      CodigoBarraGeneradoSnapshot: false,
     });
   });
 

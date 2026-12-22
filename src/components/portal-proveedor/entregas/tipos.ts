@@ -76,6 +76,21 @@ export interface RenglonParada {
   cantidadFacturada: number;
 }
 
+/** Lo que contó la tienda de un renglón (SPEC-PROV-009, D22), en las mismas unidades que lo facturado. */
+export interface RenglonRecibidoTienda {
+  detalleId: number;
+  cantidadRecibida: number;
+  /** Por qué recibió menos, si lo dijo. */
+  motivo: MotivoDiferencia | null;
+}
+
+/** Lo que confirmó la tienda al recibir el pedido de la parada. Ausente si todavía no confirmó. */
+export interface RecepcionTiendaParada {
+  /** Cuándo confirmó (ISO). */
+  fecha: string | null;
+  renglones: RenglonRecibidoTienda[];
+}
+
 export interface ParadaHoja {
   paradaId: number;
   orden: number;
@@ -91,6 +106,8 @@ export interface ParadaHoja {
   montoACobrar: number;
   notas: string | null;
   resultado: ResultadoParada;
+  /** Lo que confirmó la tienda (SPEC-PROV-009, D22); ausente si no confirmó la recepción. */
+  recepcionTienda?: RecepcionTiendaParada;
 }
 
 export interface ArticuloHoja {
@@ -320,6 +337,61 @@ export function textosPendientes(pendientes: ResultadoEntrega["pendientes"]): st
     return "Quedó algo pendiente para la caja.";
   });
 }
+
+/** Cantidad sin ceros de más ("3", "2,5"). */
+const cantidadTexto = (n: number) => String(parseFloat(n.toFixed(2))).replace(".", ",");
+
+/** Lo que contó la tienda de un renglón; `null` si no contó ese renglón (o no confirmó). */
+export function recibidoPorLaTienda(
+  recepcion: RecepcionTiendaParada | null | undefined,
+  detalleId: number,
+): RenglonRecibidoTienda | null {
+  return recepcion?.renglones.find((r) => r.detalleId === detalleId) ?? null;
+}
+
+/** ¿La tienda contó menos de lo facturado en este renglón? */
+export function recibioMenos(recepcion: RecepcionTiendaParada | null | undefined, r: RenglonParada): boolean {
+  const contado = recibidoPorLaTienda(recepcion, r.detalleId);
+  return contado !== null && aCentavos(contado.cantidadRecibida) < aCentavos(r.cantidadFacturada);
+}
+
+/** ¿La tienda contó menos de lo facturado en algún renglón? */
+export function hayMenosQueLoFacturado(
+  recepcion: RecepcionTiendaParada | null | undefined,
+  renglones: RenglonParada[],
+): boolean {
+  return renglones.some((r) => recibioMenos(recepcion, r));
+}
+
+/** "La tienda confirmó 4 de 5" para un renglón: lo que contó frente a lo facturado; `null` si no lo contó. */
+export function textoTiendaConfirmoRenglon(
+  recepcion: RecepcionTiendaParada | null | undefined,
+  r: RenglonParada,
+): string | null {
+  const contado = recibidoPorLaTienda(recepcion, r.detalleId);
+  return contado ? `La tienda confirmó ${cantidadTexto(contado.cantidadRecibida)} de ${cantidadTexto(r.cantidadFacturada)}` : null;
+}
+
+/**
+ * Resumen de lo que confirmó la tienda en toda la parada: "La tienda confirmó 4 de 5" (suma de lo que
+ * contó frente a lo facturado de esos renglones) o "La tienda confirmó la recepción" si no cargó
+ * cantidades. `null` si todavía no confirmó.
+ */
+export function textoTiendaConfirmo(
+  recepcion: RecepcionTiendaParada | null | undefined,
+  renglones: RenglonParada[],
+): string | null {
+  if (!recepcion) return null;
+  const contados = renglones.filter((r) => recibidoPorLaTienda(recepcion, r.detalleId) !== null);
+  if (contados.length === 0) return "La tienda confirmó la recepción";
+  const recibido = contados.reduce((s, r) => s + aCentavos(recibidoPorLaTienda(recepcion, r.detalleId)!.cantidadRecibida), 0);
+  const facturado = contados.reduce((s, r) => s + aCentavos(r.cantidadFacturada), 0);
+  return `La tienda confirmó ${cantidadTexto(recibido / 100)} de ${cantidadTexto(facturado / 100)}`;
+}
+
+/** Texto de por qué "No entregado" no se ofrece cuando la tienda ya confirmó la recepción (D17). */
+export const TEXTO_NO_ENTREGADO_CON_RECEPCION =
+  "La tienda ya confirmó la recepción: no se puede marcar como no entregado.";
 
 /** Pasa un texto con coma o punto a número; `null` si no es un número. */
 export function aNumero(texto: string): number | null {

@@ -6,11 +6,17 @@ import { describe, expect, it } from "vitest";
 import {
   avisoDeEntrega,
   colorEstadoPedido,
+  colorEstadoDiferencia,
   diferenciaFacturado,
   ESTADOS_CON_FACTURA_TIENDA,
+  ESTADOS_PARA_RECIBIR,
+  estaSinConfirmar,
   ESTADOS_FILTRO_PEDIDO,
   sePuedeCancelarPedido,
+  textoDiferenciaDetalle,
+  textoEstadoDiferencia,
   textoEventoTienda,
+  urlCuentaCorrienteProveedor,
 } from "./presentacion";
 
 describe("estado Facturado", () => {
@@ -74,6 +80,15 @@ describe("entrega en la tienda (SPEC-PROV-008, D5 a D7, D22)", () => {
     expect(textoEventoTienda("FACTURAR", "El texto del servidor", "Distribuidora Norte")).toBe("El texto del servidor");
   });
 
+  it("textoEventoTienda escribe la recepción y la diferencia (SPEC-PROV-009)", () => {
+    expect(textoEventoTienda("RECEPCION_CONFIRMADA", "x", "Distribuidora Norte")).toBe("Confirmaste la recepción del pedido");
+    expect(textoEventoTienda("DIFERENCIA_INFORMADA", "x", "Distribuidora Norte")).toBe("Informaste una diferencia en la recepción");
+    expect(textoEventoTienda("ACEPTAR_DIFERENCIA", "x", "Distribuidora Norte")).toBe(
+      "Distribuidora Norte aceptó la diferencia con una nota de crédito",
+    );
+    expect(textoEventoTienda("RECHAZAR_DIFERENCIA", "x", "Distribuidora Norte")).toBe("Distribuidora Norte rechazó la diferencia");
+  });
+
   it("avisoDeEntrega devuelve el detalle del último evento de entrega con aviso", () => {
     const eventos = [
       { accion: "ENTREGAR_PARCIAL", detalle: "Tu pedido PED-000007 fue entregado parcialmente. El proveedor va a emitir una NC por 2 cajas." },
@@ -82,5 +97,46 @@ describe("entrega en la tienda (SPEC-PROV-008, D5 a D7, D22)", () => {
     expect(avisoDeEntrega("ENTREGADO", eventos)).toBeNull();
     expect(avisoDeEntrega("NO_ENTREGADO", eventos)).toBeNull();
     expect(avisoDeEntrega("ANULADO", [{ accion: "ANULAR", detalle: "Tu pedido fue anulado." }])).toBe("Tu pedido fue anulado.");
+  });
+});
+
+describe("recepción en la tienda (SPEC-PROV-009)", () => {
+  it("'Sin confirmar' solo para entregado y entregado parcial sin recepción", () => {
+    expect(estaSinConfirmar({ estado: "ENTREGADO", recepcionConfirmada: false })).toBe(true);
+    expect(estaSinConfirmar({ estado: "ENTREGADO_PARCIAL", recepcionConfirmada: false })).toBe(true);
+    expect(estaSinConfirmar({ estado: "ENTREGADO", recepcionConfirmada: true })).toBe(false);
+    expect(estaSinConfirmar({ estado: "EN_REPARTO", recepcionConfirmada: false })).toBe(false);
+    // Sin el dato (el detalle no lo trae) no se marca
+    expect(estaSinConfirmar({ estado: "ENTREGADO" })).toBe(false);
+  });
+
+  it("se recibe en reparto, entregado y entregado parcial (D1)", () => {
+    expect([...ESTADOS_PARA_RECIBIR]).toEqual(["EN_REPARTO", "ENTREGADO", "ENTREGADO_PARCIAL"]);
+  });
+
+  it("textos y colores de la diferencia en la lista", () => {
+    expect(textoEstadoDiferencia("INFORMADA")).toBe("Diferencia informada");
+    expect(textoEstadoDiferencia("ACEPTADA")).toBe("Aceptada con NC");
+    expect(textoEstadoDiferencia("RECHAZADA")).toBe("Rechazada");
+    expect(colorEstadoDiferencia("INFORMADA")).toBe("warning");
+    expect(colorEstadoDiferencia("ACEPTADA")).toBe("success");
+    expect(colorEstadoDiferencia("RECHAZADA")).toBe("danger");
+  });
+
+  it("textos de la diferencia en el detalle", () => {
+    expect(textoDiferenciaDetalle("INFORMADA")).toBe("Informada");
+    expect(textoDiferenciaDetalle("ACEPTADA", { numeroNc: "0003-00000890" })).toBe(
+      "Aceptada con NC 0003-00000890",
+    );
+    expect(textoDiferenciaDetalle("ACEPTADA")).toBe("Aceptada con NC");
+    expect(textoDiferenciaDetalle("RECHAZADA", { comentario: " La caja salió sana " })).toBe(
+      "Rechazada: La caja salió sana",
+    );
+    expect(textoDiferenciaDetalle("RECHAZADA", { comentario: "  " })).toBe("Rechazada");
+  });
+
+  it("la cuenta corriente del proveedor se abre con el proveedor elegido", () => {
+    const url = urlCuentaCorrienteProveedor({ id: 31, razonSocial: "Norte & Hijos S.R.L." });
+    expect(url).toBe("/proveedores/cuentas-corrientes?proveedorId=31&nombre=Norte+%26+Hijos+S.R.L.");
   });
 });

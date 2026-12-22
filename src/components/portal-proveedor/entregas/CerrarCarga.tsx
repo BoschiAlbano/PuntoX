@@ -14,9 +14,12 @@ import { ResultadoEntregaAviso } from "./ResultadoEntregaAviso";
 import {
   COLOR_RESULTADO,
   TEXTO_RESULTADO,
+  TEXTO_NO_ENTREGADO_CON_RECEPCION,
   aCentavos,
+  hayMenosQueLoFacturado,
   plural,
   textoCobrar,
+  textoTiendaConfirmo,
   totalesPorMedio,
   type CobroDeParada,
   type DatosHoja,
@@ -76,9 +79,11 @@ export function CerrarCarga({ datos, puedeEscribir, cobros, onCargarDetalle, onC
   const [errores, setErrores] = useState<Record<number, string>>({});
   const [resultados, setResultados] = useState<Record<number, ResultadoEntrega>>({});
 
+  // Si la tienda ya contó menos de lo facturado (SPEC-PROV-009, D22), la fila propone un parcial: se
+  // carga con el formulario, que viene con lo que contó la tienda
   const estadoDe = (p: ParadaHoja): EstadoFila =>
     filas[p.paradaId] ?? {
-      resultado: "ENTREGADO",
+      resultado: hayMenosQueLoFacturado(p.recepcionTienda, p.renglones) ? "ENTREGADO_PARCIAL" : "ENTREGADO",
       cobro: p.condicionPago === "CONTRA_ENTREGA" && seCobra(p) ? "EFECTIVO" : "NO",
     };
   const cambiar = (p: ParadaHoja, cambio: Partial<EstadoFila>) =>
@@ -164,6 +169,14 @@ export function CerrarCarga({ datos, puedeEscribir, cobros, onCargarDetalle, onC
                       {p.orden}. {p.cliente.nombre}
                     </span>
                     <span className="block text-[11px] text-slate-400">{p.pedido.numero}</span>
+                    {p.recepcionTienda && pendiente && (
+                      <span
+                        data-testid={`cierre-tienda-confirmo-${p.paradaId}`}
+                        className="block text-[11px] font-semibold text-amber-700"
+                      >
+                        {textoTiendaConfirmo(p.recepcionTienda, p.renglones)}. {TEXTO_NO_ENTREGADO_CON_RECEPCION}
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-slate-600">{textoCobrar(p)}</td>
                   <td className="px-3 py-2">
@@ -174,6 +187,8 @@ export function CerrarCarga({ datos, puedeEscribir, cobros, onCargarDetalle, onC
                         className="w-44"
                         disallowEmptySelection
                         isDisabled={!puedeEscribir || !enCurso}
+                        // Con la recepción confirmada la mercadería llegó: no se puede marcar no entregado (D17)
+                        disabledKeys={p.recepcionTienda ? ["NO_ENTREGADO"] : []}
                         selectedKeys={[estado.resultado]}
                         onSelectionChange={(keys) => {
                           const clave = [...keys][0];

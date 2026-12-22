@@ -17,6 +17,8 @@ export interface MovimientoCtaCteProveedor {
   debe: number;
   haber: number;
   saldo: number;
+  /** Pedido del Marketplace de origen (compra o nota de crédito de proveedor; SPEC-PROV-009). */
+  pedidoB2BId?: number;
 }
 
 export interface PagoCtaCteProveedorInput {

@@ -15,6 +15,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
 import { PEDIDOS_RESUMEN_QUERY_KEY } from "@/components/portal-proveedor/pedidos/claves";
+import {
+  pedirSinConfirmar,
+  SIN_CONFIRMAR_QUERY_KEY,
+} from "@/components/marketplace/pedidos/claves";
 import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 type MenuSection = SidebarMenuSection;
@@ -889,6 +893,20 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   });
   const pedidosEnRevision = verPedidosEnRevision ? (pedidosData?.enRevision ?? 0) : 0;
 
+  // Número de pedidos entregados sin confirmar junto a "Mis pedidos": solo una tienda con acceso a la
+  // pantalla (SPEC-PROV-009, D12). Si la API no lo da, no se muestra nada.
+  const verPedidosSinConfirmar =
+    tipoComercio === "TIENDA" && canAccessRoute("/compras/marketplace/pedidos");
+  const { data: sinConfirmarData } = useQuery({
+    queryKey: SIN_CONFIRMAR_QUERY_KEY,
+    queryFn: pedirSinConfirmar,
+    enabled: verPedidosSinConfirmar,
+    refetchInterval: verPedidosSinConfirmar ? 30000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 10000,
+  });
+  const pedidosSinConfirmar = verPedidosSinConfirmar ? (sinConfirmarData ?? 0) : 0;
+
   const toggleSection = useCallback((title: string) => {
     setOpenSection((prev) => (prev === title ? null : title));
   }, []);
@@ -944,6 +962,12 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
                 badge: pedidosEnRevision > 99 ? "99+" : String(pedidosEnRevision),
               };
             }
+            if (item.href === "/compras/marketplace/pedidos" && pedidosSinConfirmar > 0) {
+              return {
+                ...item,
+                badge: pedidosSinConfirmar > 99 ? "99+" : String(pedidosSinConfirmar),
+              };
+            }
             return item;
           }),
       }))
@@ -953,6 +977,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
     permissions,
     cobrosCount,
     pedidosEnRevision,
+    pedidosSinConfirmar,
     isSuperAdmin,
     isAdministrador,
     tipoComercio,

@@ -94,6 +94,22 @@ const ENVIO = {
 };
 
 describe("enviarPedido", () => {
+  it("guarda la foto de si el código de barras es autogenerado (SPEC-PROV-009, PQ3)", async () => {
+    const db = dbConPedido({
+      articulos: [articulo(10, { CodigoBarraGenerado: true }), articulo(11)],
+      precios: { 10: 10_500, 11: 8_000 },
+    });
+    stock({ 10: 20, 11: 20 });
+
+    await enviarPedido(db, { ...ENVIO, renglones: [{ articuloId: 10, cantidad: 1 }, { articuloId: 11, cantidad: 1 }] });
+
+    const detalles = db.pedidoB2B.create.mock.calls[0][0].data.Detalles.create;
+    expect(detalles.map((d: { ArticuloId: bigint; CodigoBarraGeneradoSnapshot: boolean }) => [d.ArticuloId, d.CodigoBarraGeneradoSnapshot])).toEqual([
+      [10n, true],
+      [11n, false],
+    ]);
+  });
+
   it("cliente aprobado: queda PENDIENTE con número PED-000123, reserva y avisa al proveedor", async () => {
     const db = dbConPedido({ precios: { 10: 10_500 } });
 
@@ -148,6 +164,7 @@ describe("enviarPedido", () => {
         CodigoSnapshot: 1000,
         DescripcionSnapshot: "Coca-Cola",
         CodigoBarraSnapshot: "77910",
+        CodigoBarraGeneradoSnapshot: false,
         NombreUnidadVentaSnapshot: "Caja",
         UnidadesPorBultoSnapshot: 6,
         CantidadPedida: 5,

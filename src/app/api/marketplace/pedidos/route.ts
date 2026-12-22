@@ -8,6 +8,9 @@
  *   `VisibleTienda`, sin nombres de empleados. Nunca expone quién facturó ni notas internas.
  *   Lista y detalle suman `entrega: { fecha, zonaId, zonaNombre, texto }` (SPEC-PROV-007, D8, D11):
  *   la fecha estimada de entrega (o de retiro) que calculó el servidor; todo `null` sin zonas.
+ *   SPEC-PROV-009 (D12): la lista suma, en cada fila, `recepcionConfirmada` y `estadoDiferencia`, y al
+ *   lado de `data` y `pagination` el campo `sinConfirmar` (pedidos entregados sin confirmar de toda la
+ *   tienda, para el número del menú).
  * - POST: envía el pedido (`enviarPedido`).
  * - PATCH: `{ id, accion: "CANCELAR" }` cancela un pedido de la tienda (`cancelarPedido`).
  *
@@ -35,6 +38,7 @@ import {
 import { estadoPagoDeFactura } from "@/lib/pedidos/estadoPago";
 import { entregaDelPedido, SELECT_ENTREGA_PEDIDO } from "@/lib/pedidos/entrega";
 import { formatearNumeroPedido } from "@/lib/pedidos/numero";
+import { contarPedidosSinConfirmar } from "@/lib/marketplace/recepcion/sinConfirmar";
 import {
   enviarPedidoSchema,
   listarPedidosTiendaQuerySchema,
@@ -282,8 +286,10 @@ export async function GET(req: NextRequest) {
       ...(estado && estado.length > 0 ? { Estado: { in: estado } } : {}),
       ...(proveedorId !== undefined ? { ProveedorTenantId: BigInt(proveedorId) } : {}),
     };
-    const [total, filas] = await Promise.all([
+    const [total, sinConfirmar, filas] = await Promise.all([
       prisma.pedidoB2B.count({ where }),
+      // D12: el número del menú; siempre de toda la tienda, no del filtro de la lista
+      contarPedidosSinConfirmar(TiendaTenantId),
       prisma.pedidoB2B.findMany({
         where,
         orderBy: [{ FechaCreacion: "desc" }, { Id: "desc" }],
@@ -301,6 +307,8 @@ export async function GET(req: NextRequest) {
           MotivoRechazo: true,
           FechaCreacion: true,
           ReservaVencida: true,
+          RecepcionConfirmada: true,
+          EstadoDiferencia: true,
           ...SELECT_ENTREGA_PEDIDO,
           Detalles: {
             select: {
@@ -335,9 +343,13 @@ export async function GET(req: NextRequest) {
       entrega: entregaDelPedido(f),
       hayAReponer: f.Detalles.some((d) => reservaDelRenglon(f.Estado, d).aReponer > 0),
       fechaCreacion: f.FechaCreacion,
+      // SPEC-PROV-009: la marca "Sin confirmar" y el estado de la diferencia informada
+      recepcionConfirmada: f.RecepcionConfirmada,
+      estadoDiferencia: f.EstadoDiferencia,
     }));
 
-    return NextResponse.json(createPaginationResponse(data, total, { page, limit }));
+    // `sinConfirmar` va al lado de `data` y `pagination`: no cambia el formato paginado (D12)
+    return NextResponse.json({ ...createPaginationResponse(data, total, { page, limit }), sinConfirmar });
   } catch (error) {
     return handleError(error);
   }

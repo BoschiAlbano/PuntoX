@@ -9,11 +9,13 @@ import {
   TIPO_PAGO_TRANSFERENCIA,
   aCentavos,
   aNumero,
+  recibidoPorLaTienda,
   type CobroEnviado,
   type CondicionPago,
   type FormaPagoEnviada,
   type MotivoDiferencia,
   type MotivoNoEntrega,
+  type RecepcionTiendaParada,
   type RenglonEnviado,
   type RenglonParada,
 } from "./tipos";
@@ -57,6 +59,24 @@ export type EntregaArmada =
 /** La línea de un renglón (con la cantidad facturada si nadie la tocó). */
 export function lineaDe(r: RenglonParada, lineas: Record<number, LineaFormulario>): LineaFormulario {
   return lineas[r.detalleId] ?? { cantidad: String(r.cantidadFacturada), motivo: "" };
+}
+
+/**
+ * Las líneas del formulario con lo que contó la tienda (SPEC-PROV-009, D22): en cada renglón donde
+ * recibió menos de lo facturado, esa cantidad como entregada y su motivo. El proveedor puede
+ * cambiarlas. Lo que la tienda contó de más (no debería pasar) o igual no se precarga.
+ */
+export function lineasPrecargadas(
+  renglones: RenglonParada[],
+  recepcion: RecepcionTiendaParada | null | undefined,
+): Record<number, LineaFormulario> {
+  const lineas: Record<number, LineaFormulario> = {};
+  for (const r of renglones) {
+    const contado = recibidoPorLaTienda(recepcion, r.detalleId);
+    if (!contado || aCentavos(contado.cantidadRecibida) >= aCentavos(r.cantidadFacturada)) continue;
+    lineas[r.detalleId] = { cantidad: String(contado.cantidadRecibida), motivo: contado.motivo ?? "" };
+  }
+  return lineas;
 }
 
 /** Cantidad entregada de un renglón; `null` si lo escrito no es un número. */

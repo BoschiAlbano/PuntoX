@@ -4,6 +4,8 @@
  * "Mis pedidos" de la tienda (SPEC-PROV-005, §5.4, D9, D17, D20, D21): tabla paginada en el
  * servidor con filtros por estado y proveedor, el estado ("En revisión del proveedor",
  * "Pendiente", "Facturado", "Rechazado: …"), "Reserva vencida" (SPEC-PROV-006), la forma de entrega con su fecha estimada (SPEC-PROV-007) y las acciones Ver y Repetir pedido.
+ * SPEC-PROV-009 (D12, D10): la marca "Sin confirmar" en los entregados sin recepción y el estado de la diferencia
+ * ("Diferencia informada", "Aceptada con NC", "Rechazada").
  * La búsqueda de texto filtra los pedidos de la página que se está viendo.
  */
 import { useCallback, useEffect, useMemo, useState, type Key } from "react";
@@ -22,10 +24,14 @@ import { formatearPesos } from "@/lib/pedidos/numero";
 import { formatearFechaHora, nombreProveedor } from "../presentacion";
 import { BotonRepetirPedido } from "./BotonRepetirPedido";
 import {
+  colorEstadoDiferencia,
   colorEstadoPedido,
   ESTADOS_FILTRO_PEDIDO,
+  estaSinConfirmar,
   TEXTO_RESERVA_VENCIDA,
+  TEXTO_SIN_CONFIRMAR,
   textoArticulos,
+  textoEstadoDiferencia,
   textoFormaEntrega,
 } from "./presentacion";
 
@@ -95,6 +101,26 @@ export default function MisPedidos() {
         <span className="text-xs font-bold text-amber-700">{TEXTO_RESERVA_VENCIDA}</span>
       )}
       {p.hayAReponer && <span className="text-xs font-medium text-amber-700">Con artículos a reponer</span>}
+      {estaSinConfirmar(p) && (
+        <Chip
+          size="sm"
+          variant="flat"
+          color="warning"
+          data-testid={`sin-confirmar-${p.id}`}
+        >
+          {TEXTO_SIN_CONFIRMAR}
+        </Chip>
+      )}
+      {p.estadoDiferencia && (
+        <Chip
+          size="sm"
+          variant="dot"
+          color={colorEstadoDiferencia(p.estadoDiferencia)}
+          data-testid={`diferencia-${p.id}`}
+        >
+          {textoEstadoDiferencia(p.estadoDiferencia)}
+        </Chip>
+      )}
     </div>
   );
 

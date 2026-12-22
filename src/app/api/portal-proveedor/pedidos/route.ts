@@ -7,7 +7,8 @@
  * - POST: pedido `INTERNO` para un cliente del proveedor; con `?validar=true` solo
  *   devuelve errores y avisos, sin guardar (200). Si guarda, 201.
  * - PATCH `{ id, accion }`: `ACEPTAR`, `RECHAZAR` (con `motivo`), `CAMBIAR_FORMA_ENTREGA`,
- *   `VOLVER_A_RESERVAR` (reserva vencida, PROV-006 D13) o `ANULAR` (PROV-008 D7).
+ *   `VOLVER_A_RESERVAR` (reserva vencida, PROV-006 D13), `ANULAR` (PROV-008 D7), `ACEPTAR_DIFERENCIA`
+ *   o `RECHAZAR_DIFERENCIA` (la diferencia que informó la tienda, PROV-009 D11).
  *
  * El comercio sale siempre de la sesión (R4): toda lectura filtra por
  * `ProveedorTenantId` y un pedido ajeno es "no existe". Los estados y la reserva los
@@ -21,9 +22,11 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { anularPedido } from "@/lib/entregas/anular";
 import { conResultadoFiscalNc } from "@/lib/entregas/fiscalNc";
+import { aceptarDiferencia, rechazarDiferencia } from "@/lib/pedidos/diferencias";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { createPaginationResponse } from "@/lib/pagination";
+import { avisarDiferenciaResuelta } from "@/lib/marketplace/recepcion/avisos";
 import { nombreDelProveedor } from "@/lib/pedidos/carrito";
 import {
   aceptarPedido,
@@ -94,6 +97,7 @@ const selectFila = {
   ReservaVenceEn: true,
   ReservaVencida: true,
   PersonaClienteId: true,
+  EstadoDiferencia: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
   Tienda: { select: { Id: true, Nombre: true } },
   ...SELECT_ENTREGA_PEDIDO,
@@ -105,10 +109,11 @@ type FilaLeida = Prisma.PedidoB2BGetPayload<{ select: typeof selectFila }>;
  * Fila de la bandeja:
  * `{ id, numero, numeroTexto, cliente: { id, nombre }, tienda: { id, nombre } | null,
  * origen, estado, estadoTexto, total, formaEntrega, motivoRevision, fecha, reservaVenceEn,
- * reservaVencida, entrega: { fecha, zonaId, zonaNombre, texto } }`. `tienda` es `null` si el
+ * reservaVencida, entrega: { fecha, zonaId, zonaNombre, texto }, estadoDiferencia }`. `tienda` es `null` si el
  * cliente no usa PuntoX. `reservaVenceEn` y `reservaVencida` solo valen en un pedido `PENDIENTE`
  * (D11). `entrega` (SPEC-PROV-007): la fecha estimada de entrega o de retiro y su zona; todo
- * `null` si el proveedor no tiene zonas (R6).
+ * `null` si el proveedor no tiene zonas (R6). `estadoDiferencia` (SPEC-PROV-009): `INFORMADA`,
+ * `ACEPTADA`, `RECHAZADA` o `null` si la tienda no informó ninguna.
  */
 function filaPedido(p: FilaLeida) {
   const reserva = reservaDelPedido(p);
@@ -128,6 +133,7 @@ function filaPedido(p: FilaLeida) {
     reservaVenceEn: reserva.venceEn,
     reservaVencida: reserva.vencida,
     entrega: entregaDelPedido(p),
+    estadoDiferencia: p.EstadoDiferencia,
   };
 }
 
@@ -159,6 +165,20 @@ function selectDetalle(proveedorTenantId: bigint) {
     UsuarioAceptacionId: true,
     UsuarioCreadorId: true,
     PersonaClienteId: true,
+    // SPEC-PROV-009: lo que confirmó la tienda y la diferencia que informó
+    RecepcionConfirmada: true,
+    FechaRecepcion: true,
+    EstadoDiferencia: true,
+    ComentarioRechazo: true,
+    NotaCreditoDiferenciaId: true,
+    // Número de la NC de la diferencia, con el mismo formato que la factura (select mínimo; se valida el comercio al leerlo)
+    NotaCreditoDiferencia: {
+      select: {
+        TenantId: true,
+        Numero: true,
+        FacturaElectronica: { select: { Estado: true, CAE: true, PuntoVenta: true, CbteNumero: true } },
+      },
+    },
     ...SELECT_ENTREGA_PEDIDO,
     ComprobanteVenta: { select: SELECT_COMPROBANTE_PEDIDO },
     PersonaCliente: {
@@ -187,6 +207,10 @@ function selectDetalle(proveedorTenantId: bigint) {
         AgregadoAlFacturar: true,
         PrecioUnitario: true,
         Subtotal: true,
+        CantidadEntregada: true,
+        CantidadRecibida: true,
+        MotivoDiferenciaRecepcion: true,
+        ComentarioRecepcion: true,
         Articulo: { select: { DescuentaStock: true } },
       },
     },
@@ -258,8 +282,12 @@ async function autoresDelPedido(
  * direccion, telefono, mail }, tienda | null, sucursalEntrega | null, deposito,
  * condicionPago, formaEntrega, total, montoMinimoAplicado, notasTienda, notasProveedor,
  * motivoRevision, detalleRevision, motivoRechazo, fechaCreacion, fechaReserva,
- * fechaAceptacion, creadoPor, aceptadoPor, reserva, entrega, venta, textoAviso, renglones,
- * lineaDeTiempo }`.
+ * fechaAceptacion, creadoPor, aceptadoPor, reserva, entrega, venta, textoAviso, recepcion,
+ * renglones, lineaDeTiempo }`.
+ *
+ * `recepcion` (SPEC-PROV-009): `{ confirmada, fecha, estadoDiferencia ("INFORMADA" | "ACEPTADA" |
+ * "RECHAZADA" | null), comentarioRechazo, notaCreditoDiferenciaId, notaCreditoDiferenciaNumero }`. Es lo que la tienda guardó en
+ * el pedido: el proveedor no ve nada más de su comercio.
  *
  * `entrega`: `{ fecha ("AAAA-MM-DD" o null), zonaId, zonaNombre, texto }` (SPEC-PROV-007).
  *
@@ -273,7 +301,9 @@ async function autoresDelPedido(
  *
  * Renglón: `{ id, articuloId, codigo, descripcion, codigoBarra, unidad, unidadesPorBulto,
  * cantidad (pedida), reservada, aReponer, cantidadFacturada, agregadoAlFacturar,
- * precioUnitario, subtotal }`. `aReponer` es lo que quedó sin reserva, solo en un pedido
+ * precioUnitario, subtotal, cantidadEntregada, cantidadRecibida, motivoRecepcion,
+ * comentarioRecepcion }`. `cantidadRecibida`, `motivoRecepcion` y `comentarioRecepcion` son lo que
+ * contó la tienda (`null` si no confirmó). `aReponer` es lo que quedó sin reserva, solo en un pedido
  * `PENDIENTE` y de un artículo que descuenta stock. `agregadoAlFacturar`: renglón que no
  * estaba en el pedido y se sumó al facturar (cantidad 0, `cantidadFacturada` > 0).
  * Línea de tiempo: `{ id, fecha, accion, estadoAnterior, estadoNuevo, lado, usuario,
@@ -362,6 +392,19 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
     entrega: entregaDelPedido(pedido),
     venta,
     textoAviso,
+    recepcion: {
+      confirmada: pedido.RecepcionConfirmada,
+      fecha: pedido.FechaRecepcion,
+      estadoDiferencia: pedido.EstadoDiferencia,
+      comentarioRechazo: pedido.ComentarioRechazo,
+      notaCreditoDiferenciaId:
+        pedido.NotaCreditoDiferenciaId === null ? null : Number(pedido.NotaCreditoDiferenciaId),
+      // Solo si la NC es del proveedor de la sesión: "0003-00000890" con CAE, el número interno si no
+      notaCreditoDiferenciaNumero:
+        pedido.NotaCreditoDiferencia && pedido.NotaCreditoDiferencia.TenantId === proveedorTenantId
+          ? numeroDeLaFactura(pedido.NotaCreditoDiferencia)
+          : null,
+    },
     renglones: pedido.Detalles.map((d) => {
       const pedida = Number(d.CantidadPedida);
       const reservada = Number(d.CantidadReservada);
@@ -381,6 +424,10 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
         agregadoAlFacturar: d.AgregadoAlFacturar,
         precioUnitario: Number(d.PrecioUnitario),
         subtotal: Number(d.Subtotal),
+        cantidadEntregada: d.CantidadEntregada === null ? null : Number(d.CantidadEntregada),
+        cantidadRecibida: d.CantidadRecibida === null ? null : Number(d.CantidadRecibida),
+        motivoRecepcion: d.MotivoDiferenciaRecepcion,
+        comentarioRecepcion: d.ComentarioRecepcion,
       };
     }),
     lineaDeTiempo: pedido.Eventos.map((e) => ({
@@ -403,7 +450,8 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
  * más viejo. `?q=` busca por número (`PED-000123`, `123`) o por nombre del cliente;
  * `?porVencerHoy=true` deja los `PENDIENTE` cuya reserva vence hoy (día argentino, D12);
  * `?zonaId=` deja los de esa zona de reparto y `?sortBy=fechaEntrega&sortOrder=` los ordena por
- * fecha de entrega (SPEC-PROV-007; sin fecha, al final); los filtros se combinan. Con `?Id=`, el detalle de `detallePedido` (404 si no es del proveedor);
+ * fecha de entrega (SPEC-PROV-007; sin fecha, al final); `?conDiferencias=true` deja los que tienen
+ * una diferencia de la tienda sin resolver (SPEC-PROV-009); los filtros se combinan. Con `?Id=`, el detalle de `detallePedido` (404 si no es del proveedor);
  * con `?Id=&paraVenta=true`, `datosParaVenta` (lo que el POS precarga, D1).
  */
 export async function GET(req: NextRequest) {
@@ -475,6 +523,8 @@ export async function GET(req: NextRequest) {
       ...(query.clienteId !== undefined ? { PersonaClienteId: BigInt(query.clienteId) } : {}),
       // SPEC-PROV-007: la bandeja por zona de reparto (siempre del proveedor de la sesión)
       ...(query.zonaId !== undefined ? { ZonaRepartoId: BigInt(query.zonaId) } : {}),
+      // SPEC-PROV-009 D11: la bandeja "Con diferencias"
+      ...(query.conDiferencias ? { EstadoDiferencia: "INFORMADA" as const } : {}),
       ...(condiciones.length > 0 ? { AND: condiciones } : {}),
     };
 
@@ -548,6 +598,19 @@ export async function POST(req: NextRequest) {
 /* ------------------------------ PATCH ------------------------------ */
 
 /**
+ * Avisa a la tienda que se resolvió la diferencia (SPEC-PROV-009, D23). Va después de la
+ * transacción de `aceptarDiferencia` / `rechazarDiferencia` y nunca rompe la respuesta: un aviso
+ * que falla se loguea.
+ */
+async function avisarResolucion(pedidoId: bigint, aceptada: boolean): Promise<void> {
+  try {
+    await avisarDiferenciaResuelta({ pedidoId, aceptada });
+  } catch (error) {
+    console.error("[portal-proveedor/pedidos] No se pudo avisar la resolución de la diferencia:", error);
+  }
+}
+
+/**
  * PATCH `{ id, accion }` (D8, D17):
  * - `ACEPTAR` → `{ id, numeroTexto, estado, renglones, hayAReponer }` (reserva lo que hay).
  * - `VOLVER_A_RESERVAR` → `{ id, numeroTexto, estado, reservaVenceEn, renglones, hayAReponer }`;
@@ -560,6 +623,14 @@ export async function POST(req: NextRequest) {
  *   pedido `FACTURADO` o `NO_ENTREGADO`: acredita el total en el depósito del pedido, a cuenta
  *   corriente. Sin la caja del depósito o con la factura sin CAE queda un pendiente para la caja
  *   (D15) y el pedido se anula igual. ARCA va después del commit.
+ *
+ * - `ACEPTAR_DIFERENCIA` + `volvioAlDeposito` (SPEC-PROV-009 D11; pide también `ventas:set`, porque
+ *   emite la NC) → `{ pedidoId, estadoDiferencia, notaCredito (con `fiscal`) | null, pendiente | null,
+ *   bajas }`. Solo con una diferencia `INFORMADA` (si no, 409): NC o devolución por lo que la tienda
+ *   contó de menos, en el depósito y a cuenta corriente; sin `volvioAlDeposito`, una baja. Sin la caja
+ *   del depósito o con la factura sin CAE queda un pendiente para la caja y la diferencia se acepta igual.
+ * - `RECHAZAR_DIFERENCIA` + `comentario` (1 a 500 caracteres) → `{ pedidoId, estadoDiferencia }`.
+ *   Solo con una diferencia `INFORMADA` (si no, 409). No emite nada.
  *
  * Un pedido que no es del proveedor es un 404; una acción que el estado no permite, un 409.
  */
@@ -621,6 +692,48 @@ export async function PATCH(req: NextRequest) {
               })
             : resultado,
         );
+      }
+      case "ACEPTAR_DIFERENCIA": {
+        // La NC la emite el comercio con el permiso de ventas: se pide además de `pedidos_b2b:set`
+        const ventas = await getAuthContext({
+          req,
+          permission: SET_PERMISSIONS.VENTAS,
+          tipoComercio: "PROVEEDOR",
+        });
+        const resultado = await aceptarDiferencia({
+          tenantId: base.proveedorTenantId,
+          usuarioId: base.usuarioId,
+          sucursalId: ventas.sucursalId,
+          pedidoId: base.pedidoId,
+          volvioAlDeposito: cambio.volvioAlDeposito,
+        });
+        await avisarResolucion(base.pedidoId, true);
+        // La NC sale por el depósito del pedido: es la sucursal de ARCA (CAJA-3)
+        const deposito = resultado.notaCredito
+          ? await prisma.pedidoB2B.findFirst({
+              where: { Id: base.pedidoId, ProveedorTenantId: base.proveedorTenantId },
+              select: { DepositoId: true },
+            })
+          : null;
+        return NextResponse.json(
+          deposito
+            ? await conResultadoFiscalNc(resultado, {
+                tenantId: base.proveedorTenantId,
+                usuarioId: base.usuarioId,
+                sucursalId: deposito.DepositoId,
+              })
+            : resultado,
+        );
+      }
+      case "RECHAZAR_DIFERENCIA": {
+        const resultado = await rechazarDiferencia({
+          tenantId: base.proveedorTenantId,
+          usuarioId: base.usuarioId,
+          pedidoId: base.pedidoId,
+          comentario: cambio.comentario,
+        });
+        await avisarResolucion(base.pedidoId, false);
+        return NextResponse.json(resultado);
       }
     }
   } catch (error) {

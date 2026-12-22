@@ -24,6 +24,7 @@ import {
   MovimientoCtaCteProveedor,
 } from "@/hooks/useCtaCteProveedor";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
+import { DetalleMovimientoCtaCte } from "./DetalleMovimientoCtaCte";
 
 export default function CuentasCorrientesProveedorCRUD() {
   const searchParams = useSearchParams();
@@ -165,7 +166,7 @@ export default function CuentasCorrientesProveedorCRUD() {
     { uid: "tipo", name: "TIPO", align: "start" },
     { uid: "detalles", name: "DETALLES", align: "start" },
     { uid: "debe", name: "AUMENTA DEUDA", align: "center" },
-    { uid: "haber", name: "PAGOS", align: "center" },
+    { uid: "haber", name: "PAGOS Y NC", align: "center" },
     { uid: "saldo", name: "SALDO (A PAGAR)", align: "center" },
   ];
 
@@ -195,12 +196,10 @@ export default function CuentasCorrientesProveedorCRUD() {
         );
       case "detalles":
         return (
-          <span
-            className="whitespace-nowrap max-w-[200px] truncate block text-sm font-medium text-slate-700"
-            title={item.detalles}
-          >
-            {item.detalles}
-          </span>
+          <DetalleMovimientoCtaCte
+            detalles={item.detalles}
+            pedidoB2BId={item.pedidoB2BId}
+          />
         );
       case "debe":
         return (

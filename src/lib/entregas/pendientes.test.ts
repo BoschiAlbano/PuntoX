@@ -604,3 +604,92 @@ describe("listarPendientes", () => {
     );
   });
 });
+
+describe("resolverPendiente — NC por emitir de una diferencia (SPEC-PROV-009 D11)", () => {
+  /** El pendiente que deja `aceptarDiferencia()` sin caja: sin parada y con `diferencia: true`. */
+  const pendienteDiferencia = (motivo: string | null = "ROTURA") =>
+    pendienteNc({ ParadaId: null, Datos: datosNc({ diferencia: true }, motivo) });
+
+  beforeEach(() => {
+    h.tx.pendienteCaja.findFirst.mockResolvedValue(pendienteDiferencia());
+  });
+
+  it("guarda la NC en NotaCreditoDiferenciaId y no pisa la NC de la entrega (NotaCreditoId)", async () => {
+    const r = await resolverPendiente(base);
+
+    expect(h.tx.pedidoB2B.updateMany).toHaveBeenCalledWith({
+      where: { Id: 10n, ProveedorTenantId: TENANT },
+      data: { NotaCreditoDiferenciaId: 600n },
+    });
+    // Ninguna escritura del pedido toca NotaCreditoId
+    for (const [args] of h.tx.pedidoB2B.updateMany.mock.calls) {
+      expect(args.data).not.toHaveProperty("NotaCreditoId");
+    }
+    expect(r).toMatchObject({
+      tipo: "NC_POR_EMITIR",
+      notaCredito: { id: 600, numero: 15, total: 200, esDevolucion: false },
+    });
+  });
+
+  it("sin parada no escribe en ninguna parada, y deja el pendiente resuelto con su comprobante", async () => {
+    await resolverPendiente(base);
+
+    expect(h.tx.paradaReparto.updateMany).not.toHaveBeenCalled();
+    expect(h.tx.pendienteCaja.updateMany).toHaveBeenCalledWith({
+      where: { Id: 70n, TenantId: TENANT },
+      data: { ComprobanteId: 600n },
+    });
+    expect(evento("NC_EMITIDA")).toMatchObject({ ComprobanteId: 600n, PedidoId: 10n });
+  });
+
+  it("emite la NC por lo que quedó en el pendiente y registra la baja de lo roto que esperaba con ella", async () => {
+    const r = await resolverPendiente(base);
+
+    expect(h.acreditar).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ tipo: "nota-credito", items: [{ detalleId: 900, cantidad: 2 }], sucursalId: SUCURSAL, cajaId: 60n }),
+    );
+    expect(h.registrarBaja).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ articuloId: 200n, cantidad: 2, motivo: "Rotura en reparto", sucursalId: SUCURSAL }),
+    );
+    expect(r.bajas).toBe(1);
+  });
+
+  it("si la mercadería volvió al depósito (renglón sin motivo) no hay baja", async () => {
+    h.tx.pendienteCaja.findFirst.mockResolvedValue(pendienteDiferencia(null));
+    const r = await resolverPendiente(base);
+    expect(h.registrarBaja).not.toHaveBeenCalled();
+    expect(r.bajas).toBe(0);
+    expect(h.tx.pedidoB2B.updateMany).toHaveBeenCalledWith({
+      where: { Id: 10n, ProveedorTenantId: TENANT },
+      data: { NotaCreditoDiferenciaId: 600n },
+    });
+  });
+
+  it("un vencido sin volver da de baja con el motivo de vencido en reparto", async () => {
+    h.tx.pendienteCaja.findFirst.mockResolvedValue(pendienteDiferencia("VENCIDO"));
+    await resolverPendiente(base);
+    expect(h.registrarBaja).toHaveBeenCalledWith(h.tx, expect.objectContaining({ motivo: "Vencido en reparto" }));
+  });
+
+  it("una NC de la entrega (sin `diferencia`) sigue guardándose en NotaCreditoId", async () => {
+    h.tx.pendienteCaja.findFirst.mockResolvedValue(pendienteNc());
+    await resolverPendiente(base);
+    expect(h.tx.pedidoB2B.updateMany).toHaveBeenCalledWith({
+      where: { Id: 10n, ProveedorTenantId: TENANT },
+      data: { NotaCreditoId: 600n },
+    });
+  });
+
+  it("esperando ARCA: con la factura sin CAE sigue en 409 y no guarda nada en el pedido", async () => {
+    h.arcaHabilitada.mockResolvedValue(true);
+    h.tx.pendienteCaja.findFirst.mockResolvedValue(pendienteNc({ ParadaId: null, EsperaArca: true, Datos: datosNc({ diferencia: true }) }));
+    h.tx.comprobante.findFirst.mockResolvedValue(origen({ FacturaElectronica: { Estado: "PENDIENTE" } }));
+
+    await expect(resolverPendiente(base)).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(h.acreditar).not.toHaveBeenCalled();
+    expect(h.tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+  });
+});

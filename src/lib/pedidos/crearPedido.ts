@@ -243,6 +243,7 @@ function detallesDelPedido(
     CodigoSnapshot: r.articulo?.codigo ?? 0,
     DescripcionSnapshot: r.descripcion.slice(0, 250),
     CodigoBarraSnapshot: (r.articulo?.codigoBarra ?? "").slice(0, 100),
+    CodigoBarraGeneradoSnapshot: r.articulo?.codigoBarraGenerado ?? false,
     NombreUnidadVentaSnapshot: r.unidad.nombre.slice(0, 30),
     UnidadesPorBultoSnapshot: r.unidad.unidades,
     CantidadPedida: r.cantidad,

@@ -60,6 +60,10 @@ import * as resumenPedidosProveedor from "./portal-proveedor/pedidos/resumen/rou
 import * as pedidosParaFacturar from "./caja/pedidos-para-facturar/route";
 import * as pendientesEntregas from "./caja/pendientes-entregas/route";
 import * as pedidoDesdeFactura from "./portal-proveedor/pedidos/desde-factura/route";
+import * as recepcionTienda from "./marketplace/pedidos/[id]/recepcion/route";
+import * as pagoTienda from "./marketplace/pedidos/[id]/pago/route";
+import * as notaCreditoTienda from "./marketplace/pedidos/[id]/nota-credito/route";
+import * as asociacionesTienda from "./marketplace/asociaciones/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -205,6 +209,15 @@ const casos: [string, Handler, string, string][] = [
   ["GET pedidos de la tienda", pedidosTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["POST enviar pedido", pedidosTienda.POST, "POST", SET_PERMISSIONS.MARKETPLACE],
   ["PATCH cancelar pedido", pedidosTienda.PATCH, "PATCH", SET_PERMISSIONS.MARKETPLACE],
+  // PROV-009 T08: recepción en la tienda (tipoComercio TIENDA). Las escrituras piden además
+  // compras:set (ver "recepción: segundo permiso" más abajo)
+  ["GET pantalla de recepción", conId(recepcionTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["POST contar/confirmar recepción", conId(recepcionTienda.POST), "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["POST registrar pago al proveedor", conId(pagoTienda.POST), "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["POST registrar nota de crédito de proveedor", conId(notaCreditoTienda.POST), "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["GET artículos asociados", asociacionesTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["PATCH artículo asociado", asociacionesTienda.PATCH, "PATCH", SET_PERMISSIONS.MARKETPLACE],
+  ["DELETE artículo asociado", asociacionesTienda.DELETE, "DELETE", SET_PERMISSIONS.MARKETPLACE],
   // PROV-005 T08: pedidos del proveedor (tipoComercio PROVEEDOR)
   ["GET bandeja de pedidos", pedidosProveedor.GET, "GET", GET_PERMISSIONS.PEDIDOS_B2B],
   ["POST pedido interno", pedidosProveedor.POST, "POST", SET_PERMISSIONS.PEDIDOS_B2B],
@@ -232,6 +245,30 @@ describe("permisos de rutas corregidas en la revisión", () => {
     const res = await handler(req(method));
     expect(res.status).toBe(403);
     expect(vi.mocked(getAuthContext).mock.calls[0][0]).toMatchObject({ permission: permiso });
+  });
+});
+
+// PROV-009 (D14): contar, confirmar, registrar pago y registrar NC piden marketplace:set Y compras:set.
+// Con el primero concedido, la segunda llamada a getAuthContext pide compras:set y el 403 corta ahí.
+describe("recepción en la tienda: segundo permiso compras:set (PROV-009 T08)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext)
+      .mockResolvedValueOnce({ tenantId: 1, sucursalId: 4, usuarioId: 8, tipoComercio: "TIENDA" } as any)
+      .mockRejectedValueOnce(new PermisoError("Permiso denegado", 403));
+  });
+
+  it.each([
+    ["POST recepción", conId(recepcionTienda.POST)],
+    ["POST pago", conId(pagoTienda.POST)],
+    ["POST nota de crédito", conId(notaCreditoTienda.POST)],
+  ] as [string, Handler][])("%s exige compras:set además de marketplace:set", async (_nombre, handler) => {
+    const res = await handler(req("POST"));
+
+    expect(res.status).toBe(403);
+    const llamadas = vi.mocked(getAuthContext).mock.calls.map((c) => c[0]);
+    expect(llamadas[0]).toMatchObject({ permission: SET_PERMISSIONS.MARKETPLACE, tipoComercio: "TIENDA" });
+    expect(llamadas[1]).toMatchObject({ permission: SET_PERMISSIONS.COMPRAS, tipoComercio: "TIENDA" });
   });
 });
 

@@ -221,6 +221,40 @@ describe("GET lista", () => {
     expect(json.pagination).toMatchObject({ total: 1, page: 1, limit: 10, totalPages: 1 });
   });
 
+  it("suma `sinConfirmar` (D12) al lado de data y pagination, siempre de toda la tienda", async () => {
+    // Primer count: el total de la lista (filtrada); segundo: los entregados sin confirmar
+    vi.mocked(prisma.pedidoB2B.count).mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      "RecepcionConfirmada" in args.where ? 4 : 1) as never);
+    const res = await GET(getReq("?estado=PENDIENTE&proveedorId=9"));
+    const json = await res.json();
+
+    expect(json.sinConfirmar).toBe(4);
+    expect(json.pagination.total).toBe(1);
+    expect(Array.isArray(json.data)).toBe(true);
+    expect(prisma.pedidoB2B.count).toHaveBeenCalledWith({
+      where: {
+        TiendaTenantId: 7n,
+        Estado: { in: ["ENTREGADO", "ENTREGADO_PARCIAL"] },
+        RecepcionConfirmada: false,
+      },
+    });
+  });
+
+  it("cada fila trae `recepcionConfirmada` y `estadoDiferencia` para la marca \"Sin confirmar\"", async () => {
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([
+      fila({ Id: 1n, Estado: "ENTREGADO", RecepcionConfirmada: false, EstadoDiferencia: null }),
+      fila({ Id: 2n, Estado: "ENTREGADO", RecepcionConfirmada: true, EstadoDiferencia: "INFORMADA" }),
+    ] as never);
+    const { data } = await (await GET(getReq())).json();
+
+    expect(data[0]).toMatchObject({ recepcionConfirmada: false, estadoDiferencia: null });
+    expect(data[1]).toMatchObject({ recepcionConfirmada: true, estadoDiferencia: "INFORMADA" });
+    expect(vi.mocked(prisma.pedidoB2B.findMany).mock.calls[0][0]?.select).toMatchObject({
+      RecepcionConfirmada: true,
+      EstadoDiferencia: true,
+    });
+  });
+
   it("devuelve cada pedido con su número, proveedor, estado y reponer", async () => {
     const res = await GET(getReq());
     const { data } = await res.json();

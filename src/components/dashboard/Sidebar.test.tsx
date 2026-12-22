@@ -18,6 +18,11 @@ vi.mock("@tanstack/react-query", () => ({
       consultasPedidos.push(opts.enabled);
       return { data: resumenPedidos.valor };
     }
+    // Número de pedidos sin confirmar de la tienda (SPEC-PROV-009, D12)
+    if (opts.queryKey[0] === "marketplace") {
+      consultasSinConfirmar.push(opts.enabled);
+      return { data: sinConfirmar.valor };
+    }
     return { data: undefined };
   },
 }));
@@ -38,6 +43,11 @@ vi.mock("@/components/sucursal", () => ({
 const { resumenPedidos, consultasPedidos } = vi.hoisted(() => ({
   resumenPedidos: { valor: undefined as { enRevision: number } | undefined },
   consultasPedidos: [] as Array<boolean | undefined>,
+}));
+// Lo que responde el número de pedidos sin confirmar y los `enabled` con que el menú lo pidió
+const { sinConfirmar, consultasSinConfirmar } = vi.hoisted(() => ({
+  sinConfirmar: { valor: undefined as number | undefined },
+  consultasSinConfirmar: [] as Array<boolean | undefined>,
 }));
 // Permisos de página del usuario simulado; `null` = acceso a todas las rutas.
 const { estado } = vi.hoisted(() => ({
@@ -95,6 +105,8 @@ describe("Sidebar", () => {
     estado.superAdmin = false;
     resumenPedidos.valor = undefined;
     consultasPedidos.length = 0;
+    sinConfirmar.valor = undefined;
+    consultasSinConfirmar.length = 0;
   });
 
   it("renderiza sin crash y muestra enlace Ventas", () => {
@@ -506,6 +518,68 @@ describe("Sidebar", () => {
         const misPedidos = await screen.findByRole("link", { name: /^mis pedidos$/i });
         expect(misPedidos.textContent).toBe("Mis pedidos");
         expect(consultasPedidos.every((enabled) => enabled === false)).toBe(true);
+      });
+    });
+
+    describe("pedidos sin confirmar junto a 'Mis pedidos' (PROV-009, D12)", () => {
+      /** El link "Mis pedidos" del menú (con el número, si lo hay). */
+      const linkMisPedidos = async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+        return screen.findByRole("link", { name: /^(\d+\+?\s*)?mis pedidos$/i });
+      };
+
+      it("una tienda ve cuántos pedidos entregados le faltan confirmar", async () => {
+        estado.tipo = "TIENDA";
+        estado.permisos = null;
+        sinConfirmar.valor = 2;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        const link = await linkMisPedidos();
+        expect(link).toHaveAttribute("href", "/compras/marketplace/pedidos");
+        expect(link).toHaveTextContent("2");
+        expect(consultasSinConfirmar).toContain(true);
+      });
+
+      it("con 99 o más muestra '99+'", async () => {
+        estado.tipo = "TIENDA";
+        estado.permisos = null;
+        sinConfirmar.valor = 140;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        expect(await linkMisPedidos()).toHaveTextContent("99+");
+      });
+
+      it("sin pedidos sin confirmar, o si todavía no llegó el número, no muestra ninguno", async () => {
+        estado.tipo = "TIENDA";
+        estado.permisos = null;
+        sinConfirmar.valor = 0;
+        const { unmount } = render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        expect((await linkMisPedidos()).textContent).toBe("Mis pedidos");
+        unmount();
+
+        sinConfirmar.valor = undefined;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        expect((await linkMisPedidos()).textContent).toBe("Mis pedidos");
+      });
+
+      it("sin marketplace:page no pide el número", async () => {
+        estado.tipo = "TIENDA";
+        estado.permisos = ["ventas:page"];
+        estado.admin = false;
+        sinConfirmar.valor = 5;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        expect(screen.queryByRole("link", { name: /mis pedidos$/i })).toBeNull();
+        expect(consultasSinConfirmar.every((enabled) => enabled === false)).toBe(true);
+      });
+
+      it("un proveedor no pide el número de pedidos sin confirmar", async () => {
+        estado.tipo = "PROVEEDOR";
+        estado.permisos = null;
+        sinConfirmar.valor = 5;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+
+        expect(consultasSinConfirmar.every((enabled) => enabled === false)).toBe(true);
       });
     });
 

@@ -108,7 +108,7 @@ export class ErrorApi extends Error {
 }
 
 /** Lee la respuesta y, si falló, lanza un `ErrorApi` con el mensaje de la API. */
-async function leer<T>(res: Response, porDefecto: string): Promise<T> {
+export async function leer<T>(res: Response, porDefecto: string): Promise<T> {
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
     const error = (payload as { error?: { code?: string; details?: unknown } } | null)?.error;
@@ -122,7 +122,8 @@ async function leer<T>(res: Response, porDefecto: string): Promise<T> {
   return payload as T;
 }
 
-const enviar = (url: string, method: string, body: unknown) =>
+/** Pedido con cuerpo JSON y la sesión (cookies). */
+export const enviar = (url: string, method: string, body: unknown) =>
   fetch(url, {
     method,
     credentials: "include",
@@ -636,6 +637,9 @@ export function useEnviarPedido() {
   });
 }
 
+/** Estado de la diferencia que informó la tienda al recibir (SPEC-PROV-009, D10, D11). */
+export type EstadoDiferenciaDto = "INFORMADA" | "ACEPTADA" | "RECHAZADA";
+
 /** Resumen de los tres estados del pedido (D20). */
 export interface ResumenPedidoDto {
   mercaderia: { estado: EstadoPedidoDto; texto: string };
@@ -665,6 +669,10 @@ export interface PedidoTiendaDto {
   fechaCreacion: string;
   /** SPEC-PROV-007: fecha estimada de entrega o de retiro; todo `null` si no hay. */
   entrega?: EntregaPedidoDto;
+  /** SPEC-PROV-009: la tienda ya confirmó la recepción (solo en la lista). */
+  recepcionConfirmada?: boolean;
+  /** SPEC-PROV-009: estado de la diferencia informada por la tienda (solo en la lista). */
+  estadoDiferencia?: EstadoDiferenciaDto | null;
 }
 
 export interface RenglonPedidoTiendaDto {
@@ -730,6 +738,8 @@ export interface ConsultaPedidosTienda {
 export interface RespuestaPedidosTienda {
   data: PedidoTiendaDto[];
   pagination: { total: number; page: number; limit: number; totalPages: number };
+  /** SPEC-PROV-009 (D12): pedidos entregados sin confirmar de toda la tienda (el número del menú). */
+  sinConfirmar?: number;
 }
 
 /** Mis pedidos, paginados y filtrados en el servidor; mantiene la página anterior mientras carga. */

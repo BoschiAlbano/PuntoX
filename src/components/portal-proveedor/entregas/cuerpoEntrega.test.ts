@@ -2,7 +2,7 @@
  * Cuerpo de una entrega a partir del formulario (SPEC-PROV-008, T11, D6 a D8).
  */
 import { describe, expect, it } from "vitest";
-import { armarEntrega, totalCobrado, type EntradaFormulario } from "./cuerpoEntrega";
+import { armarEntrega, lineasPrecargadas, totalCobrado, type EntradaFormulario } from "./cuerpoEntrega";
 import type { RenglonParada } from "./tipos";
 
 const COCA: RenglonParada = { detalleId: 11, articuloId: 1, descripcion: "Coca-Cola", unidad: "Caja", cantidadFacturada: 5 };
@@ -130,5 +130,44 @@ describe("totalCobrado", () => {
   it("suma lo escrito y da 0 si no es válido", () => {
     expect(totalCobrado({ efectivo: "100", transferencia: "50,5", cheque: "" })).toBe(150.5);
     expect(totalCobrado({ efectivo: "abc", transferencia: "", cheque: "" })).toBe(0);
+  });
+});
+
+describe("lineasPrecargadas (SPEC-PROV-009, D22)", () => {
+  const recepcion = (...r: { detalleId: number; cantidadRecibida: number; motivo?: "ROTURA" | null }[]) => ({
+    fecha: null,
+    renglones: r.map((x) => ({ motivo: null, ...x })),
+  });
+
+  it("precarga solo los renglones donde la tienda contó menos, con su motivo", () => {
+    const lineas = lineasPrecargadas(
+      [COCA, SPRITE],
+      recepcion({ detalleId: 11, cantidadRecibida: 4, motivo: "ROTURA" }, { detalleId: 12, cantidadRecibida: 3 }),
+    );
+    expect(lineas).toEqual({ 11: { cantidad: "4", motivo: "ROTURA" } });
+  });
+
+  it("si la tienda no dijo el motivo, queda vacío para elegir", () => {
+    expect(lineasPrecargadas([COCA], recepcion({ detalleId: 11, cantidadRecibida: 0 }))).toEqual({
+      11: { cantidad: "0", motivo: "" },
+    });
+  });
+
+  it("sin recepción, o con renglones que la tienda no contó, no precarga nada", () => {
+    expect(lineasPrecargadas([COCA, SPRITE], undefined)).toEqual({});
+    expect(lineasPrecargadas([COCA, SPRITE], recepcion())).toEqual({});
+  });
+
+  it("lo que contó de más no se precarga: no se puede entregar más de lo facturado", () => {
+    expect(lineasPrecargadas([COCA], recepcion({ detalleId: 11, cantidadRecibida: 6 }))).toEqual({});
+  });
+
+  it("lo precargado arma el parcial sin que el proveedor cargue nada más", () => {
+    const lineas = lineasPrecargadas([COCA, SPRITE], recepcion({ detalleId: 11, cantidadRecibida: 4, motivo: "ROTURA" }));
+    expect(armarEntrega(base({ resultado: "ENTREGADO_PARCIAL", lineas }))).toEqual({
+      ok: true,
+      resultado: "ENTREGADO_PARCIAL",
+      renglones: [{ detalleId: 11, cantidadEntregada: 4, motivo: "ROTURA" }],
+    });
   });
 });

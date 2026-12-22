@@ -16,6 +16,22 @@ import type { CompraInput } from "@/lib/validations/compra.schema";
 /** Transacción de Prisma que recibe el gancho `alConfirmar`. */
 export type TransaccionCompra = Prisma.TransactionClient;
 
+/**
+ * Renglón de la compra. `cantidadStock` es opcional y solo la usan los flujos
+ * internos (recepción de un pedido B2B, SPEC-PROV-009 R2): lo que suma a
+ * `ArticuloStock`, si es distinto de lo que se compró. No está en el esquema Zod
+ * de `POST /api/compras`: un cliente no puede mandarla.
+ */
+export type DetalleCompraParams = CompraInput["detalles"][number] & {
+  /** Unidades que entran al stock. Por defecto, `cantidad`. Admite 0. */
+  cantidadStock?: number;
+};
+
+/** Cuerpo de la compra: el validado con `createCompraSchema`, con `cantidadStock` por renglón. */
+export type DatosCompraParams = Omit<CompraInput, "detalles"> & {
+  detalles: DetalleCompraParams[];
+};
+
 export interface CrearCompraParams {
   /** Comercio de la sesión (nunca del body). Acepta `number` o `bigint`. */
   tenantId: bigint | number;
@@ -23,8 +39,17 @@ export interface CrearCompraParams {
   empleadoId: bigint;
   /** Sucursal donde se registra la compra: la función no la busca. */
   sucursalId: bigint;
-  /** Body ya validado con `createCompraSchema`. */
-  datos: CompraInput;
+  /** Body ya validado con `createCompraSchema` (más `cantidadStock` por renglón, opcional). */
+  datos: DatosCompraParams;
+  /** Pedido B2B que originó la compra (se guarda en `Comprobante_Compra.PedidoB2BId`). */
+  pedidoB2BId?: bigint | number;
+  /**
+   * Observación de la compra (ej. "Factura A 0003-00004567 de Distribuidora Norte").
+   * Se guarda en `Comprobante_Compra.Observacion` (hasta 300 caracteres) y también
+   * en la descripción del `Movimiento` de la compra, que es lo que se ve en la
+   * cuenta del proveedor.
+   */
+  observacion?: string;
   /**
    * Gancho opcional: corre dentro de la transacción, al final y antes de
    * confirmarla. Si lanza un error, no queda nada guardado.
@@ -64,6 +89,8 @@ export async function crearCompra({
   empleadoId,
   sucursalId,
   datos: data,
+  pedidoB2BId,
+  observacion,
   alConfirmar,
 }: CrearCompraParams) {
   const tenantIdBigInt = BigInt(tenantId);
@@ -87,6 +114,17 @@ export async function crearCompra({
   // Medios de pago válidos (1..5): el esquema ya lo exige, esto cubre a otros callers
   if (data.formasPago.some((fp) => !TIPOS_PAGO_VALIDOS.includes(fp.tipoPago))) {
     throw createError.validation("Medio de pago inválido");
+  }
+
+  // Unidades para el stock: si vienen, tienen que ser un número >= 0 (por defecto, la cantidad)
+  if (
+    data.detalles.some(
+      (d) =>
+        d.cantidadStock !== undefined &&
+        (!Number.isFinite(d.cantidadStock) || d.cantidadStock < 0),
+    )
+  ) {
+    throw createError.validation("La cantidad para el stock no puede ser negativa");
   }
 
   // Buscar artículos
@@ -177,6 +215,9 @@ export async function crearCompra({
           PrecepcionIva: 0,
           PrecepcionIB: 0,
           EstadoFactura: 1, // Pendiente
+          ...(pedidoB2BId !== undefined ? { PedidoB2BId: BigInt(pedidoB2BId) } : {}),
+          // La observación se guarda recortada al largo de la columna (300)
+          ...(observacion?.trim() ? { Observacion: observacion.trim().slice(0, 300) } : {}),
         },
       });
 
@@ -204,22 +245,26 @@ export async function crearCompra({
         });
 
         // 4b. Incrementar stock (upsert: otro renglón del mismo artículo
-        // puede haber creado el registro en esta misma compra)
-        await tx.articuloStock.upsert({
-          where: {
-            ArticuloId_SucursalId: {
+        // puede haber creado el registro en esta misma compra). Entra
+        // `cantidadStock` (lo recibido, R2 de SPEC-PROV-009); por defecto, lo comprado.
+        const unidadesStock = detalle.cantidadStock ?? detalle.cantidad;
+        if (unidadesStock > 0) {
+          await tx.articuloStock.upsert({
+            where: {
+              ArticuloId_SucursalId: {
+                ArticuloId: articulo.Id,
+                SucursalId: sucursalId,
+              },
+            },
+            update: { Stock: { increment: unidadesStock } },
+            create: {
               ArticuloId: articulo.Id,
               SucursalId: sucursalId,
+              Stock: unidadesStock,
+              TenantId: tenantIdBigInt,
             },
-          },
-          update: { Stock: { increment: detalle.cantidad } },
-          create: {
-            ArticuloId: articulo.Id,
-            SucursalId: sucursalId,
-            Stock: detalle.cantidad,
-            TenantId: tenantIdBigInt,
-          },
-        });
+          });
+        }
 
         // 4c. Actualizar PrecioCosto siempre
         await tx.articulo.update({
@@ -320,6 +365,10 @@ export async function crearCompra({
       }
 
       // 6. Movimiento de SALIDA en caja (egreso de dinero)
+      const observacionLimpia = observacion?.trim().slice(0, 400);
+      const descripcionMovimiento =
+        `Compra a proveedor: ${proveedor.RazonSocial} - Comprobante #${numero}` +
+        (observacionLimpia ? ` - ${observacionLimpia}` : "");
       const movimiento = await tx.movimiento.create({
         data: {
           CajaId: caja.Id,
@@ -327,7 +376,7 @@ export async function crearCompra({
           UsuarioId: usuarioId,
           Monto: subtotalCompra,
           Fecha: fechaCompra,
-          Descripcion: `Compra a proveedor: ${proveedor.RazonSocial} - Comprobante #${numero}`,
+          Descripcion: descripcionMovimiento,
           TipoMovimiento: TIPO_MOVIMIENTO.SALIDA,
           EstaEliminado: false,
           TenantId: tenantIdBigInt,

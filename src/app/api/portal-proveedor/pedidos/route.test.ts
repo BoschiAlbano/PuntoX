@@ -515,6 +515,268 @@ describe("GET /api/portal-proveedor/pedidos?Id=", () => {
   });
 });
 
+describe("GET /api/portal-proveedor/pedidos: diferencias de la recepción (SPEC-PROV-009 D10, D11)", () => {
+  const FECHA_RECEPCION = new Date("2026-12-20T15:00:00Z");
+
+  /** Los renglones de `detalle()` con lo que entregó el proveedor y lo que contó la tienda. */
+  function conRecepcion(extra: Record<string, unknown> = {}) {
+    const base = detalle({ Estado: "ENTREGADO" });
+    return detalle({
+      Estado: "ENTREGADO",
+      RecepcionConfirmada: true,
+      FechaRecepcion: FECHA_RECEPCION,
+      EstadoDiferencia: "INFORMADA",
+      ComentarioRechazo: null,
+      NotaCreditoDiferenciaId: null,
+      Detalles: [
+        {
+          ...base.Detalles[0],
+          CantidadEntregada: "10",
+          CantidadRecibida: "8",
+          MotivoDiferenciaRecepcion: "ROTURA",
+          ComentarioRecepcion: "Dos cajas llegaron rotas",
+        },
+        {
+          ...base.Detalles[1],
+          CantidadEntregada: "2",
+          CantidadRecibida: null,
+          MotivoDiferenciaRecepcion: null,
+          ComentarioRecepcion: null,
+        },
+      ],
+      ...extra,
+    });
+  }
+
+  it("el detalle trae `recepcion` con lo que informó la tienda", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(conRecepcion());
+    db.usuario.findMany.mockResolvedValue([]);
+
+    const res = await GET(get("?Id=11"));
+    const b = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(b.recepcion).toEqual({
+      confirmada: true,
+      fecha: FECHA_RECEPCION.toISOString(),
+      estadoDiferencia: "INFORMADA",
+      comentarioRechazo: null,
+      notaCreditoDiferenciaId: null,
+      notaCreditoDiferenciaNumero: null,
+    });
+  });
+
+  it("cada renglón trae lo entregado y lo que contó la tienda (null si no contó)", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(conRecepcion());
+    db.usuario.findMany.mockResolvedValue([]);
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.renglones[0]).toMatchObject({
+      cantidadEntregada: 10,
+      cantidadRecibida: 8,
+      motivoRecepcion: "ROTURA",
+      comentarioRecepcion: "Dos cajas llegaron rotas",
+    });
+    expect(b.renglones[1]).toMatchObject({
+      cantidadEntregada: 2,
+      cantidadRecibida: null,
+      motivoRecepcion: null,
+      comentarioRecepcion: null,
+    });
+  });
+
+  it("una diferencia rechazada muestra el comentario del proveedor; una aceptada, la NC", async () => {
+    db.usuario.findMany.mockResolvedValue([]);
+
+    db.pedidoB2B.findFirst.mockResolvedValueOnce(
+      conRecepcion({ EstadoDiferencia: "RECHAZADA", ComentarioRechazo: "La caja salió sana" }),
+    );
+    const rechazada = await (await GET(get("?Id=11"))).json();
+    expect(rechazada.recepcion).toMatchObject({
+      estadoDiferencia: "RECHAZADA",
+      comentarioRechazo: "La caja salió sana",
+      notaCreditoDiferenciaId: null,
+    });
+
+    db.pedidoB2B.findFirst.mockResolvedValueOnce(
+      conRecepcion({ EstadoDiferencia: "ACEPTADA", NotaCreditoDiferenciaId: 600n }),
+    );
+    const aceptada = await (await GET(get("?Id=11"))).json();
+    expect(aceptada.recepcion).toMatchObject({ estadoDiferencia: "ACEPTADA", notaCreditoDiferenciaId: 600 });
+  });
+
+  describe("número de la NC de la diferencia", () => {
+    const aceptadaCon = (nc: Record<string, unknown> | null) =>
+      conRecepcion({ EstadoDiferencia: "ACEPTADA", NotaCreditoDiferenciaId: 600n, NotaCreditoDiferencia: nc });
+
+    it("con CAE es el número de ARCA: 0003-00000890", async () => {
+      db.usuario.findMany.mockResolvedValue([]);
+      db.pedidoB2B.findFirst.mockResolvedValue(
+        aceptadaCon({
+          TenantId: T,
+          Numero: 41,
+          FacturaElectronica: { Estado: "AUTORIZADO", CAE: "7412", PuntoVenta: 3, CbteNumero: 890 },
+        }),
+      );
+
+      const b = await (await GET(get("?Id=11"))).json();
+
+      expect(b.recepcion.notaCreditoDiferenciaNumero).toBe("0003-00000890");
+    });
+
+    it("sin CAE es el número interno", async () => {
+      db.usuario.findMany.mockResolvedValue([]);
+      db.pedidoB2B.findFirst.mockResolvedValue(
+        aceptadaCon({ TenantId: T, Numero: 41, FacturaElectronica: null }),
+      );
+
+      const b = await (await GET(get("?Id=11"))).json();
+
+      expect(b.recepcion.notaCreditoDiferenciaNumero).toBe("00000041");
+    });
+
+    it("si todavía no hay NC (por emitir) viene null", async () => {
+      db.usuario.findMany.mockResolvedValue([]);
+      db.pedidoB2B.findFirst.mockResolvedValue(aceptadaCon(null));
+
+      const b = await (await GET(get("?Id=11"))).json();
+
+      expect(b.recepcion.notaCreditoDiferenciaNumero).toBeNull();
+    });
+
+    it("una NC de otro comercio nunca se muestra", async () => {
+      db.usuario.findMany.mockResolvedValue([]);
+      db.pedidoB2B.findFirst.mockResolvedValue(
+        aceptadaCon({ TenantId: T + 1n, Numero: 41, FacturaElectronica: null }),
+      );
+
+      const b = await (await GET(get("?Id=11"))).json();
+
+      expect(b.recepcion.notaCreditoDiferenciaNumero).toBeNull();
+    });
+
+    it("lee solo lo mínimo de la NC", async () => {
+      db.usuario.findMany.mockResolvedValue([]);
+      db.pedidoB2B.findFirst.mockResolvedValue(aceptadaCon(null));
+
+      await GET(get("?Id=11"));
+
+      const select = db.pedidoB2B.findFirst.mock.calls[0][0].select;
+      expect(Object.keys(select.NotaCreditoDiferencia.select).sort()).toEqual(["FacturaElectronica", "Numero", "TenantId"]);
+    });
+  });
+
+  it("sin recepción de la tienda: confirmada false y sin diferencia", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      conRecepcion({
+        RecepcionConfirmada: false,
+        FechaRecepcion: null,
+        EstadoDiferencia: null,
+        Detalles: detalle().Detalles.map((d) => ({
+          ...d,
+          CantidadEntregada: null,
+          CantidadRecibida: null,
+          MotivoDiferenciaRecepcion: null,
+          ComentarioRecepcion: null,
+        })),
+      }),
+    );
+    db.usuario.findMany.mockResolvedValue([]);
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.recepcion).toEqual({
+      confirmada: false,
+      fecha: null,
+      estadoDiferencia: null,
+      comentarioRechazo: null,
+      notaCreditoDiferenciaId: null,
+      notaCreditoDiferenciaNumero: null,
+    });
+    expect(b.renglones.every((r: { cantidadRecibida: number | null }) => r.cantidadRecibida === null)).toBe(true);
+  });
+
+  it("el detalle lee los campos de recepción y sigue filtrando por el proveedor de la sesión", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue(conRecepcion());
+    db.usuario.findMany.mockResolvedValue([]);
+
+    await GET(get("?Id=11"));
+
+    const args = db.pedidoB2B.findFirst.mock.calls[0][0];
+    expect(args.where).toEqual({ Id: 11n, ProveedorTenantId: T });
+    expect(args.select).toMatchObject({
+      RecepcionConfirmada: true,
+      FechaRecepcion: true,
+      EstadoDiferencia: true,
+      ComentarioRechazo: true,
+      NotaCreditoDiferenciaId: true,
+    });
+    expect(args.select.Detalles.select).toMatchObject({
+      CantidadEntregada: true,
+      CantidadRecibida: true,
+      MotivoDiferenciaRecepcion: true,
+      ComentarioRecepcion: true,
+    });
+  });
+
+  it("la bandeja con ?conDiferencias=true deja solo las INFORMADA, sin perder el comercio de la sesión", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+
+    const res = await GET(get("?conDiferencias=true"));
+
+    expect(res.status).toBe(200);
+    const where = { ProveedorTenantId: T, EstadoDiferencia: "INFORMADA" };
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(db.pedidoB2B.count).toHaveBeenCalledWith({ where });
+  });
+
+  it("?conDiferencias=true se combina con los demás filtros", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+
+    await GET(get("?conDiferencias=true&estado=ENTREGADO&clienteId=40"));
+
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].where).toEqual({
+      ProveedorTenantId: T,
+      Estado: { in: ["ENTREGADO"] },
+      PersonaClienteId: 40n,
+      EstadoDiferencia: "INFORMADA",
+    });
+  });
+
+  it("sin ?conDiferencias, o con false, no filtra por diferencia", async () => {
+    db.pedidoB2B.count.mockResolvedValue(0);
+    db.pedidoB2B.findMany.mockResolvedValue([]);
+
+    await GET(get());
+    await GET(get("?conDiferencias=false"));
+
+    for (const [args] of db.pedidoB2B.findMany.mock.calls) {
+      expect(args.where).toEqual({ ProveedorTenantId: T });
+    }
+  });
+
+  it("?conDiferencias=quizas es 400 y no consulta", async () => {
+    const res = await GET(get("?conDiferencias=quizas"));
+    expect(res.status).toBe(400);
+    expect(db.pedidoB2B.findMany).not.toHaveBeenCalled();
+  });
+
+  it("cada fila de la bandeja trae su estadoDiferencia", async () => {
+    db.pedidoB2B.count.mockResolvedValue(2);
+    db.pedidoB2B.findMany.mockResolvedValue([
+      fila({ Id: 1n, Estado: "ENTREGADO", EstadoDiferencia: "INFORMADA" }),
+      fila({ Id: 2n, Estado: "ENTREGADO", EstadoDiferencia: null }),
+    ]);
+
+    const body = await (await GET(get("?conDiferencias=true"))).json();
+
+    expect(body.data.map((f: { estadoDiferencia: string | null }) => f.estadoDiferencia)).toEqual(["INFORMADA", null]);
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].select.EstadoDiferencia).toBe(true);
+  });
+});
 
 /** Comprobante de la venta del pedido, tal como lo devuelve el `select`. */
 function comprobante(extra: Record<string, unknown> = {}) {

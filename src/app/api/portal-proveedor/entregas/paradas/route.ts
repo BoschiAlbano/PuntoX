@@ -17,6 +17,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { corregirParada, marcarParada } from "@/lib/entregas/parada";
+import { avisarDiferenciaInformadaEnParada } from "@/lib/marketplace/recepcion/avisos";
 import { handleError } from "@/lib/errors/handler";
 import { modificarParadaSchema } from "@/lib/validations/entregas.schema";
 import { conResultadoFiscal } from "../respuestaEntrega";
@@ -52,6 +53,16 @@ export async function PATCH(req: NextRequest) {
       detalle: datos.detalle,
       cobro: datos.cobro,
     });
+
+    // La tienda ya había confirmado y contó menos: el proveedor se entera (D22, D23). Después del
+    // commit y sin romper la respuesta.
+    if (resultado.diferenciaInformada) {
+      try {
+        await avisarDiferenciaInformadaEnParada({ pedidoId: resultado.pedidoId });
+      } catch (error) {
+        console.error("[entregas] No se pudo avisar la diferencia informada:", error);
+      }
+    }
 
     // ARCA va después del commit y sin locks: la NC ya quedó registrada pase lo que pase
     return NextResponse.json(

@@ -167,6 +167,13 @@ describe("vínculos comerciales (PROV-003 T03)", () => {
     expect(tienePermisoParaRuta(["reparto:page"], "/portal-proveedor/reparto")).toBe(true);
   });
 
+  it("PROV-009: la recepción y los artículos asociados de la tienda piden marketplace:page", () => {
+    expect(getPermisosForRoute("/compras/marketplace/asociaciones")).toEqual(["marketplace:page"]);
+    expect(getPermisosForRoute("/compras/marketplace/pedidos/5/recepcion")).toEqual(["marketplace:page"]);
+    expect(tienePermisoParaRuta(["compras:page"], "/compras/marketplace/asociaciones")).toBe(false);
+    expect(tienePermisoParaRuta(["marketplace:page"], "/compras/marketplace/asociaciones")).toBe(true);
+  });
+
   it("PROV-005: el carrito y los pedidos de la tienda piden marketplace:page", () => {
     expect(getPermisosForRoute("/compras/marketplace/pedidos")).toEqual(["marketplace:page"]);
     expect(getPermisosForRoute("/compras/marketplace/carrito")).toEqual(["marketplace:page"]);

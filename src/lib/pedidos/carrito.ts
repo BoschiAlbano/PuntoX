@@ -422,6 +422,8 @@ export interface RenglonArmado {
   articulo: {
     codigo: number;
     codigoBarra: string;
+    /** Foto de `Articulo.CodigoBarraGenerado` al pedir: el código lo inventó PuntoX, no el fabricante (SPEC-PROV-009, PQ3). */
+    codigoBarraGenerado: boolean;
     descuentaStock: boolean;
     foto: string | null;
   } | null;
@@ -477,6 +479,7 @@ export async function armarRenglones(
         Id: true,
         Codigo: true,
         CodigoBarra: true,
+        CodigoBarraGenerado: true,
         Descripcion: true,
         DescuentaStock: true,
         Foto: true,
@@ -578,6 +581,7 @@ export async function armarRenglones(
       articulo: {
         codigo: articulo.Codigo,
         codigoBarra: articulo.CodigoBarra,
+        codigoBarraGenerado: articulo.CodigoBarraGenerado,
         descuentaStock: articulo.DescuentaStock,
         foto: articulo.Foto?.trim() ? articulo.Foto : null,
       },

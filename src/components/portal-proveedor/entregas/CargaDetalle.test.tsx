@@ -326,6 +326,32 @@ describe("CargaDetalle", () => {
       expect(within(modal).getByText(/Contra entrega · Cobrar \$124\.630/)).toBeInTheDocument();
     });
 
+    it("con la recepción de la tienda (SPEC-PROV-009): la parada dice 'La tienda confirmó 30 de 34' y 'Marcar' abre el parcial precargado", async () => {
+      hoja.paradas[0].recepcionTienda = {
+        fecha: "2026-12-05T15:00:00.000Z",
+        renglones: [
+          { detalleId: 11, cantidadRecibida: 20, motivo: "ROTURA" },
+          { detalleId: 12, cantidadRecibida: 10, motivo: null },
+        ],
+      };
+      const user = userEvent.setup();
+      renderDetalle();
+      await screen.findByRole("heading", { name: "Carga N.º 15" });
+      await user.click(screen.getByRole("tab", { name: /paradas/i }));
+
+      expect(screen.getByTestId("tienda-confirmo-1")).toHaveTextContent("La tienda confirmó 30 de 34");
+      // La parada que la tienda no confirmó no dice nada
+      expect(screen.queryByTestId("tienda-confirmo-2")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Marcar la parada 1" }));
+
+      const modal = within(screen.getByTestId("modal"));
+      expect(modal.getByRole("radio", { name: "Entregado parcial" })).toBeChecked();
+      expect(modal.getByLabelText("Entregó de Coca-Cola")).toHaveValue("20");
+      expect(modal.getByTestId("tienda-confirmo-11")).toHaveTextContent("La tienda confirmó 20 de 24");
+      expect(modal.getByRole("radio", { name: "No entregado" })).toBeDisabled();
+    });
+
     it("el parcial usa los renglones de la hoja, sin ir al pedido", async () => {
       const user = userEvent.setup();
       renderDetalle();

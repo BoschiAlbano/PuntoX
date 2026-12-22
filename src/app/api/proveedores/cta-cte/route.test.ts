@@ -690,6 +690,111 @@ describe("Proveedores cta-cte: contrato de caja CAJA-001 T08 (pago a proveedor)"
       expect(data.saldoTotal).toBe(500);
     });
 
+    // SPEC-PROV-009 T04 (D9): la NC de proveedor baja el saldo, como "Nota de crédito"
+    it("la NC de proveedor (tipo 13) suma al haber como 'Nota de crédito', sin confundirse con la compra ni el pago", async () => {
+      vi.mocked(prisma.comprobante.findMany)
+        .mockResolvedValueOnce([
+          { Id: 1n, Fecha: fecha(1), Numero: 3, FormaPago: [{ Monto: "900.00" }], Movimiento: [] },
+        ] as any)
+        .mockResolvedValueOnce([
+          { Id: 2n, Fecha: fecha(3), Numero: 4, Total: "400.00", Movimiento: [] },
+        ] as any)
+        .mockResolvedValueOnce([
+          {
+            Id: 3n,
+            Fecha: fecha(2),
+            Numero: 8,
+            Total: "150.50",
+            Comprobante_Compra: { Observacion: "NC A 0003-00000890" },
+          },
+        ] as any);
+
+      const res = await verCuenta();
+      const data = await res.json();
+
+      expect(data.items.map((i: any) => [i.tipo, i.debe, i.haber, i.saldo])).toEqual([
+        ["Compra", 900, 0, 900],
+        ["Nota de crédito", 0, 150.5, 749.5],
+        ["Pago", 0, 400, 349.5],
+      ]);
+      expect(data.items[1].detalles).toBe("Nota de crédito #8 - NC A 0003-00000890");
+      expect(data.saldoTotal).toBe(349.5);
+
+      // La tercera consulta es la de las NC: del comercio, tipo 13 y del proveedor
+      const ncWhere = (vi.mocked(prisma.comprobante.findMany).mock.calls[2][0] as any).where;
+      expect(ncWhere).toEqual({
+        TenantId: BigInt(TENANT_ID),
+        EstaEliminado: false,
+        TipoComprobante: TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR,
+        Comprobante_Compra: { ProveedorId: 55n },
+      });
+    });
+
+    it("expone pedidoB2BId en la compra y la NC que lo tienen, y la observación de la compra en el detalle", async () => {
+      vi.mocked(prisma.comprobante.findMany)
+        .mockResolvedValueOnce([
+          {
+            Id: 1n,
+            Fecha: fecha(1),
+            Numero: 3,
+            FormaPago: [{ Monto: "900.00" }],
+            Movimiento: [],
+            Comprobante_Compra: { PedidoB2BId: 31n, Observacion: "Factura A 0003-00004567" },
+          },
+          {
+            Id: 5n,
+            Fecha: fecha(1),
+            Numero: 6,
+            FormaPago: [{ Monto: "100.00" }],
+            Movimiento: [{ Descripcion: "Compra a proveedor: Norte - Comprobante #6" }],
+            Comprobante_Compra: { PedidoB2BId: null, Observacion: null },
+          },
+        ] as any)
+        .mockResolvedValueOnce([] as any)
+        .mockResolvedValueOnce([
+          {
+            Id: 3n,
+            Fecha: fecha(2),
+            Numero: 8,
+            Total: "50.00",
+            Comprobante_Compra: { Observacion: "NC A 0003-00000890", PedidoB2BId: 31n },
+          },
+        ] as any);
+
+      const data = await (await verCuenta()).json();
+      const porId = (id: number) => data.items.find((i: any) => i.id === id);
+
+      expect(porId(1).pedidoB2BId).toBe(31);
+      expect(porId(1).detalles).toBe("Compra #3 - Factura A 0003-00004567");
+      expect(porId(3).pedidoB2BId).toBe(31);
+      // Compra manual: sin pedido, sin clave y con la descripción de siempre
+      expect(porId(5)).not.toHaveProperty("pedidoB2BId");
+      expect(porId(5).detalles).toBe("Compra a proveedor: Norte - Comprobante #6");
+    });
+
+    it("no repite la observación si el movimiento de la compra ya la trae", async () => {
+      vi.mocked(prisma.comprobante.findMany)
+        .mockResolvedValueOnce([
+          {
+            Id: 1n,
+            Fecha: fecha(1),
+            Numero: 3,
+            FormaPago: [{ Monto: "900.00" }],
+            Movimiento: [
+              { Descripcion: "Compra a proveedor: Norte - Comprobante #3 - Factura A 0003-00004567" },
+            ],
+            Comprobante_Compra: { PedidoB2BId: 31n, Observacion: "Factura A 0003-00004567" },
+          },
+        ] as any)
+        .mockResolvedValueOnce([] as any)
+        .mockResolvedValueOnce([] as any);
+
+      const data = await (await verCuenta()).json();
+      expect(data.items[0].detalles).toBe(
+        "Compra a proveedor: Norte - Comprobante #3 - Factura A 0003-00004567",
+      );
+    });
+
     it("403 sin proveedores:get y 400 'Proveedor ID es requerido'", async () => {
       vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
       expect((await verCuenta()).status).toBe(403);

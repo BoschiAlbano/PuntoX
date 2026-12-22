@@ -38,6 +38,12 @@ export interface EntregaPedido {
   texto: string | null;
 }
 
+/** Estado de la diferencia que informó la tienda al recibir (SPEC-PROV-009, D10, D11). */
+export type EstadoDiferencia = "INFORMADA" | "ACEPTADA" | "RECHAZADA";
+
+/** Motivo con el que la tienda informa que recibió menos (SPEC-PROV-009, D10). */
+export type MotivoRecepcion = "FALTANTE" | "ROTURA" | "VENCIDO" | "ERROR_PEDIDO" | "OTRO";
+
 /** Fila de la bandeja (`GET /api/portal-proveedor/pedidos`). */
 export interface PedidoFila {
   id: number;
@@ -58,6 +64,8 @@ export interface PedidoFila {
   reservaVencida: boolean;
   /** Fecha estimada y zona (SPEC-PROV-007); opcional por si la API todavía no la manda. */
   entrega?: EntregaPedido;
+  /** Diferencia informada por la tienda (SPEC-PROV-009); `null` o ausente si no hay. */
+  estadoDiferencia?: EstadoDiferencia | null;
 }
 
 /** Fila para `GenericCrud` (pide `Id`). */
@@ -85,6 +93,26 @@ export interface RenglonPedido {
   cantidadFacturada: number;
   /** Renglón que no estaba en el pedido y se sumó al facturar (cantidad pedida 0). */
   agregadoAlFacturar: boolean;
+  /** Lo que se entregó (SPEC-PROV-008); `null` si todavía no se entregó. */
+  cantidadEntregada?: number | null;
+  /** Lo que contó la tienda al recibir (SPEC-PROV-009); `null` si no confirmó. */
+  cantidadRecibida?: number | null;
+  motivoRecepcion?: MotivoRecepcion | null;
+  comentarioRecepcion?: string | null;
+}
+
+/** Lo que guardó la tienda al confirmar la recepción (SPEC-PROV-009, D14). */
+export interface RecepcionPedido {
+  confirmada: boolean;
+  /** Cuándo confirmó (ISO); `null` si no confirmó. */
+  fecha: string | null;
+  estadoDiferencia: EstadoDiferencia | null;
+  /** Por qué rechazó el proveedor la diferencia. */
+  comentarioRechazo: string | null;
+  /** La NC con la que se aceptó; `null` si no hubo o está por emitir. */
+  notaCreditoDiferenciaId: number | null;
+  /** Número de esa NC ("0003-00000890"); `null` si no hay o está por emitir. */
+  notaCreditoDiferenciaNumero?: string | null;
 }
 
 export interface EventoPedido {
@@ -157,8 +185,29 @@ export interface PedidoDetalle {
   venta: VentaDelPedido | null;
   /** Texto listo para WhatsApp; solo en un pedido facturado cuya factura no está pendiente. */
   textoAviso: string | null;
+  /** Recepción de la tienda (SPEC-PROV-009); ausente si la API no la manda. */
+  recepcion?: RecepcionPedido;
   renglones: RenglonPedido[];
   lineaDeTiempo: EventoPedido[];
+}
+
+/** Respuesta de `ACEPTAR_DIFERENCIA` (SPEC-PROV-009, D11). */
+export interface ResultadoAceptarDiferencia {
+  pedidoId: number;
+  estadoDiferencia: "ACEPTADA";
+  /** La NC o la devolución emitida; `null` si quedó por emitir en la caja. */
+  notaCredito: {
+    id: number;
+    numero: number;
+    total: number;
+    esDevolucion: boolean;
+    enviarAArca: boolean;
+    fiscal?: FiscalNotaCreditoPedido;
+  } | null;
+  /** Lo que quedó esperando a la caja del depósito o a ARCA. */
+  pendiente: { id: number; esperaArca: boolean } | null;
+  /** Bajas registradas porque la mercadería no volvió al depósito. */
+  bajas: number;
 }
 
 /** Respuesta de `VOLVER_A_RESERVAR` (PROV-006, D13). */
@@ -286,6 +335,11 @@ const TEXTO_ACCION: Record<string, string> = {
   DESHACER_ENTREGA: "Se corrigió el resultado de la entrega",
   NC_POR_EMITIR: "Nota de crédito por emitir",
   NC_EMITIDA: "Nota de crédito emitida",
+  // SPEC-PROV-009 (recepción de la tienda)
+  RECEPCION_CONFIRMADA: "Recepción confirmada por la tienda",
+  DIFERENCIA_INFORMADA: "Diferencia informada por la tienda",
+  ACEPTAR_DIFERENCIA: "Diferencia aceptada con NC",
+  RECHAZAR_DIFERENCIA: "Diferencia rechazada",
 };
 
 /** "ARMAR_CARGA" → "Armar carga" para las acciones sin texto propio. */
@@ -294,6 +348,34 @@ export function textoAccion(accion: string): string {
   if (conocido) return conocido;
   const legible = accion.toLowerCase().replace(/_/g, " ");
   return legible.charAt(0).toUpperCase() + legible.slice(1);
+}
+
+export const TEXTO_MOTIVO_RECEPCION: Record<MotivoRecepcion, string> = {
+  FALTANTE: "Faltante",
+  ROTURA: "Rotura",
+  VENCIDO: "Vencido",
+  ERROR_PEDIDO: "Error en el pedido",
+  OTRO: "Otro motivo",
+};
+
+/**
+ * ¿El pedido puede tener la recepción de la tienda? Solo uno de una tienda con PuntoX que ya salió
+ * o llegó: en reparto, entregado o entregado parcial (SPEC-PROV-009, D22).
+ */
+export function tieneRecepcionDeLaTienda(pedido: Pick<PedidoDetalle, "tienda" | "estado">): boolean {
+  return (
+    pedido.tienda !== null &&
+    (pedido.estado === "EN_REPARTO" || pedido.estado === "ENTREGADO" || pedido.estado === "ENTREGADO_PARCIAL")
+  );
+}
+
+/** Renglones en los que la tienda contó menos de lo entregado (lo facturado, si no hay entrega registrada). */
+export function renglonesConDiferencia(renglones: RenglonPedido[]): RenglonPedido[] {
+  return renglones.filter((r) => {
+    if (r.cantidadRecibida === null || r.cantidadRecibida === undefined) return false;
+    const entregada = r.cantidadEntregada ?? r.cantidadFacturada;
+    return Math.round(r.cantidadRecibida * 100) < Math.round(entregada * 100);
+  });
 }
 
 export const COLOR_ESTADO: Record<EstadoPedido, "warning" | "primary" | "success" | "danger" | "default"> = {

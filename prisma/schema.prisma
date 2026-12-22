@@ -367,53 +367,55 @@ model PlanSaaS {
 /// El catÃ¡logo de productos es global del tenant.
 /// El stock se maneja por sucursal en la tabla ArticuloStock.
 model Articulo {
-  Id                   BigInt               @id @default(autoincrement())
-  MarcaId              BigInt
-  RubroId              BigInt
-  UnidadMedidaId       BigInt
-  IvaId                BigInt
-  Codigo               Int
-  CodigoBarra          String               @db.VarChar(100)
-  Abreviatura          String?              @db.VarChar(20)
-  Descripcion          String               @db.VarChar(250)
-  Detalle              String?              @db.VarChar(500)
-  Ubicacion            String?              @db.VarChar(500)
-  PrecioCosto          Decimal              @default(0) @db.Decimal(18, 2)
-  Foto                 String?              @db.VarChar(1000)
-  ActivarLimiteVenta   Boolean
-  LimiteVenta          Decimal              @db.Decimal(18, 2)
-  ActivarHoraVenta     Boolean
-  HoraLimiteVentaDesde DateTime
-  HoraLimiteVentaHasta DateTime
-  PermiteStockNegativo Boolean
-  DescuentaStock       Boolean
-  StockMinimo          Decimal              @db.Decimal(18, 2)
-  VencimientoDias      Int
-  TipoVenta            TiposVenta           @default(UNIDAD)
-  EstaEliminado        Boolean
-  EsCombo              Boolean              @default(false)
+  Id                    BigInt                        @id @default(autoincrement())
+  MarcaId               BigInt
+  RubroId               BigInt
+  UnidadMedidaId        BigInt
+  IvaId                 BigInt
+  Codigo                Int
+  CodigoBarra           String                        @db.VarChar(100)
+  Abreviatura           String?                       @db.VarChar(20)
+  Descripcion           String                        @db.VarChar(250)
+  Detalle               String?                       @db.VarChar(500)
+  Ubicacion             String?                       @db.VarChar(500)
+  PrecioCosto           Decimal                       @default(0) @db.Decimal(18, 2)
+  Foto                  String?                       @db.VarChar(1000)
+  ActivarLimiteVenta    Boolean
+  LimiteVenta           Decimal                       @db.Decimal(18, 2)
+  ActivarHoraVenta      Boolean
+  HoraLimiteVentaDesde  DateTime
+  HoraLimiteVentaHasta  DateTime
+  PermiteStockNegativo  Boolean
+  DescuentaStock        Boolean
+  StockMinimo           Decimal                       @db.Decimal(18, 2)
+  VencimientoDias       Int
+  TipoVenta             TiposVenta                    @default(UNIDAD)
+  EstaEliminado         Boolean
+  EsCombo               Boolean                       @default(false)
   /// true si el CodigoBarra fue autogenerado (botÃ³n "Generar cÃ³digo automÃ¡tico"), no un cÃ³digo real.
   /// Estos cÃ³digos no son Ãºnicos globalmente entre tenants: nunca deben participar del cachÃ© de imÃ¡genes.
-  CodigoBarraGenerado  Boolean              @default(false)
+  CodigoBarraGenerado   Boolean                       @default(false)
   /// Tenant dueÃ±o de este artÃ­culo
-  TenantId             BigInt
+  TenantId              BigInt
   /// Stock global (DEPRECADO: usar ArticuloStock para stock por sucursal)
   /// Se mantiene por compatibilidad durante la migraciÃ³n
-  Stock                Decimal              @default(0) @db.Decimal(18, 2)
-  Iva                  Iva                  @relation(fields: [IvaId], references: [Id], onUpdate: NoAction)
-  Marca                Marca                @relation(fields: [MarcaId], references: [Id], onUpdate: NoAction)
-  Rubro                Rubro                @relation(fields: [RubroId], references: [Id], onUpdate: NoAction)
-  Tenant               Tenant               @relation(fields: [TenantId], references: [Id])
-  UnidadMedida         UnidadMedida         @relation(fields: [UnidadMedidaId], references: [Id], onUpdate: NoAction)
-  ArticuloStock        ArticuloStock[]
-  BajaArticulo         BajaArticulo[]
-  DetalleComprobante   DetalleComprobante[]
-  Precios              PrecioLista[]
-  PromocionesCantidad  PromocionCantidad[]
-  ArticulosCombo       ArticuloComboItem[]  @relation("ComboParent")
-  Publicacion          PublicacionArticulo?
-  CombosQueIntegra     ArticuloComboItem[]  @relation("ComboComponent")
-  DetallesPedidoB2B    DetallePedidoB2B[]
+  Stock                 Decimal                       @default(0) @db.Decimal(18, 2)
+  Iva                   Iva                           @relation(fields: [IvaId], references: [Id], onUpdate: NoAction)
+  Marca                 Marca                         @relation(fields: [MarcaId], references: [Id], onUpdate: NoAction)
+  Rubro                 Rubro                         @relation(fields: [RubroId], references: [Id], onUpdate: NoAction)
+  Tenant                Tenant                        @relation(fields: [TenantId], references: [Id])
+  UnidadMedida          UnidadMedida                  @relation(fields: [UnidadMedidaId], references: [Id], onUpdate: NoAction)
+  ArticuloStock         ArticuloStock[]
+  BajaArticulo          BajaArticulo[]
+  DetalleComprobante    DetalleComprobante[]
+  Precios               PrecioLista[]
+  PromocionesCantidad   PromocionCantidad[]
+  ArticulosCombo        ArticuloComboItem[]           @relation("ComboParent")
+  Publicacion           PublicacionArticulo?
+  CombosQueIntegra      ArticuloComboItem[]           @relation("ComboComponent")
+  DetallesPedidoB2B     DetallePedidoB2B[]
+  /// Asociaciones con artículos de proveedores (SPEC-PROV-009 D3)
+  AsociacionesProveedor AsociacionArticuloProveedor[]
 
   @@index([TenantId])
   @@index([TenantId, Codigo])
@@ -482,25 +484,25 @@ model ArticuloComboItem {
 /// Bajas de artÃ­culos (ajustes de stock por pÃ©rdida, rotura, etc.).
 /// Cada baja afecta el stock de una sucursal especÃ­fica.
 model BajaArticulo {
-  Id            BigInt      @id @default(autoincrement())
-  ArticuloId    BigInt
-  MotivoBajaId  BigInt
-  Cantidad      Decimal     @db.Decimal(18, 2)
-  Fecha         DateTime
-  Observacion   String      @db.VarChar(400)
-  EstaEliminado Boolean
+  Id                   BigInt      @id @default(autoincrement())
+  ArticuloId           BigInt
+  MotivoBajaId         BigInt
+  Cantidad             Decimal     @db.Decimal(18, 2)
+  Fecha                DateTime
+  Observacion          String      @db.VarChar(400)
+  EstaEliminado        Boolean
   /// Tenant dueÃ±o de esta baja
-  TenantId      BigInt
+  TenantId             BigInt
   /// Sucursal donde se realizÃ³ la baja (nullable durante migraciÃ³n)
-  SucursalId    BigInt?
+  SucursalId           BigInt?
   /// Quién registró la baja (SPEC-PROV-008 D16)
   UsuarioId            BigInt?
   /// A nombre de quién queda la baja, p. ej. el faltante del preventista (SPEC-PROV-008 D16)
   ResponsableUsuarioId BigInt?
-  Articulo      Articulo    @relation(fields: [ArticuloId], references: [Id], onUpdate: NoAction)
-  MotivoBajas   MotivoBajas @relation(fields: [MotivoBajaId], references: [Id], onUpdate: NoAction)
-  Tenant        Tenant      @relation(fields: [TenantId], references: [Id])
-  Sucursal      Sucursal?   @relation(fields: [SucursalId], references: [Id])
+  Articulo             Articulo    @relation(fields: [ArticuloId], references: [Id], onUpdate: NoAction)
+  MotivoBajas          MotivoBajas @relation(fields: [MotivoBajaId], references: [Id], onUpdate: NoAction)
+  Tenant               Tenant      @relation(fields: [TenantId], references: [Id])
+  Sucursal             Sucursal?   @relation(fields: [SucursalId], references: [Id])
 
   @@index([TenantId])
   @@index([TenantId, SucursalId])
@@ -645,7 +647,7 @@ model Comprobante {
   Comprobante_NotaCredito_Comprobante_NotaCredito_ComprobanteIdToComprobante Comprobante_NotaCredito[]     @relation("Comprobante_NotaCredito_ComprobanteIdToComprobante")
   Comprobante_NotaCredito_Comprobante_NotaCredito_IdToComprobante            Comprobante_NotaCredito?      @relation("Comprobante_NotaCredito_IdToComprobante")
   /// Devoluciones no fiscales que apuntan a este comprobante (SPEC-COMP-003)
-  Comprobante_Devolucion_Comprobante_Devolucion_ComprobanteIdToComprobante   Comprobante_Devolucion[]     @relation("Comprobante_Devolucion_ComprobanteIdToComprobante")
+  Comprobante_Devolucion_Comprobante_Devolucion_ComprobanteIdToComprobante   Comprobante_Devolucion[]      @relation("Comprobante_Devolucion_ComprobanteIdToComprobante")
   /// Si este comprobante es una Devolución: el comprobante origen
   Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante              Comprobante_Devolucion?       @relation("Comprobante_Devolucion_IdToComprobante")
   /// Notas de débito que corrigen esta factura
@@ -674,13 +676,17 @@ model Comprobante {
   PedidoB2B PedidoB2B? @relation("PedidoB2BVenta")
 
   /// Pedidos B2B que se anularon con esta NC (SPEC-PROV-008 D7)
-  PedidosB2BNotaCredito  PedidoB2B[]       @relation("PedidoB2BNotaCredito")
+  PedidosB2BNotaCredito           PedidoB2B[]     @relation("PedidoB2BNotaCredito")
   /// Paradas de reparto que generaron esta NC o devolución (SPEC-PROV-008 D6)
-  ParadasNotaCredito     ParadaReparto[]   @relation("ParadaNotaCredito")
+  ParadasNotaCredito              ParadaReparto[] @relation("ParadaNotaCredito")
   /// Paradas de reparto cuyo cobro es este recibo (SPEC-PROV-008 D8)
-  ParadasCobro           ParadaReparto[]   @relation("ParadaCobro")
+  ParadasCobro                    ParadaReparto[] @relation("ParadaCobro")
   /// Pendientes para la caja que se resolvieron con este comprobante (SPEC-PROV-008 D15)
-  PendientesCaja         PendienteCaja[]   @relation("PendienteCajaComprobante")
+  PendientesCaja                  PendienteCaja[] @relation("PendienteCajaComprobante")
+  /// Pedidos B2B cuya recepción generó esta compra en la tienda (SPEC-PROV-009)
+  PedidosB2BCompra                PedidoB2B[]     @relation("PedidoB2BCompra")
+  /// Pedidos B2B cuya diferencia aceptada se resolvió con esta NC (SPEC-PROV-009 D11)
+  PedidosB2BNotaCreditoDiferencia PedidoB2B[]     @relation("PedidoB2BNotaCreditoDiferencia")
 
   @@index([TenantId])
   @@index([TenantId, SucursalId])
@@ -716,34 +722,50 @@ model EnlaceComprobante {
 
 /// Datos adicionales de comprobantes de compra.
 model Comprobante_Compra {
-  Id             BigInt      @id
+  Id                    BigInt      @id
   /// Hereda TenantId desde Comprobante (Id es PK y FK)
-  ProveedorId    BigInt
-  FechaEntrega   DateTime
-  Iva27          Decimal     @db.Decimal(18, 2)
-  PrecepcionTemp Decimal     @db.Decimal(18, 2)
-  PrecepcionPyP  Decimal     @db.Decimal(18, 2)
-  PrecepcionIva  Decimal     @db.Decimal(18, 2)
-  PrecepcionIB   Decimal     @db.Decimal(18, 2)
-  EstadoFactura  Int
-  Comprobante    Comprobante @relation(fields: [Id], references: [Id], onUpdate: NoAction)
-  Proveedor      Proveedor   @relation(fields: [ProveedorId], references: [Id], onUpdate: NoAction)
+  ProveedorId           BigInt
+  FechaEntrega          DateTime
+  Iva27                 Decimal     @db.Decimal(18, 2)
+  PrecepcionTemp        Decimal     @db.Decimal(18, 2)
+  PrecepcionPyP         Decimal     @db.Decimal(18, 2)
+  PrecepcionIva         Decimal     @db.Decimal(18, 2)
+  PrecepcionIB          Decimal     @db.Decimal(18, 2)
+  EstadoFactura         Int
+  /// SPEC-PROV-009: pedido B2B de origen (link "Marketplace" en /compras). Sin FK: puede ser de otro comercio.
+  PedidoB2BId           BigInt?
+  /// Solo en la NC de proveedor: la compra a la que se aplica
+  CompraOrigenId        BigInt?
+  /// false en la recepción y en la NC de proveedor; true en una devolución (spec 13)
+  MueveStock            Boolean     @default(false)
+  /// Sin uso hasta la spec 13
+  SolicitudDevolucionId BigInt?
+  /// SPEC-PROV-009 D19: "Factura A 0003-00004567 de Distribuidora Norte" o el número de la NC del proveedor
+  Observacion           String?     @db.VarChar(300)
+  Comprobante           Comprobante @relation(fields: [Id], references: [Id], onUpdate: NoAction)
+  Proveedor             Proveedor   @relation(fields: [ProveedorId], references: [Id], onUpdate: NoAction)
 
   @@index([Id])
   @@index([ProveedorId])
+  @@index([PedidoB2BId])
 }
 
 /// RelaciÃ³n comprobante con cuenta corriente de proveedor.
 model Comprobante_CtaCteProveedor {
-  Id          BigInt      @id
+  Id               BigInt      @id
   /// Hereda TenantId desde Comprobante (Id es PK y FK)
-  ProveedorId BigInt
-  Estado      Int
-  Comprobante Comprobante @relation(fields: [Id], references: [Id], onUpdate: NoAction)
-  Proveedor   Proveedor   @relation(fields: [ProveedorId], references: [Id], onUpdate: NoAction)
+  ProveedorId      BigInt
+  Estado           Int
+  /// SPEC-PROV-009: pedido B2B de origen del pago
+  PedidoB2BId      BigInt?
+  /// Cobro del proveedor que registra este pago; evita registrarlo dos veces (R11)
+  CobroProveedorId BigInt?
+  Comprobante      Comprobante @relation(fields: [Id], references: [Id], onUpdate: NoAction)
+  Proveedor        Proveedor   @relation(fields: [ProveedorId], references: [Id], onUpdate: NoAction)
 
   @@index([Id])
   @@index([ProveedorId])
+  @@index([PedidoB2BId])
 }
 
 /// RelaciÃ³n comprobante con movimiento de cuenta corriente de cliente.
@@ -796,11 +818,11 @@ model Comprobante_NotaCredito {
 /// Devolución no fiscal de un presupuesto o remito (SPEC-COMP-003).
 /// Relaciona la devolución (Id) con el comprobante de origen (ComprobanteId).
 model Comprobante_Devolucion {
-  Id                                                              BigInt      @id
+  Id                                                            BigInt      @id
   /// Hereda TenantId desde Comprobante (Id es PK y FK)
-  ComprobanteId                                                   BigInt
-  Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante   Comprobante @relation("Comprobante_Devolucion_ComprobanteIdToComprobante", fields: [ComprobanteId], references: [Id], onUpdate: NoAction)
-  Comprobante_Comprobante_Devolucion_IdToComprobante              Comprobante @relation("Comprobante_Devolucion_IdToComprobante", fields: [Id], references: [Id], onUpdate: NoAction)
+  ComprobanteId                                                 BigInt
+  Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante Comprobante @relation("Comprobante_Devolucion_ComprobanteIdToComprobante", fields: [ComprobanteId], references: [Id], onUpdate: NoAction)
+  Comprobante_Comprobante_Devolucion_IdToComprobante            Comprobante @relation("Comprobante_Devolucion_IdToComprobante", fields: [Id], references: [Id], onUpdate: NoAction)
 
   @@index([ComprobanteId])
 }
@@ -2170,6 +2192,10 @@ enum AccionPedidoB2B {
   NC_EMITIDA
   PAPELES_ENTREGADOS
   RECEPCION_CONFIRMADA
+  /// SPEC-PROV-009: hechos, no cambian el estado del pedido
+  DIFERENCIA_INFORMADA
+  ACEPTAR_DIFERENCIA
+  RECHAZAR_DIFERENCIA
 }
 
 enum OrigenPedidoB2B {
@@ -2199,70 +2225,89 @@ enum MotivoRevisionPedido {
 
 /// Pedido de una tienda a un proveedor (SPEC-PROV-005). El Estado solo se escribe en src/lib/pedidos/estado.ts.
 model PedidoB2B {
-  Id                    BigInt                @id @default(autoincrement())
-  ProveedorTenantId     BigInt
+  Id                      BigInt                     @id @default(autoincrement())
+  ProveedorTenantId       BigInt
   /// Cliente en el proveedor (siempre)
-  PersonaClienteId      BigInt
+  PersonaClienteId        BigInt
   /// Vacío si el cliente no usa PuntoX
-  TiendaTenantId        BigInt?
+  TiendaTenantId          BigInt?
   /// Sucursal de la tienda
-  SucursalEntregaId     BigInt?
-  NumeroPedido          Int
-  Origen                OrigenPedidoB2B
-  Estado                EstadoPedidoB2B
+  SucursalEntregaId       BigInt?
+  NumeroPedido            Int
+  Origen                  OrigenPedidoB2B
+  Estado                  EstadoPedidoB2B
   /// Sucursal del proveedor donde reserva (y factura, spec 9)
-  DepositoId            BigInt
-  CondicionPago         CondicionPagoPedido
-  FormaEntrega          FormaEntregaPedido    @default(REPARTO)
+  DepositoId              BigInt
+  CondicionPago           CondicionPagoPedido
+  FormaEntrega            FormaEntregaPedido         @default(REPARTO)
   /// Con IVA, sin percepciones
-  Total                 Decimal               @db.Decimal(18, 2)
-  MontoMinimoAplicado   Decimal               @db.Decimal(18, 2)
-  NotasTienda           String?               @db.VarChar(500)
-  NotasProveedor        String?               @db.VarChar(500)
-  MotivoRevision        MotivoRevisionPedido?
-  DetalleRevision       String?               @db.VarChar(500)
-  MotivoRechazo         String?               @db.VarChar(500)
-  FechaReserva          DateTime?
-  FechaAceptacion       DateTime?
-  UsuarioAceptacionId   BigInt?
+  Total                   Decimal                    @db.Decimal(18, 2)
+  MontoMinimoAplicado     Decimal                    @db.Decimal(18, 2)
+  NotasTienda             String?                    @db.VarChar(500)
+  NotasProveedor          String?                    @db.VarChar(500)
+  MotivoRevision          MotivoRevisionPedido?
+  DetalleRevision         String?                    @db.VarChar(500)
+  MotivoRechazo           String?                    @db.VarChar(500)
+  FechaReserva            DateTime?
+  FechaAceptacion         DateTime?
+  UsuarioAceptacionId     BigInt?
   /// De la tienda o del proveedor, según el origen
-  UsuarioCreadorId      BigInt
-  FechaCreacion         DateTime              @default(now())
-  FechaActualizacion    DateTime              @updatedAt
+  UsuarioCreadorId        BigInt
+  FechaCreacion           DateTime                   @default(now())
+  FechaActualizacion      DateTime                   @updatedAt
   /// SPEC-PROV-006: vencimiento de la reserva (null = no vence)
-  ReservaVenceEn        DateTime?
-  ReservaVencida        Boolean               @default(false)
+  ReservaVenceEn          DateTime?
+  ReservaVencida          Boolean                    @default(false)
   /// SPEC-PROV-007: fecha estimada de entrega o de retiro y zona
-  FechaEntregaEstimada  DateTime?             @db.Date
-  ZonaRepartoId         BigInt?
-  ZonaReparto           ZonaReparto?          @relation(fields: [ZonaRepartoId], references: [Id], onDelete: Restrict)
-  ComprobanteVentaId    BigInt?               @unique
-  FechaFacturacion      DateTime?
-  UsuarioFacturacionId  BigInt?
+  FechaEntregaEstimada    DateTime?                  @db.Date
+  ZonaRepartoId           BigInt?
+  ZonaReparto             ZonaReparto?               @relation(fields: [ZonaRepartoId], references: [Id], onDelete: Restrict)
+  ComprobanteVentaId      BigInt?                    @unique
+  FechaFacturacion        DateTime?
+  UsuarioFacturacionId    BigInt?
   /// La factura todavía no tiene CAE: el aviso a la tienda sale después (D10)
-  AvisoFacturaPendiente Boolean               @default(false)
+  AvisoFacturaPendiente   Boolean                    @default(false)
   /// SPEC-PROV-008: carga actual, entrega y anulación
-  RepartoId             BigInt?
-  FechaEntrega          DateTime?
-  UsuarioEntregaId      BigInt?
+  RepartoId               BigInt?
+  FechaEntrega            DateTime?
+  UsuarioEntregaId        BigInt?
   /// La NC de la anulación del pedido (D7)
-  NotaCreditoId         BigInt?
+  NotaCreditoId           BigInt?
   /// Se entregó en el local, sin carga (D18)
-  EntregaEnLocal        Boolean               @default(false)
+  EntregaEnLocal          Boolean                    @default(false)
   /// Quién retiró en el local (D18)
-  RetiroNombre          String?               @db.VarChar(100)
-  ComprobanteVenta      Comprobante?          @relation("PedidoB2BVenta", fields: [ComprobanteVentaId], references: [Id], onDelete: Restrict)
-  Proveedor             Tenant                @relation("PedidoB2BProveedor", fields: [ProveedorTenantId], references: [Id], onDelete: Restrict)
-  Tienda                Tenant?               @relation("PedidoB2BTienda", fields: [TiendaTenantId], references: [Id], onDelete: Restrict)
-  PersonaCliente        Persona_Cliente       @relation(fields: [PersonaClienteId], references: [Id], onDelete: Restrict)
-  SucursalEntrega       Sucursal?             @relation("PedidoB2BSucursalEntrega", fields: [SucursalEntregaId], references: [Id], onDelete: Restrict)
-  Deposito              Sucursal              @relation("PedidoB2BDeposito", fields: [DepositoId], references: [Id], onDelete: Restrict)
-  Reparto               Reparto?              @relation("PedidoB2BReparto", fields: [RepartoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
-  NotaCredito           Comprobante?          @relation("PedidoB2BNotaCredito", fields: [NotaCreditoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
-  Detalles              DetallePedidoB2B[]
-  Eventos               PedidoB2BEvento[]
-  Paradas               ParadaReparto[]
-  PendientesCaja        PendienteCaja[]
+  RetiroNombre            String?                    @db.VarChar(100)
+  /// SPEC-PROV-009: recepción en la tienda
+  RecepcionConfirmada     Boolean                    @default(false)
+  FechaRecepcion          DateTime?
+  /// Usuario de la tienda
+  UsuarioRecepcionId      BigInt?
+  /// Compra de la tienda generada al confirmar
+  ComprobanteCompraId     BigInt?
+  EstadoDiferencia        EstadoDiferenciaRecepcion?
+  ComentarioRechazo       String?                    @db.VarChar(500)
+  /// NC del proveedor con la que aceptó la diferencia (D11)
+  NotaCreditoDiferenciaId BigInt?
+  RecordatorioEnviado     Boolean                    @default(false)
+  /// La tienda contó sin confirmar (D15)
+  RecepcionContada        Boolean                    @default(false)
+  FechaConteo             DateTime?
+  /// Usuario de la tienda
+  UsuarioConteoId         BigInt?
+  ComprobanteVenta        Comprobante?               @relation("PedidoB2BVenta", fields: [ComprobanteVentaId], references: [Id], onDelete: Restrict)
+  Proveedor               Tenant                     @relation("PedidoB2BProveedor", fields: [ProveedorTenantId], references: [Id], onDelete: Restrict)
+  Tienda                  Tenant?                    @relation("PedidoB2BTienda", fields: [TiendaTenantId], references: [Id], onDelete: Restrict)
+  PersonaCliente          Persona_Cliente            @relation(fields: [PersonaClienteId], references: [Id], onDelete: Restrict)
+  SucursalEntrega         Sucursal?                  @relation("PedidoB2BSucursalEntrega", fields: [SucursalEntregaId], references: [Id], onDelete: Restrict)
+  Deposito                Sucursal                   @relation("PedidoB2BDeposito", fields: [DepositoId], references: [Id], onDelete: Restrict)
+  Reparto                 Reparto?                   @relation("PedidoB2BReparto", fields: [RepartoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  NotaCredito             Comprobante?               @relation("PedidoB2BNotaCredito", fields: [NotaCreditoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  ComprobanteCompra       Comprobante?               @relation("PedidoB2BCompra", fields: [ComprobanteCompraId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  NotaCreditoDiferencia   Comprobante?               @relation("PedidoB2BNotaCreditoDiferencia", fields: [NotaCreditoDiferenciaId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  Detalles                DetallePedidoB2B[]
+  Eventos                 PedidoB2BEvento[]
+  Paradas                 ParadaReparto[]
+  PendientesCaja          PendienteCaja[]
 
   @@unique([ProveedorTenantId, NumeroPedido])
   @@index([ProveedorTenantId, Estado])
@@ -2271,33 +2316,42 @@ model PedidoB2B {
   @@index([ProveedorTenantId, ZonaRepartoId, FechaEntregaEstimada])
   @@index([Estado, ReservaVencida, ReservaVenceEn])
   @@index([RepartoId])
+  @@index([TiendaTenantId, RecepcionConfirmada])
+  @@index([ComprobanteCompraId])
+  @@index([NotaCreditoDiferenciaId])
 }
 
 model DetallePedidoB2B {
-  Id                        BigInt    @id @default(autoincrement())
-  PedidoId                  BigInt
+  Id                          BigInt                     @id @default(autoincrement())
+  PedidoId                    BigInt
   /// Del proveedor
-  ArticuloId                BigInt
-  CodigoSnapshot            Int
-  DescripcionSnapshot       String    @db.VarChar(250)
-  CodigoBarraSnapshot       String    @db.VarChar(100)
-  NombreUnidadVentaSnapshot String    @db.VarChar(30)
-  UnidadesPorBultoSnapshot  Int
+  ArticuloId                  BigInt
+  CodigoSnapshot              Int
+  DescripcionSnapshot         String                     @db.VarChar(250)
+  CodigoBarraSnapshot         String                     @db.VarChar(100)
+  NombreUnidadVentaSnapshot   String                     @db.VarChar(30)
+  UnidadesPorBultoSnapshot    Int
   /// En la unidad de venta
-  CantidadPedida            Decimal   @db.Decimal(18, 2)
-  CantidadReservada         Decimal   @default(0) @db.Decimal(18, 2)
+  CantidadPedida              Decimal                    @db.Decimal(18, 2)
+  CantidadReservada           Decimal                    @default(0) @db.Decimal(18, 2)
   /// Con IVA
-  PrecioUnitario            Decimal   @db.Decimal(18, 2)
-  Subtotal                  Decimal   @db.Decimal(18, 2)
+  PrecioUnitario              Decimal                    @db.Decimal(18, 2)
+  Subtotal                    Decimal                    @db.Decimal(18, 2)
   /// SPEC-PROV-006: lo que se facturó de este renglón
-  CantidadFacturada         Decimal   @default(0) @db.Decimal(18, 2)
+  CantidadFacturada           Decimal                    @default(0) @db.Decimal(18, 2)
   /// Renglón que no estaba en el pedido y se sumó al facturar (D2, D5)
-  AgregadoAlFacturar        Boolean   @default(false)
+  AgregadoAlFacturar          Boolean                    @default(false)
   /// SPEC-PROV-008: lo que se entregó de este renglón y por qué hubo diferencia
-  CantidadEntregada         Decimal?  @db.Decimal(18, 2)
-  MotivoDiferencia          MotivoDiferencia?
-  Pedido                    PedidoB2B @relation(fields: [PedidoId], references: [Id], onDelete: Restrict)
-  Articulo                  Articulo  @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
+  CantidadEntregada           Decimal?                   @db.Decimal(18, 2)
+  MotivoDiferencia            MotivoDiferencia?
+  /// SPEC-PROV-009: lo que contó la tienda, en unidades del proveedor
+  CantidadRecibida            Decimal?                   @db.Decimal(18, 2)
+  MotivoDiferenciaRecepcion   MotivoDiferenciaRecepcion?
+  ComentarioRecepcion         String?                    @db.VarChar(300)
+  /// Foto de Articulo.CodigoBarraGenerado del proveedor al pedir (SPEC-PROV-009 PQ3)
+  CodigoBarraGeneradoSnapshot Boolean                    @default(false)
+  Pedido                      PedidoB2B                  @relation(fields: [PedidoId], references: [Id], onDelete: Restrict)
+  Articulo                    Articulo                   @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
 
   @@index([PedidoId])
 }
@@ -2339,6 +2393,43 @@ model FechaSinReparto {
   Motivo   String?  @db.VarChar(100)
 
   @@unique([TenantId, Fecha])
+}
+
+/// Motivo de la diferencia que informa la tienda al recibir (SPEC-PROV-009 D10).
+/// Separado de MotivoDiferencia (el de la entrega), que tiene RECHAZO.
+enum MotivoDiferenciaRecepcion {
+  FALTANTE
+  ROTURA
+  VENCIDO
+  ERROR_PEDIDO
+  OTRO
+}
+
+/// Estado de la diferencia informada por la tienda (SPEC-PROV-009 D10, D11)
+enum EstadoDiferenciaRecepcion {
+  INFORMADA
+  /// Con NC
+  ACEPTADA
+  RECHAZADA
+}
+
+/// En la tienda: a qué artículo propio corresponde un artículo del proveedor (SPEC-PROV-009 D3, D4).
+/// ArticuloProveedorId es solo una referencia: es de otro comercio, sin FK.
+model AsociacionArticuloProveedor {
+  Id                  BigInt   @id @default(autoincrement())
+  /// La tienda
+  TenantId            BigInt
+  ProveedorTenantId   BigInt
+  ArticuloProveedorId BigInt
+  /// Artículo de la tienda
+  ArticuloId          BigInt
+  /// Unidades de la tienda por unidad del proveedor
+  Factor              Decimal  @db.Decimal(18, 2)
+  FechaActualizacion  DateTime @updatedAt
+  Articulo            Articulo @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
+
+  @@unique([TenantId, ProveedorTenantId, ArticuloProveedorId])
+  @@index([TenantId, ArticuloId])
 }
 
 model PedidoB2BEvento {
@@ -2445,24 +2536,24 @@ model Reparto {
 /// Una parada de la hoja de carga: un pedido y su resultado (SPEC-PROV-008 D2).
 /// PedidoId es obligatorio; los retiros de devolución llegan con la spec 13 (D20).
 model ParadaReparto {
-  Id                 BigInt          @id @default(autoincrement())
+  Id                 BigInt           @id @default(autoincrement())
   TenantId           BigInt
   RepartoId          BigInt
   PedidoId           BigInt
   Orden              Int
-  Resultado          ResultadoParada @default(PENDIENTE)
+  Resultado          ResultadoParada  @default(PENDIENTE)
   MotivoNoEntrega    MotivoNoEntrega?
-  Detalle            String?         @db.VarChar(500)
+  Detalle            String?          @db.VarChar(500)
   /// La NC o la devolución de la diferencia (D6)
   NotaCreditoId      BigInt?
   /// El recibo del cobro, comprobante tipo 7 (D8)
   CobroId            BigInt?
   FechaResultado     DateTime?
   UsuarioResultadoId BigInt?
-  Reparto            Reparto         @relation(fields: [RepartoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
-  Pedido             PedidoB2B       @relation(fields: [PedidoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
-  NotaCredito        Comprobante?    @relation("ParadaNotaCredito", fields: [NotaCreditoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
-  Cobro              Comprobante?    @relation("ParadaCobro", fields: [CobroId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  Reparto            Reparto          @relation(fields: [RepartoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  Pedido             PedidoB2B        @relation(fields: [PedidoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  NotaCredito        Comprobante?     @relation("ParadaNotaCredito", fields: [NotaCreditoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  Cobro              Comprobante?     @relation("ParadaCobro", fields: [CobroId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   PendientesCaja     PendienteCaja[]
 
   @@unique([RepartoId, PedidoId])

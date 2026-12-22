@@ -18,6 +18,7 @@ import type {
   FormaEntrega,
   PedidoCreadoInterno,
   PedidoDetalle,
+  ResultadoAceptarDiferencia,
   ResultadoAnularPedido,
   ResultadoVolverAReservar,
   ValidacionInterna,
@@ -55,7 +56,14 @@ export function usePermisoPedidos() {
       s.permissions.includes("pedidos_b2b:set"),
   );
   const puedeVender = useUserStore((s) => s.permissions.includes("ventas:set"));
-  return { esProveedor, puedeEscribir, puedeAnular: puedeEscribir && (esAdmin || puedeVender) };
+  return {
+    esProveedor,
+    puedeEscribir,
+    puedeAnular: puedeEscribir && (esAdmin || puedeVender),
+    // SPEC-PROV-009, D11: "Aceptar con NC" emite la NC (pide también `ventas:set`); "Rechazar" no emite nada
+    puedeAceptarDiferencia: puedeEscribir && (esAdmin || puedeVender),
+    puedeRechazarDiferencia: puedeEscribir,
+  };
 }
 
 /** Cuántos pedidos esperan revisión (`GET .../pedidos/resumen`). */
@@ -171,6 +179,40 @@ export function useAnularPedido() {
       await refrescar();
       await queryClient.invalidateQueries({ queryKey: [PENDIENTES_ENTREGAS_QUERY_KEY] });
     },
+  });
+}
+
+/**
+ * PATCH `{ id, accion: "ACEPTAR_DIFERENCIA", volvioAlDeposito }` (SPEC-PROV-009, D11): emite la NC o la
+ * devolución por lo que la tienda contó de menos; sin caja o sin CAE queda por emitir. Se refresca
+ * también al fallar: un 409 casi siempre es que la diferencia ya estaba resuelta.
+ */
+export function useAceptarDiferencia() {
+  const refrescar = useRefrescar();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (datos: { id: number; volvioAlDeposito: boolean }) =>
+      patch<ResultadoAceptarDiferencia>(
+        { id: datos.id, accion: "ACEPTAR_DIFERENCIA", volvioAlDeposito: datos.volvioAlDeposito },
+        "No se pudo aceptar la diferencia",
+      ),
+    onSettled: async () => {
+      await refrescar();
+      await queryClient.invalidateQueries({ queryKey: [PENDIENTES_ENTREGAS_QUERY_KEY] });
+    },
+  });
+}
+
+/** PATCH `{ id, accion: "RECHAZAR_DIFERENCIA", comentario }` (SPEC-PROV-009, D11): la tienda ve el comentario. */
+export function useRechazarDiferencia() {
+  const refrescar = useRefrescar();
+  return useMutation({
+    mutationFn: (datos: { id: number; comentario: string }) =>
+      patch<{ pedidoId: number; estadoDiferencia: "RECHAZADA" }>(
+        { id: datos.id, accion: "RECHAZAR_DIFERENCIA", comentario: datos.comentario },
+        "No se pudo rechazar la diferencia",
+      ),
+    onSettled: refrescar,
   });
 }
 

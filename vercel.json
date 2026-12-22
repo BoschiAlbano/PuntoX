@@ -19,6 +19,10 @@
     {
       "path": "/api/cron/reservas-pedidos",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/cron/recepciones-pendientes",
+      "schedule": "0 13 * * *"
     }
   ]
 }

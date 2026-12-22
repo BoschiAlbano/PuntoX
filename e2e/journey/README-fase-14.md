@@ -1,12 +1,14 @@
 # FASE 14 — Portal de proveedores, etapa 1: vínculos comerciales (SPEC-PROV-003)
 
-## Estado: ✅ Completada — 14/14 de vínculos + 4 de publicaciones + 5 de pedidos (16/12/2026, Chromium, un worker)
+## Estado: ✅ Completada — 55/55 (22/12/2026, Chromium, un worker): vínculos, publicaciones, pedidos, la venta del pedido, zonas de reparto, entregas y la recepción en la tienda
 
 Vínculos (SPEC-PROV-003): dos corridas seguidas en verde (14 pasaron cada una, 3,7 y 3,8 min); la segunda prueba la idempotencia (cancela el vínculo que dejó la primera, reusa el cliente y el proveedor local).
 
 Publicaciones (SPEC-PROV-004, 14.11 a 14.14 más su preparación): dos corridas seguidas de la fase entera en verde (19 tests cada una, 5,0 y 4,9 min); la segunda prueba que los datos y las publicaciones se limpian y rearman solos. El comercio proveedor lo creó a mano Albano en `/admin/tenants/new` (el `SA_PASSWORD` de `.env.e2e` no era el del SuperAdmin); el `global-setup` lo detecta por login y no toca al SuperAdmin.
 
 Pedidos (SPEC-PROV-005, 14.15 a 14.19 más su preparación y limpieza): dos corridas seguidas de la fase entera en verde (26 tests cada una, 7,4 y 7,5 min, 16/12/2026); la segunda prueba que no queda nada abierto de la primera. Una corrida intermedia falló por un `ECONNRESET` del servidor de desarrollo en el 14.1 (ajeno a los pasos nuevos) y otra por la lista de claves del catálogo, que ganó `articuloId` con SPEC-PROV-005 (14.12 ajustado a 17 claves).
+
+Recepción en la tienda (SPEC-PROV-009, 14.34 a 14.40 más su preparación y limpieza; 55 tests en la fase): 55/55 en dos corridas, en la madrugada del 22/12/2026 (41,8 min) y dentro de la suite completa del mismo día (39,1 min), con la base de prueba lenta (~300 ms por consulta).
 
 ## Objetivo
 
@@ -76,6 +78,20 @@ Todos con "E2E Pub Galletitas Dulces" (las únicas publicadas al final de 14.14)
 - [x] **14.19** POS del proveedor (`/ventas`) con el pedido de 14.17 reservando: al buscar "E2E Pub", la tarjeta de las galletitas dice "Disponible: 1 (49 reservadas)" y la del alfajor (sin reservas) "Stock: N". Agregar 1 unidad entra; agregar otra se frena con "no tiene suficiente stock disponible… (Disponible: 1, hay 49 reservadas para pedidos)". La venta se vacía antes y después (se guarda en el navegador).
 - [x] **Limpieza** (sin número): la tienda cancela el pedido pendiente de 14.17 (se libera la reserva), no queda ningún otro abierto, el proveedor apaga "Revisar todos los pedidos" y el stock queda como al empezar. Además, el `afterAll` de la fase hace la misma limpieza por la API si algún paso falló a mitad.
 
+### Recepción en la tienda (SPEC-PROV-009, D25)
+
+El pedido de la tienda pasa por el camino del proveedor (factura B a cuenta corriente, carga armada por la API y "Salió") y la tienda lo recibe. Se usan las "E2E Pub Galletitas Dulces" ($9.600 la unidad) y un artículo propio de la tienda, **E2E Rec Galletitas unidad** (barras `E2EREC0001`, costo $1.000, precio $1.500 con 50 % de ganancia en todas sus listas): el proveedor las vende por unidad y la tienda las recibe de a 6 (factor 6). Todo se mide **relativo** al saldo que tenía la tienda con el proveedor al empezar (`saldoAlEmpezar`) y al stock del artículo (0). La caja de la tienda se cierra y se abre por la pantalla; al empezar se anota si estaba abierta o cerrada para dejarla igual.
+
+- [x] **Preparación de la recepción** (sin número): las entregas del proveedor (pedidos, cargas, deuda, stock y su caja abierta), el artículo "E2E Rec" de la tienda con sus maestros (si falta lo crea por la API), sin compras ni asociaciones de corridas cortadas (`limpiarLaRecepcionDeLaFase`), el estado de la caja de la tienda y el saldo de partida.
+- [x] **14.34** La tienda pide 4 galletitas (REPARTO); el proveedor las factura ($38.400), arma la carga y toca "Salió": el pedido queda **En reparto** y la tienda ve "Tu pedido está en camino" con "Contar / Confirmar recepción" (sin conteo guardado). Todavía no hay compra ni stock ni asociación (renglón `SIN_ASOCIAR`).
+- [x] **14.35** Con la **caja de la tienda cerrada** (la cierra por la pantalla si estaba abierta) abre la recepción: "Falta asociar 1 artículo" con "Confirmar recepción" deshabilitado; busca y elige el artículo E2E Rec, pone factor 6, recibió 3 de 4 con motivo FALTANTE y ve "Entran 18 unidades", el costo $1.000 → $1.600 y "Sube 60 %". El motivo de que no se pueda confirmar nombra la caja abierta; "Guardar conteo" responde 200 y el conteo queda guardado, sin compra, sin stock, sin saldo nuevo y sin caja.
+- [x] **14.36** Abre la caja de la tienda y confirma el conteo ya cargado **con el pedido todavía en reparto** (D22): "Recibido el …", link a la cuenta corriente, "Según el proveedor: $38.400", sin diferencia. Una compra por $38.400, stock 18, costo $1.600, precio $2.400 en cada lista, saldo +$38.400 con la marca de Marketplace en la cuenta corriente del proveedor. Confirmar de nuevo falla y no duplica nada.
+- [x] **14.37** El proveedor ve en la parada "La tienda confirmó 3 de 4"; el modal abre en "Entregado parcial" con 3 entregadas, "No entregado" bloqueado (con su aviso) y el cobro sin tildar. Al confirmar: NC por una galletita ($9.600) y la carga se cierra. La tienda ve la NC pendiente → "Registrar nota de crédito" (no mueve stock ni caja): el saldo baja a $28.800. Registrarla otra vez da 409.
+- [x] **14.38** El proveedor cobra en efectivo los $28.800 que quedaban: la tienda ve "Registrar pago" ($28.800), lo registra una sola vez (sale de su caja, un único pago atado al cobro del proveedor) y el saldo vuelve al de partida. Registrarlo otra vez da 409 "Ese pago ya está registrado".
+- [x] **14.39** Segundo pedido de 2 galletitas, entregado por el proveedor (sin cobro): la tienda ya tiene la asociación (no pregunta), recibe 1 con ROTURA y un comentario → diferencia **Informada**, stock +6. El proveedor la ve en "Diferencias informadas" y toca "Aceptar con NC" con "No volvió" (NC por $9.600 y baja). La tienda la ve "Aceptada con NC", registra la NC y debe $9.600.
+- [x] **14.40** `/compras/marketplace/asociaciones` lista la asociación creada: galletitas del proveedor → E2E Rec Galletitas unidad, factor 6 (también por la API).
+- [x] **Limpieza de la recepción** (sin número): el proveedor cobra lo del segundo pedido y se restauran sus entregas y su caja; en la tienda se borran las compras, NC y pagos de los pedidos (devolviendo el efectivo a la caja), la asociación, y el artículo vuelve a costo $1.000, precio $1.500 y stock 0; el saldo vuelve al de partida y la caja queda abierta o cerrada como estaba. El `afterAll` repite la limpieza por si un paso falló a mitad.
+
 > El control del POS se verifica en la pantalla (el aviso al agregar). El rechazo del servidor al **cobrar** más que el disponible ("Stock insuficiente para …") no se prueba acá porque la fase no abre caja en el comercio proveedor; lo cubren los tests unitarios de `comprobantes`.
 
 ## Hallazgos de la corrida
@@ -93,6 +109,7 @@ Todos con "E2E Pub Galletitas Dulces" (las únicas publicadas al final de 14.14)
   - Lista de precios `Lista E2E Pub` (por defecto), **solo si el proveedor no tenía ninguna lista**; si ya tenía, se usa la de su cliente / la por defecto / la primera por nombre y no se crea nada.
   - Dos artículos con IVA 21 %, stock 50 en su depósito de pedidos y precio en esa lista: `E2E Pub Alfajor Triple` (código de barras `E2EPUB0001`, $14.400) y `E2E Pub Galletitas Dulces` (`E2EPUB0002`, $9.600).
   - Sus publicaciones: al terminar quedan el alfajor **pausado** y las galletitas **para clientes**; la corrida siguiente las quita (baja lógica) al empezar y las vuelve a publicar desde la UI, que las reactiva con la configuración nueva.
+- **Por SPEC-PROV-009 (recepción):** en la tienda, marca `Marca E2E Rec`, rubro `Rubro E2E Rec`, unidad `Unidad E2E Rec` y el artículo `E2E Rec Galletitas unidad` (barras `E2EREC0001`, costo $1.000, precio $1.500, sin stock). Las compras, notas de crédito, pagos y asociaciones **se borran** al terminar y la caja de la tienda queda como estaba. Quedan como historia, como en las demás specs, los dos pedidos B2B (recibidos, sin compra), sus eventos y avisos, las facturas y NC del proveedor, el cobro de lo entregado, la numeración consumida (contadores) y los cierres y aperturas de caja de la tienda de esa corrida.
 - Los pedidos de SPEC-PROV-005 se apoyan en ese vínculo aprobado, en su cliente y en esas publicaciones. La spec 9 (facturar y entregar) puede seguir sumando tests acá.
 
 ## Detalles que conviene saber

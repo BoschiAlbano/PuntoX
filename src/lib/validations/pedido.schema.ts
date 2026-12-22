@@ -15,6 +15,8 @@ export const MAXIMO_RENGLONES_PEDIDO = 500;
 export const TEXTO_PEDIDO_MAX = 500;
 /** Largo máximo del motivo de una anulación (lo recorta `anularPedido()`). */
 export const MOTIVO_ANULACION_MAX = 200;
+/** Largo máximo del comentario con el que el proveedor rechaza una diferencia (`PedidoB2B.ComentarioRechazo`). */
+export const COMENTARIO_RECHAZO_MAX = 500;
 
 /** Id que viene de la pantalla: número entero positivo (o su texto). */
 const idSchema = z
@@ -151,6 +153,7 @@ export const ORDENES_BANDEJA = ["fechaCreacion", "fechaEntrega"] as const;
  * `porVencerHoy=true` (SPEC-PROV-006 D12): pendientes cuya reserva vence hoy.
  * `paraVenta=true` (con `Id`, D1): lo que el POS precarga para facturar el pedido.
  * `zonaId` (SPEC-PROV-007): solo los pedidos de esa zona de reparto.
+ * `conDiferencias=true` (SPEC-PROV-009): solo los que tienen una diferencia informada sin resolver.
  * `sortBy=fechaEntrega` (+ `sortOrder`): por fecha de entrega estimada (los que no tienen, al final).
  */
 export const listarPedidosProveedorQuerySchema = z.object({
@@ -162,6 +165,8 @@ export const listarPedidosProveedorQuerySchema = z.object({
   porVencerHoy: booleanoQuery,
   paraVenta: booleanoQuery,
   zonaId: idSchema.optional(),
+  /** SPEC-PROV-009: solo los pedidos con una diferencia de la tienda por resolver (`INFORMADA`). */
+  conDiferencias: booleanoQuery,
   sortBy: z.enum(ORDENES_BANDEJA, { message: "Orden inválido" }).optional(),
   sortOrder: z.enum(["asc", "desc"], { message: "Sentido de orden inválido" }).optional(),
   page: enteroQuery(100_000).default(1),
@@ -188,8 +193,8 @@ export const validarInternoQuerySchema = z.object({
 
 /**
  * PATCH /api/portal-proveedor/pedidos: aceptar, rechazar, cambiar la forma de entrega
- * (PROV-005 D8, D17), volver a reservar un pedido con la reserva vencida (PROV-006 D13) o
- * anularlo (PROV-008 D7).
+ * (PROV-005 D8, D17), volver a reservar un pedido con la reserva vencida (PROV-006 D13),
+ * anularlo (PROV-008 D7) o resolver la diferencia que informó la tienda (PROV-009 D11).
  */
 export const modificarPedidoProveedorSchema = z.discriminatedUnion("accion", [
   z.object({ id: idSchema, accion: z.literal("ACEPTAR") }).strict(),
@@ -223,6 +228,26 @@ export const modificarPedidoProveedorSchema = z.discriminatedUnion("accion", [
         .max(MOTIVO_ANULACION_MAX, { message: `No puede exceder los ${MOTIVO_ANULACION_MAX} caracteres` })
         .optional()
         .transform((valor) => (valor ? valor : undefined)),
+    })
+    .strict(),
+  // SPEC-PROV-009 D11: acepta la diferencia con una NC; el proveedor dice si la mercadería volvió
+  z
+    .object({
+      id: idSchema,
+      accion: z.literal("ACEPTAR_DIFERENCIA"),
+      volvioAlDeposito: z.boolean({ message: "Indicá si la mercadería volvió al depósito" }),
+    })
+    .strict(),
+  // SPEC-PROV-009 D11: rechaza la diferencia con un comentario para la tienda
+  z
+    .object({
+      id: idSchema,
+      accion: z.literal("RECHAZAR_DIFERENCIA"),
+      comentario: z
+        .string({ message: "Indicá por qué rechazás la diferencia" })
+        .trim()
+        .min(1, { message: "Indicá por qué rechazás la diferencia" })
+        .max(COMENTARIO_RECHAZO_MAX, { message: `No puede exceder los ${COMENTARIO_RECHAZO_MAX} caracteres` }),
     })
     .strict(),
 ]);

@@ -10,6 +10,7 @@ export interface ArticuloFalso {
   Id: number;
   Codigo?: number;
   CodigoBarra?: string;
+  CodigoBarraGenerado?: boolean;
   Descripcion?: string;
   DescuentaStock?: boolean;
   Foto?: string | null;
@@ -100,6 +101,7 @@ export function articulo(id: number, cambios: Partial<ArticuloFalso> = {}): Arti
     Id: id,
     Codigo: id * 100,
     CodigoBarra: `779${id}`,
+    CodigoBarraGenerado: false,
     Descripcion: id === 10 ? "Coca-Cola" : `Artículo ${id}`,
     DescuentaStock: true,
     Foto: null,

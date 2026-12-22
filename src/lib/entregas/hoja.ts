@@ -9,7 +9,13 @@
  *
  * Solo lectura: recibe el cliente de Prisma o el `tx` del llamador. Todo del comercio de la sesión (R8).
  */
-import type { CondicionPagoPedido, EstadoReparto, Prisma, ResultadoParada } from "../../../prisma/generated/prisma";
+import type {
+  CondicionPagoPedido,
+  EstadoReparto,
+  MotivoDiferenciaRecepcion,
+  Prisma,
+  ResultadoParada,
+} from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
 import { numeroDeLaFactura, SELECT_COMPROBANTE_PEDIDO, tipoDeLaFactura } from "@/lib/pedidos/facturaDelPedido";
 import { formatearNumeroPedido } from "@/lib/pedidos/numero";
@@ -50,6 +56,23 @@ export interface RenglonDeLaParada {
   cantidadFacturada: number;
 }
 
+/**
+ * Lo que contó la tienda de un renglón (SPEC-PROV-009, D22). `cantidadRecibida` va en unidades del
+ * proveedor, igual que `cantidadFacturada`.
+ */
+export interface RenglonRecibidoPorLaTienda {
+  detalleId: number;
+  cantidadRecibida: number;
+  motivo: MotivoDiferenciaRecepcion | null;
+}
+
+/** Lo que confirmó la tienda al recibir el pedido de la parada (solo lectura, D22). */
+export interface RecepcionTiendaDeLaParada {
+  /** Cuándo confirmó la recepción. */
+  fecha: Date | null;
+  renglones: RenglonRecibidoPorLaTienda[];
+}
+
 export interface ParadaDeLaHoja {
   paradaId: number;
   /** 1, 2, 3… */
@@ -70,6 +93,11 @@ export interface ParadaDeLaHoja {
   /** Notas de la tienda y del proveedor sobre el pedido. */
   notas: string | null;
   resultado: ResultadoParada;
+  /**
+   * Lo que confirmó la tienda, si ya confirmó la recepción (SPEC-PROV-009, D22): la pantalla de la
+   * parada lo muestra ("La tienda confirmó 4 de 5") y precarga esas cantidades. Ausente si no confirmó.
+   */
+  recepcionTienda?: RecepcionTiendaDeLaParada;
 }
 
 export interface DatosHojaDeCarga {
@@ -148,6 +176,8 @@ export async function datosHojaDeCarga(
               CondicionPago: true,
               NotasTienda: true,
               NotasProveedor: true,
+              RecepcionConfirmada: true,
+              FechaRecepcion: true,
               ComprobanteVentaId: true,
               ComprobanteVenta: { select: SELECT_COMPROBANTE_PEDIDO },
               Detalles: {
@@ -159,6 +189,8 @@ export async function datosHojaDeCarga(
                   DescripcionSnapshot: true,
                   CantidadFacturada: true,
                   NombreUnidadVentaSnapshot: true,
+                  CantidadRecibida: true,
+                  MotivoDiferenciaRecepcion: true,
                   Articulo: {
                     select: {
                       Codigo: true,
@@ -236,6 +268,17 @@ export async function datosHojaDeCarga(
   const paradas: ParadaDeLaHoja[] = reparto.Paradas.map((parada, i) => {
     const p = parada.Pedido;
     const ubicacion = ubicacionDeEntrega(p);
+    // Solo lo que la tienda contó (un renglón sin contar, por ejemplo si marcó recibido sin cargar la compra, no suma)
+    const recepcionTienda: RecepcionTiendaDeLaParada | null = p.RecepcionConfirmada
+      ? {
+          fecha: p.FechaRecepcion ?? null,
+          renglones: p.Detalles.filter((d) => d.CantidadRecibida != null).map((d) => ({
+            detalleId: Number(d.Id),
+            cantidadRecibida: Number(d.CantidadRecibida),
+            motivo: d.MotivoDiferenciaRecepcion ?? null,
+          })),
+        }
+      : null;
     return {
       paradaId: Number(parada.Id),
       orden: i + 1,
@@ -263,6 +306,7 @@ export async function datosHojaDeCarga(
       montoACobrar: montos.get(p.Id.toString()) ?? 0,
       notas: textoONull([textoONull(p.NotasTienda), textoONull(p.NotasProveedor)].filter(Boolean).join(" · ")),
       resultado: parada.Resultado,
+      ...(recepcionTienda ? { recepcionTienda } : {}),
     };
   });
 

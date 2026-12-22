@@ -78,12 +78,17 @@ const renglonNcSchema = z.object({
   motivo: z.string().nullable(),
 });
 
-/** `Datos` de un `NC_POR_EMITIR`. Con `anulacion`, acredita el comprobante entero (D7). */
+/**
+ * `Datos` de un `NC_POR_EMITIR`. Con `anulacion`, acredita el comprobante entero (D7). Con
+ * `diferencia` (SPEC-PROV-009 D11), es la NC de una diferencia aceptada: al resolverla se guarda
+ * en `NotaCreditoDiferenciaId` y no pisa la NC de la entrega del pedido.
+ */
 const datosNcSchema = z.object({
   tipo: z.enum(["nota-credito", "devolucion"]),
   comprobanteOrigenId: z.number(),
   renglones: z.array(renglonNcSchema),
   anulacion: z.boolean().optional(),
+  diferencia: z.boolean().optional(),
 });
 
 const formaPagoSchema = z.object({
@@ -600,7 +605,9 @@ export async function resolverPendiente(params: ResolverPendienteParams): Promis
 
       await tx.pedidoB2B.updateMany({
         where: { Id: pedido.Id, ProveedorTenantId: tenantId },
-        data: { NotaCreditoId: comprobante.Id },
+        data: datos.diferencia
+          ? { NotaCreditoDiferenciaId: comprobante.Id }
+          : { NotaCreditoId: comprobante.Id },
       });
       if (pendiente.ParadaId !== null) {
         await tx.paradaReparto.updateMany({

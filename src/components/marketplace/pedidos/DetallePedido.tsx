@@ -11,6 +11,8 @@
  * (en reparto, entregado, entregado parcial, no entregado, anulado) se sigue viendo la factura con su
  * estado de pago, el aviso del proveedor ("El proveedor va a emitir una NC por 2 cajas") y la línea
  * de tiempo con los hechos de la entrega.
+ * SPEC-PROV-009 (D1, D15, D16): "Contar / Confirmar recepción" antes de confirmar y, después, "Recibido el …",
+ * el estado de la diferencia, "Registrar pago", "Registrar nota de crédito" y el saldo según el proveedor.
  */
 import { useState } from "react";
 import Link from "next/link";
@@ -27,6 +29,7 @@ import { formatearFecha, formatearFechaHora } from "../presentacion";
 import { nombreUnidadVenta } from "../TarjetaCatalogo";
 import { BotonRepetirPedido } from "./BotonRepetirPedido";
 import { CancelarPedidoModal } from "./CancelarPedidoModal";
+import { RecepcionDelPedido } from "./RecepcionDelPedido";
 import {
   AVISO_RESERVA_VENCIDA,
   avisoDeEntrega,
@@ -345,6 +348,8 @@ export default function DetallePedido({ id }: { id: number }) {
       </section>
 
       {facturado && pedido.factura && <TarjetaFactura factura={pedido.factura} />}
+
+      <RecepcionDelPedido pedido={pedido} />
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4">
         <h3 className="mb-2 text-sm font-extrabold uppercase tracking-wide text-slate-500">

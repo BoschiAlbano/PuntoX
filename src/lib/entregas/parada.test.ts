@@ -56,6 +56,7 @@ vi.mock("./carga", () => ({ cerrarCargaSiCorresponde: h.cerrarCarga }));
 
 import {
   corregirParada,
+  diferenciasDeRecepcion,
   entregarEnLocal,
   marcarParada,
   recepcionDeLaTienda,
@@ -755,8 +756,224 @@ describe("marcarParada — no entregado", () => {
     expect(h.tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
   });
 
-  it("sin la spec 12, recepcionDeLaTienda() devuelve sin recepción", async () => {
-    await expect(recepcionDeLaTienda({ Id: 10n })).resolves.toBeNull();
+  it("recepcionDeLaTienda() devuelve null si la tienda todavía no confirmó la recepción", async () => {
+    h.tx.pedidoB2B.findFirst.mockResolvedValue({ RecepcionConfirmada: false, FechaRecepcion: null, Detalles: [] });
+    await expect(recepcionDeLaTienda({ Id: 10n }, h.tx as never)).resolves.toBeNull();
+    expect(h.tx.pedidoB2B.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { Id: 10n } }),
+    );
+  });
+
+  it("recepcionDeLaTienda() devuelve lo recibido por renglón y la fecha cuando la tienda confirmó", async () => {
+    const fecha = new Date("2026-12-03T14:00:00Z");
+    h.tx.pedidoB2B.findFirst.mockResolvedValue({
+      RecepcionConfirmada: true,
+      FechaRecepcion: fecha,
+      Detalles: [
+        { Id: 100n, CantidadRecibida: "4", MotivoDiferenciaRecepcion: "ROTURA" },
+        // Un renglón que la tienda no contó no suma
+        { Id: 101n, CantidadRecibida: null, MotivoDiferenciaRecepcion: null },
+      ],
+    });
+    await expect(recepcionDeLaTienda({ Id: 10n }, h.tx as never)).resolves.toEqual({
+      fecha,
+      renglones: [{ detalleId: 100n, cantidadRecibida: 4, motivo: "ROTURA" }],
+    });
+  });
+});
+
+describe("marcarParada — lo que contó la tienda (SPEC-PROV-009 D22, PD11)", () => {
+  /** La tienda ya confirmó la recepción: lo contado por renglón. */
+  const confirmo = (cantidadRecibida: number, motivo: "ROTURA" | "FALTANTE" | null = "ROTURA") =>
+    vi.fn().mockResolvedValue({
+      fecha: new Date("2026-12-03T14:00:00Z"),
+      renglones: [{ detalleId: 100n, cantidadRecibida, motivo }],
+    });
+  const sinConfirmar = () => vi.fn().mockResolvedValue(null);
+
+  const parcial = (cantidadEntregada = 4) => ({
+    ...base,
+    resultado: "ENTREGADO_PARCIAL" as const,
+    renglones: [{ detalleId: 100n, cantidadEntregada, motivo: "FALTANTE" as const }],
+  });
+
+  /** Lo que se guardó en el pedido al marcar la entrega. */
+  const datosDelPedido = () =>
+    h.tx.pedidoB2B.updateMany.mock.calls.map((c) => c[0].data).find((d) => d.Estado !== undefined);
+
+  it("entregado completo y la tienda contó 4 de 6: la diferencia queda INFORMADA, con su evento y el aviso", async () => {
+    const recepcion = confirmo(4);
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO" }, { recepcionDeLaTienda: recepcion });
+
+    expect(recepcion).toHaveBeenCalledWith({ Id: 10n }, h.tx);
+    expect(datosDelPedido()).toMatchObject({ Estado: "ENTREGADO", EstadoDiferencia: "INFORMADA" });
+    expect(evento("DIFERENCIA_INFORMADA")).toMatchObject({
+      TenantId: TENANT,
+      PedidoId: 10n,
+      UsuarioId: USUARIO,
+      RepartoId: 7n,
+      VisibleTienda: true,
+    });
+    expect(evento("DIFERENCIA_INFORMADA").Detalle).toBe("La tienda informó una diferencia: 2 cajas de Coca-Cola");
+    // Es un hecho aparte: el evento de la entrega sigue siendo el de la entrega
+    expect(evento("ENTREGAR")).toMatchObject({ EstadoNuevo: "ENTREGADO" });
+    // Quien llama avisa al proveedor en la campanita (T10)
+    expect(r).toMatchObject({ estadoPedido: "ENTREGADO", diferenciaInformada: true });
+    // La NC no sale sola: el proveedor la acepta o la rechaza (D11)
+    expect(h.acreditar).not.toHaveBeenCalled();
+    expect(h.registrarBaja).not.toHaveBeenCalled();
+    expect(h.tx.pendienteCaja.create).not.toHaveBeenCalled();
+  });
+
+  it("entregado completo y la tienda contó todo: no hay diferencia", async () => {
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO" }, { recepcionDeLaTienda: confirmo(6, null) });
+    expect(datosDelPedido()).not.toHaveProperty("EstadoDiferencia");
+    expect(evento("DIFERENCIA_INFORMADA")).toBeUndefined();
+    expect(r.diferenciaInformada).toBe(false);
+  });
+
+  it("la tienda contó de más: no es una diferencia", async () => {
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO" }, { recepcionDeLaTienda: confirmo(7, null) });
+    expect(datosDelPedido()).not.toHaveProperty("EstadoDiferencia");
+    expect(r.diferenciaInformada).toBe(false);
+  });
+
+  it("la tienda todavía no confirmó la recepción: no hay diferencia", async () => {
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO" }, { recepcionDeLaTienda: sinConfirmar() });
+    expect(datosDelPedido()).not.toHaveProperty("EstadoDiferencia");
+    expect(evento("DIFERENCIA_INFORMADA")).toBeUndefined();
+    expect(r).toMatchObject({ estadoPedido: "ENTREGADO", diferenciaInformada: false });
+  });
+
+  it("un renglón que la tienda no contó no genera diferencia", async () => {
+    const recepcion = vi.fn().mockResolvedValue({
+      fecha: null,
+      renglones: [{ detalleId: 999n, cantidadRecibida: 0, motivo: null }],
+    });
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO" }, { recepcionDeLaTienda: recepcion });
+    expect(r.diferenciaInformada).toBe(false);
+  });
+
+  it("parcial que cubre lo que contó la tienda (entregó 4, la tienda contó 4): sin diferencia y con su NC", async () => {
+    const r = await marcarParada(parcial(4), { recepcionDeLaTienda: confirmo(4) });
+
+    expect(datosDelPedido()).toMatchObject({ Estado: "ENTREGADO_PARCIAL" });
+    expect(datosDelPedido()).not.toHaveProperty("EstadoDiferencia");
+    expect(evento("DIFERENCIA_INFORMADA")).toBeUndefined();
+    // La NC del parcial cubre lo que faltaba
+    expect(h.acreditar).toHaveBeenCalledWith(h.tx, expect.objectContaining({ items: [{ detalleId: 900, cantidad: 2 }] }));
+    expect(r).toMatchObject({ estadoPedido: "ENTREGADO_PARCIAL", diferenciaInformada: false });
+  });
+
+  it("parcial y la tienda contó menos de lo entregado (entregó 4, contó 3): informa solo lo que ninguna NC cubre", async () => {
+    const r = await marcarParada(parcial(4), { recepcionDeLaTienda: confirmo(3) });
+
+    expect(datosDelPedido()).toMatchObject({ Estado: "ENTREGADO_PARCIAL", EstadoDiferencia: "INFORMADA" });
+    expect(evento("DIFERENCIA_INFORMADA").Detalle).toBe("La tienda informó una diferencia: 1 caja de Coca-Cola");
+    // La NC del parcial es por 2 (lo no entregado), no por lo que contó la tienda
+    expect(h.acreditar).toHaveBeenCalledWith(h.tx, expect.objectContaining({ items: [{ detalleId: 900, cantidad: 2 }] }));
+    expect(r.diferenciaInformada).toBe(true);
+  });
+
+  it("parcial con la tienda sin confirmar: sin diferencia", async () => {
+    const r = await marcarParada(parcial(4), { recepcionDeLaTienda: sinConfirmar() });
+    expect(datosDelPedido()).not.toHaveProperty("EstadoDiferencia");
+    expect(r.diferenciaInformada).toBe(false);
+  });
+
+  it("sin dependencias lee la recepción real del pedido (solo sus campos de recepción)", async () => {
+    h.tx.pedidoB2B.findFirst.mockImplementation(async (args: { select?: Record<string, unknown> }) =>
+      args.select && "RecepcionConfirmada" in args.select
+        ? {
+            RecepcionConfirmada: true,
+            FechaRecepcion: new Date("2026-12-03T14:00:00Z"),
+            Detalles: [{ Id: 100n, CantidadRecibida: "4", MotivoDiferenciaRecepcion: "ROTURA" }],
+          }
+        : pedido(),
+    );
+
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO" });
+
+    expect(r.diferenciaInformada).toBe(true);
+    expect(datosDelPedido()).toMatchObject({ EstadoDiferencia: "INFORMADA" });
+  });
+
+  it("'No entregado' sigue bloqueado si la tienda confirmó (D17) y no cambia nada", async () => {
+    await expect(
+      marcarParada(
+        { ...base, resultado: "NO_ENTREGADO", motivoNoEntrega: "CERRADO" },
+        { recepcionDeLaTienda: confirmo(6, null) },
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("confirmó la recepción") });
+    expect(h.tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+    expect(h.tx.pedidoB2BEvento.create).not.toHaveBeenCalled();
+    expect(h.cerrarCarga).not.toHaveBeenCalled();
+  });
+
+  it("'No entregado' sin recepción de la tienda sigue funcionando y no informa diferencia", async () => {
+    const r = await marcarParada(
+      { ...base, resultado: "NO_ENTREGADO", motivoNoEntrega: "CERRADO" },
+      { recepcionDeLaTienda: sinConfirmar() },
+    );
+    expect(r).toMatchObject({ estadoPedido: "NO_ENTREGADO", diferenciaInformada: false });
+  });
+
+  it("entregar en el local no informa diferencia (no hay recepción de una parada)", async () => {
+    h.tx.pedidoB2B.findFirst.mockResolvedValue(pedido({ Estado: "FACTURADO" }));
+    const r = await entregarEnLocal({
+      tenantId: TENANT,
+      usuarioId: USUARIO,
+      pedidoId: 10n,
+      resultado: "ENTREGADO",
+    });
+    expect(r.diferenciaInformada).toBe(false);
+    expect(evento("DIFERENCIA_INFORMADA")).toBeUndefined();
+  });
+});
+
+describe("diferenciasDeRecepcion (D22)", () => {
+  const fila = (extra: Record<string, unknown> = {}) => ({
+    detalleId: 100n,
+    articuloId: 200n,
+    descripcion: "Coca-Cola",
+    unidad: "Caja",
+    facturada: 6,
+    entregada: 6,
+    diferencia: 0,
+    motivo: null,
+    ...extra,
+  });
+  const recepcion = (...renglones: Array<[bigint, number]>) => ({
+    fecha: null,
+    renglones: renglones.map(([detalleId, cantidadRecibida]) => ({ detalleId, cantidadRecibida, motivo: null })),
+  });
+
+  it("sin recepción no hay diferencias", () => {
+    expect(diferenciasDeRecepcion([fila()], null)).toEqual([]);
+    expect(diferenciasDeRecepcion([fila()], undefined)).toEqual([]);
+  });
+
+  it("la diferencia es lo entregado menos lo que contó la tienda", () => {
+    expect(diferenciasDeRecepcion([fila()], recepcion([100n, 4]))).toEqual([fila({ diferencia: 2 })]);
+  });
+
+  it("compara con lo entregado final, no con lo facturado (un parcial ya descontó su NC)", () => {
+    const parcial = fila({ entregada: 4, diferencia: 2 });
+    expect(diferenciasDeRecepcion([parcial], recepcion([100n, 4]))).toEqual([]);
+    expect(diferenciasDeRecepcion([parcial], recepcion([100n, 3]))).toEqual([{ ...parcial, diferencia: 1 }]);
+  });
+
+  it("lo contado de más, lo justo y un renglón sin contar no son diferencias", () => {
+    const filas = [
+      fila({ detalleId: 1n }),
+      fila({ detalleId: 2n }),
+      fila({ detalleId: 3n }),
+    ];
+    expect(diferenciasDeRecepcion(filas, recepcion([1n, 7], [2n, 6]))).toEqual([]);
+  });
+
+  it("una diferencia de menos de la tolerancia se ignora", () => {
+    expect(diferenciasDeRecepcion([fila()], recepcion([100n, 5.9996]))).toEqual([]);
   });
 });
 

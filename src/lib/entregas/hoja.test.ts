@@ -279,6 +279,76 @@ describe("datosHojaDeCarga: total por artículo", () => {
     expect(select.Paradas.select.Pedido.select.Detalles.where).toEqual({ CantidadFacturada: { gt: 0 } });
   });
 
+  describe("lo que confirmó la tienda (SPEC-PROV-009, D22)", () => {
+    /** Una parada de un pedido cuya tienda ya confirmó la recepción, con lo que contó en cada renglón. */
+    const conRecepcion = (recibidas: (string | null)[], motivos: (string | null)[] = []) => {
+      const p = parada({
+        id: 1,
+        orden: 1,
+        pedidoId: 1,
+        clienteId: 11,
+        renglones: [renglon(COCA, 5), renglon(SPRITE, 3)],
+      });
+      return {
+        ...p,
+        Pedido: {
+          ...p.Pedido,
+          RecepcionConfirmada: true,
+          FechaRecepcion: new Date("2026-12-05T15:00:00.000Z"),
+          Detalles: p.Pedido.Detalles.map((d, i) => ({
+            ...d,
+            CantidadRecibida: recibidas[i] ?? null,
+            MotivoDiferenciaRecepcion: motivos[i] ?? null,
+          })),
+        },
+      };
+    };
+
+    it("pide a la base solo los campos de recepción del pedido y de sus renglones", async () => {
+      const { db, repartoFindFirst } = armarDb([]);
+
+      await datosHojaDeCarga(db, { tenantId: TENANT, repartoId: 500 });
+
+      const pedido = repartoFindFirst.mock.calls[0][0].select.Paradas.select.Pedido.select;
+      expect(pedido).toMatchObject({ RecepcionConfirmada: true, FechaRecepcion: true });
+      expect(pedido.Detalles.select).toMatchObject({ CantidadRecibida: true, MotivoDiferenciaRecepcion: true });
+    });
+
+    it("devuelve lo que contó la tienda por renglón, con su motivo", async () => {
+      const { db } = armarDb([conRecepcion(["4", "3"], ["ROTURA", null])]);
+
+      const { paradas } = await datosHojaDeCarga(db, { tenantId: TENANT, repartoId: 500 });
+
+      const [coca, sprite] = paradas[0].renglones;
+      expect(paradas[0].recepcionTienda).toEqual({
+        fecha: new Date("2026-12-05T15:00:00.000Z"),
+        renglones: [
+          { detalleId: coca.detalleId, cantidadRecibida: 4, motivo: "ROTURA" },
+          { detalleId: sprite.detalleId, cantidadRecibida: 3, motivo: null },
+        ],
+      });
+      // Los renglones facturados no cambian
+      expect(coca.cantidadFacturada).toBe(5);
+    });
+
+    it("un renglón que la tienda no contó no figura", async () => {
+      const { db } = armarDb([conRecepcion(["4", null])]);
+
+      const { paradas } = await datosHojaDeCarga(db, { tenantId: TENANT, repartoId: 500 });
+
+      expect(paradas[0].recepcionTienda?.renglones).toHaveLength(1);
+    });
+
+    it("sin recepción confirmada la parada no trae el campo", async () => {
+      const p = conRecepcion(["4", "3"]);
+      const { db } = armarDb([{ ...p, Pedido: { ...p.Pedido, RecepcionConfirmada: false } }]);
+
+      const { paradas } = await datosHojaDeCarga(db, { tenantId: TENANT, repartoId: 500 });
+
+      expect(paradas[0]).not.toHaveProperty("recepcionTienda");
+    });
+  });
+
   it("cuenta también las paradas que ya tienen resultado: la hoja es para cargar el vehículo", async () => {
     const { db } = armarDb([
       parada({ id: 1, orden: 1, pedidoId: 1, clienteId: 11, resultado: "NO_ENTREGADO", renglones: [renglon(COCA, 5)] }),

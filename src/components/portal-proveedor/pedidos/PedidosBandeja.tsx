@@ -10,6 +10,8 @@
  * "Nuevo pedido" lleva al pedido interno (D10). Cada fila lleva al detalle.
  * SPEC-PROV-008 (D5 a D7): cuatro pestañas más para lo que sigue a facturar: En reparto, Entregados
  * (entregados y entregados parcial), No entregados y Anulados.
+ * SPEC-PROV-009 (D11, §5.4): el filtro "Con diferencias" (en todas las pestañas) y la marca
+ * "Diferencia informada" en la fila de un pedido con una diferencia sin resolver.
  */
 import { useState } from "react";
 import Link from "next/link";
@@ -85,7 +87,18 @@ interface Filtros {
   orden: OrdenPedidos;
   /** Solo en Pendientes: los pedidos cuya reserva vence hoy (D12). */
   porVencerHoy: boolean;
+  /** Los pedidos con una diferencia de la tienda sin resolver (SPEC-PROV-009, D11). */
+  conDiferencias: boolean;
 }
+
+const SIN_FILTROS: Filtros = {
+  origen: null,
+  cliente: null,
+  zonaId: null,
+  orden: "RECIENTES",
+  porVencerHoy: false,
+  conDiferencias: false,
+};
 
 /** Filtros por origen y cliente (los mismos en todas las pestañas). */
 function FiltrosPedidos({
@@ -169,18 +182,23 @@ function FiltrosPedidos({
           Por vencer hoy
         </Button>
       )}
+      <Button
+        size="sm"
+        variant={filtros.conDiferencias ? "solid" : "bordered"}
+        color={filtros.conDiferencias ? "warning" : "default"}
+        aria-pressed={filtros.conDiferencias}
+        startContent={<PackageX size={14} aria-hidden />}
+        onPress={() => onChange({ ...filtros, conDiferencias: !filtros.conDiferencias })}
+      >
+        Con diferencias
+      </Button>
       {(filtros.origen ||
         filtros.cliente ||
         filtros.zonaId !== null ||
         filtros.orden !== "RECIENTES" ||
+        filtros.conDiferencias ||
         (estado === "PENDIENTE" && filtros.porVencerHoy)) && (
-        <Button
-          size="sm"
-          variant="light"
-          onPress={() =>
-            onChange({ origen: null, cliente: null, zonaId: null, orden: "RECIENTES", porVencerHoy: false })
-          }
-        >
+        <Button size="sm" variant="light" onPress={() => onChange(SIN_FILTROS)}>
           Limpiar filtros
         </Button>
       )}
@@ -240,6 +258,7 @@ function TablaPedidos({
             ? { sortBy: "fechaEntrega", sortOrder: filtros.orden === "ENTREGA_ASC" ? "asc" : "desc" }
             : {}),
           ...(estado === "PENDIENTE" && filtros.porVencerHoy ? { porVencerHoy: true } : {}),
+          ...(filtros.conDiferencias ? { conDiferencias: true } : {}),
         })}
         toolbarExtraContent={<FiltrosPedidos estado={estado} filtros={filtros} onChange={onFiltros} />}
         exportConfig={{
@@ -302,6 +321,18 @@ function TablaPedidos({
                       {TEXTO_MOTIVO_REVISION[item.motivoRevision]}
                     </Chip>
                   )}
+                  {item.estadoDiferencia === "INFORMADA" && (
+                    <Chip
+                      size="sm"
+                      variant="flat"
+                      color="warning"
+                      data-testid={`diferencia-informada-${item.id}`}
+                      startContent={<AlertTriangle size={12} aria-hidden />}
+                      classNames={{ base: "h-auto py-0.5", content: "whitespace-normal text-[11px]" }}
+                    >
+                      Diferencia informada
+                    </Chip>
+                  )}
                 </div>
               );
             case "entrega":
@@ -358,13 +389,7 @@ function TablaPedidos({
 }
 
 export function PedidosBandeja() {
-  const [filtros, setFiltros] = useState<Filtros>({
-    origen: null,
-    cliente: null,
-    zonaId: null,
-    orden: "RECIENTES",
-    porVencerHoy: false,
-  });
+  const [filtros, setFiltros] = useState<Filtros>(SIN_FILTROS);
   const { data: resumen } = useResumenPedidos();
   const enRevision = resumen?.enRevision ?? 0;
 

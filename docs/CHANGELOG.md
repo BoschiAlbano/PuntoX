@@ -8,6 +8,33 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Recepción en la tienda (22/12/2026)
+Spec [SPEC-PROV-009](../Specs/portal-proveedores/recepcion-tienda/spec.md) (v1.4.3; plan aprobado el 21/12/2026), implementada el 21 y 22/12/2026 y cerrada el 22/12/2026. Es la spec 12 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 12, etapa 2). Módulo: [recepcion-tienda.md](modules/recepcion-tienda.md).
+- **Estado:** ✅ **cerrada el 22/12/2026**.
+  - Migraciones `20261221120000_recepcion_tienda` y `20261222120000_compra_observacion` aplicadas **solo en la base de prueba** con autorización de Albano. Son aditivas.
+- **Qué cambia para el usuario:**
+  - **La tienda confirma la recepción** de un pedido de un proveedor con PuntoX, desde "Mis pedidos" (`/compras/marketplace/pedidos/[id]/recepcion`), y **la compra entra sola**: stock por lo recibido en las unidades de la tienda (con el factor: una caja de 12 entra como 12 unidades), costo, precios de cada lista y la deuda o el pago con el proveedor.
+  - **Contar y confirmar:** cualquiera con permiso cuenta lo recibido y toca "Guardar conteo", sin caja y sin tocar stock ni compra; confirma quien tiene la caja abierta de la sucursal de entrega. También se puede confirmar con el pedido todavía en reparto.
+  - **Artículos asociados:** la primera vez se elige qué artículo de la tienda es cada artículo del proveedor (o se crea uno) y con qué factor; desde la segunda, entra solo. Se corrigen en `/compras/marketplace/asociaciones`.
+  - **Avisos de costo:** "Sube 18 %" o "Baja 12 %" si el costo nuevo se aparta más del 10 %, y "Pediste a $10.000, se facturó a $10.800". Solo informan.
+  - **Nota de Crédito de proveedor** (tipo 13): la NC de la entrega y las que el proveedor emita después ("Registrar nota de crédito") restan de la deuda, sin mover stock ni caja.
+  - **"Registrar pago":** cuando el proveedor registra un cobro después de la recepción, la tienda lo registra con un toque y su cuenta con el proveedor coincide con la del proveedor ("Según Distribuidora Norte: $…").
+  - **Diferencias:** lo que la tienda recibió de menos y ninguna NC cubre le llega al proveedor, que lo **acepta con NC** o lo **rechaza** con un comentario. En la parada el proveedor ve "La tienda confirmó 3 de 4" con las cantidades precargadas.
+  - **"Sin confirmar"** en "Mis pedidos" y su número en el menú; un recordatorio diario a las 48 h y avisos en la campanita de pagos y NC por registrar.
+  - **Cuenta corriente del proveedor:** la compra con la marca "Marketplace" y link al pedido, y la NC como "Nota de crédito".
+- **Qué cambia por dentro:**
+  - **`src/lib/marketplace/recepcion/`** (nuevo): `lectura.ts` (la única lectura de datos del proveedor, `TIENDA-1`, con un test que lo controla), `calculos.ts`, `pantalla.ts`, `contar.ts`, `confirmar.ts`, `pendientes.ts`, `asociaciones.ts`, `comprasTienda.ts`, `avisos.ts` y `sinConfirmar.ts`.
+  - **Compras:** `crearCompra()` suma `cantidadStock` por renglón, `pedidoB2BId` y `observacion`; nuevos `crearNotaCreditoProveedor()` y `registrarPagoProveedor()` (extraído de `POST /api/proveedores/cta-cte`). Antes de tocar `crearCompra()`, tests de caracterización.
+  - **Proveedor:** `src/lib/pedidos/diferencias.ts` (`aceptarDiferencia()`, `rechazarDiferencia()`); `recepcionDeLaTienda()` y `marcarParada()` en `src/lib/entregas/parada.ts` leen lo que confirmó la tienda.
+  - **Datos:** `AsociacionArticuloProveedor` (nueva); campos de recepción y diferencia en `PedidoB2B` y `DetallePedidoB2B`; `PedidoB2BId`, `Observacion`, `CompraOrigenId` y `MueveStock` en `Comprobante_Compra`; `PedidoB2BId` y `CobroProveedorId` en `Comprobante_CtaCteProveedor`; tres acciones nuevas del pedido; `TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR = 13`.
+  - **API:** 5 rutas nuevas ([API.md](API.md), 143 rutas y 240 operaciones): `/api/marketplace/pedidos/[id]/recepcion`, `/pago` y `/nota-credito`, `/api/marketplace/asociaciones` y `/api/cron/recepciones-pendientes` (con su entrada en `vercel.json`). Cambian `GET /api/marketplace/pedidos`, `GET`/`PATCH /api/portal-proveedor/pedidos` (`ACEPTAR_DIFERENCIA`, `RECHAZAR_DIFERENCIA`), las paradas, la entrega en el local, `GET /api/proveedores` y `/api/proveedores/cta-cte`.
+  - **Decisiones de Albano:** plan aprobado (21/12/2026) con PQ1 a PQ8 como se propusieron (D18 a D25). Durante la implementación: la compra suma `Observacion` (D19) y, como no hay lista de compras, la marca "Marketplace" y la NC se ven en la cuenta corriente del proveedor (la lista de compras va al ROADMAP).
+- **Pruebas:**
+  - Unitarios: **9735 pasaron, 137 salteados**; `tsc` y ESLint sin errores.
+  - Concurrencia contra la base de prueba: **36/39** (37 min), con los casos nuevos de recepción en verde (dos y tres confirmaciones a la vez, dos "Registrar pago" a la vez). Fallaron dos casos de "facturar el mismo pedido a la vez" y el 9d de entregas por el `lock_timeout` de 5 s con la base lenta de ese día (~300 ms por consulta); pasan con el límite subido. Quedan en el [ROADMAP](ROADMAP.md).
+  - E2E: la **fase 14** suma 14.34 a 14.40: 55/55 en dos corridas (41,8 y 39,1 min).
+  - Corrida completa (1,1 h): 143 pasaron, 12 fallaron y 85 no corrieron, todos los fallos en las fases 4 a 12 y por tiempo; repetidas, 92 pasaron, 5 fallaron y 24 no corrieron, otra vez por tiempo. Albano cerró la spec con estos resultados.
+
 ### Entregas, hoja de carga y cobro de lo entregado (18/12/2026)
 Spec [SPEC-PROV-008](../Specs/portal-proveedores/entregas-hoja-carga/spec.md) (v1.5.4; plan aprobado el 17/12/2026), implementada el 17 y 18/12/2026 y cerrada el 18/12/2026. Es la spec 11 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 11, etapa 2). Módulo: [entregas.md](modules/entregas.md).
 - **Estado:** ✅ **cerrada el 18/12/2026**.

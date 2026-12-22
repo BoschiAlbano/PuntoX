@@ -287,4 +287,68 @@ describe("MisPedidos", () => {
     renderConQuery(<MisPedidos />);
     expect(await screen.findByText("No se pudieron cargar tus pedidos")).toBeInTheDocument();
   });
+
+  describe("recepción (SPEC-PROV-009, D10, D12)", () => {
+    const entregado = (id: number, extra: Record<string, unknown> = {}) =>
+      pedidoFila(id, { estado: "ENTREGADO", estadoTexto: "Entregado", recepcionConfirmada: false, ...extra });
+
+    it("marca 'Sin confirmar' el pedido entregado sin recepción", async () => {
+      simularApi(rutaPedidos(lista([entregado(1)], { sinConfirmar: 1 })), rutaVinculos);
+      renderConQuery(<MisPedidos />);
+
+      const fila = await screen.findByTestId("fila-1");
+      expect(within(fila).getByTestId("sin-confirmar-1")).toHaveTextContent("Sin confirmar");
+    });
+
+    it("también marca el entregado parcial sin confirmar", async () => {
+      simularApi(
+        rutaPedidos(
+          lista([entregado(1, { estado: "ENTREGADO_PARCIAL", estadoTexto: "Entregado parcial" })]),
+        ),
+        rutaVinculos,
+      );
+      renderConQuery(<MisPedidos />);
+
+      expect(await screen.findByTestId("sin-confirmar-1")).toBeInTheDocument();
+    });
+
+    it("no marca el pedido con la recepción confirmada ni el que todavía no se entregó", async () => {
+      simularApi(
+        rutaPedidos(
+          lista([
+            entregado(1, { recepcionConfirmada: true }),
+            pedidoFila(2, { estado: "EN_REPARTO", estadoTexto: "En reparto", recepcionConfirmada: false }),
+            pedidoFila(3, { estado: "PENDIENTE" }),
+          ]),
+        ),
+        rutaVinculos,
+      );
+      renderConQuery(<MisPedidos />);
+
+      await screen.findByTestId("fila-1");
+      expect(screen.queryByTestId("sin-confirmar-1")).toBeNull();
+      expect(screen.queryByTestId("sin-confirmar-2")).toBeNull();
+      expect(screen.queryByTestId("sin-confirmar-3")).toBeNull();
+    });
+
+    it("muestra el estado de la diferencia: informada, aceptada con NC o rechazada", async () => {
+      simularApi(
+        rutaPedidos(
+          lista([
+            entregado(1, { recepcionConfirmada: true, estadoDiferencia: "INFORMADA" }),
+            entregado(2, { recepcionConfirmada: true, estadoDiferencia: "ACEPTADA" }),
+            entregado(3, { recepcionConfirmada: true, estadoDiferencia: "RECHAZADA" }),
+            entregado(4, { recepcionConfirmada: true, estadoDiferencia: null }),
+          ]),
+        ),
+        rutaVinculos,
+      );
+      renderConQuery(<MisPedidos />);
+
+      expect(await screen.findByTestId("diferencia-1")).toHaveTextContent("Diferencia informada");
+      expect(screen.getByTestId("diferencia-2")).toHaveTextContent("Aceptada con NC");
+      expect(screen.getByTestId("diferencia-3")).toHaveTextContent("Rechazada");
+      expect(screen.queryByTestId("diferencia-4")).toBeNull();
+    });
+  });
 });

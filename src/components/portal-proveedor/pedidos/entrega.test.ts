@@ -157,4 +157,11 @@ describe("tipos de los estados nuevos", () => {
     expect(textoAccion("ENTREGAR_EN_LOCAL")).toBe("Entregado en el local");
     expect(textoAccion("NC_POR_EMITIR")).toBe("Nota de crédito por emitir");
   });
+
+  it("la recepción de la tienda y su diferencia tienen su texto en la línea de tiempo", () => {
+    expect(textoAccion("RECEPCION_CONFIRMADA")).toBe("Recepción confirmada por la tienda");
+    expect(textoAccion("DIFERENCIA_INFORMADA")).toBe("Diferencia informada por la tienda");
+    expect(textoAccion("ACEPTAR_DIFERENCIA")).toBe("Diferencia aceptada con NC");
+    expect(textoAccion("RECHAZAR_DIFERENCIA")).toBe("Diferencia rechazada");
+  });
 });

@@ -97,12 +97,17 @@ export const ACCIONES_HECHO: readonly AccionPedidoB2B[] = [
   "NC_EMITIDA",
   "PAPELES_ENTREGADOS",
   "RECEPCION_CONFIRMADA",
+  // SPEC-PROV-009 (D14 y D16): la diferencia de la recepción no cambia el estado del pedido
+  "DIFERENCIA_INFORMADA",
+  "ACEPTAR_DIFERENCIA",
+  "RECHAZAR_DIFERENCIA",
 ];
 
 /**
  * D19: acciones que la tienda ve en "Mis pedidos" (enviado, aceptado, rechazado,
  * facturado, fecha de entrega, en reparto, entregado, no entregado, anulado y cobro
  * registrado, más la cancelación que ella misma hizo). El resto es solo del proveedor.
+ * SPEC-PROV-009 (D23) suma la recepción confirmada y el ciclo de la diferencia.
  */
 const VISIBLES_PARA_LA_TIENDA: ReadonlySet<AccionPedidoB2B> = new Set<AccionPedidoB2B>([
   "ENVIAR",
@@ -122,6 +127,10 @@ const VISIBLES_PARA_LA_TIENDA: ReadonlySet<AccionPedidoB2B> = new Set<AccionPedi
   "NO_ENTREGAR",
   "ANULAR",
   "COBRO_REGISTRADO",
+  "RECEPCION_CONFIRMADA",
+  "DIFERENCIA_INFORMADA",
+  "ACEPTAR_DIFERENCIA",
+  "RECHAZAR_DIFERENCIA",
 ]);
 
 /** ¿El evento de esta acción lo ve la tienda? (D19) */

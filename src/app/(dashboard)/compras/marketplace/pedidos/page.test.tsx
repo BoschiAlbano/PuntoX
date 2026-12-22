@@ -31,4 +31,12 @@ describe("/compras/marketplace/pedidos", () => {
     expect(screen.getByText("icono-carrito")).toBeInTheDocument();
     expect(screen.getByText("mis-pedidos")).toBeInTheDocument();
   });
+
+  it("ofrece el acceso a los artículos asociados (SPEC-PROV-009, D13)", () => {
+    render(<MisPedidosPage />);
+    expect(screen.getByRole("button", { name: "Artículos asociados" })).toHaveAttribute(
+      "href",
+      "/compras/marketplace/asociaciones",
+    );
+  });
 });

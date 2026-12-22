@@ -34,9 +34,11 @@ import {
   TEXTO_ESTADO_CARGA,
   TEXTO_RESULTADO,
   formatearDia,
+  hayMenosQueLoFacturado,
   moverEn,
   plural,
   textoCobrar,
+  textoTiendaConfirmo,
   type DatosHoja,
   type OrdenHoja,
   type ParadaHoja,
@@ -262,6 +264,16 @@ function TabParadas({ datos, puedeEscribir, onMarcar }: TabParadasProps) {
                   {textoCobrar(p)}
                 </p>
                 {p.notas && <p className="mt-1 text-xs text-slate-500">Notas: {p.notas}</p>}
+                {p.recepcionTienda && (
+                  <p
+                    data-testid={`tienda-confirmo-${p.paradaId}`}
+                    className={`mt-1 text-xs font-semibold ${
+                      hayMenosQueLoFacturado(p.recepcionTienda, p.renglones) ? "text-amber-700" : "text-slate-500"
+                    }`}
+                  >
+                    {textoTiendaConfirmo(p.recepcionTienda, p.renglones)}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -523,6 +535,7 @@ export function CargaDetalle({ id }: { id: number }) {
         destino={destino}
         renglones={marcando?.parada.renglones}
         resultadoInicial={marcando?.resultado}
+        recepcionTienda={marcando?.parada.recepcionTienda}
         onClose={() => setMarcando(null)}
         onHecho={alConfirmar}
       />

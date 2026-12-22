@@ -46,10 +46,21 @@
  * bajas (`BajaArticulo` y `MotivoBajas`) junto con las ventas. La numeración de cargas
  * (`UltimoNumeroCarga`) se reinicia con la de pedidos. Necesita aplicada la migración
  * `20261217180000_entregas`.
+ *
+ * SPEC-PROV-009 T14 (R3, R11, D15, D16, D21): la sección 10 prueba contra la base real la recepción en la
+ * tienda: dos "Confirmar recepción" simultáneas del mismo pedido (y una ráfaga de tres) dejan una sola
+ * compra, un solo movimiento de stock y un solo evento `RECEPCION_CONFIRMADA`; y dos "Registrar pago"
+ * simultáneos del mismo cobro del proveedor dejan un solo pago (tipo 9) con su `CobroProveedorId`. Usan
+ * `confirmarRecepcion()` y `registrarPagoPendiente()` reales sobre los mismos comercios propios. Como la
+ * tienda propia no tenía datos, la sección CREA los suyos (artículo, proveedor local, administrador con
+ * su perfil, caja y asociación) y los BORRA todos al terminar (salvo `PEDIDOS_DB_CONSERVAR=1`): la tienda
+ * queda sin artículos, usuarios, compras, cajas ni asociaciones, como antes. Un perdedor puede salir por
+ * el mensaje de la regla ("Este pedido ya se recibió", "Ese pago ya está registrado") o, con la latencia
+ * de la base remota, por el tiempo de espera de un lock (409 de concurrencia): las dos son válidas.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { appendFileSync } from "node:fs";
-import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { TIPO_COMPROBANTE_COMPRA, TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { createError } from "@/lib/errors/types";
 
 const ACTIVO = process.env.PEDIDOS_DB_TESTS === "1";
@@ -106,6 +117,9 @@ const M = {} as {
   cargas: typeof import("@/lib/entregas/carga");
   pendientes: typeof import("@/lib/entregas/pendientes");
   cc: typeof import("@/lib/cuentaCorriente");
+  // SPEC-PROV-009 T14
+  recepcion: typeof import("@/lib/marketplace/recepcion/confirmar");
+  pendientesTienda: typeof import("@/lib/marketplace/recepcion/pendientes");
 };
 
 // ---------------------------------------------------------------------------
@@ -2194,6 +2208,395 @@ describe.skipIf(!ACTIVO)(
         expect(await aCobrar(idA)).toBe(0);
         expect(await aCobrar(idB)).toBe(0);
         expect((await cargaFila(repartoId)).Estado).toBe("CERRADO");
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    // SPEC-PROV-009 T14 (R3, R11, D15, D16, D21): recepción en la tienda
+    // -----------------------------------------------------------------------
+
+    const LOGIN_ADMIN_TIENDA = "prov009conc_admin";
+    const DESCRIPCION_ARTICULO_TIENDA = "Artículo PROV-009 de la tienda";
+    /** Unidades de la tienda por cada caja del proveedor (el factor de la asociación). */
+    const FACTOR = 6;
+
+    /** Lo que se crea para la tienda propia: se borra entero al terminar la sección. */
+    const T9 = {
+      admin: { id: BigInt(0), empleadoId: BigInt(0) },
+      articuloId: BigInt(0),
+      proveedorLocalId: BigInt(0),
+    };
+
+    /** Todo lo que cuelga de la tienda propia y deja la confirmación, el pago y la NC. Va DESPUÉS de borrar los pedidos. */
+    async function purgarComprasDeLaTienda() {
+      const t = F.tiendaId;
+      await prisma.movimiento_CuentaCorrienteProveedor.deleteMany({ where: { Movimiento: { TenantId: t } } });
+      await prisma.formaPago.deleteMany({ where: { TenantId: t } });
+      await prisma.movimiento.deleteMany({ where: { TenantId: t } });
+      await prisma.detalleCaja.deleteMany({ where: { TenantId: t } });
+      await prisma.detalleComprobante.deleteMany({ where: { Comprobante: { TenantId: t } } });
+      await prisma.comprobante_Compra.deleteMany({ where: { Comprobante: { TenantId: t } } });
+      await prisma.comprobante_CtaCteProveedor.deleteMany({ where: { Comprobante: { TenantId: t } } });
+      await prisma.comprobante.deleteMany({ where: { TenantId: t } });
+      await prisma.caja.deleteMany({ where: { TenantId: t } });
+      await prisma.contador.deleteMany({ where: { TenantId: t } });
+      await prisma.asociacionArticuloProveedor.deleteMany({ where: { TenantId: t } });
+      await prisma.articuloStock.deleteMany({ where: { TenantId: t } });
+      await prisma.notificacion.deleteMany({ where: { TenantId: t } });
+      if (T9.articuloId !== BigInt(0)) {
+        await prisma.articulo.update({ where: { Id: T9.articuloId }, data: { PrecioCosto: 0 } });
+      }
+    }
+
+    /** Borra los datos maestros de la tienda propia (articulo, proveedor local, usuario...): la deja como estaba. */
+    async function purgarMaestrosDeLaTienda() {
+      const t = F.tiendaId;
+      await prisma.perfilUsuario.deleteMany({ where: { TenantId: t } });
+      await prisma.usuarioSucursal.deleteMany({ where: { TenantId: t } });
+      const usuarios = await prisma.usuario.findMany({ where: { TenantId: t }, select: { Id: true, EmpleadoId: true } });
+      await prisma.usuario.deleteMany({ where: { TenantId: t } });
+      await prisma.persona_Empleado.deleteMany({ where: { Id: { in: usuarios.map((u) => u.EmpleadoId) } } });
+      await prisma.persona.deleteMany({ where: { TenantId: t } });
+      await prisma.perfiles.deleteMany({ where: { TenantId: t } });
+      await prisma.precioLista.deleteMany({ where: { TenantId: t } });
+      await prisma.articulo.deleteMany({ where: { TenantId: t } });
+      await prisma.marca.deleteMany({ where: { TenantId: t } });
+      await prisma.rubro.deleteMany({ where: { TenantId: t } });
+      await prisma.unidadMedida.deleteMany({ where: { TenantId: t } });
+      await prisma.proveedor.deleteMany({ where: { TenantId: t } });
+      T9.articuloId = BigInt(0);
+      T9.proveedorLocalId = BigInt(0);
+    }
+
+    /** Los datos de la tienda propia: un artículo, el proveedor local y un administrador con acceso a su sucursal. */
+    async function asegurarMaestrosDeLaTienda() {
+      const t = F.tiendaId;
+      const localidad = await prisma.localidad.findFirstOrThrow({ orderBy: { Id: "asc" } });
+      const condIva = await prisma.condicionIva.findFirstOrThrow({ orderBy: { Id: "asc" } });
+      const iva21 = await prisma.iva.findFirstOrThrow({ where: { Porcentaje: 21, EstaEliminado: false } });
+
+      const marca = await prisma.marca.create({ data: { TenantId: t, Descripcion: "PROV-009 marca", EstaEliminado: false } });
+      const rubro = await prisma.rubro.create({ data: { TenantId: t, Descripcion: "PROV-009 rubro", EstaEliminado: false } });
+      const unidad = await prisma.unidadMedida.create({
+        data: { TenantId: t, Descripcion: "PROV-009 unidad", EstaEliminado: false },
+      });
+      const articulo = await prisma.articulo.create({
+        data: {
+          TenantId: t,
+          MarcaId: marca.Id,
+          RubroId: rubro.Id,
+          UnidadMedidaId: unidad.Id,
+          IvaId: iva21.Id,
+          Codigo: 1,
+          CodigoBarra: "PROV009T",
+          Descripcion: DESCRIPCION_ARTICULO_TIENDA,
+          PrecioCosto: 0,
+          ActivarLimiteVenta: false,
+          LimiteVenta: 0,
+          ActivarHoraVenta: false,
+          HoraLimiteVentaDesde: new Date(0),
+          HoraLimiteVentaHasta: new Date(0),
+          PermiteStockNegativo: false,
+          DescuentaStock: true,
+          StockMinimo: 0,
+          VencimientoDias: 0,
+          EstaEliminado: false,
+        },
+      });
+      T9.articuloId = articulo.Id;
+
+      // El proveedor local que ya tiene la tienda por el vínculo (D7): se arma acá para no depender del CUIT ni del mail
+      const proveedorLocal = await prisma.proveedor.create({
+        data: {
+          TenantId: t,
+          ProveedorTenantId: F.proveedorId,
+          RazonSocial: "PROV-005 concurrencia SRL",
+          CUIT: "20111111112",
+          Direccion: "Prueba 123",
+          Mail: "prov009conc@example.com",
+          LocalidadId: localidad.Id,
+          CondicionIvaId: condIva.Id,
+          EstaEliminado: false,
+        },
+      });
+      T9.proveedorLocalId = proveedorLocal.Id;
+
+      // Administrador de la tienda: abre la caja y confirma
+      const rol = await prisma.perfiles.create({
+        data: { TenantId: t, Descripcion: "PROV-009 Administrador", Tipo: "ADMINISTRADOR", EstaEliminado: false },
+      });
+      if (await prisma.usuario.findFirst({ where: { Nombre: LOGIN_ADMIN_TIENDA } })) {
+        throw new Error(`El usuario ${LOGIN_ADMIN_TIENDA} ya existe: no se toca`);
+      }
+      const persona = await prisma.persona.create({
+        data: {
+          TenantId: t,
+          Apellido: "PROV-009",
+          Nombre: "Admin tienda",
+          Direccion: "Prueba de concurrencia",
+          LocalidadId: localidad.Id,
+          EstaEliminado: false,
+        },
+      });
+      await prisma.persona_Empleado.create({ data: { Id: persona.Id, Legajo: 9102 } });
+      const usuario = await prisma.usuario.create({
+        data: {
+          EmpleadoId: persona.Id,
+          Nombre: LOGIN_ADMIN_TIENDA,
+          EstaBloqueado: false,
+          EstaEliminado: false,
+          TenantId: t,
+          AuthUserId: "prov009-conc-admin",
+        },
+      });
+      T9.admin = { id: usuario.Id, empleadoId: usuario.EmpleadoId };
+      await prisma.perfilUsuario.create({ data: { Perfil_Id: rol.Id, Usuario_Id: usuario.Id, TenantId: t } });
+      await prisma.usuarioSucursal.create({
+        data: { UsuarioId: usuario.Id, SucursalId: F.sucTiendaId, TenantId: t, EsDefault: true },
+      });
+    }
+
+    /** Caja abierta de la tienda propia en su sucursal de entrega: la exigen confirmar y "Registrar pago" (`CAJA-3`). */
+    async function abrirCajaDeLaTienda() {
+      const cero = 0;
+      const caja = await prisma.caja.create({
+        data: {
+          UsuarioAperturaId: T9.admin.id,
+          MontoInicial: cero,
+          FechaApertura: new Date(),
+          TotalEntradaEfectivo: cero,
+          TotalSalidaEfectivo: cero,
+          TotalEntradaTarjeta: cero,
+          TotalSalidaTarjeta: cero,
+          TotalEntradaCheque: cero,
+          TotalSalidaCheque: cero,
+          TotalEntradaCtaCte: cero,
+          TotalSalidaCtaCte: cero,
+          TotalEntradaTransf: cero,
+          TotalSalidaTransf: cero,
+          EstaEliminado: false,
+          TenantId: F.tiendaId,
+          SucursalId: F.sucTiendaId,
+          ModalidadCaja: "TURNO_UNICO",
+        },
+      });
+      return caja.Id;
+    }
+
+    /** Un pedido de `cajas` cajas facturado a cuenta corriente y EN_REPARTO (la carga ya salió). */
+    async function pedidoEnReparto(cajas: number) {
+      const { ids, facturas } = await pedidosFacturados([cajas]);
+      const { paradaDe } = await cargaEnCurso(ids);
+      return { pedidoId: ids[0], facturaId: facturas[0], paradaId: paradaDe(ids[0]), total: PRECIO * cajas };
+    }
+
+    type ParamsConfirmarTienda = Parameters<typeof import("@/lib/marketplace/recepcion/confirmar").confirmarRecepcion>[0];
+
+    /** "Confirmar recepción" de la tienda propia, con la sesión de su administrador y su sucursal de entrega. */
+    async function confirmarTienda(
+      pedidoId: number,
+      p: { cantidadRecibida: number; formasPago: { tipoPago: number; monto: number }[] },
+    ) {
+      const detalleId = await detalleIdDe(pedidoId);
+      const params: ParamsConfirmarTienda = {
+        tiendaTenantId: F.tiendaId,
+        usuarioId: T9.admin.id,
+        empleadoId: T9.admin.empleadoId,
+        sucursalId: F.sucTiendaId,
+        pedidoId,
+        renglones: [
+          { detalleId, articuloId: Number(T9.articuloId), factor: FACTOR, cantidadRecibida: p.cantidadRecibida },
+        ],
+        formasPago: p.formasPago,
+      };
+      return correr(() => M.recepcion.confirmarRecepcion(params));
+    }
+
+    /** "Registrar pago" de la tienda propia: todo lo pendiente, con el medio sugerido. */
+    const registrarPagoTienda = (pedidoId: number) =>
+      correr(() =>
+        M.pendientesTienda.registrarPagoPendiente({
+          tiendaTenantId: F.tiendaId,
+          usuarioId: T9.admin.id,
+          empleadoId: T9.admin.empleadoId,
+          sucursalId: F.sucTiendaId,
+          pedidoId,
+        }),
+      );
+
+    // --- lecturas de verificación de la recepción ---
+
+    const claveStockTienda = () => ({
+      ArticuloId_SucursalId: { ArticuloId: T9.articuloId, SucursalId: F.sucTiendaId },
+    });
+    const stockDeLaTienda = async () => Number((await prisma.articuloStock.findUnique({ where: claveStockTienda() }))?.Stock ?? 0);
+    const contarDeLaTienda = (tipo: number) =>
+      prisma.comprobante.count({ where: { TenantId: F.tiendaId, TipoComprobante: tipo } });
+    const movimientosDeLaTienda = () => prisma.movimiento.count({ where: { TenantId: F.tiendaId } });
+    const salidaEfectivoDeLaTienda = async () =>
+      Number((await prisma.caja.findFirstOrThrow({ where: { TenantId: F.tiendaId } })).TotalSalidaEfectivo);
+    const comprasDelPedido = (pedidoId: number) =>
+      prisma.comprobante_Compra.count({ where: { PedidoB2BId: BigInt(pedidoId), Comprobante: { TenantId: F.tiendaId } } });
+    const pagosDelPedido = (pedidoId: number) =>
+      prisma.comprobante_CtaCteProveedor.findMany({
+        where: { PedidoB2BId: BigInt(pedidoId), Comprobante: { TenantId: F.tiendaId } },
+        select: { Id: true, CobroProveedorId: true },
+      });
+    const asociacionesDeLaTienda = () =>
+      prisma.asociacionArticuloProveedor.findMany({ where: { TenantId: F.tiendaId } });
+
+    // -----------------------------------------------------------------------
+    describe("10. Recepción en la tienda: confirmar y registrar pago (SPEC-PROV-009 T14, R3, R11)", () => {
+      beforeAll(async () => {
+        M.recepcion = await import("@/lib/marketplace/recepcion/confirmar");
+        M.pendientesTienda = await import("@/lib/marketplace/recepcion/pendientes");
+        // Si una corrida anterior se cortó, se parte de cero
+        await resetear();
+        await purgarComprasDeLaTienda();
+        await purgarMaestrosDeLaTienda();
+        await asegurarMaestrosDeLaTienda();
+      }, TIMEOUT);
+
+      afterAll(async () => {
+        if (process.env.PEDIDOS_DB_CONSERVAR === "1") return;
+        // Primero los pedidos del proveedor (apuntan a la compra), después todo lo de la tienda
+        await resetear();
+        await purgarComprasDeLaTienda();
+        await purgarMaestrosDeLaTienda();
+      }, TIMEOUT);
+
+      beforeEach(async () => {
+        // El `beforeEach` de arriba ya dejó al proveedor sin pedidos
+        await purgarComprasDeLaTienda();
+      }, TIMEOUT);
+
+      it("los comercios son los propios y la tienda parte sin compras ni asociaciones", async () => {
+        const articulo = await prisma.articulo.findUniqueOrThrow({ where: { Id: T9.articuloId } });
+        expect(articulo.TenantId).toBe(F.tiendaId);
+        const proveedorLocal = await prisma.proveedor.findUniqueOrThrow({ where: { Id: T9.proveedorLocalId } });
+        expect(proveedorLocal.TenantId).toBe(F.tiendaId);
+        expect(proveedorLocal.ProveedorTenantId).toBe(F.proveedorId);
+        expect(await contarDeLaTienda(TIPO_COMPROBANTE_COMPRA.COMPRA)).toBe(0);
+        expect(await asociacionesDeLaTienda()).toHaveLength(0);
+        expect(await stockDeLaTienda()).toBe(0);
+      });
+
+      // ---------------------------------------------------------------------
+      it("10a. dos 'Confirmar recepción' simultáneas del mismo pedido: una sola compra, un solo movimiento de stock y un solo evento (R3)", async () => {
+        const rondas = [
+          { nombre: "a cuenta corriente", formas: (t: number) => [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: t }], salida: 0 },
+          { nombre: "en efectivo", formas: (t: number) => [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: t }], salida: 200 },
+        ];
+        for (const [i, ronda] of rondas.entries()) {
+          if (i > 0) {
+            await resetear();
+            await purgarComprasDeLaTienda();
+          }
+          const cajaTienda = await abrirCajaDeLaTienda();
+          const { pedidoId, total } = await pedidoEnReparto(2);
+          expect(total).toBe(200);
+
+          const confirmar = () => confirmarTienda(pedidoId, { cantidadRecibida: 2, formasPago: ronda.formas(total) });
+          const res = await Promise.all([confirmar(), confirmar()]);
+          anotar(`10a confirmar ${ronda.nombre}: ${resumen(res)}`);
+
+          const [gano, perdio] = res.filter((r) => r.ok).length === 1 ? [res.find((r) => r.ok)!, res.find((r) => !r.ok)!] : [res[0], res[1]];
+          expect(gano.ok, `${ronda.nombre}: ${JSON.stringify(res.map((r) => r.body))}`).toBe(true);
+          verificarPerdedor(perdio, /ya se recibi[óo]|cambi[óo] mientras lo confirmabas/i, `10a ${ronda.nombre}`);
+
+          // Una sola compra de la tienda, con el pedido de origen
+          expect(await contarDeLaTienda(TIPO_COMPROBANTE_COMPRA.COMPRA)).toBe(1);
+          expect(await comprasDelPedido(pedidoId)).toBe(1);
+          expect(await contarDeLaTienda(TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR)).toBe(0);
+          // Un solo movimiento de stock: entran las 2 cajas × el factor, una sola vez
+          expect(await stockDeLaTienda()).toBe(2 * FACTOR);
+          // Un solo evento y la caja se mueve una sola vez
+          expect(await contarEventos(pedidoId, "RECEPCION_CONFIRMADA")).toBe(1);
+          expect(await movimientosDeLaTienda()).toBe(1);
+          expect(await salidaEfectivoDeLaTienda()).toBe(ronda.salida);
+          // El pedido apunta a la compra ganadora y la asociación se guardó una vez
+          const pedido = await pedidoDe(pedidoId);
+          expect(pedido.RecepcionConfirmada).toBe(true);
+          expect(pedido.ComprobanteCompraId).toBe(gano.valor!.compraId === null ? null : BigInt(gano.valor!.compraId));
+          const asociaciones = await asociacionesDeLaTienda();
+          expect(asociaciones).toHaveLength(1);
+          expect(Number(asociaciones[0].Factor)).toBe(FACTOR);
+
+          // Una tercera confirmación, ya sin carrera, también da 409 y no cambia nada
+          const tercera = await confirmar();
+          verificarPerdedor(tercera, /ya se recibi[óo]/i, `10a ${ronda.nombre} (tercera)`);
+          expect(await contarDeLaTienda(TIPO_COMPROBANTE_COMPRA.COMPRA)).toBe(1);
+          expect(await stockDeLaTienda()).toBe(2 * FACTOR);
+          expect(await contarEventos(pedidoId, "RECEPCION_CONFIRMADA")).toBe(1);
+          expect(cajaTienda).toBeTruthy();
+        }
+      });
+
+      it("10b. ráfaga de 3 'Confirmar recepción' del mismo pedido: una gana y las otras dan 409, nunca 500", async () => {
+        await abrirCajaDeLaTienda();
+        const { pedidoId, total } = await pedidoEnReparto(2);
+        const confirmar = () =>
+          confirmarTienda(pedidoId, {
+            cantidadRecibida: 2,
+            formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: total }],
+          });
+        const res = await Promise.all([confirmar(), confirmar(), confirmar()]);
+        anotar(`10b ráfaga de 3 confirmaciones: ${resumen(res)}`);
+
+        expect(res.filter((r) => r.ok)).toHaveLength(1);
+        for (const r of res.filter((x) => !x.ok)) {
+          verificarPerdedor(r, /ya se recibi[óo]|cambi[óo] mientras lo confirmabas/i, "10b");
+        }
+        expect(await contarDeLaTienda(TIPO_COMPROBANTE_COMPRA.COMPRA)).toBe(1);
+        expect(await stockDeLaTienda()).toBe(2 * FACTOR);
+        expect(await contarEventos(pedidoId, "RECEPCION_CONFIRMADA")).toBe(1);
+        expect(await movimientosDeLaTienda()).toBe(1);
+      });
+
+      // ---------------------------------------------------------------------
+      it("10c. dos 'Registrar pago' simultáneos del mismo cobro del proveedor: un solo pago en la cuenta corriente y el otro da 409 (R11)", async () => {
+        await abrirCajaDeLaTienda();
+        const { pedidoId, paradaId, total } = await pedidoEnReparto(2);
+
+        // La tienda confirma con la deuda en cuenta corriente y recién después el proveedor cobra en efectivo
+        const conf = await confirmarTienda(pedidoId, {
+          cantidadRecibida: 2,
+          formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: total }],
+        });
+        expect(conf.ok, JSON.stringify(conf.body)).toBe(true);
+        const marca = await marcar(paradaId, { resultado: "ENTREGADO", cobro: efectivo(total) });
+        expect(marca.ok, JSON.stringify(marca.body)).toBe(true);
+
+        const antes = await M.pendientesTienda.calcularPendientes(prisma, { tiendaTenantId: F.tiendaId, pedidoId });
+        expect(antes.pago).toMatchObject({ monto: total, tipoPago: TIPO_PAGO.EFECTIVO });
+        const cobroId = antes.pago!.cobroProveedorId;
+        expect(cobroId).not.toBeNull();
+        expect(await pagosDelPedido(pedidoId)).toHaveLength(0);
+        expect(await salidaEfectivoDeLaTienda()).toBe(0);
+
+        const res = await Promise.all([registrarPagoTienda(pedidoId), registrarPagoTienda(pedidoId)]);
+        anotar(`10c registrar pago: ${resumen(res)}`);
+
+        expect(res.filter((r) => r.ok), JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
+        verificarPerdedor(res.find((r) => !r.ok)!, /Ese pago ya est[áa] registrado/i, "10c");
+
+        // Un solo pago tipo 9 con el cobro del proveedor, una sola salida de la caja
+        const pagos = await pagosDelPedido(pedidoId);
+        expect(pagos).toHaveLength(1);
+        expect(Number(pagos[0].CobroProveedorId)).toBe(cobroId);
+        expect(await contarDeLaTienda(TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR)).toBe(1);
+        expect(await salidaEfectivoDeLaTienda()).toBe(total);
+        // La compra (cuenta corriente) y el pago: dos movimientos en total
+        expect(await movimientosDeLaTienda()).toBe(2);
+        // Lo registrado no vuelve a aparecer como pendiente (R11)
+        const despues = await M.pendientesTienda.calcularPendientes(prisma, { tiendaTenantId: F.tiendaId, pedidoId });
+        expect(despues.pago).toBeNull();
+
+        // Otro intento, ya sin carrera, también da 409 y no suma otro pago
+        const otro = await registrarPagoTienda(pedidoId);
+        verificarPerdedor(otro, /Ese pago ya est[áa] registrado/i, "10c (tercero)");
+        expect(await pagosDelPedido(pedidoId)).toHaveLength(1);
+        expect(await salidaEfectivoDeLaTienda()).toBe(total);
       });
     });
   },
