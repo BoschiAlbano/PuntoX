@@ -827,7 +827,7 @@ function ItemIcons({
       <div
         key="scale-scan"
         className="flex items-center justify-center w-[18px] h-[18px] rounded-sm bg-indigo-50 text-indigo-500 border border-indigo-200"
-        title="Ingresado desde escáner de balanza"
+        title="Ingresado desde la balanza"
       >
         <ScanBarcode size={11} strokeWidth={2.5} />
       </div>,

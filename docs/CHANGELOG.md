@@ -8,6 +8,22 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Peso en vivo desde la balanza (23/12/2026, pendiente de prueba con una balanza real)
+Etapa B de [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.3.1; plan, tareas y decisiones aprobados el 23/12/2026). Se construyó con una balanza simulada: **no se probó con ninguna real** y se cierra recién con una Systel Cuora Max (§7.6). Sin migraciones, rutas, permisos ni dependencias nuevas.
+- **Qué cambia para el usuario:**
+  - **Configuración › Ventas › "Balanza de esta computadora":** conectar, detectar el modelo, ver lo que manda y pasar una prueba de peso obligatoria. Solo en Chrome o Edge.
+  - **En la venta,** el campo Peso sigue a la balanza y Enter carga el peso estable. Escribir manda sobre la balanza y, sin conexión, se carga a mano.
+  - El mismo peso no se carga dos veces sin vaciar la balanza.
+  - Sin configurar una balanza, no cambia nada.
+- **Qué cambia por dentro:**
+  - `src/lib/balanza/`: perfiles y lectores separados de la conexión. Cinco protocolos de Systel y uno de texto configurable.
+  - Solo se envían pedidos de peso: la Cuora tiene órdenes que borran artículos o cierran ventas.
+  - Balanza simulada para desarrollar; en producción no existe.
+- **Pruebas:**
+  - Unitarios: 10309 pasaron, 150 salteados, 0 fallaron. Los lectores se prueban con dos mensajes del manual de Systel y uno de una Cuora real, publicado por terceros.
+  - E2E: suite completa con 244 en verde, 1 salteado (5.10) y 1 fallo (55,6 min): el 4.13 no pasó del inicio de sesión en 25 s, sin error en la pantalla ni relación con este cambio; repetida la fase 4 completa, 13/13. La fase 8 suma 8.33 y 8.34 en un test.
+  - Compilación de producción correcta; ahí la balanza simulada no se puede activar.
+
 ### Transferencias de stock entre sucursales (23/12/2026)
 Spec [SPEC-STOCK-001](../Specs/portal-proveedores/transferencias-stock/spec.md) (v1.3.0; plan y tareas aprobados el 23/12/2026), implementada y cerrada el 23/12/2026. Es la spec 21 del [Portal de Proveedores](../Specs/portal-proveedores/README.md). Módulo: [sucursales.md](modules/sucursales.md#5-transferencias-de-stock-sucursalestransferencias).
 - **Qué cambia para el usuario:**

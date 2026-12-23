@@ -6,7 +6,7 @@
  * "Cliente CtaCte E2E" con cuenta corriente y plazo de 15 días (Fase 5, 5.12).
  * La Devolución no fiscal (SPEC-COMP-003, 8.24 a 8.29) emite su propio
  * presupuesto y lee el stock y el comprobante de la base con Prisma (solo lectura).
- * Cantidad y peso (SPEC-VENT-002, 8.30 a 8.32): crea "Producto E2E Peso" y, para la
+ * Cantidad y peso (SPEC-VENT-002, 8.30 a 8.34): crea "Producto E2E Peso" y, para la
  * etiqueta, activa la báscula del comercio y la deja como estaba.
  */
 import { existsSync } from "node:fs";
@@ -623,6 +623,73 @@ test.describe.serial("Fase 8 — Cantidad y peso (SPEC-VENT-002)", () => {
     expect(await cantidadesGuardadas(venta.id)).toEqual([0.355]);
     // El stock baja los 355 g exactos (SPEC-STOCK-002, A1)
     expect(await stockPesoEnMilesimas()).toBe(stockAntes - 355);
+  });
+});
+
+test.describe("Fase 8 — Balanza simulada (SPEC-VENT-002, Etapa B)", () => {
+  // La configuración queda en el navegador del test y se va con él.
+  const pesar = (page: Page, gramos: string) =>
+    page.getByTestId("balanza-simulada").getByLabel("Gramos").fill(gramos);
+  const cable = (page: Page) =>
+    page.getByTestId("balanza-simulada").getByLabel("Cable enchufado");
+
+  /** Conecta la balanza simulada y pasa la prueba de peso (§7.4). */
+  async function configurarBalanza(page: Page) {
+    await page.goto("/configuracion/ventas");
+    await page
+      .getByRole("switch", { name: "Usar una balanza simulada" })
+      .click({ timeout: 30000 });
+    await page.getByRole("button", { name: "Conectar balanza" }).click();
+    const lectura = page.getByTestId("balanza-lectura");
+    await expect(lectura).toHaveText("0,000 kg · estable");
+    await page.getByRole("button", { name: "Comprobar vacía" }).click();
+    const peso = page.getByLabel("Peso que muestra la balanza (kg)");
+    for (const [gramos, kilos] of [["500", "0,500"], ["1250", "1,250"]]) {
+      await pesar(page, gramos);
+      await expect(lectura).toHaveText(`${kilos} kg · estable`);
+      await peso.fill(kilos);
+      await page.getByRole("button", { name: "Comparar" }).click();
+    }
+    await expect(page.getByTestId("balanza-habilitada")).toHaveText("Habilitada para las ventas");
+  }
+
+  test("8.33 y 8.34 configurar, vender por peso y seguir a mano sin conexión", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(180_000);
+    await configurarBalanza(page);
+    await irAVentas(page);
+    await articuloPeso(page);
+
+    // 8.33 el peso de la balanza, sin escribir nada
+    const espera = page.getByTestId("articulo-en-espera");
+    const estado = page.getByTestId("estado-balanza");
+    const campo = page.locator("#product-quantity-input");
+    await pesar(page, "355");
+    await expect(campo).toHaveAttribute("placeholder", "0,355");
+    await expect(estado).toHaveText("Estable");
+    await expect(espera).toContainText("Total $2.840,00");
+    await campo.press("Enter");
+    await expect(espera).toHaveCount(0);
+    await expect(total(page, "2.840,00")).toBeVisible();
+
+    // 8.34 se corta el cable: el segundo artículo se termina a mano.
+    // La segunda búsqueda sale de la caché: no hay respuesta de la API que esperar
+    const buscador = page.locator("#product-search-input");
+    await buscador.fill(PESO.barras);
+    await buscador.press("Enter");
+    await expect(estado).toHaveText("Vaciá la balanza");
+    await cable(page).uncheck();
+    await expect(estado).toHaveText("Balanza sin conexión");
+    // El foco quedó en el panel de la balanza simulada
+    await campo.click();
+    await confirmarEnEspera(page, PESO.nombre, "0,25");
+    await expect(total(page, "4.840,00")).toBeVisible();
+
+    const stockAntes = await stockPesoEnMilesimas();
+    const venta = await cobrarEnEfectivo(page, "4840");
+    expect(venta.total).toBe(4840);
+    expect(await stockPesoEnMilesimas()).toBe(stockAntes - 605);
   });
 });
 

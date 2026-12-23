@@ -3,11 +3,11 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-VENT-002` |
-| **Versión** | `1.2.1` |
-| **Estado** | 🟢 **Etapa A implementada** y cerrada (22/12/2026) · 📝 Etapa B en borrador, a la espera de una balanza para probar |
-| **Fecha de actualización** | 2026-12-22 |
+| **Versión** | `1.3.1` |
+| **Estado** | 🟢 **Etapa A implementada** y cerrada (22/12/2026) · 🟡 Etapa B **implementada, pendiente de prueba con una balanza real** (B7), 23/12/2026 |
+| **Fecha de actualización** | 2026-12-23 |
 | **Módulos relacionados** | Ventas (POS), Configuración › Ventas |
-| **Plan y tareas** | Etapa A: [plan.md](plan.md) · [task.md](task.md). Los de la Etapa B se escriben después de la prueba previa (§7.6) |
+| **Plan y tareas** | Etapa A: [plan.md](plan.md) · [task.md](task.md). Etapa B: [plan-etapa-b.md](plan-etapa-b.md) · [task-etapa-b.md](task-etapa-b.md) |
 | **Depende de** | Nada. Independiente del Portal de Proveedores |
 
 ### Historial de cambios
@@ -18,6 +18,8 @@
 | 1.1.0 | 2026-12-22 | Q4 resuelta por Albano: la balanza se lee desde el navegador con **Web Serial**, sin programa aparte ni WebSocket (D3, D12, D14, §7). Lectura genérica con formato configurable y prueba de peso obligatoria (D13, §7.3 y §7.4). |
 | 1.2.0 | 2026-12-22 | Albano aprueba la Etapa A (D4 a D8, Q2) y pasar el stock a 3 decimales en otra spec (Q3). La Systel Cuora Max es la balanza prioritaria, sin equipo para probar (Q1). Las etiquetas quedan protegidas con R10 y A14 a A16. Con el manual de Systel, el lector suma protocolos a pedido con verificación (D13, §7.3). Las reglas de la Etapa B pasan a ser R12 a R17. |
 | 1.2.1 | 2026-12-22 | Etapa A implementada, sin cambios de alcance ([tareas](task.md)). Probada por Albano con un lector y una cámara reales el 23/12/2026. |
+| 1.3.0 | 2026-12-23 | Albano decide construir la Etapa B **sin esperar una balanza** (D15): la prueba con el equipo real pasa a hacerse desde la pantalla de configuración (§7.6) y la etapa no se cierra hasta B7. Se suman D16, R18 a R20 y B10 a B12. Correcciones a §7.3 tras releer las fuentes: el proyecto de terceros probó una "Cuora", sin aclarar si era Max; la dirección de la balanza puede cambiar; y el protocolo A de Systel puede traer coma. |
+| 1.3.1 | 2026-12-23 | Albano aprueba D9 a D14 y D16. Se suma R21 durante la implementación, por seguridad: con tara en la Cuora, el peso se escribe a mano hasta confirmar si es neto o bruto. |
 
 ---
 
@@ -82,7 +84,7 @@ Se entrega en dos etapas. La **A** sirve sola: sin balanza, el peso se escribe a
 ## 4. Supuestos
 
 - S1. El precio de un artículo `PESO` es **por kilo**.
-- S2. La tara se hace en la balanza; PuntoX recibe el peso neto.
+- S2. La tara se hace en la balanza; PuntoX recibe el peso neto. En la Cuora falta confirmarlo (R21).
 - S3. Hay una sola balanza por computadora de caja.
 - S4. Las cajas que leen la balanza usan Windows con Chrome o Edge.
 
@@ -100,12 +102,14 @@ Se entrega en dos etapas. La **A** sirve sola: sin balanza, el peso se escribe a
 | D6 | Lector de códigos | Escanear otro artículo en el campo de cantidad agrega el que estaba en espera y busca el nuevo. Así se puede escanear en cadena sin Enter de más (§6.3). | ✅ Confirmada (22/12/2026) |
 | D7 | Etiquetas de balanza | Entran **directo** a la grilla: ya traen la cantidad. | ✅ Confirmada (22/12/2026) |
 | D8 | Cámara | `UNIDAD` entra directo con 1, para seguir escaneando. `PESO` cierra la cámara y pasa al campo de peso. | ✅ Confirmada (22/12/2026) |
-| D9 | Peso en vivo | El campo sigue a la balanza. Si el cajero escribe, manda lo escrito; un botón vuelve a la balanza. | 🟡 Propuesta |
-| D10 | Peso inestable | Enter solo acepta un peso **estable, mayor a cero y recibido hace menos de 1 segundo**. Si no, avisa y no agrega. | 🟡 Propuesta |
-| D11 | Dónde se configura | Configuración › Ventas › Báscula, "Balanza de esta computadora". Se guarda en el navegador, porque la balanza es de esa PC y no del comercio. **Sin migración.** | 🟡 Propuesta |
-| D12 | Permiso | El cajero toca "Conectar balanza" y elige el puerto en la ventana del navegador. Las veces siguientes, PuntoX se reconecta solo si el navegador recuerda el permiso. | 🟡 Propuesta |
-| D13 | Modelos de balanza | **Perfiles ya armados** para los protocolos conocidos y un **lector de texto configurable** para el resto (§7.3). El primero que se prueba es el de la Systel Cuora Max. Hay una balanza simulada para desarrollar. | 🟡 Propuesta |
-| D14 | Prueba obligatoria | La balanza no se puede usar en ventas hasta pasar la prueba de peso (§7.4). | 🟡 Propuesta |
+| D9 | Peso en vivo | El campo sigue a la balanza. Si el cajero escribe, manda lo escrito; un botón vuelve a la balanza. | ✅ Aprobada (23/12/2026) |
+| D10 | Peso inestable | Enter solo acepta un peso **estable, mayor a cero y recibido hace menos de 1 segundo**. Si no, avisa y no agrega. | ✅ Aprobada (23/12/2026) |
+| D11 | Dónde se configura | Configuración › Ventas › Báscula, "Balanza de esta computadora". Se guarda en el navegador, porque la balanza es de esa PC y no del comercio. **Sin migración.** | ✅ Aprobada (23/12/2026) |
+| D12 | Permiso | El cajero toca "Conectar balanza" y elige el puerto en la ventana del navegador. Las veces siguientes, PuntoX se reconecta solo si el navegador recuerda el permiso. | ✅ Aprobada (23/12/2026) |
+| D13 | Modelos de balanza | **Perfiles ya armados** para los protocolos conocidos y un **lector de texto configurable** para el resto (§7.3). El primero que se prueba es el de la Systel Cuora Max. Hay una balanza simulada para desarrollar. | ✅ Aprobada (23/12/2026) |
+| D14 | Prueba obligatoria | La balanza no se puede usar en ventas hasta pasar la prueba de peso (§7.4). | ✅ Aprobada (23/12/2026) |
+| D15 | Construir sin equipo | La Etapa B se construye ahora, con una balanza simulada, y queda **pendiente de prueba con una balanza real**. | ✅ Decidida por Albano (23/12/2026) |
+| D16 | Mismo peso dos veces | Después de cargar un peso de la balanza, no se acepta otro hasta que la balanza pase por cero. Evita cobrarle a un artículo el peso del anterior, si quedó apoyado. | ✅ Aprobada (23/12/2026) |
 
 ---
 
@@ -155,7 +159,7 @@ flowchart LR
     N --> L[Perfil o lector de texto] --> P[Campo Peso del POS]
 ```
 
-El peso se lee en la PC de la caja y no pasa por los servidores de PuntoX. La **conexión** y el **lector** van separados: el lector recibe bytes y devuelve un peso, sin saber de dónde vienen.
+El peso se lee en la PC de la caja y no pasa por los servidores de PuntoX. Tampoco se guarda. La **conexión** y el **lector** van separados: el lector recibe bytes y devuelve un peso, sin saber de dónde vienen.
 
 ### 7.2 Conexión
 
@@ -167,23 +171,25 @@ El peso se lee en la PC de la caja y no pasa por los servidores de PuntoX. La **
 
 No hay un formato único. El [manual de comunicación de Systel](https://soporte.systel-global.com/downloads/Instructivos/Comunicacion-RS232/Protocolo%20de%20comunicaci%C3%B3n%20RS232%20Systel.pdf) (Rev 10) describe cuatro protocolos y pide probar a cuál responde cada equipo, porque depende del modelo y de la fecha de fabricación. En todos, la PC **pide** el peso:
 
-| Perfil | Pedido | Respuesta |
+| Perfil | Pedido (hexadecimal o letra) | Respuesta |
 |---|---|---|
-| Systel A | `05` | `02`, peso en texto (6 caracteres, más `-` si es negativo), `03` y verificación XOR. Inestable: solo `11` |
+| Systel A | `05` | `02`, peso en texto, `03` y verificación XOR. Inestable: solo `11` |
 | Systel B | `07` o `07 07` | Peso en texto (5 o 6 caracteres, más `-`), `e` estable o `i` inestable, y verificación XOR |
-| Systel C (Torrey) | `P` | `CR` y el peso en texto |
+| Systel C (Torrey) | `P` | `CR` y el peso en texto, sin marca de final |
 | Systel D (CAS) | `W` | `STX`, 5 dígitos y `CR` |
-| **Systel Cuora** (sin confirmar) | `00 01 01` | Dirección, función, peso en gramos (6), `e` o `i`, tara (6) y verificación XOR |
+| **Systel Cuora** (sin confirmar) | `00 01 01` (dirección, función 1 y XOR) | Dirección, función, peso en gramos (6), `e` o `i`, tara (6) y verificación XOR |
 | Otra, por texto | Ninguno, o el que se cargue | El peso, en la posición que se indique |
 
-**El perfil Cuora no sale de Systel.** El manual no nombra a la Cuora. Lo describe un [proyecto de terceros](https://github.com/matiaspautasso/drsystel-balanza-conexion), que dice haberlo probado con una Cuora Max real por USB (puerto COM con driver FTDI, 115200 baudios, 8-N-1), pero **no con Web Serial**. No tiene licencia, así que sirve de referencia y no se copia su código. Antes de darlo por bueno hay que confirmarlo con Systel o con un equipo.
+Los protocolos A a D usan 9600 baudios, 8-N-1, según la captura de prueba del manual; en algunos modelos se puede cambiar.
 
-- **Datos de cada perfil:** velocidad, bits, paridad, parada, pedido, unidad y decimales. Vienen cargados y se pueden cambiar.
-- **"Detectar"** prueba los perfiles y propone el que responde bien. Solo envía los pedidos de la tabla.
+**El perfil Cuora no sale de Systel.** El manual no nombra a la Cuora. Lo describe un [proyecto de terceros](https://github.com/matiaspautasso/drsystel-balanza-conexion), que lo probó con una **Cuora** real por USB (puerto COM con driver FTDI, 115200 baudios, 8-N-1). Dice que la Cuora Max usa el mismo protocolo, pero no que la haya probado, y **tampoco probó Web Serial**. No tiene licencia: sirve de referencia y no se copia su código. Hasta confirmarlo (B7), la pantalla lo muestra como "sin confirmar".
+
+- **Datos de cada perfil:** velocidad, bits, paridad, parada, pedido, unidad y decimales. Vienen cargados y se pueden cambiar. En la Cuora se suma la **dirección** (0 a 3): la que probaron respondía a la 0, y con otra el puerto abre pero no llega nada.
+- **"Detectar"** prueba los perfiles y propone el que responde bien. Solo envía los pedidos de peso de la tabla, empieza por la Cuora y para en el primero que responde bien. La Cuora tiene otras funciones que borran artículos o cierran las ventas: **PuntoX nunca las envía**.
 - **"Ver lo que manda la balanza"** muestra los mensajes en texto y en bytes, con un botón para copiarlos.
-- Los protocolos A, C y D muestran el peso como el visor; la cantidad de decimales se confirma con la prueba de peso.
+- Si el peso trae coma o punto, está en kilos. Si no, se aplican los decimales del perfil (3: gramos). El manual muestra los dos casos para el protocolo A: `000,075` y `000205`. La prueba de peso lo confirma.
 - Si el mensaje no dice si está estable, lo está cuando se repite durante 500 ms.
-- Un mensaje cortado, con la verificación mal, negativo o de sobrecarga se descarta: **nunca se adivina un peso**.
+- Un mensaje cortado, con la verificación mal, negativo o de sobrecarga no da un peso: **nunca se adivina**. Un negativo cuenta como balanza vacía para D16.
 
 ### 7.4 Prueba de peso
 
@@ -203,16 +209,23 @@ Cambiar cualquier dato de §7.3 obliga a repetir la prueba.
 - **R15.** Si el peso salió de la balanza, el renglón lleva la marca `ingresadoPorBalanza` que ya existe. El texto pasa a "Ingresado desde la balanza".
 - **R16.** El lector entrega el peso en **gramos enteros**, para no arrastrar errores de decimales.
 - **R17.** Si el navegador no tiene Web Serial, la configuración lo explica y el POS funciona con carga manual.
+- **R18.** Después de agregar un artículo con el peso de la balanza, Enter no toma otro peso hasta que la balanza pase por cero. El aviso dice qué hacer: vaciar la balanza o escribir el peso (D16).
+- **R19.** Un Enter presionado **antes** de que aparezca el artículo no toma el peso de la balanza: el cajero todavía no lo vio. El artículo queda en espera.
+- **R20.** Si se escanea un código con un `PESO` en espera, además del aviso de R4 el campo vuelve a seguir a la balanza.
+- **R21.** Si la Cuora informa una **tara**, PuntoX no toma ese peso y pide escribirlo. El proyecto de referencia trata ese peso como bruto (con el envase), y Systel no lo aclara. Se revisa con el equipo real (§7.6).
 
-### 7.6 Prueba previa
+### 7.6 Prueba con una balanza real
 
-Antes de construir la etapa hace falta un rato con una **Cuora Max real**, por ejemplo la de un cliente. Una página mínima, abierta en Chrome y en Edge, tiene que confirmar:
+La etapa se construye con una balanza simulada (D15). Cuando haya acceso a una **Cuora Max**, por ejemplo la de un cliente, la prueba se hace desde la pantalla de configuración, en Chrome y en Edge. Tiene que confirmar:
 
 1. que Windows muestra la balanza como puerto COM, y con qué driver;
-2. qué perfil responde y con qué velocidad;
+2. qué perfil responde, con qué velocidad y dirección ("Detectar");
 3. que el peso coincide con el visor, estable e inestable;
-4. que el permiso se recuerda al cerrar el navegador y la conexión vuelve al desenchufar y enchufar el cable;
-5. si Qendra, el programa de Systel, usa el mismo puerto en esa PC: no pueden usarlo los dos a la vez.
+4. si el peso que manda con tara es neto o bruto (R21);
+5. que el permiso se recuerda al cerrar el navegador y la conexión vuelve al desenchufar y enchufar el cable;
+6. si Qendra, el programa de Systel, usa el mismo puerto en esa PC: no pueden usarlo los dos a la vez.
+
+Si ningún perfil responde, se copia lo que muestra "Ver lo que manda la balanza" y se corrige solo el perfil. Hasta pasar esta prueba, la Etapa B figura como **"implementada, pendiente de prueba con una balanza real"** y no se ofrece a los comercios como función terminada.
 
 ### 7.7 Alternativa a futuro
 
@@ -243,15 +256,20 @@ Un programa local con WebSocket se justifica si hay que usar otro navegador, com
 
 **Etapa B**
 
-- [ ] B1. Con la balanza simulada, el peso cambia en vivo en el campo y Enter agrega el peso estable.
-- [ ] B2. Con el peso inestable, en cero o de hace más de 1 segundo, Enter no agrega y avisa.
-- [ ] B3. Escribir un peso detiene la lectura en vivo; el botón la retoma.
-- [ ] B4. Al desconectar la balanza, el POS avisa y permite escribir el peso. Al volver a conectarla, se reconecta sola.
-- [ ] B5. Sin pasar la prueba de peso, o después de cambiar un dato, la balanza no se puede usar en ventas.
-- [ ] B6. Con la balanza sin configurar, o en un navegador sin Web Serial, el POS funciona con carga manual y sin errores.
+- [x] B1. Con la balanza simulada, el peso cambia en vivo en el campo y Enter agrega el peso estable.
+- [x] B2. Con el peso inestable, en cero o de hace más de 1 segundo, Enter no agrega y avisa.
+- [x] B3. Escribir un peso detiene la lectura en vivo; el botón la retoma.
+- [x] B4. Al desconectar la balanza, el POS avisa y permite escribir el peso. Al volver a conectarla, se reconecta sola.
+- [x] B5. Sin pasar la prueba de peso, o después de cambiar un dato, la balanza no se puede usar en ventas.
+- [x] B6. Con la balanza sin configurar, o en un navegador sin Web Serial, el POS funciona con carga manual y sin errores.
 - [ ] B7. En una PC con Windows, una **Systel Cuora Max real** se configura desde la pantalla, sin tocar código, y pesa en Chrome y en Edge.
-- [ ] B8. Se leen los perfiles de §7.3 y un formato de texto configurado a mano; un mensaje con la verificación mal se descarta.
-- [ ] B9. Si el puerto está ocupado, el aviso lo explica.
+- [x] B8. Se leen los perfiles de §7.3 y un formato de texto configurado a mano; un mensaje con la verificación mal se descarta.
+- [x] B9. Si el puerto está ocupado, el aviso lo explica.
+- [x] B10. Con el producto anterior todavía apoyado, Enter no carga su peso al artículo siguiente. Al vaciar la balanza y pesar, sí.
+- [x] B11. Un Enter presionado antes de que aparezca el artículo no agrega el peso de la balanza.
+- [x] B12. "Detectar" encuentra una Cuora en cualquier dirección de 0 a 3 y solo envía pedidos de peso.
+
+B7 es el único que necesita el equipo. Los demás se verifican con la balanza simulada.
 
 ---
 
@@ -260,7 +278,8 @@ Un programa local con WebSocket se justifica si hay que usar otro navegador, com
 - **Unitarios:** lectura de la cantidad (R2 a R4), redondeo del carrito, artículo en espera, y los perfiles y el lector de texto con mensajes completos, cortados y con basura.
 - **Componentes:** foco, teclas, estados de la balanza, prueba de peso y avisos, con un puerto simulado.
 - **E2E:** adaptar las fases 7 (caja), 8 (ventas), 13 (viaje completo) y la del portal; sumar a la 8 una venta por peso. Suite completa al cerrar.
-- **Manual:** la prueba previa (§7.6) y la balanza real (B7).
+- **E2E de la Etapa B:** en la fase 8, con la balanza simulada: configurar, pasar la prueba, vender por peso y perder la conexión.
+- **Manual:** la balanza real (§7.6 y B7), pendiente de un equipo.
 
 ---
 
@@ -268,10 +287,12 @@ Un programa local con WebSocket se justifica si hay que usar otro navegador, com
 
 | Riesgo | Cómo se reduce |
 |---|---|
-| El protocolo de la Cuora Max no es el que describe el proyecto de terceros | Pedírselo a Systel y prueba previa (§7.6) antes de construir la etapa |
+| El protocolo de la Cuora Max no es el que describe el proyecto de terceros | Pedírselo a Systel. El perfil es una pieza aparte: corregirlo no toca el POS. Queda "sin confirmar" hasta B7 |
 | Una balanza no tiene salida de datos o usa otro protocolo | Consultar el manual antes de instalar; perfil nuevo, etiquetas o carga manual |
-| El navegador no recuerda el permiso del puerto con algún adaptador | Prueba previa (§7.6); en el peor caso, se toca "Conectar balanza" al abrir la caja |
+| El navegador no recuerda el permiso del puerto con algún adaptador | Se confirma en §7.6; en el peor caso, se toca "Conectar balanza" al abrir la caja |
 | Un peso mal interpretado cobra de más o de menos | Prueba obligatoria (§7.4) y descarte de mensajes dudosos |
+| Se cobra un artículo con el peso del anterior, que quedó apoyado | D16 y R19 |
+| La Etapa B se da por buena sin haber visto una balanza | Apagada en cada PC hasta pasar la prueba de peso; no se cierra hasta B7 |
 | Un Enter más por artículo hace más lenta la caja con lector | D6 y Q2 |
 
 ---
@@ -280,7 +301,7 @@ Un programa local con WebSocket se justifica si hay que usar otro navegador, com
 
 | # | Pregunta | Propuesta | Frena |
 |---|---|---|---|
-| Q1 | ¿Con qué balanza hacemos la prueba previa? | 🟡 La prioritaria es la **Systel Cuora Max** (22/12/2026). Falta acceso a un equipo | Solo la Etapa B |
+| Q1 | ¿Con qué balanza hacemos la prueba real? | 🟡 La prioritaria es la **Systel Cuora Max** (22/12/2026). Falta acceso a un equipo | El cierre de la Etapa B (B7), no su construcción (D15) |
 | Q2 | ~~Con lector, ¿un artículo por unidad también espera la cantidad?~~ | ✅ Resuelta (22/12/2026): sí, con el escaneo en cadena de D6 | — |
 | Q3 | ~~¿Pasamos el stock a 3 decimales (E6)?~~ | ✅ Resuelta (22/12/2026): sí, en una **spec aparte** (con migración; toca compras, reservas, bajas y combos). Mientras tanto, el stock puede desviarse hasta 5 g por venta | — |
 | Q4 | ~~¿Programa con WebSocket o Web Serial?~~ | ✅ Resuelta (22/12/2026): Web Serial (D3) | — |
@@ -291,4 +312,4 @@ Un programa local con WebSocket se justifica si hay que usar otro navegador, com
 
 - **Siempre:** mantener la carga manual, los controles de stock y la lectura de etiquetas.
 - **Preguntar antes:** sumar dependencias a `PuntoX/`, migrar la base o escribir un adaptador para una balanza puntual.
-- **Nunca:** adivinar un peso dudoso, usar una balanza sin la prueba de peso o frenar el cobro por una falla de la balanza.
+- **Nunca:** enviarle a la balanza algo que no sea un pedido de peso, adivinar un peso dudoso, usar una balanza sin la prueba de peso o frenar el cobro por una falla de la balanza.

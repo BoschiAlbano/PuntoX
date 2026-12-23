@@ -35,6 +35,8 @@ import { redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
 import { useUserStore } from "@/store/useUserStore";
 import FranjaPedido from "./FranjaPedido";
 import { usePedidoVenta } from "./usePedidoVenta";
+import { useBalanza } from "@/hooks/useBalanza";
+import { PanelBalanzaSimulada } from "@/components/balanza/PanelBalanzaSimulada";
 
 type MobileTab = "productos" | "pago";
 type InnerTab = "carrito" | "buscar";
@@ -235,7 +237,19 @@ export default function VentasScreen({
   const busquedaDeCamaraRef = useRef(false);
   const focoCamaraRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  const balanza = useBalanza();
+  const conectarBalanza = async () => {
+    const problema = await balanza
+      .conectar()
+      .catch(() => "El navegador no dejó elegir el puerto de la balanza.");
+    if (problema) {
+      addToast({ title: "Atención", description: problema, color: "warning" });
+    }
+    cantidadRef.current?.focus();
+  };
+
   const espera = useArticuloEnEspera({
+    balanza,
     onAgregar: handleAddItem,
     onBuscarCodigo: (codigo) => void buscadorRef.current?.buscar(codigo),
     onAviso: (mensaje) =>
@@ -504,6 +518,7 @@ export default function VentasScreen({
 
   return (
     <div className="flex-1 min-h-0 w-full flex flex-col gap-0">
+      <PanelBalanzaSimulada flotante />
       {pedido && (
         <FranjaPedido
           pedido={pedido}
@@ -579,6 +594,8 @@ export default function VentasScreen({
               ref={cantidadRef}
               espera={espera}
               listaPrecios={listaPrecios}
+              balanza={balanza}
+              onConectarBalanza={conectarBalanza}
             />
 
             <div className="hidden xl:block h-6 w-px bg-slate-200 mx-2" />

@@ -14,7 +14,7 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 17      | ✅ Completada (16 + 1 salteado; el 5.12, 5.13 y 5.14 son de SPEC-CTA-001) |
 | **6** — Proveedores             | [README-fase-06.md](README-fase-06.md) | `05-proveedores.spec.ts`      | 10      | ✅ Completada (10/10) |
 | **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 26      | ✅ Completada (26/26; 11 + 15 de "Caja por usuario": SPEC-CAJA-002 y el 7.24b de SPEC-FISC-003) |
-| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 20      | ✅ Completada (20/20; el 8.21 a 8.23 son de SPEC-CTA-001 y el 8.30 a 8.32, de SPEC-VENT-002) |
+| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 21      | ✅ Completada (21/21; el 8.21 a 8.23 son de SPEC-CTA-001 y el 8.30 a 8.34, de SPEC-VENT-002) |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 2       | ✅ Completada (2/2)   |
 | **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 13      | ✅ Completada (13/13; el 10.17 es de SPEC-FISC-003 y el 10.18, de SPEC-PROV-002) |
 | **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 12      | ✅ Completada (12/12; el 11.13 es de SPEC-STOCK-001) |
