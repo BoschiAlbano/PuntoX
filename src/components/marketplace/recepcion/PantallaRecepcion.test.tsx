@@ -199,6 +199,21 @@ describe("PantallaRecepcion", () => {
     expect(screen.getByTestId("precio-1-1")).toHaveTextContent("$3.000");
   });
 
+  it("los pesos y factores con decimales se ven en sus campos y se mandan igual (SPEC-STOCK-002, A13)", async () => {
+    const fetchMock = simularApi(
+      rutaRecepcion({}, [renglonRecepcion(1, { facturado: 0.355, entregado: 0.355, recibido: 0.355, tope: 0.355, factor: 4.535 })]),
+      rutaAccion(),
+    );
+    await dibujar();
+
+    expect((screen.getByLabelText("Recibido de Gaseosa 500 ml") as HTMLInputElement).value).toBe("0,355");
+    expect((screen.getByLabelText("Factor de Gaseosa 500 ml") as HTMLInputElement).value).toBe("4,535");
+
+    fireEvent.click(guardar());
+    await waitFor(() => expect(cuerpoPost(fetchMock)).not.toBeNull());
+    expect(cuerpoPost(fetchMock).renglones[0]).toMatchObject({ cantidadRecibida: 0.355, factor: 4.535 });
+  });
+
   it("un factor inválido se marca y bloquea la confirmación", async () => {
     simularApi(rutaRecepcion());
     await dibujar();

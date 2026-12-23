@@ -3,6 +3,7 @@
  * (SPEC-PROV-008, D6 a D8). Valida lo que se puede ver en pantalla antes de ir al servidor;
  * las reglas de verdad (cantidades, medios, caja) las controla el servidor. Función pura.
  */
+import { milesimas } from "@/lib/stock/cantidad";
 import {
   TIPO_PAGO_CHEQUE,
   TIPO_PAGO_EFECTIVO,
@@ -73,7 +74,7 @@ export function lineasPrecargadas(
   const lineas: Record<number, LineaFormulario> = {};
   for (const r of renglones) {
     const contado = recibidoPorLaTienda(recepcion, r.detalleId);
-    if (!contado || aCentavos(contado.cantidadRecibida) >= aCentavos(r.cantidadFacturada)) continue;
+    if (!contado || milesimas(contado.cantidadRecibida) >= milesimas(r.cantidadFacturada)) continue;
     lineas[r.detalleId] = { cantidad: String(contado.cantidadRecibida), motivo: contado.motivo ?? "" };
   }
   return lineas;
@@ -126,15 +127,15 @@ export function armarEntrega(e: EntradaFormulario): EntregaArmada {
       if (cantidad === null || cantidad < 0) {
         return { ok: false, error: `La cantidad entregada de "${r.descripcion}" no es válida` };
       }
-      if (aCentavos(cantidad) > aCentavos(r.cantidadFacturada)) {
+      if (milesimas(cantidad) > milesimas(r.cantidadFacturada)) {
         return { ok: false, error: `De "${r.descripcion}" no se puede entregar más de lo facturado` };
       }
-      const diferencia = aCentavos(cantidad) < aCentavos(r.cantidadFacturada);
+      const diferencia = milesimas(cantidad) < milesimas(r.cantidadFacturada);
       if (!diferencia) continue;
       hayDiferencia = true;
       const motivo = lineaDe(r, e.lineas).motivo;
       if (!motivo) return { ok: false, error: `Falta el motivo de la diferencia de "${r.descripcion}"` };
-      renglones.push({ detalleId: r.detalleId, cantidadEntregada: aCentavos(cantidad) / 100, motivo });
+      renglones.push({ detalleId: r.detalleId, cantidadEntregada: milesimas(cantidad) / 1000, motivo });
     }
     if (!hayDiferencia) {
       return { ok: false, error: "Un entregado parcial necesita al menos un renglón con diferencia: marcalo como entregado" };

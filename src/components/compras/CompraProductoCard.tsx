@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { Producto } from "@/lib/validations/producto.schema";
 import { Plus } from "lucide-react";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 const PLACEHOLDER_IMG = "/producto-placeholder.svg";
 
@@ -61,7 +62,7 @@ export function CompraProductoCard({
                 : "bg-emerald-50 text-emerald-600"
             }`}
           >
-            Stock: {stock}
+            Stock: {textoCantidad(Number(stock))}
           </span>
         </div>
         {/* Botón agregar overlay */}

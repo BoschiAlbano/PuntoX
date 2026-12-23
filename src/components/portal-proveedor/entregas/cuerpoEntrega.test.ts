@@ -171,3 +171,39 @@ describe("lineasPrecargadas (SPEC-PROV-009, D22)", () => {
     });
   });
 });
+
+describe("cantidades con 3 decimales (SPEC-STOCK-002, A7)", () => {
+  const QUESO: RenglonParada = { detalleId: 13, articuloId: 3, descripcion: "Queso", unidad: "Kilo", cantidadFacturada: 0.355 };
+  const parcial = (cantidad: string) =>
+    base({ resultado: "ENTREGADO_PARCIAL", renglones: [QUESO], lineas: { 13: { cantidad, motivo: "FALTANTE" } } });
+
+  it("0,355 de 0,355 no es una diferencia", () => {
+    expect(armarEntrega(parcial("0,355"))).toEqual({
+      ok: false,
+      error: "Un entregado parcial necesita al menos un renglón con diferencia: marcalo como entregado",
+    });
+  });
+
+  it("0,350 manda la diferencia", () => {
+    expect(armarEntrega(parcial("0,350"))).toMatchObject({
+      ok: true,
+      renglones: [{ detalleId: 13, cantidadEntregada: 0.35, motivo: "FALTANTE" }],
+    });
+  });
+
+  it("0,356 es más de lo facturado", () => {
+    expect(armarEntrega(parcial("0,356"))).toEqual({
+      ok: false,
+      error: 'De "Queso" no se puede entregar más de lo facturado',
+    });
+  });
+
+  it("precarga lo que contó la tienda si faltan 0,001", () => {
+    const contado = (cantidadRecibida: number) => ({
+      fecha: null,
+      renglones: [{ detalleId: 13, cantidadRecibida, motivo: null }],
+    });
+    expect(lineasPrecargadas([QUESO], contado(0.354))).toEqual({ 13: { cantidad: "0.354", motivo: "" } });
+    expect(lineasPrecargadas([QUESO], contado(0.355))).toEqual({});
+  });
+});

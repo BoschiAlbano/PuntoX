@@ -16,6 +16,7 @@ import { handleError } from "@/lib/errors/handler";
 import { assertCodigosLibres } from "@/lib/productos/codigos";
 import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { comprometido } from "@/lib/stock/disponible";
+import { combosPosibles, redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
 import { fotoDefault } from "@/utilities/fotoDefault";
 import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
@@ -241,7 +242,7 @@ export async function GET(req: NextRequest) {
           const compStock = item.Componente?.ArticuloStock?.[0]?.Stock ? Number(item.Componente.ArticuloStock[0].Stock) : 0;
           const req = Number(item.CantidadRequerida);
           if (req > 0) {
-            const possible = Math.floor(compStock / req);
+            const possible = combosPosibles(compStock, req);
             if (possible < minStock) {
               minStock = possible;
             }
@@ -558,10 +559,10 @@ async function controlarStockBajoComprometido(
     select: { Stock: true },
   });
   const actual = Number(fila?.Stock ?? 0);
-  const nuevo = params.delta === null ? params.stockNuevo : actual + params.delta;
+  const nuevo = params.delta === null ? params.stockNuevo : redondearCantidad(actual + params.delta);
   if (nuevo >= reservado || nuevo >= actual || params.confirmado) return;
 
-  const cuantas = reservado === 1 ? "1 reservada" : `${reservado} reservadas`;
+  const cuantas = reservado === 1 ? "1 reservada" : `${textoCantidad(reservado)} reservadas`;
   throw new AppErrorClass(
     ErrorCode.STOCK_BAJO_COMPROMETIDO,
     `Hay ${cuantas} para pedidos: el stock quedaría por debajo`,
@@ -647,7 +648,7 @@ export async function PATCH(req: NextRequest) {
           stockNuevo: validarProducto.Stock,
           delta:
             validarProducto.StockAnterior !== undefined
-              ? Math.round((validarProducto.Stock - validarProducto.StockAnterior) * 1000) / 1000
+              ? redondearCantidad(validarProducto.Stock - validarProducto.StockAnterior)
               : null,
           confirmado: confirmarBajoComprometido,
         });
@@ -854,7 +855,7 @@ export async function PATCH(req: NextRequest) {
         // Se redondea a 3 decimales (productos por peso) para no arrastrar ruido de punto flotante.
         const delta =
           validarProducto.StockAnterior !== undefined
-            ? Math.round((validarProducto.Stock - validarProducto.StockAnterior) * 1000) / 1000
+            ? redondearCantidad(validarProducto.Stock - validarProducto.StockAnterior)
             : null;
         const stockUpdate =
           delta === null

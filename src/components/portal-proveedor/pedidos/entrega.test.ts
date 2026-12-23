@@ -12,7 +12,14 @@ import {
   textoCobroResuelto,
   textoDePendiente,
 } from "./entrega";
-import { sePuedeAnularPedido, textoAccion, type EventoPedido } from "./tipos";
+import {
+  formatearCantidad,
+  renglonesConDiferencia,
+  sePuedeAnularPedido,
+  textoAccion,
+  type EventoPedido,
+  type RenglonPedido,
+} from "./tipos";
 
 let n = 0;
 const evento = (accion: string, extra: Partial<EventoPedido> = {}): EventoPedido => ({
@@ -163,5 +170,32 @@ describe("tipos de los estados nuevos", () => {
     expect(textoAccion("DIFERENCIA_INFORMADA")).toBe("Diferencia informada por la tienda");
     expect(textoAccion("ACEPTAR_DIFERENCIA")).toBe("Diferencia aceptada con NC");
     expect(textoAccion("RECHAZAR_DIFERENCIA")).toBe("Diferencia rechazada");
+  });
+});
+
+describe("cantidades a 3 decimales (SPEC-STOCK-002)", () => {
+  it("formatea hasta 3 decimales y no cambia el texto de las cantidades de hasta 2", () => {
+    expect([9.645, 9.5, 12, 0.355, 1500, 2.25].map(formatearCantidad)).toEqual([
+      "9,645",
+      "9,5",
+      "12",
+      "0,355",
+      "1500",
+      "2,25",
+    ]);
+  });
+
+  it("los renglones de una NC pendiente muestran los 3 decimales", () => {
+    expect(renglonesDeNcPendiente({ renglones: [{ descripcion: "Queso", cantidad: 0.355 }] })).toEqual([
+      "0,355 × Queso",
+    ]);
+  });
+
+  it("entregar completo no marca diferencia; contar 0,350 de 0,355 sí", () => {
+    const renglon = (cantidadRecibida: number) =>
+      ({ cantidadFacturada: 0.355, cantidadEntregada: 0.355, cantidadRecibida }) as RenglonPedido;
+    expect(renglonesConDiferencia([renglon(0.355)])).toEqual([]);
+    expect(renglonesConDiferencia([renglon(0.35)])).toHaveLength(1);
+    expect(renglonesConDiferencia([renglon(0.354)])).toHaveLength(1);
   });
 });

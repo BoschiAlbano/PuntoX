@@ -44,6 +44,7 @@ import {
 } from "@/lib/cuentaCorriente/movimientos";
 import { fechaADb, fechaDeDb } from "@/lib/reparto/contexto";
 import { textoDia } from "@/lib/reparto/fechaEntrega";
+import { milesimas } from "@/lib/stock/cantidad";
 import { nombreCliente } from "@/lib/vinculos/nombreCliente";
 
 /** Id que acepta Prisma para un `BigInt`. */
@@ -234,11 +235,9 @@ export interface FilaParaEntregar {
   }[];
 }
 
-/** Suma importes o cantidades en centavos para evitar errores de coma flotante. */
-function sumar(valores: Iterable<number | string | { toString(): string }>): number {
-  let centavos = 0;
-  for (const v of valores) centavos += Math.round(Number(v) * 100);
-  return centavos / 100;
+/** Suma cantidades en milésimas para evitar errores de coma flotante. */
+function sumarCantidades(valores: number[]): number {
+  return valores.reduce((suma, v) => suma + milesimas(v), 0) / 1000;
 }
 
 /**
@@ -354,7 +353,7 @@ export async function listarParaEntregar(
           : null,
       cliente: ubicacion.cliente,
       direccion: ubicacion.direccion,
-      bultos: sumar(p.Detalles.map((d) => Number(d.CantidadFacturada))),
+      bultos: sumarCantidades(p.Detalles.map((d) => Number(d.CantidadFacturada))),
       renglones: p.Detalles.map((d) => ({
         detalleId: Number(d.Id),
         articuloId: Number(d.ArticuloId),

@@ -186,6 +186,20 @@ describe("GET /api/productos: CantidadReservada (SPEC-PROV-005 T12)", () => {
     expect(select.select.ArticuloStock.select.CantidadReservada).toBe(true);
   });
 
+  it("un combo con 0,2 kg por unidad alcanza para 3 con 0,6 kg (SPEC-STOCK-002 A5)", async () => {
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      {
+        ...filaStock({}),
+        EsCombo: true,
+        ArticulosCombo: [
+          { ComponenteId: 9n, CantidadRequerida: "0.2", Componente: { ArticuloStock: [{ Stock: "0.6" }] } },
+        ],
+      },
+    ] as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/productos?limit=20"));
+    expect((await res.json()).data[0].Stock).toBe(3);
+  });
+
   it("sin reservas (o sin fila de stock) devuelve 0", async () => {
     vi.mocked(prisma.articulo.findMany).mockResolvedValue([
       filaStock({ CantidadReservada: 0 }),
@@ -564,6 +578,19 @@ describe("PATCH /api/productos: stock por diferencia (INV-02, A22, A23)", () => 
     expect(upsert.mock.calls[0][0].update.Stock).toEqual({ increment: 0.2 });
   });
 
+  it("gramos (SPEC-STOCK-002 A4): 10 -> 9.645 y sumar 1.540 llegan exactos", async () => {
+    await patch({ Stock: 9.645, StockAnterior: 10, StockMinimo: 0.125 });
+    expect(upsert.mock.calls[0][0].update).toMatchObject({ Stock: { increment: -0.355 }, StockMinimo: 0.125 });
+    await patch({ Stock: 9.645 + 1.54, StockAnterior: 9.645 });
+    expect(upsert.mock.calls[1][0].update.Stock).toEqual({ increment: 1.54 });
+  });
+
+  it("más de 3 decimales se redondea sin error (SPEC-STOCK-002 D8)", async () => {
+    const res = await patch({ Stock: 1.23456 });
+    expect(res.status).toBe(201);
+    expect(upsert.mock.calls[0][0].update.Stock).toBe(1.235);
+  });
+
   it("diferencia 0: el update no lleva Stock (no pisa ventas hechas mientras tanto)", async () => {
     await patch({ Stock: 10, StockAnterior: 10 });
     const arg = upsert.mock.calls[0][0];
@@ -794,6 +821,12 @@ describe("PATCH /api/productos: stock por debajo de lo comprometido (PROV-005 D1
     const res = await patch({ Stock: 5, StockAnterior: 10, confirmarBajoComprometido: true });
     expect(res.status).toBe(201);
     expect(upsert.mock.calls[0][0].update.Stock).toEqual({ increment: -5 });
+  });
+
+  it("baja justo hasta lo reservado con decimales: no pregunta (0.3 - 0.2 = 0.1)", async () => {
+    conStock(0.3, 0.1);
+    const res = await patch({ Stock: 0.1, StockAnterior: 0.3 });
+    expect(res.status).toBe(201);
   });
 
   it("baja justo hasta lo reservado: no pregunta", async () => {

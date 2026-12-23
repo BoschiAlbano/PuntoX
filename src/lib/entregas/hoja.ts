@@ -20,6 +20,7 @@ import { createError } from "@/lib/errors/types";
 import { numeroDeLaFactura, SELECT_COMPROBANTE_PEDIDO, tipoDeLaFactura } from "@/lib/pedidos/facturaDelPedido";
 import { formatearNumeroPedido } from "@/lib/pedidos/numero";
 import { fechaDeDb } from "@/lib/reparto/contexto";
+import { milesimas } from "@/lib/stock/cantidad";
 import { montosACobrar, SELECT_ENTREGA_CLIENTE, ubicacionDeEntrega } from "./carga";
 
 /** Id que acepta Prisma para un `BigInt`. */
@@ -232,15 +233,15 @@ export async function datosHojaDeCarga(
     })),
   );
 
-  // Total por artículo, en centavos para no arrastrar errores de coma flotante
-  const articulos = new Map<string, ArticuloDeLaHoja & { centavos: number }>();
+  // Total por artículo, en milésimas para no arrastrar errores de coma flotante
+  const articulos = new Map<string, ArticuloDeLaHoja & { enMilesimas: number }>();
   for (const { Pedido: pedido } of reparto.Paradas) {
     for (const d of pedido.Detalles) {
       const clave = d.ArticuloId.toString();
-      const centavos = Math.round(Number(d.CantidadFacturada) * 100);
+      const enMilesimas = milesimas(Number(d.CantidadFacturada));
       const existente = articulos.get(clave);
       if (existente) {
-        existente.centavos += centavos;
+        existente.enMilesimas += enMilesimas;
       } else {
         articulos.set(clave, {
           articuloId: Number(d.ArticuloId),
@@ -250,13 +251,13 @@ export async function datosHojaDeCarga(
           ubicacion: textoONull(d.Articulo.Ubicacion),
           unidad: d.NombreUnidadVentaSnapshot,
           cantidad: 0,
-          centavos,
+          enMilesimas,
         });
       }
     }
   }
   const totalPorArticulo: ArticuloDeLaHoja[] = [...articulos.values()]
-    .map(({ centavos, ...a }) => ({ ...a, cantidad: centavos / 100 }))
+    .map(({ enMilesimas, ...a }) => ({ ...a, cantidad: enMilesimas / 1000 }))
     .sort((a, b) =>
       orden === "rubro"
         ? compararTexto(a.rubro, b.rubro) || compararTexto(a.descripcion, b.descripcion)
@@ -294,7 +295,7 @@ export async function datosHojaDeCarga(
             tipo: tipoDeLaFactura(p.ComprobanteVenta),
           }
         : null,
-      bultos: Math.round(p.Detalles.reduce((s, d) => s + Math.round(Number(d.CantidadFacturada) * 100), 0)) / 100,
+      bultos: p.Detalles.reduce((s, d) => s + milesimas(Number(d.CantidadFacturada)), 0) / 1000,
       renglones: p.Detalles.map((d) => ({
         detalleId: Number(d.Id),
         articuloId: Number(d.ArticuloId),

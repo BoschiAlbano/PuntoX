@@ -16,4 +16,9 @@ describe("isLowStock", () => {
   it("no marca como bajo stock cuando hay stock por encima del mínimo", () => {
     expect(isLowStock(11, 10)).toBe(false);
   });
+
+  it("distingue un gramo (SPEC-STOCK-002 A9)", () => {
+    expect(isLowStock("0.125", "0.125")).toBe(true);
+    expect(isLowStock("0.126", "0.125")).toBe(false);
+  });
 });

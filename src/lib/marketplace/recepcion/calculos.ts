@@ -4,12 +4,13 @@
  * costo (D17), validación de lo recibido (R8, D22) y diferencia informable (D10).
  *
  * Funciones puras, sin base de datos: reciben los datos ya leídos (ver `lectura.ts`). Todo pasa
- * por `Number()` y se redondea a centavos; las cantidades, a 2 decimales (`ArticuloStock.Stock`
- * es `Decimal(18, 2)`).
+ * por `Number()` y se redondea a centavos; las cantidades, a 3 decimales (`ArticuloStock.Stock`
+ * es `Decimal(18, 3)`).
  */
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { formatearPesos } from "@/lib/pedidos/numero";
 import { redondear2 } from "../importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 
 // ---------------------------------------------------------------------------
 // Constantes
@@ -93,15 +94,15 @@ export function resolverAsociacion(params: {
 
 /**
  * D4: el factor que se sugiere. El de la asociación guardada; si no hay, las unidades por bulto de
- * la foto del renglón (mayor que 0, a 2 decimales); si no, 1.
+ * la foto del renglón (mayor que 0, a 3 decimales); si no, 1.
  */
 export function factorSugerido(params: {
   factorAsociacion?: number | null;
   unidadesPorBulto?: number | null;
 }): number {
   const guardado = numero(params.factorAsociacion);
-  if (guardado > 0) return redondear2(guardado);
-  const bulto = redondear2(numero(params.unidadesPorBulto));
+  if (guardado > 0) return redondearCantidad(guardado);
+  const bulto = redondearCantidad(numero(params.unidadesPorBulto));
   return bulto > 0 ? bulto : 1;
 }
 
@@ -120,9 +121,9 @@ export function costoPorUnidad(params: {
   return redondear2(numero(params.subtotalFacturado) / cantidad / factor);
 }
 
-/** R2: las unidades de la tienda que entran al stock = recibido × factor (a 2 decimales). */
+/** R2: las unidades de la tienda que entran al stock = recibido × factor (a 3 decimales). */
 export function unidadesQueEntran(cantidadRecibida: number, factor: number): number {
-  return redondear2(numero(cantidadRecibida) * numero(factor));
+  return redondearCantidad(numero(cantidadRecibida) * numero(factor));
 }
 
 // ---------------------------------------------------------------------------
@@ -368,14 +369,14 @@ export function validarRecibido(params: {
   }
 
   const enReparto = params.estadoPedido === "EN_REPARTO";
-  const tope = redondear2(
+  const tope = redondearCantidad(
     enReparto
       ? numero(params.cantidadFacturada)
       : params.cantidadEntregada != null
         ? numero(params.cantidadEntregada)
         : numero(params.cantidadFacturada),
   );
-  const recibidoRedondeado = redondear2(recibido);
+  const recibidoRedondeado = redondearCantidad(recibido);
   if (recibidoRedondeado > tope) {
     return {
       ok: false,
@@ -384,7 +385,7 @@ export function validarRecibido(params: {
     };
   }
 
-  const faltante = redondear2(tope - recibidoRedondeado);
+  const faltante = redondearCantidad(tope - recibidoRedondeado);
   if (faltante <= 0) return { ok: true, tope, faltante: 0, tipo: "COMPLETO" };
 
   if (!params.motivo) {
@@ -431,7 +432,7 @@ export function cantidadCubiertaPorNc(params: {
   for (const p of params.porEmitir) {
     for (const r of p.renglones) if (r.articuloId === params.articuloId) cubierto += numero(r.cantidad);
   }
-  return redondear2(Math.min(cubierto, facturada));
+  return redondearCantidad(Math.min(cubierto, facturada));
 }
 
 /**
@@ -450,5 +451,5 @@ export function cantidadDiferencia(params: {
   if (params.estadoPedido === "EN_REPARTO") return 0;
   const diferencia =
     numero(params.cantidadFacturada) - numero(params.cubiertoPorNc) - numero(params.cantidadRecibida);
-  return Math.max(redondear2(diferencia), 0);
+  return Math.max(redondearCantidad(diferencia), 0);
 }

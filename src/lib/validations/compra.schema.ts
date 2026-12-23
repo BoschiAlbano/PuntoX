@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 
 export const detalleCompraSchema = z.object({
   articuloId: z.number().int().positive(),
   codigo: z.string(),
   descripcion: z.string(),
-  cantidad: z.number().positive(),
+  cantidad: z.number().overwrite(redondearCantidad).positive(),
   costoUnitario: z.number().nonnegative(),
   subtotal: z.number().nonnegative(),
   preciosListaActualizados: z.array(z.object({

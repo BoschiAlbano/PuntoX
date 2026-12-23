@@ -1264,3 +1264,104 @@ describe("entregarEnLocal", () => {
     await expect(entregarEnLocal({ ...local, resultado: "ENTREGADO" })).rejects.toMatchObject({ statusCode: 404 });
   });
 });
+
+describe("cantidades con 3 decimales (SPEC-STOCK-002, A7)", () => {
+  /** Un pedido con 0,355 kg facturados. */
+  const porPeso = (extra: Record<string, unknown> = {}) =>
+    pedido({
+      Detalles: [
+        {
+          Id: 100n,
+          ArticuloId: 200n,
+          DescripcionSnapshot: "Queso",
+          NombreUnidadVentaSnapshot: "Kilo",
+          CantidadFacturada: "0.355",
+        },
+      ],
+      ...extra,
+    });
+  const origenPorPeso = () => {
+    const o = origen();
+    return { ...o, DetalleComprobante: [{ ...o.DetalleComprobante[0], Cantidad: "0.355" }] };
+  };
+  const parcial = (cantidadEntregada: number) => ({
+    ...base,
+    resultado: "ENTREGADO_PARCIAL" as const,
+    renglones: [{ detalleId: 100n, cantidadEntregada, motivo: "ROTURA" as const }],
+  });
+  const recepcion = (cantidadRecibida: number) =>
+    vi.fn().mockResolvedValue({
+      fecha: null,
+      renglones: [{ detalleId: 100n, cantidadRecibida, motivo: "FALTANTE" }],
+    });
+
+  beforeEach(() => {
+    h.tx.pedidoB2B.findFirst.mockResolvedValue(porPeso());
+    h.tx.comprobante.findFirst.mockResolvedValue(origenPorPeso());
+  });
+
+  it("entregar completo no marca diferencia", async () => {
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO" }, { recepcionDeLaTienda: recepcion(0.355) });
+    expect(h.tx.detallePedidoB2B.update).toHaveBeenCalledWith({
+      where: { Id: 100n },
+      data: { CantidadEntregada: 0.355, MotivoDiferencia: null },
+    });
+    expect(h.acreditar).not.toHaveBeenCalled();
+    expect(evento("DIFERENCIA_INFORMADA")).toBeUndefined();
+    expect(r.estadoPedido).toBe("ENTREGADO");
+  });
+
+  it("entregar 0,350 acredita y da de baja 0,005", async () => {
+    await marcarParada(parcial(0.35));
+    expect(h.tx.detallePedidoB2B.update).toHaveBeenCalledWith({
+      where: { Id: 100n },
+      data: { CantidadEntregada: 0.35, MotivoDiferencia: "ROTURA" },
+    });
+    expect(h.acreditar).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ items: [{ detalleId: 900, cantidad: 0.005 }] }),
+    );
+    expect(h.registrarBaja).toHaveBeenCalledWith(h.tx, expect.objectContaining({ cantidad: 0.005 }));
+  });
+
+  it("sin la caja, la NC por emitir guarda 0,005", async () => {
+    h.exigirCaja.mockRejectedValue(createError.conflict("No hay una caja abierta en esta sucursal"));
+    await marcarParada(parcial(0.35));
+    expect(h.tx.pendienteCaja.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        Tipo: "NC_POR_EMITIR",
+        Datos: expect.objectContaining({
+          renglones: [
+            expect.objectContaining({ cantidadFacturada: 0.355, cantidadEntregada: 0.35, cantidad: 0.005 }),
+          ],
+        }),
+      }),
+      select: { Id: true },
+    });
+  });
+
+  it("no se entrega 0,001 más de lo facturado", async () => {
+    await expect(marcarParada(parcial(0.356))).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it("la tienda contó 0,350 de lo entregado completo: queda informada la diferencia", async () => {
+    await marcarParada({ ...base, resultado: "ENTREGADO" }, { recepcionDeLaTienda: recepcion(0.35) });
+    expect(evento("DIFERENCIA_INFORMADA")?.Detalle).toContain("0.005");
+  });
+
+  it("en el local, entregar 0,350 también acredita 0,005", async () => {
+    h.tx.pedidoB2B.findFirst.mockResolvedValue(porPeso({ Estado: "FACTURADO", RepartoId: null }));
+    await entregarEnLocal({
+      tenantId: TENANT,
+      usuarioId: USUARIO,
+      pedidoId: 10n,
+      resultado: "ENTREGADO_PARCIAL",
+      renglones: [{ detalleId: 100n, cantidadEntregada: 0.35, motivo: "ROTURA" }],
+    });
+    expect(h.acreditar).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ items: [{ detalleId: 900, cantidad: 0.005 }] }),
+    );
+    expect(h.registrarBaja).toHaveBeenCalledWith(h.tx, expect.objectContaining({ cantidad: 0.005 }));
+  });
+});

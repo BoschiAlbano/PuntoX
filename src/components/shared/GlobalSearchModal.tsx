@@ -33,6 +33,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useUserStore } from "@/store/useUserStore";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -367,7 +368,7 @@ export default function GlobalSearchModal({
         id: `prod-${p.Id}`,
         type: "product",
         title: p.Descripcion,
-        subtitle: `Cód: ${p.Codigo || p.CodigoBarra} • Stock: ${p.Stock}`,
+        subtitle: `Cód: ${p.Codigo || p.CodigoBarra} • Stock: ${textoCantidad(Number(p.Stock ?? 0))}`,
         icon: Package,
         data: p,
       }));

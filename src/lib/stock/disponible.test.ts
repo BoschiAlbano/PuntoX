@@ -265,6 +265,64 @@ describe("liberar", () => {
   });
 });
 
+describe("cantidades con 3 decimales (SPEC-STOCK-002, R2)", () => {
+  it("disponible: 1 - 0,355 = 0,645, sin error de coma flotante", () => {
+    expect(disponible({ Stock: "1.000", CantidadReservada: "0.355" })).toBe(0.645);
+    expect(disponible({ Stock: "10.000", CantidadReservada: "0.355" })).toBe(9.645);
+    expect(disponible({ Stock: "0.300", CantidadReservada: "0.299" })).toBe(0.001);
+  });
+
+  it("disponibleParaVenta da 0,645 y suma la reserva propia a 3 decimales (A8)", async () => {
+    const db = {
+      articulo: {
+        findMany: vi.fn().mockResolvedValue([
+          { Id: 1n, DescuentaStock: true, PermiteStockNegativo: false },
+        ]),
+      },
+      articuloStock: {
+        findMany: vi.fn().mockResolvedValue([
+          { ArticuloId: 1n, Stock: "1.000", CantidadReservada: "0.355" },
+        ]),
+      },
+    } as unknown as DbStock;
+    const params = { tenantId: 7, sucursalId: 3, articuloIds: [1] };
+
+    const sin = await disponibleParaVenta(db, params);
+    expect(sin.get(1)).toMatchObject({ stock: 1, reservado: 0.355, disponible: 0.645 });
+    const con = await disponibleParaVenta(db, {
+      ...params,
+      reservaPropia: new Map([[1, 0.355]]),
+    });
+    expect(con.get(1)?.disponible).toBe(1);
+  });
+
+  it("reservar y liberar 0,355 usan la misma cantidad: la reserva vuelve a 0", async () => {
+    const { tx, executeRaw } = armarTx({});
+    const r = await reservar(tx, { ...base, cantidad: 0.355 });
+    await liberar(tx, { ...base, cantidad: r.reservado });
+
+    expect(r).toEqual({ alcanzo: true, reservado: 0.355 });
+    expect(valores(executeRaw.mock.calls[0])).toEqual([0.355, 7n, 11n, 3n, 0.355]);
+    expect(valores(executeRaw.mock.calls[1])).toEqual([0.355, 7n, 11n, 3n]);
+  });
+
+  it("reservarHasta pide y devuelve 3 decimales", async () => {
+    const { tx, queryRaw } = armarTx({ reservado: "0.354" });
+    expect(await reservarHasta(tx, { ...base, cantidad: 0.355 })).toBe(0.354);
+    expect(valores(queryRaw.mock.calls[0])).toEqual([0.355, 7n, 11n, 3n]);
+  });
+
+  it("una cantidad que redondea a 0 no reserva ni libera", async () => {
+    const { tx, executeRaw, queryRaw } = armarTx({});
+    const chica = { ...base, cantidad: 0.0004 };
+    expect(await reservar(tx, chica)).toEqual({ alcanzo: true, reservado: 0 });
+    expect(await reservarHasta(tx, chica)).toBe(0);
+    await liberar(tx, chica);
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+});
+
 describe("comprometido", () => {
   it("devuelve lo reservado por artículo, filtrando por comercio y sucursal", async () => {
     const findMany = vi.fn().mockResolvedValue([

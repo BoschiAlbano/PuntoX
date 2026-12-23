@@ -179,6 +179,13 @@ describe("textos de la hoja", () => {
     expect(cantidadAr(1234.25)).toBe("1.234,25");
   });
 
+  it("cantidadAr: hasta 3 decimales, con separador de miles (SPEC-STOCK-002, A10)", () => {
+    expect(cantidadAr(9.645)).toBe("9,645");
+    expect(cantidadAr(9.5)).toBe("9,5");
+    expect(cantidadAr(12)).toBe("12");
+    expect(cantidadAr(1234.355)).toBe("1.234,355");
+  });
+
   it("textoCobro: cobrar, anticipado o pagado", () => {
     expect(textoCobro({ montoACobrar: 124630, condicionPago: "CONTRA_ENTREGA" })).toBe("Cobrar $124.630");
     expect(textoCobro({ montoACobrar: 5370.5, condicionPago: "CTA_CTE" })).toBe("Cobrar $5.370,50");

@@ -41,7 +41,7 @@ import {
 } from "@/lib/facturacion/respuestaFiscal";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { disponible } from "@/lib/stock/disponible";
-import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import {
   comprobanteDescuentaStock,
   errorClienteFacturaA,
@@ -309,7 +309,7 @@ export async function crearVenta({
     fila: Parameters<typeof disponible>[0],
     articuloId: number,
   ) =>
-    redondear2(
+    redondearCantidad(
       disponible(fila) + Math.max(opciones?.reservaPropia?.get(articuloId) ?? 0, 0),
     );
 
@@ -324,7 +324,8 @@ export async function crearVenta({
         if (!componente) continue;
 
         const compId = Number(componente.Id);
-        const reqQty = detalle.cantidad * Number(item.CantidadRequerida);
+        // Mismo redondeo que el descuento de `createBaseComprobante` (PD3)
+        const reqQty = redondearCantidad(detalle.cantidad * Number(item.CantidadRequerida));
         const fila = componente.ArticuloStock[0];
         const available = disponibleConReservaPropia(fila, compId);
 
@@ -340,12 +341,12 @@ export async function crearVenta({
         }
 
         const entry = stockRequerido.get(compId)!;
-        entry.required += reqQty;
+        entry.required = redondearCantidad(entry.required + reqQty);
         entry.comboNames.push(articulo.Descripcion);
       }
     } else {
       const artId = Number(articulo.Id);
-      const reqQty = detalle.cantidad;
+      const reqQty = redondearCantidad(detalle.cantidad);
       const fila = articulo.ArticuloStock[0];
       const available = disponibleConReservaPropia(fila, artId);
 
@@ -361,7 +362,7 @@ export async function crearVenta({
       }
 
       const entry = stockRequerido.get(artId)!;
-      entry.required += reqQty;
+      entry.required = redondearCantidad(entry.required + reqQty);
     }
   }
 

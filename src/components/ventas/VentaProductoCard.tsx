@@ -9,6 +9,7 @@ import {
   reservadasPos,
   textoReservadas,
 } from "@/lib/ventas/disponiblePos";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 const PLACEHOLDER_IMG = "/producto-placeholder.svg";
 
@@ -81,8 +82,8 @@ export function VentaProductoCard({
             }`}
           >
             {reservadas > 0
-              ? `Disponible: ${stock} (${textoReservadas(reservadas)})`
-              : `Stock: ${stock}`}
+              ? `Disponible: ${textoCantidad(stock)} (${textoReservadas(reservadas)})`
+              : `Stock: ${textoCantidad(stock)}`}
           </span>
         </div>
         {/* Botón agregar overlay */}

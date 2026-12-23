@@ -37,7 +37,7 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas y devolucion
 - **Entran directo**, sin pasar por el campo: las etiquetas de balanza (con peso o con precio, según Configuración › Ventas) y los artículos por unidad leídos con la cámara.
 - **Stock, límite y horario** se controlan al confirmar. Si algo falla, el artículo sigue en espera para corregir la cantidad.
 - **No se cobra** con un artículo en espera. Buscar otro desde el buscador lo reemplaza y avisa cuál se descartó.
-- **Redondeo** (`ventaStore`): cantidad a 3 decimales y subtotal del renglón a centavos.
+- **Redondeo** (`ventaStore`): cantidad a 3 decimales y subtotal del renglón a centavos. El servidor también redondea la cantidad a 3, y el control de stock y el descuento usan ese mismo número (en un combo, cantidad × requerido): el stock baja los gramos exactos ([SPEC-STOCK-002](../../Specs/stock-tres-decimales/spec.md)).
 
 ### Atajos de teclado
 

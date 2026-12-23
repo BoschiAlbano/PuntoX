@@ -803,3 +803,10 @@ describe("lanzarErrorDePedido", () => {
     }
   });
 });
+
+describe("evaluarRenglon con stock a 3 decimales (SPEC-STOCK-002)", () => {
+  it("lo que no hay queda a reponer con sus 3 decimales", () => {
+    const r = evaluarRenglon(entrada({ cantidad: 1, disponible: 0.645, permitePedirSinStock: true }));
+    expect(r).toEqual({ error: null, reservable: 0.645, aReponer: 0.355 });
+  });
+});

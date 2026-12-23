@@ -68,11 +68,13 @@ describe("calcularRenglon", () => {
     expect(calcularRenglon(r, { ...b, recibido: "" }).errorRecibido).toBe("Escribí lo que recibiste");
   });
 
-  it("el factor tiene que ser mayor que 0 y de hasta 2 decimales", () => {
+  it("el factor tiene que ser mayor que 0 y de hasta 3 decimales", () => {
     const r = renglonRecepcion();
     const b = borradorInicial(r);
     expect(calcularRenglon(r, { ...b, factor: "0" }).errorFactor).toBe("El factor tiene que ser mayor a 0");
-    expect(calcularRenglon(r, { ...b, factor: "1,234" }).errorFactor).toBe("El factor puede tener hasta 2 decimales");
+    expect(calcularRenglon(r, { ...b, factor: "4,5355" }).errorFactor).toBe("El factor puede tener hasta 3 decimales");
+    expect(calcularRenglon(r, { ...b, factor: "4,535" }).errorFactor).toBeNull();
+    expect(calcularRenglon(r, { ...b, factor: "1,1" }).errorFactor).toBeNull();
     expect(calcularRenglon(r, { ...b, factor: "0,5" }).errorFactor).toBeNull();
   });
 

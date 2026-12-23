@@ -323,3 +323,100 @@ describe("Devolución: caja (D13, sigue a su origen)", () => {
     expect(tx.detalleCaja.create).toHaveBeenCalledTimes(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Devolución de stock de un combo por NC y por Devolución (SPEC-STOCK-002, T05)
+// ---------------------------------------------------------------------------
+
+const comboDe = (componentes: [bigint, string][]) =>
+  articulo({
+    Descripcion: "Combo Kiosco",
+    EsCombo: true,
+    ArticulosCombo: componentes.map(([ComponenteId, CantidadRequerida]) => ({
+      ComponenteId,
+      CantidadRequerida,
+      Componente: { Descripcion: "Componente", PermiteStockNegativo: false },
+    })),
+  });
+
+const renglonCombo = (cantidad: number) => [
+  { articuloId: 10, codigo: "1", descripcion: "Combo Kiosco", cantidad, precio: 100, iva: 21, subtotal: cantidad * 100, costo: 0 },
+];
+
+const acreditaciones: [string, (tx: TransactionClient, cantidad: number) => Promise<unknown>][] = [
+  [
+    "nota de crédito",
+    (tx, cantidad) =>
+      createNotaCredito(
+        tx, datos(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO, { detalles: renglonCombo(cantidad) }),
+        TENANT, USUARIO, EMPLEADO, 4, CLIENTE, 0, 0, true, SUCURSAL, CAJA, ORIGEN,
+      ),
+  ],
+  [
+    "devolución",
+    (tx, cantidad) =>
+      devolver(tx, datos(TIPO_COMPROBANTE_VENTA.DEVOLUCION, { detalles: renglonCombo(cantidad) })),
+  ],
+];
+
+describe.each(acreditaciones)("%s de un combo: stock de los componentes", (_n, acreditar) => {
+  /** Por upsert: componente, lo que suma y con cuánto crearía la fila. */
+  const devuelto = (tx: ReturnType<typeof crearTx>) =>
+    (tx.articuloStock.upsert.mock.calls as unknown[][]).map((c) => {
+      const a = c[0] as {
+        where: { ArticuloId_SucursalId: { ArticuloId: bigint } };
+        update: { Stock: { increment: number } };
+        create: { Stock: number };
+      };
+      return [a.where.ArticuloId_SucursalId.ArticuloId, a.update.Stock.increment, a.create.Stock] as const;
+    });
+
+  it("con hasta 2 decimales suma cantidad x requerido de cada componente", async () => {
+    const tx = crearTx([comboDe([[60n, "0.35"], [61n, "2.00"]])]);
+    await acreditar(tx, 3);
+
+    const r = devuelto(tx);
+    expect(r.map(([id]) => id)).toEqual([60n, 61n]);
+    expect(r[0][1]).toBeCloseTo(1.05, 9);
+    expect(r[0][2]).toBeCloseTo(1.05, 9);
+    expect(r[1].slice(1)).toEqual([6, 6]);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+});
+
+describe("venta y acreditación con 3 decimales (SPEC-STOCK-002, A1 y A5)", () => {
+  /** Cantidad que viaja en cada `UPDATE` condicional de la venta. */
+  const descontado = (tx: ReturnType<typeof crearTx>) =>
+    (tx.$executeRaw.mock.calls as unknown[][]).map((c) => c[1]);
+  const vender = (tx: TransactionClient, detalles: ReturnType<typeof renglonCombo>) =>
+    createFacturaB(
+      tx, datos(TIPO_COMPROBANTE_VENTA.FACTURA_B, { detalles }),
+      TENANT, USUARIO, EMPLEADO, 5, CLIENTE, 0, 0, true, SUCURSAL, CAJA,
+    );
+  const incrementos = (tx: ReturnType<typeof crearTx>) =>
+    (tx.articuloStock.upsert.mock.calls as unknown[][]).map(
+      (c) => (c[0] as { update: { Stock: { increment: number } } }).update.Stock.increment,
+    );
+
+  it.each(acreditaciones)("%s: un renglón de 0,355 baja y vuelve 0,355", async (_n, acreditar) => {
+    const venta = crearTx([articulo()]);
+    await vender(venta, renglonCombo(0.355));
+    const credito = crearTx([articulo()]);
+    await acreditar(credito, 0.355);
+
+    expect(descontado(venta)).toEqual([0.355]);
+    expect(incrementos(credito)).toEqual([0.355]);
+  });
+
+  it.each(acreditaciones)("%s de un combo: devuelve lo mismo que bajó la venta", async (_n, acreditar) => {
+    const componentes = () => [comboDe([[60n, "0.100"], [61n, "0.355"]])];
+    const venta = crearTx(componentes());
+    await vender(venta, renglonCombo(3));
+    const credito = crearTx(componentes());
+    await acreditar(credito, 3);
+
+    // 3 x 0,1 da 0.30000000000000004 sin redondear
+    expect(descontado(venta)).toEqual([0.3, 1.065]);
+    expect(incrementos(credito)).toEqual([0.3, 1.065]);
+  });
+});

@@ -5,6 +5,7 @@ import GenericCrud, {
   type BulkSelectionContext,
 } from "@/components/shared/GenericCrud";
 import { Producto } from "@/lib/validations/producto.schema";
+import { textoCantidad } from "@/lib/stock/cantidad";
 import { Chip, Skeleton, Tooltip } from "@heroui/react";
 import { productoListAdapter } from "@/lib/adapters/producto.adapter";
 import {
@@ -94,15 +95,15 @@ function ProductoPreviewContent({ item }: { item: Producto }) {
                 : "font-medium"
             }
           >
-            {p?.Stock ?? 0} unidades
+            {textoCantidad(p?.Stock ?? 0)} unidades
           </p>
           <p className="text-slate-400 text-xs">
-            Mínimo: {p?.StockMinimo ?? 0}
+            Mínimo: {textoCantidad(p?.StockMinimo ?? 0)}
             {p?.SucursalNombre && ` · ${p.SucursalNombre}`}
           </p>
           {(item.CantidadReservada ?? 0) > 0 && (
             <p className="text-amber-600 text-xs font-medium">
-              Reservado por pedidos: {item.CantidadReservada}
+              Reservado por pedidos: {textoCantidad(item.CantidadReservada ?? 0)}
             </p>
           )}
         </div>
@@ -341,7 +342,7 @@ export default function ProductoCRUD() {
 
     addToast({
       title: "Stock actualizado",
-      description: `Se agregó ${qty} al stock. Nuevo total: ${newStock}`,
+      description: `Se agregó ${textoCantidad(qty)} al stock. Nuevo total: ${textoCantidad(newStock)}`,
       color: "success",
     });
   };
@@ -531,8 +532,6 @@ export default function ProductoCRUD() {
               const stock = item.Stock ?? 0;
               const stockMinimo = item.StockMinimo ?? 0;
               const isLowStock = stockMinimo > 0 && stock <= stockMinimo;
-              const fmt = (v: number) => parseFloat(v.toFixed(3)).toString();
-
               return (
                 <div className="flex flex-col gap-0.5 min-w-[80px]">
                   <Tooltip
@@ -540,11 +539,11 @@ export default function ProductoCRUD() {
                       <div className="text-xs px-1 py-0.5">
                         <p>
                           <span className="text-slate-400">Mínimo:</span>{" "}
-                          {fmt(stockMinimo)}
+                          {textoCantidad(stockMinimo)}
                         </p>
                         <p>
                           <span className="text-slate-400">Actual:</span>{" "}
-                          {fmt(stock)}
+                          {textoCantidad(stock)}
                         </p>
                       </div>
                     }
@@ -562,7 +561,7 @@ export default function ProductoCRUD() {
                           : "font-medium text-gray-700 cursor-default"
                       }
                     >
-                      {fmt(stockMinimo)} / {fmt(stock)}
+                      {textoCantidad(stockMinimo)} / {textoCantidad(stock)}
                     </span>
                   </Tooltip>
                   {(item.CantidadReservada ?? 0) > 0 && (
@@ -570,7 +569,7 @@ export default function ProductoCRUD() {
                       className="text-[10px] font-semibold text-amber-600"
                       title="Reservado por pedidos de clientes"
                     >
-                      Reservado: {fmt(item.CantidadReservada ?? 0)}
+                      Reservado: {textoCantidad(item.CantidadReservada ?? 0)}
                     </span>
                   )}
                   {item.SucursalNombre && (

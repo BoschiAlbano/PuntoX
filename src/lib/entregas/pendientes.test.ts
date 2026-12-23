@@ -693,3 +693,30 @@ describe("resolverPendiente — NC por emitir de una diferencia (SPEC-PROV-009 D
     expect(h.tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe("resolverPendiente — cantidades con 3 decimales (SPEC-STOCK-002)", () => {
+  it("la NC por emitir de 0,005 acredita y da de baja 0,005", async () => {
+    const nc = datosNc();
+    h.tx.pendienteCaja.findFirst.mockResolvedValue(
+      pendienteNc({
+        Datos: {
+          ...nc,
+          renglones: [{ ...nc.renglones[0], cantidadFacturada: 0.355, cantidadEntregada: 0.35, cantidad: 0.005 }],
+        },
+      }),
+    );
+    const o = origen();
+    h.tx.comprobante.findFirst.mockResolvedValue({
+      ...o,
+      DetalleComprobante: [{ ...o.DetalleComprobante[0], Cantidad: "0.355" }],
+    });
+
+    await resolverPendiente(base);
+
+    expect(h.acreditar).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ items: [{ detalleId: 900, cantidad: 0.005 }] }),
+    );
+    expect(h.registrarBaja).toHaveBeenCalledWith(h.tx, expect.objectContaining({ cantidad: 0.005 }));
+  });
+});

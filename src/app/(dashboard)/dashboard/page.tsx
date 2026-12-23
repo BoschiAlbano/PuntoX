@@ -23,6 +23,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { InstalarAppAviso } from "@/components/pwa/InstalarAppAviso";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 export default function DashboardPage() {
   // Modal "Alertas de Inventario Crítico": lo abre la tarjeta "Alertas"
@@ -559,7 +560,7 @@ export default function DashboardPage() {
                               </td>
                               <td className="py-3 px-4 text-center">
                                 <span className="text-[13px] font-semibold text-slate-500">
-                                  {item.minStock}
+                                  {textoCantidad(Number(item.minStock))}
                                 </span>
                               </td>
                               <td className="py-3 px-4 text-right">
@@ -570,7 +571,7 @@ export default function DashboardPage() {
                                       : "bg-orange-50 text-orange-600 border border-orange-100"
                                   }`}
                                 >
-                                  {item.stock}{" "}
+                                  {textoCantidad(Number(item.stock))}{" "}
                                   {item.stock <= 0 ? "(Agotado)" : ""}
                                 </span>
                               </td>

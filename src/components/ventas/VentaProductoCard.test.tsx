@@ -77,3 +77,24 @@ describe("VentaProductoCard: stock y reservas", () => {
     expect(onAdd).toHaveBeenCalledWith(item);
   });
 });
+
+describe("VentaProductoCard: cantidades a 3 decimales (SPEC-STOCK-002 D6)", () => {
+  it.each([
+    [9.645, "Stock: 9,645"],
+    [9.5, "Stock: 9,5"],
+    [12, "Stock: 12"],
+  ])("muestra %s como '%s'", (Stock, texto) => {
+    render(<VentaProductoCard item={{ ...base, Stock }} onAdd={vi.fn()} />);
+    expect(screen.getByText(texto)).toBeInTheDocument();
+  });
+
+  it("el disponible con reservas también lleva coma", () => {
+    render(
+      <VentaProductoCard
+        item={{ ...base, Stock: 1, CantidadReservada: 0.355, Disponible: 0.645 }}
+        onAdd={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Disponible: 0,645 (0,355 reservadas)")).toBeInTheDocument();
+  });
+});

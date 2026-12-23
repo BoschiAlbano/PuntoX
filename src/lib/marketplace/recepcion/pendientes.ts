@@ -26,6 +26,7 @@ import { createError } from "@/lib/errors/types";
 import { formatearPesos } from "@/lib/pedidos/numero";
 import { resolverProveedorLocal } from "@/lib/vinculos/proveedorLocal";
 import { redondear2 } from "../importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { repartirTotal } from "./calculos";
 import {
   leerObservacionesNcDelPedido,
@@ -473,7 +474,7 @@ export async function registrarNcPendiente(params: RegistrarNcPendienteParams) {
         const asociacion = asociaciones.find((a) => Number(a.ArticuloProveedorId) === r.articuloId)!;
         return {
           articuloId: asociacion.ArticuloId,
-          cantidad: redondear2(r.cantidad * Number(asociacion.Factor)),
+          cantidad: redondearCantidad(r.cantidad * Number(asociacion.Factor)),
           subtotal: montos[i],
         };
       });

@@ -15,6 +15,7 @@ import {
   type AvisoCosto,
 } from "@/lib/marketplace/recepcion/calculos";
 import { precioDeLista } from "@/lib/marketplace/recepcion/comun";
+import { milesimas, redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
 import type {
   AccionRecepcion,
   ArticuloElegido,
@@ -60,13 +61,13 @@ export function leerNumero(texto: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Un número para mostrar en un campo: sin ceros de más ("12", "2,5"). */
+/** Un importe o porcentaje para mostrar en un campo: sin ceros de más ("12", "2,5"). */
 export function numeroATexto(valor: number): string {
   return String(redondear2(valor)).replace(".", ",");
 }
 
-/** Unidades o cantidades para leer: "36", "2,5". */
-export const textoCantidad = (valor: number): string => numeroATexto(valor);
+/** Unidades, cantidades y factores: hasta 3 decimales ("36", "2,5", "0,355"). */
+export { textoCantidad };
 
 /** "Caja x 12" (o solo "Caja" si es una unidad). */
 export function textoUnidadVenta(unidadVenta: { nombre: string; unidades: number }): string {
@@ -100,8 +101,8 @@ export function borradorInicial(renglon: RenglonRecepcionDto): BorradorRenglon {
         }
       : null,
     origen: articulo ? renglon.asociacion : "SIN_ASOCIAR",
-    factor: numeroATexto(renglon.factor),
-    recibido: numeroATexto(renglon.recibido),
+    factor: textoCantidad(renglon.factor),
+    recibido: textoCantidad(renglon.recibido),
     motivo: (renglon.motivo as MotivoRecepcion | null) ?? "",
     comentario: renglon.comentario ?? "",
     porcentajes: {},
@@ -156,15 +157,15 @@ export interface CalculoRenglon {
   textoErrores: string[];
 }
 
-/** D4: número mayor que 0, con hasta 2 decimales. */
+/** D4: número mayor que 0, con hasta 3 decimales (SPEC-STOCK-002, D9). */
 function validarFactorEscrito(texto: string): { valor: number | null; error: string | null } {
   const n = leerNumero(texto);
   if (n === null) return { valor: null, error: "Escribí el factor" };
   if (n <= 0) return { valor: null, error: "El factor tiene que ser mayor a 0" };
-  if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) {
-    return { valor: null, error: "El factor puede tener hasta 2 decimales" };
+  if (Math.abs(n * 1000 - milesimas(n)) > 1e-6) {
+    return { valor: null, error: "El factor puede tener hasta 3 decimales" };
   }
-  return { valor: redondear2(n), error: null };
+  return { valor: redondearCantidad(n), error: null };
 }
 
 /**
@@ -181,9 +182,9 @@ export function calcularRenglon(renglon: RenglonRecepcionDto, borrador: Borrador
   let errorRecibido: string | null = null;
   if (recibidoEscrito === null) errorRecibido = "Escribí lo que recibiste";
   else if (recibidoEscrito < 0) errorRecibido = "Lo recibido no puede ser negativo";
-  else if (redondear2(recibidoEscrito) > renglon.tope) {
+  else if (redondearCantidad(recibidoEscrito) > renglon.tope) {
     errorRecibido = `No podés recibir más de ${textoCantidad(renglon.tope)}`;
-  } else recibido = redondear2(recibidoEscrito);
+  } else recibido = redondearCantidad(recibidoEscrito);
 
   const pideMotivo = recibido !== null && recibido < renglon.tope;
   const faltaMotivo = pideMotivo && borrador.motivo === "";
@@ -274,7 +275,7 @@ export function resumirRecepcion(
   return {
     renglones: renglones.length,
     sinAsociar: lista.filter((c) => c.sinAsociar).length,
-    unidadesQueEntran: redondear2(lista.reduce((s, c) => s + c.unidades, 0)),
+    unidadesQueEntran: redondearCantidad(lista.reduce((s, c) => s + c.unidades, 0)),
     suben: lista.filter((c) => c.avisoCosto?.tipo === "SUBE").length,
     bajan: lista.filter((c) => c.avisoCosto?.tipo === "BAJA").length,
     preciosDistintos: renglones.filter((r) => r.avisoPrecio !== null).length,

@@ -28,7 +28,7 @@ import { crearCompra, type DatosCompraParams } from "@/lib/compras/crearCompra";
 import { crearNotaCreditoProveedor } from "@/lib/compras/notaCreditoProveedor";
 import { createError } from "@/lib/errors/types";
 import { resolverProveedorLocal } from "@/lib/vinculos/proveedorLocal";
-import { redondear2 } from "../importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { repartirTotal, unidadesQueEntran, type MotivoRecepcion } from "./calculos";
 import {
   bloquearPedidoDeLaTienda,
@@ -192,7 +192,7 @@ function armarDatosCompra(
         articuloId: articulo.id,
         codigo: String(articulo.codigo),
         descripcion: articulo.descripcion,
-        cantidad: redondear2(item.facturado.cantidad * factor),
+        cantidad: redondearCantidad(item.facturado.cantidad * factor),
         costoUnitario: costo,
         subtotal: subtotales[i],
         preciosListaActualizados: preciosNuevosDeLista({
@@ -346,7 +346,7 @@ async function crearNotasCredito(
         }
         return {
           articuloId: asociado.articuloId,
-          cantidad: redondear2(r.cantidad * asociado.factor),
+          cantidad: redondearCantidad(r.cantidad * asociado.factor),
           subtotal: subtotales[i],
         };
       }),

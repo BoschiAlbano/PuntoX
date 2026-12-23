@@ -9,7 +9,7 @@
 import prisma from "@/DB/prisma";
 import type { Prisma } from "../../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
-import { redondear2 } from "../importes";
+import { milesimas, redondearCantidad } from "@/lib/stock/cantidad";
 
 /** Cliente de Prisma (o de una transacción) con lo que usan las asociaciones. */
 export type DbAsociaciones = Pick<
@@ -17,7 +17,7 @@ export type DbAsociaciones = Pick<
   "asociacionArticuloProveedor" | "articulo" | "detallePedidoB2B" | "proveedor"
 >;
 
-/** Factor máximo: evita desbordar el `Decimal(18, 2)` con un error de tipeo. */
+/** Factor máximo: evita desbordar el `Decimal(18, 3)` con un error de tipeo. */
 export const FACTOR_MAXIMO = 1_000_000;
 
 const LIMITE_MAXIMO = 100;
@@ -209,24 +209,24 @@ export interface ActualizarAsociacionParams {
   id: bigint | number;
   /** Artículo de la tienda al que se asocia. */
   articuloId?: bigint | number;
-  /** Unidades de la tienda por cada unidad del proveedor: mayor que 0, hasta 2 decimales. */
+  /** Unidades de la tienda por cada unidad del proveedor: mayor que 0, hasta 3 decimales. */
   factor?: number;
   /** Para correr dentro de una transacción; por defecto, el cliente de Prisma. */
   tx?: DbAsociaciones;
 }
 
-/** D4: mayor que 0, con hasta 2 decimales y sin pasarse del máximo. */
+/** D4: mayor que 0, con hasta 3 decimales y sin pasarse del máximo. */
 export function validarFactor(factor: number): number {
   if (!Number.isFinite(factor) || factor <= 0) {
     throw createError.validation("El factor tiene que ser un número mayor a cero");
   }
-  if (Math.abs(factor * 100 - Math.round(factor * 100)) > 1e-6) {
-    throw createError.validation("El factor admite hasta 2 decimales");
+  if (Math.abs(factor * 1000 - milesimas(factor)) > 1e-6) {
+    throw createError.validation("El factor admite hasta 3 decimales");
   }
   if (factor > FACTOR_MAXIMO) {
     throw createError.validation(`El factor no puede ser mayor a ${FACTOR_MAXIMO}`);
   }
-  return redondear2(factor);
+  return redondearCantidad(factor);
 }
 
 /**

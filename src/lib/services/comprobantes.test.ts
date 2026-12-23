@@ -85,6 +85,37 @@ describe("detalleComprobanteSchema", () => {
     });
     expect(r.success).toBe(false);
   });
+
+  it.each([
+    [0.355, 0.355],
+    [0.3554, 0.355],
+    [0.3555, 0.356],
+    [1.25, 1.25],
+  ])("redondea la cantidad %s a %s, sin tocar el subtotal (SPEC-STOCK-002, D8)", (cantidad, esperada) => {
+    const r = detalleComprobanteSchema.parse({
+      articuloId: 1,
+      codigo: "001",
+      descripcion: "Producto",
+      cantidad,
+      precio: 100,
+      iva: 21,
+      subtotal: 35.54,
+    });
+    expect(r).toMatchObject({ cantidad: esperada, subtotal: 35.54 });
+  });
+
+  it("rechaza una cantidad que redondea a 0", () => {
+    const r = detalleComprobanteSchema.safeParse({
+      articuloId: 1,
+      codigo: "001",
+      descripcion: "Producto",
+      cantidad: 0.0004,
+      precio: 100,
+      iva: 21,
+      subtotal: 0,
+    });
+    expect(r.success).toBe(false);
+  });
 });
 
 describe("createComprobanteBaseSchema", () => {

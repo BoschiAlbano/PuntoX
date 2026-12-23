@@ -32,6 +32,7 @@ import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import type { CreateComprobanteData } from "@/lib/services/comprobantes";
 import { correrFechaSiHaceFalta, fechaDeDb } from "@/lib/reparto/contexto";
@@ -238,11 +239,11 @@ function consolidarVenta(detalles: CreateComprobanteData["detalles"]) {
   for (const d of detalles) {
     const actual = porArticulo.get(d.articuloId);
     if (actual) {
-      actual.cantidad = redondear2(actual.cantidad + d.cantidad);
+      actual.cantidad = redondearCantidad(actual.cantidad + d.cantidad);
       actual.subtotal = redondear2(actual.subtotal + d.subtotal);
     } else {
       porArticulo.set(d.articuloId, {
-        cantidad: redondear2(d.cantidad),
+        cantidad: redondearCantidad(d.cantidad),
         subtotal: redondear2(d.subtotal),
         precio: d.precio,
       });
@@ -330,7 +331,7 @@ export async function prepararVentaPedido(
   // D6: lo reservado por el propio pedido, por artículo; con combos, a sus componentes
   const reservaPropia = new Map<number, number>();
   const sumarReserva = (articuloId: number, cantidad: number) =>
-    reservaPropia.set(articuloId, redondear2((reservaPropia.get(articuloId) ?? 0) + cantidad));
+    reservaPropia.set(articuloId, redondearCantidad((reservaPropia.get(articuloId) ?? 0) + cantidad));
   for (const d of pedido.Detalles) {
     const reservada = Number(d.CantidadReservada);
     if (reservada <= 0) continue;

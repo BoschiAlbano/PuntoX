@@ -94,6 +94,7 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 
 - **Modelos:** Identificadores primarios como `BigInt` (`Id`), campo `TenantId` obligatorio, y borrado lógico con `EstaEliminado: Boolean`. `src/DB/prisma.ts` serializa los `BigInt` como número en el JSON.
 - **Importes:** `Decimal(18, 2)`. Prisma los devuelve como texto en el JSON: convertirlos con `Number()` antes de sumar o formatear.
+- **Cantidades y stock:** `Decimal(18, 3)` (gramos). Calcular, comparar y mostrar con `src/lib/stock/cantidad.ts` (`redondearCantidad`, `milesimas`, `combosPosibles`, `textoCantidad`); `redondear2` es solo para importes ([SPEC-STOCK-002](Specs/stock-tres-decimales/spec.md)).
 - **Multi-Sucursal:**
   - `Articulo` es global por tenant; las existencias físicas se guardan en `ArticuloStock` (`ArticuloId`, `SucursalId`, `Stock`). `Articulo.Stock` está deprecado.
   - `Caja`, `Comprobante`, `Gasto`, `Movimiento` y `Contador` referencian a una `SucursalId`.

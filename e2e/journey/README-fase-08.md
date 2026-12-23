@@ -70,8 +70,8 @@ Desde esta spec el POS no agrega el artículo al encontrarlo: queda **en espera*
 Dos grupos en `07-ventas.spec.ts`, con "Producto E2E Peso" (venta por peso, $8000 el kilo, código de barras `7790001110005`; lo crea el primer test si no existe y le suma 10 de stock):
 
 - [x] **8.30** "Producto E2E" con la cantidad escrita `3` → total $4500; el POS manda `cantidad: 3` y queda guardada así
-- [x] **8.31** "Producto E2E Peso": el campo arranca vacío y enfocado, con Enter sin peso avisa "Escribí el peso." y no agrega; `0,355` → total $2840, `cantidad: 0.355` guardada con 3 decimales
-- [x] **8.32** Etiqueta de balanza con peso (250 g) → entra directo, sin artículo en espera, total $2000 y `cantidad: 0.25`
+- [x] **8.31** "Producto E2E Peso": el campo arranca vacío y enfocado, con Enter sin peso avisa "Escribí el peso." y no agrega; `0,355` → total $2840, `cantidad: 0.355` guardada con 3 decimales y el stock baja 355 g exactos (SPEC-STOCK-002)
+- [x] **8.32** Etiqueta de balanza con peso (250 g) → entra directo, sin artículo en espera, total $2000, `cantidad: 0.25` y el stock baja 250 g exactos
 
 Para el 8.32 el test activa la báscula del comercio (prefijo `20`, etiqueta por peso) con `PUT /api/configuracion` y un `afterEach` restaura los tres valores originales, aunque el test falle (quedan anotados en el reporte como `bascula-original`).
 

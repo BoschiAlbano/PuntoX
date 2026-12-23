@@ -392,6 +392,19 @@ describe("GET ?Id= (detalle)", () => {
     });
   });
 
+  it("lo que queda a reponer conserva los 3 decimales (SPEC-STOCK-002)", async () => {
+    const base = detalleGuardado();
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({
+        Detalles: [{ ...base.Detalles[0], CantidadPedida: "1.000", CantidadReservada: "0.645" }],
+      }) as never,
+    );
+
+    const { renglones } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(renglones[0]).toMatchObject({ cantidad: 1, reservada: 0.645, aReponer: 0.355 });
+  });
+
   it("muestra por renglón lo pedido, lo reservado y lo que queda a reponer", async () => {
     const { renglones, hayAReponer } = await (await GET(getReq("?Id=100"))).json();
 

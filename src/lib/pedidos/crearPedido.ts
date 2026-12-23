@@ -32,6 +32,7 @@ import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import { correrFechaSiHaceFalta, fechaParaPedido } from "@/lib/reparto/contexto";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { disponibleParaVenta, liberar, reservar, reservarHasta } from "@/lib/stock/disponible";
 import {
   contextoInterno,
@@ -224,14 +225,12 @@ function renglonesCreados(
       cantidad: r.cantidad,
       reservada,
       // STOCK-11: lo que no descuenta stock nunca queda "a reponer"
-      aReponer: r.articulo?.descuentaStock ? Math.max(redondear(r.cantidad - reservada), 0) : 0,
+      aReponer: r.articulo?.descuentaStock ? Math.max(redondearCantidad(r.cantidad - reservada), 0) : 0,
       precioUnitario: r.precioUnitario ?? 0,
       subtotal: r.subtotal,
     };
   });
 }
-
-const redondear = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** D11: los renglones del pedido con la foto del artículo y el precio del momento. */
 function detallesDelPedido(
@@ -674,7 +673,7 @@ export async function aceptarPedido(
         descripcion: d.DescripcionSnapshot,
         cantidad: pedida,
         reservada,
-        aReponer: d.Articulo.DescuentaStock ? Math.max(redondear(pedida - reservada), 0) : 0,
+        aReponer: d.Articulo.DescuentaStock ? Math.max(redondearCantidad(pedida - reservada), 0) : 0,
       });
     }
 

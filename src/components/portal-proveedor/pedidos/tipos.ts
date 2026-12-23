@@ -5,6 +5,7 @@
  */
 import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 import type { PagoFactura } from "@/lib/pedidos/estadoPago";
+import { milesimas, textoCantidad } from "@/lib/stock/cantidad";
 
 export type EstadoPedido =
   | "EN_REVISION"
@@ -374,7 +375,7 @@ export function renglonesConDiferencia(renglones: RenglonPedido[]): RenglonPedid
   return renglones.filter((r) => {
     if (r.cantidadRecibida === null || r.cantidadRecibida === undefined) return false;
     const entregada = r.cantidadEntregada ?? r.cantidadFacturada;
-    return Math.round(r.cantidadRecibida * 100) < Math.round(entregada * 100);
+    return milesimas(r.cantidadRecibida) < milesimas(entregada);
   });
 }
 
@@ -483,7 +484,7 @@ export function textoEntregaCorto(entrega: EntregaPedido | null | undefined): st
   return texto.replace(/^Entrega estimada:\s*/, "");
 }
 
-/** Cantidad sin ceros de más ("3", "2,5"). */
+/** Cantidad sin ceros de más, hasta 3 decimales ("3", "2,5", "0,355"). */
 export function formatearCantidad(n: number): string {
-  return String(parseFloat(n.toFixed(2))).replace(".", ",");
+  return textoCantidad(n);
 }

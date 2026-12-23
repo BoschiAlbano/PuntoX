@@ -1352,3 +1352,50 @@ describe("huboCorrimientoAlFacturar", () => {
     ).toBe(true);
   });
 });
+
+describe("cantidades a 3 decimales (SPEC-STOCK-002, R4)", () => {
+  it("un artículo por peso agregado en dos renglones guarda la misma cantidad que la factura", async () => {
+    const db = crearDb();
+    db.articulo.findMany.mockResolvedValue([
+      { Id: 12n, Codigo: 1200, CodigoBarra: "", Descripcion: "Queso", Publicacion: null },
+    ]);
+
+    await confirmar(db, {
+      datosVenta: ventaBase({
+        detalles: [renglon(10, 5, 10_500), renglon(12, 0.355, 10_000), renglon(12, 0.355, 10_000)],
+      }),
+    });
+
+    const filas = db.detallePedidoB2B.createMany.mock.calls[0][0].data;
+    expect(filas).toHaveLength(1);
+    expect(filas[0]).toMatchObject({ CantidadPedida: 0, CantidadFacturada: 0.71, Subtotal: 7_100 });
+  });
+
+  it("un renglón del pedido repetido en la venta suma sin error de coma flotante", async () => {
+    const db = crearDb();
+
+    await confirmar(db, {
+      datosVenta: ventaBase({ detalles: [renglon(10, 0.1, 10_000), renglon(10, 0.255, 10_000)] }),
+    });
+
+    expect(db.detallePedidoB2B.update).toHaveBeenCalledWith({
+      where: { Id: 100n },
+      data: { CantidadFacturada: 0.355 },
+    });
+  });
+
+  it("reservaPropia: la reserva de un componente conserva el tercer decimal", async () => {
+    const pedido = pedidoBase();
+    pedido.Detalles[0].CantidadReservada = "0.055";
+    pedido.Detalles[1] = {
+      ...pedido.Detalles[1],
+      ArticuloId: 50n,
+      CantidadReservada: "3",
+      Articulo: { EsCombo: true, ArticulosCombo: [{ ComponenteId: 10n, CantidadRequerida: "0.100" }] },
+    } as never;
+
+    const { opciones } = await preparar(crearDb({ pedido }));
+
+    expect(opciones.reservaPropia).toEqual(new Map([[10, 0.355]]));
+  });
+});

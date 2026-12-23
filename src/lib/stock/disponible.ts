@@ -14,7 +14,7 @@
  */
 import type { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
-import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 
 /** Id de la base: número o `bigint`. */
 type Id = number | bigint;
@@ -66,7 +66,7 @@ function cantidadValida(cantidad: number): number {
   if (!Number.isFinite(cantidad) || cantidad < 0) {
     throw createError.validation("La cantidad a reservar o liberar es inválida");
   }
-  return redondear2(cantidad);
+  return redondearCantidad(cantidad);
 }
 
 /**
@@ -75,7 +75,7 @@ function cantidadValida(cantidad: number): number {
  */
 export function disponible(fila: FilaStock | null | undefined): number {
   if (!fila) return 0;
-  return redondear2(aNumero(fila.Stock) - aNumero(fila.CantidadReservada));
+  return redondearCantidad(aNumero(fila.Stock) - aNumero(fila.CantidadReservada));
 }
 
 /**
@@ -121,7 +121,7 @@ export async function disponibleParaVenta(
       stock: aNumero(fila?.Stock),
       reservado: aNumero(fila?.CantidadReservada),
       disponible: articulo.DescuentaStock
-        ? redondear2(disponible(fila) + Math.max(propia, 0))
+        ? redondearCantidad(disponible(fila) + Math.max(propia, 0))
         : null,
       controlaStock: articulo.DescuentaStock,
       permiteStockNegativo: articulo.PermiteStockNegativo,
@@ -218,7 +218,7 @@ export async function reservarHasta(
     ) AS x
     WHERE s."Id" = x."Id"
     RETURNING x."Reservar" AS "Reservado"`;
-  return filas.length > 0 ? redondear2(aNumero(filas[0].Reservado)) : 0;
+  return filas.length > 0 ? redondearCantidad(aNumero(filas[0].Reservado)) : 0;
 }
 
 /**

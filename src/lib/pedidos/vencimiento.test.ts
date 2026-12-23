@@ -372,3 +372,43 @@ describe("volverAReservar (D13)", () => {
     expect(db.pedidoB2BEvento.create).not.toHaveBeenCalled();
   });
 });
+
+describe("cantidades a 3 decimales (SPEC-STOCK-002)", () => {
+  it("volver a reservar: lo que falta queda a reponer con sus 3 decimales", async () => {
+    vi.setSystemTime(new Date("2026-12-21T15:00:00.000Z"));
+    const db = crearDb();
+    db.pedidoB2B.findFirst.mockResolvedValue({
+      Id: 55n,
+      Estado: "PENDIENTE",
+      ReservaVencida: true,
+      NumeroPedido: 123,
+      DepositoId: 2n,
+      Detalles: [
+        { Id: 900n, ArticuloId: 10n, DescripcionSnapshot: "Queso", CantidadPedida: "1.000", Articulo: { DescuentaStock: true } },
+      ],
+    });
+    reservarHasta.mockResolvedValue(0.645);
+
+    const r = await volverAReservar(db as never, { pedidoId: 55, tenantId: 7, usuarioId: 40 });
+
+    expect(r.renglones[0]).toMatchObject({ cantidad: 1, reservada: 0.645, aReponer: 0.355 });
+    expect(db.detallePedidoB2B.update).toHaveBeenCalledWith({
+      where: { Id: 900n },
+      data: { CantidadReservada: 0.645 },
+    });
+  });
+
+  it("liberar devuelve al stock exactamente lo reservado", async () => {
+    liberar.mockClear();
+    const db = crearDb();
+
+    await liberarReservas(db as never, {
+      Id: 1n,
+      ProveedorTenantId: PROVEEDOR,
+      DepositoId: 2n,
+      Detalles: [{ ArticuloId: 10n, CantidadReservada: "0.355" }],
+    });
+
+    expect(liberar.mock.calls[0][1]).toMatchObject({ articuloId: 10n, cantidad: 0.355 });
+  });
+});

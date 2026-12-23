@@ -142,4 +142,19 @@ describe("VentaGrid: disponible y reservas", () => {
     expect(tabla.queryByTitle(/Sin stock suficiente/)).toBeNull();
     expect(tabla.getByText("Stock: 10")).toBeInTheDocument();
   });
+
+  it.each([
+    [0.645, 1, "Sin stock suficiente (disponible: 0,645)"],
+    [9.645, 9.645, "Último stock disponible (9,645)"],
+  ])("el aviso de %s muestra la cantidad con coma (SPEC-STOCK-002 D6)", (Disponible, cantidad, aviso) => {
+    renderWithProviders(
+      <VentaGrid
+        items={[{ ...itemBase, cantidad, Stock: 10, Disponible }] as any}
+        onUpdateQuantity={vi.fn()}
+        onRemoveItem={vi.fn()}
+      />,
+    );
+    const tabla = within(screen.getByLabelText("Detalle de venta"));
+    expect(tabla.getAllByTitle(aviso).length).toBeGreaterThan(0);
+  });
 });

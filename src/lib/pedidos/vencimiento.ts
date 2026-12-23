@@ -15,7 +15,7 @@
 import type { Prisma, PrismaClient } from "../../../prisma/generated/prisma";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
-import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { liberar, reservarHasta } from "@/lib/stock/disponible";
 import { fechaArgentina, parseFechaHasta, rangoDiaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
 import { registrarEventoPedido, textoEstado } from "./estado";
@@ -324,7 +324,7 @@ export async function volverAReservar(
         descripcion: d.DescripcionSnapshot,
         cantidad: pedida,
         reservada,
-        aReponer: descuenta ? Math.max(redondear2(pedida - reservada), 0) : 0,
+        aReponer: descuenta ? Math.max(redondearCantidad(pedida - reservada), 0) : 0,
       });
     }
 

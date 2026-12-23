@@ -217,6 +217,21 @@ describe("FormularioEntregaModal", () => {
     });
   });
 
+  it("con 0,355 facturados, entregar 0,355 no marca diferencia y 0,350 sí (SPEC-STOCK-002, A7)", async () => {
+    const user = userEvent.setup();
+    renderForm({ renglones: [{ ...COCA, cantidadFacturada: 0.355 }] });
+
+    await user.click(screen.getByRole("radio", { name: "Entregado parcial" }));
+    const motivo = () => screen.queryByRole("button", { name: /motivo de la diferencia de coca-cola/i });
+    expect(screen.getByText(/Facturado: 0,355/)).toBeInTheDocument();
+    expect(motivo()).not.toBeInTheDocument();
+
+    const cantidad = screen.getByLabelText("Entregó de Coca-Cola");
+    await user.clear(cantidad);
+    await user.type(cantidad, "0,350");
+    expect(motivo()).toBeInTheDocument();
+  });
+
   it("muestra la NC con el resultado de ARCA y lo que quedó pendiente para la caja", async () => {
     fetchMock.mockImplementation(() =>
       respuesta({

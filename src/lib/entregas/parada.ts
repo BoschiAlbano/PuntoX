@@ -42,7 +42,6 @@ import {
 } from "@/lib/cuentaCorriente";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { AppErrorClass, createError } from "@/lib/errors/types";
-import { redondear2 } from "@/lib/marketplace/importes";
 import {
   buscarTransicion,
   registrarEventoPedido,
@@ -58,6 +57,7 @@ import {
   MOTIVO_BAJA_VENCIDO_REPARTO,
   registrarBaja,
 } from "@/lib/stock/bajas";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { fechaArgentina, fechaStringADb } from "@/lib/utils/rangoFechas";
 import { cerrarCargaSiCorresponde } from "./carga";
 
@@ -325,7 +325,7 @@ function calcularFilas(
   const filas: FilaEntrega[] = detalles.map((d) => {
     const facturada = Number(d.CantidadFacturada);
     const r = porDetalle.get(d.Id.toString());
-    const entregada = r ? redondear2(Number(r.cantidadEntregada)) : facturada;
+    const entregada = r ? redondearCantidad(Number(r.cantidadEntregada)) : facturada;
     if (!Number.isFinite(entregada) || entregada < 0) {
       throw createError.validation(`La cantidad entregada de "${d.DescripcionSnapshot}" no es válida`);
     }
@@ -334,7 +334,7 @@ function calcularFilas(
         `De "${d.DescripcionSnapshot}" no se puede entregar más de lo facturado (${facturada})`,
       );
     }
-    const diferencia = redondear2(Math.max(facturada - entregada, 0));
+    const diferencia = redondearCantidad(Math.max(facturada - entregada, 0));
     if (diferencia > 0 && !r?.motivo) {
       throw createError.validation(`Falta el motivo de la diferencia de "${d.DescripcionSnapshot}"`);
     }
@@ -595,7 +595,7 @@ export function itemsDeAcreditacion(filas: FilaEntrega[], origen: OrigenPedido):
   for (const f of filas) {
     if (f.diferencia <= 0) continue;
     const clave = f.articuloId.toString();
-    porArticulo.set(clave, redondear2((porArticulo.get(clave) ?? 0) + f.diferencia));
+    porArticulo.set(clave, redondearCantidad((porArticulo.get(clave) ?? 0) + f.diferencia));
   }
 
   const items: PedidoNotaCredito[] = [];
@@ -608,7 +608,7 @@ export function itemsDeAcreditacion(filas: FilaEntrega[], origen: OrigenPedido):
       if (resto <= TOLERANCIA) break;
       const usar = Math.min(resto, Number(linea.Cantidad));
       items.push({ detalleId: Number(linea.Id), cantidad: usar });
-      resto = redondear2(resto - usar);
+      resto = redondearCantidad(resto - usar);
     }
     if (resto > TOLERANCIA) {
       throw createError.conflict("El comprobante del pedido no tiene la mercadería que hay que acreditar");
@@ -668,7 +668,7 @@ export function diferenciasDeRecepcion(
   for (const f of filas) {
     const recibida = contado.get(f.detalleId.toString());
     if (recibida === undefined) continue;
-    const diferencia = redondear2(Math.max(f.entregada - recibida, 0));
+    const diferencia = redondearCantidad(Math.max(f.entregada - recibida, 0));
     if (diferencia > TOLERANCIA) resultado.push({ ...f, diferencia });
   }
   return resultado;

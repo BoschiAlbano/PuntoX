@@ -11,6 +11,7 @@ import {
 import { Package, X, TrendingUp, Minus, Plus } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { Producto } from "@/lib/validations/producto.schema";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 interface AddStockModalProps {
   isOpen: boolean;
@@ -178,7 +179,7 @@ export default function AddStockModal({
               <span className="text-sm text-slate-500">Stock actual</span>
             </div>
             <span className="text-lg font-bold text-slate-800">
-              {product?.Stock ?? 0}
+              {textoCantidad(product?.Stock ?? 0)}
             </span>
           </div>
 

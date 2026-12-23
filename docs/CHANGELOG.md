@@ -8,6 +8,24 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Stock con 3 decimales (23/12/2026)
+Spec [SPEC-STOCK-002](../Specs/stock-tres-decimales/spec.md) (v1.1.0; plan y tareas aprobados el 22/12/2026), implementada y cerrada el 23/12/2026. Sin rutas ni permisos nuevos.
+- **Qué cambia para el usuario:**
+  - **El stock baja los gramos exactos:** con 10 kg, vender 0,355 deja 9,645. Antes se guardaba con 2 decimales y cada venta por peso podía desviarlo hasta 5 g. Vale también para compras, combos, bajas, pedidos, entregas y recepción.
+  - **Con el stock justo se puede vender:** 0,1 + 0,2 kg con 0,3 en stock ya no avisa que falta.
+  - **Factor de conversión con 3 decimales** en la recepción: 2 cajas de 4,535 suman 9,070.
+  - Stock y stock mínimo de un artículo por peso se cargan en pasos de 0,001. Las cantidades se muestran sin ceros de más: `9,645`, `9,5`, `12`.
+  - **Corregido:** en la recepción, los campos de lo recibido y del factor se veían vacíos si el valor tenía decimales.
+- **Qué cambia por dentro:**
+  - Migración `20261222230000_stock_tres_decimales`: 13 columnas de cantidad a `Decimal(18, 3)`. Aplicada **solo en la base de prueba**, con autorización de Albano; 544 filas comparadas, ninguna cambió.
+  - Nuevo `src/lib/stock/cantidad.ts`: todas las cuentas de cantidades pasan por ahí. `redondear2` queda para importes.
+  - Las ventas y las compras redondean la cantidad a 3 decimales al validar el pedido a la API.
+- **Lo ya desviado no se corrige solo:** se arregla contando y cargando el stock.
+- **Pruebas:**
+  - Unitarios: 10110 pasaron, 141 salteados y 0 fallaron; `tsc` y ESLint sin errores. Ningún importe esperado cambió. Después de esa corrida se ajustó el orden de la validación de compras y se repitieron los tests de compras, validaciones y recepción (752/752).
+  - Concurrencia en la base de prueba: 42/43 en 21,7 min, con las 4 nuevas de 3 decimales en verde. La que falló (facturar el mismo pedido dos veces a la vez) recibía el 409 por espera del bloqueo y no el texto exacto; ella y su par aceptan ahora los dos avisos, como las de entregas, y repetidas pasan 2/2.
+  - E2E: suite completa **243 pasaron, 1 salteado (5.10) y 0 fallaron** (55,7 min). 8.31 y 8.32 controlan que el stock baje 355 g y 250 g. Después del ajuste de compras se repitió la fase 9 con el login: 12/12.
+
 ### Cantidad o peso en el POS, Etapa A (22/12/2026)
 Spec [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.2.1; plan y tareas aprobados el 22/12/2026), implementada y cerrada el 22/12/2026. Módulo: [ventas.md](modules/ventas.md#cantidad-y-peso). Sin migraciones ni rutas nuevas.
 - **Qué cambia para el usuario:**

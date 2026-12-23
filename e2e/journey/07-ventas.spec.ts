@@ -542,6 +542,12 @@ async function cantidadesGuardadas(id: number) {
   });
 }
 
+/** Stock guardado de "Producto E2E Peso", en milésimas enteras (SPEC-STOCK-002). */
+async function stockPesoEnMilesimas() {
+  const { porSucursal } = await stockDe(PESO.barras);
+  return Object.values(porSucursal).reduce((suma, n) => suma + Math.round(n * 1000), 0);
+}
+
 test.describe.serial("Fase 8 — Cantidad y peso (SPEC-VENT-002)", () => {
   test("preparación: artículo por peso y stock", async ({ e2ePage: page }) => {
     test.setTimeout(150_000);
@@ -609,11 +615,14 @@ test.describe.serial("Fase 8 — Cantidad y peso (SPEC-VENT-002)", () => {
     await confirmarEnEspera(page, PESO.nombre);
 
     await expect(total(page, "2.840,00")).toBeVisible();
+    const stockAntes = await stockPesoEnMilesimas();
     const venta = await cobrarEnEfectivo(page, "2840");
     expect(venta.total).toBe(2840);
     expect(venta.detalles).toHaveLength(1);
     expect(venta.detalles[0]).toMatchObject({ cantidad: 0.355, subtotal: 2840 });
     expect(await cantidadesGuardadas(venta.id)).toEqual([0.355]);
+    // El stock baja los 355 g exactos (SPEC-STOCK-002, A1)
+    expect(await stockPesoEnMilesimas()).toBe(stockAntes - 355);
   });
 });
 
@@ -670,11 +679,13 @@ test.describe("Fase 8 — Etiqueta de balanza (SPEC-VENT-002)", () => {
     await expect(buscador).toBeFocused();
     await expect(total(page, "2.000,00")).toBeVisible();
 
+    const stockAntes = await stockPesoEnMilesimas();
     const venta = await cobrarEnEfectivo(page, "2000");
     expect(venta.total).toBe(2000);
     expect(venta.detalles).toHaveLength(1);
     expect(venta.detalles[0]).toMatchObject({ cantidad: 0.25, subtotal: 2000 });
     expect(await cantidadesGuardadas(venta.id)).toEqual([0.25]);
+    expect(await stockPesoEnMilesimas()).toBe(stockAntes - 250);
   });
 });
 

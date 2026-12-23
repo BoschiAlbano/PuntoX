@@ -4,6 +4,7 @@
  */
 
 import prisma from "@/DB/prisma";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 /**
  * Verifica artículos cuyo stock cayó bajo el mínimo luego de una venta
@@ -73,7 +74,7 @@ export async function triggerStockBajoNotifications(
         UsuarioId: null, // broadcast: visible para todos los admins del tenant
         Tipo: "WARNING",
         Titulo: "Stock bajo",
-        Mensaje: `"${item.Articulo.Descripcion}" tiene stock bajo: ${stockActual} unidades (mínimo: ${stockMinimo}).`,
+        Mensaje: `"${item.Articulo.Descripcion}" tiene stock bajo: ${textoCantidad(stockActual)} unidades (mínimo: ${textoCantidad(stockMinimo)}).`,
         AccionUrl: "/productos",
         EntidadTipo: "ARTICULO_STOCK",
         EntidadId: entidadId,

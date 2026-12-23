@@ -11,6 +11,7 @@ import type { AccionPedidoB2B, Prisma } from "../../../../prisma/generated/prism
 import { createError } from "@/lib/errors/types";
 import { ACCIONES_HECHO, esVisibleParaTienda } from "@/lib/pedidos/estado";
 import { redondear2 } from "../importes";
+import { milesimas, redondearCantidad } from "@/lib/stock/cantidad";
 import {
   cantidadCubiertaPorNc,
   cantidadDiferencia,
@@ -95,16 +96,16 @@ export function exigirSinConfirmar(lectura: LecturaFactura): void {
   if (lectura.pedido.recepcionConfirmada) throw createError.conflict("Este pedido ya se recibió");
 }
 
-/** D4: número mayor que 0, con hasta 2 decimales. */
+/** D4: número mayor que 0, con hasta 3 decimales (SPEC-STOCK-002, D9). */
 export function validarFactor(factor: unknown, descripcion: string): number {
   const n = Number(factor);
   if (!Number.isFinite(n) || n <= 0) {
     throw createError.validation(`${descripcion}: el factor tiene que ser mayor que 0`);
   }
-  if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) {
-    throw createError.validation(`${descripcion}: el factor puede tener hasta 2 decimales`);
+  if (Math.abs(n * 1000 - milesimas(n)) > 1e-6) {
+    throw createError.validation(`${descripcion}: el factor puede tener hasta 3 decimales`);
   }
-  return redondear2(n);
+  return redondearCantidad(n);
 }
 
 /**
@@ -167,7 +168,7 @@ export function prepararRenglones(
       );
     }
 
-    const recibido = redondear2(Number(entrada.cantidadRecibida));
+    const recibido = redondearCantidad(Number(entrada.cantidadRecibida));
     const entregadoOFacturado = facturado.get(detalle.articuloId);
     const enFactura: FacturadoDelArticulo = entregadoOFacturado ?? {
       cantidad: detalle.cantidadFacturada,

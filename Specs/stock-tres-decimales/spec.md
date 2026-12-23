@@ -4,8 +4,8 @@
 |---|---|
 | **Identificador** | `SPEC-STOCK-002` |
 | **Versión** | `1.1.0` |
-| **Estado** | ✅ **Aprobada** por Albano (22/12/2026); 🔵 en implementación |
-| **Fecha de actualización** | 2026-12-22 |
+| **Estado** | ✅ **Implementada y cerrada** (23/12/2026); aprobada por Albano (22/12/2026) |
+| **Fecha de actualización** | 2026-12-23 |
 | **Módulos relacionados** | Productos y stock, Ventas, Compras, Portal de Proveedores (pedidos, entregas y recepción) |
 | **Plan y tareas** | [plan.md](plan.md) · [task.md](task.md), aprobados (22/12/2026) |
 | **Depende de** | Nada. Conviene antes de las specs 13, 19 y 21 del Portal, que crean cantidades de stock nuevas |
@@ -117,19 +117,19 @@ No cambian las rutas de la API, los permisos ni los números que ya se envían.
 
 ## 8. Criterios de aceptación
 
-- [ ] A1. Con 10 kg, vender 0,355 deja 9,645. La nota de crédito de esa venta lo devuelve a 10.
-- [ ] A2. Mil ventas de 0,355 kg sobre 1.000 kg dejan 645 kg exactos.
-- [ ] A3. Con 0,355 disponibles se venden 0,355; con 0,354 se rechaza y el aviso muestra los dos números.
-- [ ] A4. Comprar 12,345 kg suma 12,345. "Sumar stock" de 1,540 y editar el stock a 9,645 se guardan igual.
-- [ ] A5. Tres combos con 0,1 kg de un componente se venden con 0,3 kg en stock y lo dejan en 0. Con 0,6 kg y 0,2 por combo, alcanza para 3.
-- [ ] A6. Una baja de 0,125 kg baja 0,125; una de 0,0004 se rechaza.
-- [ ] A7. En un pedido facturado con 0,355 kg agregados, el renglón dice 0,355. Entregarlo completo no marca diferencia; entregar 0,350 marca 0,005.
-- [ ] A8. Con 1 kg y 0,355 reservados, el disponible es 0,645 en el POS y en la API.
-- [ ] A9. Un artículo por peso con mínimo 0,125 entra en "stock bajo" con 0,125 y no con 0,126.
-- [ ] A10. Las pantallas y la hoja de carga muestran `9,645`, `9,5` y `12`.
-- [ ] A11. Los tests actuales de ventas, compras, pedidos, entregas y recepción pasan sin cambiar los importes esperados.
-- [ ] A12. Después de migrar, todos los valores son iguales a los de antes.
-- [ ] A13. Un factor de 4,535 se acepta: recibir 2 cajas suma 9,070. Uno de 4,5355 se rechaza con un aviso.
+- [x] A1. Con 10 kg, vender 0,355 deja 9,645. La nota de crédito de esa venta lo devuelve a 10.
+- [x] A2. Mil ventas de 0,355 kg sobre 1.000 kg dejan 645 kg exactos. *(Probado con el mismo `UPDATE` de la venta, mil veces en la base.)*
+- [x] A3. Con 0,355 disponibles se venden 0,355; con 0,354 se rechaza y el aviso muestra los dos números.
+- [x] A4. Comprar 12,345 kg suma 12,345. "Sumar stock" de 1,540 y editar el stock a 9,645 se guardan igual.
+- [x] A5. Tres combos con 0,1 kg de un componente se venden con 0,3 kg en stock y lo dejan en 0. Con 0,6 kg y 0,2 por combo, alcanza para 3.
+- [x] A6. Una baja de 0,125 kg baja 0,125; una de 0,0004 se rechaza.
+- [x] A7. En un pedido facturado con 0,355 kg agregados, el renglón dice 0,355. Entregarlo completo no marca diferencia; entregar 0,350 marca 0,005.
+- [x] A8. Con 1 kg y 0,355 reservados, el disponible es 0,645 en el POS y en la API.
+- [x] A9. Un artículo por peso con mínimo 0,125 entra en "stock bajo" con 0,125 y no con 0,126.
+- [x] A10. Las pantallas y la hoja de carga muestran `9,645`, `9,5` y `12`.
+- [x] A11. Los tests actuales de ventas, compras, pedidos, entregas y recepción pasan sin cambiar los importes esperados.
+- [x] A12. Después de migrar, todos los valores son iguales a los de antes.
+- [x] A13. Un factor de 4,535 se acepta: recibir 2 cajas suma 9,070. Uno de 4,5355 se rechaza con un aviso.
 
 ## 9. Tests
 

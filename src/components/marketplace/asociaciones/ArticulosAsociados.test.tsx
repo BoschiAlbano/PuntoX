@@ -213,7 +213,7 @@ describe("ArticulosAsociados", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /editar la asociación/i }));
     const modal = await screen.findByRole("dialog");
-    for (const invalido of ["0", "-2", "abc", "1,234"]) {
+    for (const invalido of ["0", "-2", "abc", "4,5355"]) {
       fireEvent.change(within(modal).getByLabelText("Factor"), { target: { value: invalido } });
       expect(within(modal).getByRole("button", { name: "Guardar" })).toBeDisabled();
     }
@@ -316,15 +316,19 @@ describe("textoFactor y leerFactor", () => {
     expect(textoFactor(12)).toBe("12");
     expect(textoFactor(0.5)).toBe("0,5");
     expect(textoFactor(2.25)).toBe("2,25");
+    expect(textoFactor(4.535)).toBe("4,535");
   });
 
-  it("acepta coma o punto, mayor que 0 y hasta 2 decimales", () => {
+  it("acepta coma o punto, mayor que 0 y hasta 3 decimales", () => {
     expect(leerFactor("12")).toBe(12);
     expect(leerFactor("1,5")).toBe(1.5);
     expect(leerFactor("0.07")).toBe(0.07);
     expect(Number.isNaN(leerFactor("0"))).toBe(true);
     expect(Number.isNaN(leerFactor("-1"))).toBe(true);
-    expect(Number.isNaN(leerFactor("1,234"))).toBe(true);
+    expect(leerFactor("4,535")).toBe(4.535);
+    expect(leerFactor("1,1")).toBe(1.1);
+    expect(leerFactor("100000,001")).toBe(100000.001);
+    expect(Number.isNaN(leerFactor("4,5355"))).toBe(true);
     expect(Number.isNaN(leerFactor(""))).toBe(true);
   });
 });

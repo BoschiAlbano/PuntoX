@@ -4,6 +4,7 @@
  * seguras para el navegador.
  */
 import { formatearPesos } from "@/lib/pedidos/numero";
+import { milesimas, textoCantidad } from "@/lib/stock/cantidad";
 
 export type EstadoCarga = "ARMADO" | "EN_CURSO" | "CERRADO";
 export type ResultadoParada = "PENDIENTE" | "ENTREGADO" | "ENTREGADO_PARCIAL" | "NO_ENTREGADO";
@@ -338,9 +339,6 @@ export function textosPendientes(pendientes: ResultadoEntrega["pendientes"]): st
   });
 }
 
-/** Cantidad sin ceros de más ("3", "2,5"). */
-const cantidadTexto = (n: number) => String(parseFloat(n.toFixed(2))).replace(".", ",");
-
 /** Lo que contó la tienda de un renglón; `null` si no contó ese renglón (o no confirmó). */
 export function recibidoPorLaTienda(
   recepcion: RecepcionTiendaParada | null | undefined,
@@ -352,7 +350,7 @@ export function recibidoPorLaTienda(
 /** ¿La tienda contó menos de lo facturado en este renglón? */
 export function recibioMenos(recepcion: RecepcionTiendaParada | null | undefined, r: RenglonParada): boolean {
   const contado = recibidoPorLaTienda(recepcion, r.detalleId);
-  return contado !== null && aCentavos(contado.cantidadRecibida) < aCentavos(r.cantidadFacturada);
+  return contado !== null && milesimas(contado.cantidadRecibida) < milesimas(r.cantidadFacturada);
 }
 
 /** ¿La tienda contó menos de lo facturado en algún renglón? */
@@ -369,7 +367,7 @@ export function textoTiendaConfirmoRenglon(
   r: RenglonParada,
 ): string | null {
   const contado = recibidoPorLaTienda(recepcion, r.detalleId);
-  return contado ? `La tienda confirmó ${cantidadTexto(contado.cantidadRecibida)} de ${cantidadTexto(r.cantidadFacturada)}` : null;
+  return contado ? `La tienda confirmó ${textoCantidad(contado.cantidadRecibida)} de ${textoCantidad(r.cantidadFacturada)}` : null;
 }
 
 /**
@@ -384,9 +382,9 @@ export function textoTiendaConfirmo(
   if (!recepcion) return null;
   const contados = renglones.filter((r) => recibidoPorLaTienda(recepcion, r.detalleId) !== null);
   if (contados.length === 0) return "La tienda confirmó la recepción";
-  const recibido = contados.reduce((s, r) => s + aCentavos(recibidoPorLaTienda(recepcion, r.detalleId)!.cantidadRecibida), 0);
-  const facturado = contados.reduce((s, r) => s + aCentavos(r.cantidadFacturada), 0);
-  return `La tienda confirmó ${cantidadTexto(recibido / 100)} de ${cantidadTexto(facturado / 100)}`;
+  const recibido = contados.reduce((s, r) => s + milesimas(recibidoPorLaTienda(recepcion, r.detalleId)!.cantidadRecibida), 0);
+  const facturado = contados.reduce((s, r) => s + milesimas(r.cantidadFacturada), 0);
+  return `La tienda confirmó ${textoCantidad(recibido / 1000)} de ${textoCantidad(facturado / 1000)}`;
 }
 
 /** Texto de por qué "No entregado" no se ofrece cuando la tienda ya confirmó la recepción (D17). */

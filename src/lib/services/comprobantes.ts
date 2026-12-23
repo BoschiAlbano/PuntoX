@@ -9,6 +9,7 @@ import {
 import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
 import { assertReferenciasFinancieras } from "@/lib/tenant/pertenencia";
 import { createError } from "@/lib/errors/types";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import {
   CONSUMIDOR_FINAL_APELLIDO,
   CONSUMIDOR_FINAL_NOMBRE,
@@ -30,7 +31,8 @@ export const detalleComprobanteSchema = z.object({
   articuloId: z.number().int().positive(),
   codigo: z.string(),
   descripcion: z.string(),
-  cantidad: z.number().positive(),
+  // A 3 decimales al entrar: control, renglón y descuento usan el mismo número (SPEC-STOCK-002, D8)
+  cantidad: z.number().overwrite(redondearCantidad).positive(),
   precio: z.number().nonnegative(),
   iva: z.number().nonnegative(),
   subtotal: z.number().nonnegative(),
@@ -516,7 +518,10 @@ async function createBaseComprobante(
         if (art.EsCombo && art.ArticulosCombo && art.ArticulosCombo.length > 0) {
           // Si es combo, descontar stock a sus componentes
           for (const componente of art.ArticulosCombo) {
-            const cantidadDescontar = detalle.cantidad * Number(componente.CantidadRequerida);
+            // Venta y devolución usan el mismo número que el control previo (PD3)
+            const cantidadDescontar = redondearCantidad(
+              detalle.cantidad * Number(componente.CantidadRequerida),
+            );
             if (!esCredito) {
               await descontarStock(
                 componente.ComponenteId,

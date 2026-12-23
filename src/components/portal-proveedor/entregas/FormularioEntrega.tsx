@@ -25,6 +25,7 @@ import {
 import { AlertTriangle, PackageCheck } from "lucide-react";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { formatearPesos } from "@/lib/pedidos/numero";
+import { milesimas } from "@/lib/stock/cantidad";
 import { inputClassNames, modalClassNames } from "@/components/portal-proveedor/publicaciones/modalEstilos";
 import { formatearCantidad, formatearDiaMes } from "@/components/portal-proveedor/pedidos/tipos";
 import {
@@ -44,7 +45,6 @@ import {
   TEXTO_MOTIVO_DIFERENCIA,
   TEXTO_MOTIVO_NO_ENTREGA,
   TEXTO_NO_ENTREGADO_CON_RECEPCION,
-  aCentavos,
   avisoCobroMayor,
   hayMenosQueLoFacturado,
   recibioMenos,
@@ -299,7 +299,7 @@ function Contenido({
                   const linea = lineaDe(r, lineas);
                   const cantidad = cantidadEntregadaDe(r, lineas);
                   const hayDiferencia =
-                    cantidad !== null && cantidad >= 0 && aCentavos(cantidad) < aCentavos(r.cantidadFacturada);
+                    cantidad !== null && cantidad >= 0 && milesimas(cantidad) < milesimas(r.cantidadFacturada);
                   return (
                     <div
                       key={r.detalleId}

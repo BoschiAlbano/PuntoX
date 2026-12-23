@@ -270,6 +270,35 @@ describe("crearCompra — sucursal explícita (R5)", () => {
     });
   });
 
+  it.each([
+    [12.345, 12.345],
+    [12.3455, 12.346],
+  ])("comprar %s kg suma %s al stock y guarda la misma cantidad (SPEC-STOCK-002, A4)", async (cantidad, esperada) => {
+    const datos = datosOk({
+      detalles: [
+        { articuloId: 50, codigo: "A-001", descripcion: "Queso", cantidad, costoUnitario: 100, subtotal: 1234.5 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 1234.5 }],
+    });
+    await crearCompra(parametros({ datos }));
+    expect(tx.articuloStock.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { Stock: { increment: esperada } } }),
+    );
+    expect(tx.detalleComprobante.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ Cantidad: esperada }),
+    });
+  });
+
+  it("una cantidad que redondea a 0 no es una compra válida", () => {
+    expect(() =>
+      datosOk({
+        detalles: [
+          { articuloId: 50, codigo: "A-001", descripcion: "Queso", cantidad: 0.0004, costoUnitario: 100, subtotal: 0 },
+        ],
+      }),
+    ).toThrow();
+  });
+
   it("crea la cabecera del comprobante en la sucursal recibida", async () => {
     await crearCompra(parametros());
     const arg = tx.comprobante.create.mock.calls[0] as unknown as [
