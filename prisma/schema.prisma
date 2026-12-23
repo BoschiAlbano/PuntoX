@@ -164,84 +164,88 @@ model InvitacionVinculo {
 /// Representa un comercio/cliente del SaaS.
 /// Todo lo que tiene TenantId pertenece a este Tenant.
 model Tenant {
-  Id                    BigInt                      @id @default(autoincrement())
-  Nombre                String                      @db.VarChar(250)
-  Dominio               String?                     @unique @db.VarChar(400)
-  EstaActivo            Boolean                     @default(true)
-  PlanId                BigInt
-  FechaVencimiento      DateTime?
-  OnboardingCompleto    Boolean                     @default(false)
-  EstaEliminado         Boolean                     @default(false)
-  Articulos             Articulo[]
-  ArticulosStock        ArticuloStock[]
-  AuditoriaEmpleados    AuditoriaEmpleado[]
-  BajaArticulos         BajaArticulo[]
-  Bancos                Banco[]
-  Cajas                 Caja[]
-  Cheques               Cheque[]
-  Codigos2FA            Codigo2FA[]
-  Comprobantes          Comprobante[]
-  ConceptosGasto        ConceptoGastos[]
-  Configuraciones       Configuracion[]
-  Contadores            Contador[]
-  CuentasBancarias      CuentaBancarias[]
-  DepositosCheques      DepositoCheques[]
-  DetallesCaja          DetalleCaja[]
-  DetallesComprobante   DetalleComprobante[]
-  DispositivosConfiable DispositivoConfiable[]
-  FormasPago            FormaPago[]
-  FormulariosPerfiles   FormularioPerfil[]
-  FormulariosPermisos   Formularios[]
-  Gastos                Gasto[]
-  Marcas                Marca[]
-  MotivosBaja           MotivoBajas[]
-  Movimientos           Movimiento[]
-  PerfilPermisos        PerfilPermiso[]
-  PerfilesUsuarios      PerfilUsuario[]
-  Perfiles              Perfiles[]
-  Personas              Persona[]
-  ListasPrecios         ListaPrecio[]
-  PreciosLista          PrecioLista[]
-  Proveedores           Proveedor[]
-  Rubros                Rubro[]
-  SesionesActivas       SesionActiva[]
-  Sucursales            Sucursal[]
-  Tarjetas              Tarjeta[]
-  Plan                  PlanSaaS                    @relation(fields: [PlanId], references: [Id])
-  TokensCsrf            TokenCsrf[]
-  Unidades              UnidadMedida[]
-  Usuarios              Usuario[]                   @relation("UsuariosDelTenant")
+  Id                        BigInt                      @id @default(autoincrement())
+  Nombre                    String                      @db.VarChar(250)
+  Dominio                   String?                     @unique @db.VarChar(400)
+  EstaActivo                Boolean                     @default(true)
+  PlanId                    BigInt
+  FechaVencimiento          DateTime?
+  OnboardingCompleto        Boolean                     @default(false)
+  EstaEliminado             Boolean                     @default(false)
+  Articulos                 Articulo[]
+  ArticulosStock            ArticuloStock[]
+  AuditoriaEmpleados        AuditoriaEmpleado[]
+  BajaArticulos             BajaArticulo[]
+  Bancos                    Banco[]
+  Cajas                     Caja[]
+  Cheques                   Cheque[]
+  Codigos2FA                Codigo2FA[]
+  Comprobantes              Comprobante[]
+  ConceptosGasto            ConceptoGastos[]
+  Configuraciones           Configuracion[]
+  Contadores                Contador[]
+  CuentasBancarias          CuentaBancarias[]
+  DepositosCheques          DepositoCheques[]
+  DetallesCaja              DetalleCaja[]
+  DetallesComprobante       DetalleComprobante[]
+  DispositivosConfiable     DispositivoConfiable[]
+  FormasPago                FormaPago[]
+  FormulariosPerfiles       FormularioPerfil[]
+  FormulariosPermisos       Formularios[]
+  Gastos                    Gasto[]
+  Marcas                    Marca[]
+  MotivosBaja               MotivoBajas[]
+  Movimientos               Movimiento[]
+  PerfilPermisos            PerfilPermiso[]
+  PerfilesUsuarios          PerfilUsuario[]
+  Perfiles                  Perfiles[]
+  Personas                  Persona[]
+  ListasPrecios             ListaPrecio[]
+  PreciosLista              PrecioLista[]
+  Proveedores               Proveedor[]
+  Rubros                    Rubro[]
+  SesionesActivas           SesionActiva[]
+  Sucursales                Sucursal[]
+  Tarjetas                  Tarjeta[]
+  Plan                      PlanSaaS                    @relation(fields: [PlanId], references: [Id])
+  TokensCsrf                TokenCsrf[]
+  Unidades                  UnidadMedida[]
+  Usuarios                  Usuario[]                   @relation("UsuariosDelTenant")
   /// Usuario dueño del comercio (el que se crea con la tienda). Distinto de
   /// cualquier otro usuario con rol Administrador: nadie más del comercio
   /// puede bloquearlo, cambiarle la contraseña ni eliminarlo. Solo el
   /// superadmin transfiere la propiedad.
-  UsuarioDuenoId        BigInt?                     @unique
-  UsuarioDueno          Usuario?                    @relation("DuenoDelTenant", fields: [UsuarioDuenoId], references: [Id], onDelete: SetNull, onUpdate: NoAction)
-  UsuariosSucursales    UsuarioSucursal[]
-  Notificaciones        Notificacion[]
-  FacturasElectronicas  FacturaElectronica[]
-  IntentosFiscales      IntentoFacturaElectronica[]
-  EventosFiscales       EventoIntentoFiscal[]
-  LotesFiscales         LoteAutorizacionFiscal[]
-  PromocionesCantidad   PromocionCantidad[]
-  ArticulosComboItems   ArticuloComboItem[]
-  EnlacesComprobante    EnlaceComprobante[]
+  UsuarioDuenoId            BigInt?                     @unique
+  UsuarioDueno              Usuario?                    @relation("DuenoDelTenant", fields: [UsuarioDuenoId], references: [Id], onDelete: SetNull, onUpdate: NoAction)
+  UsuariosSucursales        UsuarioSucursal[]
+  Notificaciones            Notificacion[]
+  FacturasElectronicas      FacturaElectronica[]
+  IntentosFiscales          IntentoFacturaElectronica[]
+  EventosFiscales           EventoIntentoFiscal[]
+  LotesFiscales             LoteAutorizacionFiscal[]
+  PromocionesCantidad       PromocionCantidad[]
+  ArticulosComboItems       ArticuloComboItem[]
+  EnlacesComprobante        EnlaceComprobante[]
   /// Se elige al alta y no cambia (SPEC-PROV-002 D1)
-  Tipo                  TipoTenant                  @default(TIENDA)
-  PerfilProveedor       PerfilProveedor?
+  Tipo                      TipoTenant                  @default(TIENDA)
+  PerfilProveedor           PerfilProveedor?
   /// Vínculos donde este comercio es el proveedor (SPEC-PROV-003)
-  VinculosComoProveedor VinculoComercial[]          @relation("VinculoProveedor")
+  VinculosComoProveedor     VinculoComercial[]          @relation("VinculoProveedor")
   /// Vínculos donde este comercio es la tienda (SPEC-PROV-003)
-  VinculosComoTienda    VinculoComercial[]          @relation("VinculoTienda")
-  InvitacionesVinculo   InvitacionVinculo[]         @relation("InvitacionVinculoProveedor")
+  VinculosComoTienda        VinculoComercial[]          @relation("VinculoTienda")
+  InvitacionesVinculo       InvitacionVinculo[]         @relation("InvitacionVinculoProveedor")
   /// Proveedores locales de otras tiendas asociados a este comercio (SPEC-PROV-003 D7)
-  ProveedoresLocales    Proveedor[]                 @relation("ProveedorEnPuntoX")
+  ProveedoresLocales        Proveedor[]                 @relation("ProveedorEnPuntoX")
   /// Artículos publicados para sus clientes (SPEC-PROV-004)
-  Publicaciones         PublicacionArticulo[]
+  Publicaciones             PublicacionArticulo[]
   /// Pedidos B2B recibidos como proveedor (SPEC-PROV-005)
-  PedidosB2BProveedor   PedidoB2B[]                 @relation("PedidoB2BProveedor")
+  PedidosB2BProveedor       PedidoB2B[]                 @relation("PedidoB2BProveedor")
   /// Pedidos B2B hechos como tienda (SPEC-PROV-005)
-  PedidosB2BTienda      PedidoB2B[]                 @relation("PedidoB2BTienda")
+  PedidosB2BTienda          PedidoB2B[]                 @relation("PedidoB2BTienda")
+  /// Último número de transferencia de stock usado (SPEC-STOCK-001 C1)
+  UltimoNumeroTransferencia Int                         @default(0)
+  TransferenciasStock       TransferenciaStock[]
+  DetallesTransferencia     DetalleTransferenciaStock[]
 
   @@index([PlanId])
 }
@@ -295,6 +299,8 @@ model Sucursal {
   PedidosB2BDeposito        PedidoB2B[]          @relation("PedidoB2BDeposito")
   RepartosDeposito          Reparto[]            @relation("RepartoDeposito")
   PendientesCaja            PendienteCaja[]      @relation("PendienteCajaSucursal")
+  TransferenciasOrigen      TransferenciaStock[] @relation("TransferenciaOrigen")
+  TransferenciasDestino     TransferenciaStock[] @relation("TransferenciaDestino")
 
   // Ã ndices y constraints
   @@unique([TenantId, Nombre]) // No puede haber dos sucursales con el mismo nombre en un tenant
@@ -416,6 +422,7 @@ model Articulo {
   DetallesPedidoB2B     DetallePedidoB2B[]
   /// Asociaciones con artículos de proveedores (SPEC-PROV-009 D3)
   AsociacionesProveedor AsociacionArticuloProveedor[]
+  DetallesTransferencia DetalleTransferenciaStock[]
 
   @@index([TenantId])
   @@index([TenantId, Codigo])
@@ -1533,6 +1540,10 @@ model Usuario {
   Persona_Empleado                     Persona_Empleado            @relation(fields: [EmpleadoId], references: [Id], onUpdate: NoAction)
   Tenant                               Tenant                      @relation("UsuariosDelTenant", fields: [TenantId], references: [Id])
   TenantDelQueEsDueno                  Tenant?                     @relation("DuenoDelTenant")
+  TransferenciasCreadas                TransferenciaStock[]        @relation("TransferenciaCreacion")
+  TransferenciasEnviadas               TransferenciaStock[]        @relation("TransferenciaEnvio")
+  TransferenciasRecibidas              TransferenciaStock[]        @relation("TransferenciaRecepcion")
+  TransferenciasAnuladas               TransferenciaStock[]        @relation("TransferenciaAnulacion")
 
   @@index([TenantId])
   @@index([EmpleadoId])
@@ -2589,4 +2600,67 @@ model PendienteCaja {
 
   @@index([TenantId, SucursalId, Estado])
   @@index([PedidoId])
+}
+
+/// Estado de una transferencia de stock (SPEC-STOCK-001 D2).
+enum EstadoTransferencia {
+  BORRADOR
+  ENVIADA
+  RECIBIDA
+  ANULADA
+}
+
+/// Movimiento de mercadería entre dos sucursales del mismo comercio (SPEC-STOCK-001).
+/// El stock baja en el origen al enviar y sube en el destino al recibir.
+model TransferenciaStock {
+  Id                   BigInt                      @id @default(autoincrement())
+  TenantId             BigInt
+  /// Número propio por comercio (Tenant.UltimoNumeroTransferencia)
+  Numero               Int
+  SucursalOrigenId     BigInt
+  SucursalDestinoId    BigInt
+  Estado               EstadoTransferencia         @default(BORRADOR)
+  /// true si algún renglón llegó con menos de lo enviado (D6)
+  ConDiferencias       Boolean                     @default(false)
+  Observacion          String?                     @db.VarChar(500)
+  ObservacionRecepcion String?                     @db.VarChar(500)
+  UsuarioCreacionId    BigInt
+  FechaCreacion        DateTime                    @default(now())
+  UsuarioEnvioId       BigInt?
+  FechaEnvio           DateTime?
+  UsuarioRecepcionId   BigInt?
+  FechaRecepcion       DateTime?
+  UsuarioAnulacionId   BigInt?
+  FechaAnulacion       DateTime?
+  Tenant               Tenant                      @relation(fields: [TenantId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  SucursalOrigen       Sucursal                    @relation("TransferenciaOrigen", fields: [SucursalOrigenId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  SucursalDestino      Sucursal                    @relation("TransferenciaDestino", fields: [SucursalDestinoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  UsuarioCreacion      Usuario                     @relation("TransferenciaCreacion", fields: [UsuarioCreacionId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  UsuarioEnvio         Usuario?                    @relation("TransferenciaEnvio", fields: [UsuarioEnvioId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  UsuarioRecepcion     Usuario?                    @relation("TransferenciaRecepcion", fields: [UsuarioRecepcionId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  UsuarioAnulacion     Usuario?                    @relation("TransferenciaAnulacion", fields: [UsuarioAnulacionId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  Detalles             DetalleTransferenciaStock[]
+
+  @@unique([TenantId, Numero])
+  @@index([TenantId, Estado])
+  @@index([TenantId, SucursalOrigenId, Estado])
+  @@index([TenantId, SucursalDestinoId, Estado])
+}
+
+/// Renglón de una transferencia. La diferencia se calcula (enviada - recibida); no se guarda.
+model DetalleTransferenciaStock {
+  Id               BigInt             @id @default(autoincrement())
+  TenantId         BigInt
+  TransferenciaId  BigInt
+  ArticuloId       BigInt
+  CantidadEnviada  Decimal            @db.Decimal(18, 3)
+  /// null hasta recibir
+  CantidadRecibida Decimal?           @db.Decimal(18, 3)
+  Tenant           Tenant             @relation(fields: [TenantId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  Transferencia    TransferenciaStock @relation(fields: [TransferenciaId], references: [Id], onDelete: Cascade, onUpdate: NoAction)
+  Articulo         Articulo           @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([TransferenciaId, ArticuloId])
+  @@index([TenantId, ArticuloId])
+  @@index([ArticuloId])
 }

@@ -2,7 +2,7 @@
 
 Spec: [spec.md](spec.md) v1.3.0 · Plan: [plan.md](plan.md)
 
-**Estado:** ✅ plan y tareas aprobados por Albano el 23/12/2026; sin empezar.
+**Estado:** ✅ plan y tareas aprobados por Albano el 23/12/2026; en curso.
 **Fases E2E afectadas:** 11 Sucursales (`10-sucursales.spec.ts`). Productos, Ventas y Empleados y roles tienen que seguir en verde.
 **Suite completa:** sí, al cierre.
 **Migración:** una (T01), aplicarla en la base de prueba está autorizado por Albano (23/12/2026).
@@ -17,7 +17,7 @@ Spec: [spec.md](spec.md) v1.3.0 · Plan: [plan.md](plan.md)
 
 | ID | Tarea | Depende de | Estado |
 |---|---|---|---|
-| T01 | Esquema y migración | — | ⚪ |
+| T01 | Esquema y migración | — | ✅ |
 | T02 | Permiso, ruta y menú | — | ⚪ |
 | T03 | Descontar el disponible | — | ⚪ |
 | T04 | Crear, editar, enviar, recibir y anular | T01, T03 | ⚪ |
