@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-STOCK-001` *(núcleo)* |
-| **Versión** | `1.2.1` |
+| **Versión** | `1.2.2` |
 | **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Fecha de actualización** | 2026-12-22 |
 | **Módulos relacionados** | Sucursales, Productos (stock por sucursal), Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md): spec 21, etapa 4 (núcleo compartido) |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `STOCK-13`; usa el disponible de `STOCK-1` (specs 8 y 19) |
@@ -16,6 +16,7 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.2.2 | 2026-12-22 | Las cantidades pasan a `Decimal(18, 3)`, por [SPEC-STOCK-002](../../stock-tres-decimales/spec.md) D7 (aprobada por Albano). Sin otros cambios. |
 | 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-05 | Primera versión: estados, envío y recepción atómicos, diferencias, anulación, permiso propio y sugerencia por stock mínimo. Preguntas Q1 a Q6. |
@@ -156,8 +157,8 @@ model DetalleTransferenciaStock {
   TenantId         BigInt
   TransferenciaId  BigInt
   ArticuloId       BigInt
-  CantidadEnviada  Decimal  @db.Decimal(18, 2)
-  CantidadRecibida Decimal? @db.Decimal(18, 2)  // null hasta recibir
+  CantidadEnviada  Decimal  @db.Decimal(18, 3)
+  CantidadRecibida Decimal? @db.Decimal(18, 3)  // null hasta recibir
 
   @@unique([TransferenciaId, ArticuloId])
   @@index([TenantId, ArticuloId])

@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-010` |
-| **Versión** | `1.3.1` |
+| **Versión** | `1.3.2` |
 | **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Fecha de actualización** | 2026-12-22 |
 | **Módulos relacionados** | Portal del proveedor (devoluciones, entregas), Marketplace (tienda), Notas de Crédito, Bajas de artículos, Compras de la tienda (NC de proveedor), Reportes, Notificaciones, Permisos |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 13, etapa 2 (cierra la etapa) |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): usa `COMP-2`, `STOCK-4` a `STOCK-6`, `CTA-3`, `CTA-9`, `CAJA-6`, `COMP-3` y `TIENDA-5` |
@@ -16,6 +16,7 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.3.2 | 2026-12-22 | Las cantidades pasan a `Decimal(18, 3)`, por [SPEC-STOCK-002](../../stock-tres-decimales/spec.md) D7 (aprobada por Albano). Sin otros cambios. |
 | 1.3.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D14 propuestas y preguntas Q1 a Q6. |
@@ -172,9 +173,9 @@ model DetalleSolicitudDevolucion {
   ArticuloId         BigInt           // del proveedor
   DescripcionSnapshot String          @db.VarChar(250)
   Motivo             MotivoDevolucion
-  CantidadSolicitada Decimal          @db.Decimal(18, 2)
-  CantidadAprobada   Decimal?         @db.Decimal(18, 2)
-  CantidadRetirada   Decimal?         @db.Decimal(18, 2)
+  CantidadSolicitada Decimal          @db.Decimal(18, 3)
+  CantidadAprobada   Decimal?         @db.Decimal(18, 3)
+  CantidadRetirada   Decimal?         @db.Decimal(18, 3)
   VuelveAlStock      Boolean?
   FotoPath           String?          @db.VarChar(300)
   Observaciones      String?          @db.VarChar(300)
@@ -188,7 +189,7 @@ model AsignacionDevolucionFactura {
   TenantId      BigInt
   DetalleId     BigInt
   ComprobanteId BigInt  // factura de origen
-  Cantidad      Decimal @db.Decimal(18, 2)
+  Cantidad      Decimal @db.Decimal(18, 3)
   NotaCreditoId BigInt? // la NC que la resolvió (D9)
 
   @@index([ComprobanteId])
