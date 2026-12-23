@@ -234,6 +234,17 @@ describe("PantallaRecepcion", () => {
     expect(cuerpoPost(fetchMock).renglones[0].preciosLista).toEqual([{ listaPrecioId: 1, porcentajeGanancia: 100 }]);
   });
 
+  it("el porcentaje de ganancia con decimales se ve con coma y no vacío", async () => {
+    const renglon = renglonRecepcion(1);
+    renglon.articuloTienda!.precios = [
+      { listaPrecioId: 1, lista: "Minorista", porcentajeGanancia: 33.5, precioActual: 1335 },
+    ];
+    renglon.preciosNuevos = [{ listaPrecioId: 1, porcentajeGanancia: 33.5, precioFinal: 1335, lista: "Minorista" }];
+    simularApi(rutaRecepcion({}, [renglon]));
+    await dibujar();
+    expect(screen.getByLabelText("Porcentaje de ganancia de Minorista para Gaseosa 500 ml")).toHaveValue("33,5");
+  });
+
   describe("avisos de costo (D17)", () => {
     const renglonQueSube = renglonRecepcion(1, {
       subtotalFacturado: 42480,
@@ -398,6 +409,17 @@ describe("PantallaRecepcion", () => {
       expect(confirmar()).toBeDisabled();
     });
 
+    it("un monto con centavos se ve con coma y no vacío, y el medio nuevo trae lo que falta", async () => {
+      simularApi(rutaRecepcion());
+      await dibujar();
+
+      escribir("Monto del medio de pago 1", "16000,25");
+      expect(screen.getByLabelText("Monto del medio de pago 1")).toHaveValue("16000,25");
+      fireEvent.click(screen.getByRole("button", { name: "Agregar un medio" }));
+      expect(screen.getByLabelText("Monto del medio de pago 2")).toHaveValue("19999,75");
+      expect(screen.getByTestId("suma-pago")).toHaveTextContent("está completo");
+    });
+
     it("se puede repartir el pago entre efectivo y cuenta corriente", async () => {
       const fetchMock = simularApi(rutaRecepcion(), rutaAccion());
       await dibujar();
@@ -405,7 +427,7 @@ describe("PantallaRecepcion", () => {
       escribir("Monto del medio de pago 1", "16000");
       fireEvent.click(screen.getByRole("button", { name: "Agregar un medio" }));
       // El medio nuevo trae lo que falta
-      expect(screen.getByLabelText("Monto del medio de pago 2")).toHaveValue(20000);
+      expect(screen.getByLabelText("Monto del medio de pago 2")).toHaveValue("20000");
       // Sin tocar el medio de pago nuevo: arranca en efectivo
       expect(screen.getByLabelText("Medio de pago 2")).toHaveValue("1");
       expect(screen.getByTestId("suma-pago")).toHaveTextContent("está completo");
@@ -545,10 +567,24 @@ describe("PantallaRecepcion", () => {
       // El código de barras del proveedor (no autogenerado) viene cargado
       expect(within(dialogo).getByLabelText("Código de barras")).toHaveValue("7790895000997");
       // El costo: $36.000 ÷ 3 cajas ÷ 12 = $1.000
-      expect(within(dialogo).getByLabelText("Costo por unidad")).toHaveValue(1000);
+      expect(within(dialogo).getByLabelText("Costo por unidad")).toHaveValue("1000");
       await waitFor(() => expect(within(dialogo).getByText("13")).toBeInTheDocument());
       // Falta elegir rubro, marca y unidad de medida
       expect(within(dialogo).getByRole("button", { name: "Crear artículo" })).toBeDisabled();
+    });
+
+    it("un costo con centavos se ve con coma y no vacío", async () => {
+      sesion.permissions = ["marketplace:set", "compras:set", "productos:set"];
+      // $36.018 ÷ 3 cajas ÷ 12 = $1.000,50
+      simularApi(rutaRecepcion({}, [renglonSinAsociar(1, { subtotalFacturado: 36018 })]), catalogos);
+      await dibujar();
+
+      fireEvent.click(screen.getByRole("button", { name: "Crear artículo para Gaseosa 500 ml" }));
+      const dialogo = await screen.findByRole("dialog");
+      expect(within(dialogo).getByLabelText("Costo por unidad")).toHaveValue("1000,5");
+      const ganancia = within(dialogo).getByLabelText("Ganancia en tus listas");
+      fireEvent.change(ganancia, { target: { value: "12,5" } });
+      expect(ganancia).toHaveValue("12,5");
     });
 
     it("crea el artículo con el alta de siempre y deja el renglón asociado", async () => {

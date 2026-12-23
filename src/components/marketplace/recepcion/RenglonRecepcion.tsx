@@ -222,9 +222,9 @@ export function RenglonRecepcion({
                       <span className="text-xs text-slate-500">{p.lista}</span>
                       <Input
                         size="sm"
-                        type="number"
+                        // Texto y no "number": un campo numérico muestra vacío un valor con coma
+                        type="text"
                         inputMode="decimal"
-                        min={0}
                         aria-label={`Porcentaje de ganancia de ${p.lista} para ${descripcion}`}
                         value={p.porcentajeTexto}
                         onValueChange={(texto) => onCambiarPorcentaje(p.listaPrecioId, texto)}

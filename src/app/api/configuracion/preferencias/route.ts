@@ -12,15 +12,15 @@ const preferenciasSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: GET_PERMISSIONS.CONFIGURACION,
-  });
-  if (!tenantId) {
-    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  }
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.CONFIGURACION,
+    });
+    if (!tenantId) {
+      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    }
+
     // Por ahora retornamos valores por defecto
     // En el futuro se puede crear una tabla TenantPreferencias
     return NextResponse.json(
@@ -40,22 +40,22 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: SET_PERMISSIONS.CONFIGURACION,
-  });
-  if (!tenantId) {
-    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  }
-
-  const json = await req.json().catch(() => null);
-  const parsed = preferenciasSchema.safeParse(json);
-
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Datos invalidos" }, { status: 400 });
-  }
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.CONFIGURACION,
+    });
+    if (!tenantId) {
+      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    }
+
+    const json = await req.json().catch(() => null);
+    const parsed = preferenciasSchema.safeParse(json);
+
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Datos invalidos" }, { status: 400 });
+    }
+
     // Por ahora solo retornamos éxito
     // En el futuro se puede guardar en una tabla TenantPreferencias
     return NextResponse.json(

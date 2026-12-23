@@ -8,6 +8,12 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Tres arreglos chicos (23/12/2026)
+Pendientes del ROADMAP vistos al cerrar SPEC-VENT-002 y SPEC-STOCK-002. Sin migraciones ni rutas nuevas.
+- **Recepción en la tienda:** "Monto del medio de pago", "Costo por unidad", "Ganancia en tus listas" y los porcentajes de ganancia por lista muestran los valores con coma ("1000,5"); antes se veían vacíos. Pasan a texto con teclado decimal, como "Recibido" y "Factor".
+- **"Sumar stock"** (artículos y combos): si el guardado falla, muestra el mensaje del servidor y deja el modal abierto. El aviso de lo reservado (D15) no aplica: solo sale cuando el stock baja.
+- **Sin permiso responde 403 y no 500** en `/api/configuracion/fiscal`, `branding`, `notificaciones` y `preferencias`, y en `/api/conceptos-gastos` (GET y PUT o POST): el control de la sesión estaba fuera del `try`. Los tests de esas rutas lo tapaban y ahora exigen el 403.
+
 ### Stock con 3 decimales (23/12/2026)
 Spec [SPEC-STOCK-002](../Specs/stock-tres-decimales/spec.md) (v1.1.0; plan y tareas aprobados el 22/12/2026), implementada y cerrada el 23/12/2026. Sin rutas ni permisos nuevos.
 - **Qué cambia para el usuario:**
@@ -41,7 +47,7 @@ Spec [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.2.1; plan y tar
   - Unitarios: 9942 pasaron, 137 salteados y 0 fallaron en la última corrida completa en verde; en otra, con la máquina cargada, 3 tests de otras pantallas pasaron su límite de 5 s y, repetidos solos, sus tres archivos pasaron 78/78. Después del cambio a 30 s se corrieron los de esa ruta (45/45), no la suite completa; `tsc` y ESLint sin errores.
   - E2E: suite completa **243 pasaron, 1 salteado (5.10) y 0 fallaron** (56,2 min). La fase 8 suma 8.30 a 8.32 y su preparación. Después del cambio a 30 s se repitió la fase 7: 26/26.
   - La conexión local a la base pasó del puerto 6543 al 5432: de unos 300 a 65 ms por consulta ([TESTING](TESTING.md#base-de-datos-para-los-e2e)).
-  - **Sin probar:** un lector y una cámara reales.
+  - Albano la probó con un lector y una cámara reales el 23/12/2026.
 
 ### Recepción en la tienda (22/12/2026)
 Spec [SPEC-PROV-009](../Specs/portal-proveedores/recepcion-tienda/spec.md) (v1.4.3; plan aprobado el 21/12/2026), implementada el 21 y 22/12/2026 y cerrada el 22/12/2026. Es la spec 12 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 12, etapa 2). Módulo: [recepcion-tienda.md](modules/recepcion-tienda.md).

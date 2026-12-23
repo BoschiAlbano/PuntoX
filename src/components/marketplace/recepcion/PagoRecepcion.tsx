@@ -60,10 +60,9 @@ export function PagoRecepcion({ formas, total, validacion, editable, onChange }:
             </select>
             <Input
               size="sm"
-              type="number"
+              // Texto y no "number": un campo numérico muestra vacío un valor con coma
+              type="text"
               inputMode="decimal"
-              min={0}
-              step="0.01"
               aria-label={`Monto del medio de pago ${i + 1}`}
               value={f.monto}
               onValueChange={(monto) => cambiar(i, { monto })}

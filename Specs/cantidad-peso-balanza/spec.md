@@ -17,7 +17,7 @@
 | 1.0.0 | 2026-12-22 | Borrador: relevamiento, flujo pedido por Albano (D1 a D3), decisiones propuestas D4 a D14 y preguntas Q1 a Q4. |
 | 1.1.0 | 2026-12-22 | Q4 resuelta por Albano: la balanza se lee desde el navegador con **Web Serial**, sin programa aparte ni WebSocket (D3, D12, D14, §7). Lectura genérica con formato configurable y prueba de peso obligatoria (D13, §7.3 y §7.4). |
 | 1.2.0 | 2026-12-22 | Albano aprueba la Etapa A (D4 a D8, Q2) y pasar el stock a 3 decimales en otra spec (Q3). La Systel Cuora Max es la balanza prioritaria, sin equipo para probar (Q1). Las etiquetas quedan protegidas con R10 y A14 a A16. Con el manual de Systel, el lector suma protocolos a pedido con verificación (D13, §7.3). Las reglas de la Etapa B pasan a ser R12 a R17. |
-| 1.2.1 | 2026-12-22 | Etapa A implementada, sin cambios de alcance ([tareas](task.md)). Falta probarla con un lector y una cámara reales. |
+| 1.2.1 | 2026-12-22 | Etapa A implementada, sin cambios de alcance ([tareas](task.md)). Probada por Albano con un lector y una cámara reales el 23/12/2026. |
 
 ---
 

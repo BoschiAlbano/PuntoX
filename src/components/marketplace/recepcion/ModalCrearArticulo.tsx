@@ -257,10 +257,9 @@ export function ModalCrearArticulo({ renglon, costoNuevo, onClose, onCreado }: P
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Input
                   size="sm"
-                  type="number"
+                  // Texto y no "number": un campo numérico muestra vacío un valor con coma
+                  type="text"
                   inputMode="decimal"
-                  min={0}
-                  step="0.01"
                   label="Costo por unidad"
                   value={costo}
                   onValueChange={setCosto}
@@ -269,9 +268,9 @@ export function ModalCrearArticulo({ renglon, costoNuevo, onClose, onCreado }: P
                 />
                 <Input
                   size="sm"
-                  type="number"
+                  // Texto y no "number": un campo numérico muestra vacío un valor con coma
+                  type="text"
                   inputMode="decimal"
-                  min={0}
                   label="Ganancia en tus listas"
                   value={ganancia}
                   onValueChange={setGanancia}

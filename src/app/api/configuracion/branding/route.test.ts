@@ -61,3 +61,23 @@ describe("GET /api/configuracion/branding", () => {
     expect(data.branding).toBeDefined();
   });
 });
+
+describe("Sin permiso de configuración: branding", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("GET retorna 403 y no toca la base", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+    const req = new NextRequest("http://localhost:3000/api/configuracion/branding");
+    const res = await GET(req);
+    expect(res.status).toBe(403);
+    expect(prisma.configuracion.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("PUT retorna 403 y no toca la base", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+    const req = new NextRequest("http://localhost:3000/api/configuracion/branding", { method: "PUT", body: "{}" });
+    const res = await PUT(req);
+    expect(res.status).toBe(403);
+    expect(prisma.configuracion.findFirst).not.toHaveBeenCalled();
+  });
+});

@@ -22,15 +22,15 @@ const fiscalSchema = z
   .passthrough(); // Permite campos adicionales que se ignoran
 
 export async function GET(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: GET_PERMISSIONS.CONFIGURACION,
-  });
-  if (!tenantId) {
-    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  }
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.CONFIGURACION,
+    });
+    if (!tenantId) {
+      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    }
+
     const config = await prisma.configuracion.findFirst({
       where: {
         TenantId: BigInt(tenantId),
@@ -118,28 +118,28 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: SET_PERMISSIONS.CONFIGURACION,
-  });
-
-  if (!tenantId) {
-    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  }
-
-  const json = await req.json().catch(() => null);
-  const parsed = fiscalSchema.safeParse(json);
-
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Datos inválidos", details: parsed.error.issues },
-      { status: 400 },
-    );
-  }
-
-  const data = parsed.data;
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.CONFIGURACION,
+    });
+
+    if (!tenantId) {
+      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    }
+
+    const json = await req.json().catch(() => null);
+    const parsed = fiscalSchema.safeParse(json);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Datos inválidos", details: parsed.error.issues },
+        { status: 400 },
+      );
+    }
+
+    const data = parsed.data;
+
     // Buscar configuración existente
     const config = await prisma.configuracion.findFirst({
       where: {
