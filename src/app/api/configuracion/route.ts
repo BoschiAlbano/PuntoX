@@ -508,7 +508,9 @@ export async function PUT(req: NextRequest) {
       });
 
       return { config: updated, isNew: false };
-    });
+      // Los 5 s por defecto de Prisma no alcanzan con la base lenta: el cambio de
+      // modalidad toma varios locks. Mismo plazo que las transacciones de caja.
+    }, { timeout: 30000 });
 
     const configResult = result.config;
 

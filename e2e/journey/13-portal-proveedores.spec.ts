@@ -1257,6 +1257,22 @@ async function leerPerfilEntregas() {
 /** Header de la sucursal activa: las operaciones de caja y stock son del depósito de pedidos. */
 const headerDeposito = () => ({ "x-sucursal-id": String(depositoPedidosId) });
 
+/**
+ * SPEC-VENT-002: el artículo encontrado queda en espera con el foco en
+ * Cantidad / Peso; con Enter entra a la venta y el foco vuelve al buscador.
+ * Sin `cantidad` se confirma el valor inicial.
+ */
+async function confirmarEnEspera(p: Page, nombre: string, cantidad?: string) {
+  const espera = p.getByTestId("articulo-en-espera");
+  await expect(espera.getByText(nombre, { exact: true })).toBeVisible({ timeout: 20000 });
+  const campo = p.locator("#product-quantity-input");
+  await expect(campo).toBeFocused();
+  if (cantidad !== undefined) await campo.fill(cantidad);
+  await campo.press("Enter");
+  await expect(espera).toHaveCount(0);
+  await expect(p.locator("#product-search-input")).toBeFocused();
+}
+
 /** Artículo del POS del proveedor (id, código, IVA y costo) por su código de barras. */
 async function articuloDelPos(barras: string) {
   const { data } = await jsonOk<{
@@ -3210,6 +3226,7 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
 
     // Una unidad entra (es el único disponible)...
     await tarjeta.click();
+    await confirmarEnEspera(proveedor, GALLETITAS.descripcion);
     await expect(
       proveedor
         .getByRole("button", { name: `Eliminar ${GALLETITAS.descripcion}`, exact: true })
@@ -3217,16 +3234,29 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
     ).toBeAttached({ timeout: 20000 });
 
     // ...la segunda no: vender más que el disponible lo frena, con las reservadas en el aviso
+    // (SPEC-VENT-002: el control es al confirmar la cantidad)
     await buscarEnElPos(GALLETITAS.barras);
     const otraVez = tarjetaDelPos(GALLETITAS.descripcion);
     await expect(otraVez).toBeVisible({ timeout: 30000 });
     await otraVez.click();
+    const enEspera = proveedor.getByTestId("articulo-en-espera");
+    await expect(enEspera.getByText(GALLETITAS.descripcion, { exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    const campo = proveedor.locator("#product-quantity-input");
+    await expect(campo).toBeFocused();
+    await campo.press("Enter");
     await expect(
       proveedor.getByText(/no tiene suficiente stock disponible/).first(),
     ).toBeVisible({ timeout: 15000 });
     await expect(
       proveedor.getByText(`hay ${stock.reservadas} reservadas para pedidos`, { exact: false }).first(),
     ).toBeVisible();
+
+    // El artículo sigue en espera (R5); se descarta con Escape
+    await expect(enEspera).toBeVisible();
+    await campo.press("Escape");
+    await expect(enEspera).toHaveCount(0);
 
     // La venta no se ensució: sigue con una sola unidad. Se deja limpia para la próxima corrida
     await vaciarVenta();
@@ -3391,6 +3421,7 @@ test.describe.serial("Fase 14 — Portal de proveedores (etapa 1)", () => {
       .first();
     await expect(tarjetaAlfajor).toBeVisible({ timeout: 30000 });
     await tarjetaAlfajor.click();
+    await confirmarEnEspera(proveedor, ALFAJOR.descripcion);
     const renglonAlfajor = filaDelPos(ALFAJOR.descripcion);
     await expect(renglonAlfajor).toBeVisible({ timeout: 30000 });
     await expect(renglonAlfajor).toContainText("Agregado");

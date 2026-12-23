@@ -400,6 +400,22 @@ async function sumarStock(page: Page, cantidad: number) {
   await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
 }
 
+/**
+ * SPEC-VENT-002: el artículo encontrado queda en espera con el foco en
+ * Cantidad / Peso; con Enter entra a la venta y el foco vuelve al buscador.
+ * Sin `cantidad` se confirma el valor inicial.
+ */
+async function confirmarEnEspera(p: Page, nombre: string, cantidad?: string) {
+  const espera = p.getByTestId("articulo-en-espera");
+  await expect(espera.getByText(nombre, { exact: true })).toBeVisible({ timeout: 20000 });
+  const campo = p.locator("#product-quantity-input");
+  await expect(campo).toBeFocused();
+  if (cantidad !== undefined) await campo.fill(cantidad);
+  await campo.press("Enter");
+  await expect(espera).toHaveCount(0);
+  await expect(p.locator("#product-search-input")).toBeFocused();
+}
+
 /** Vende `unidades` del producto al contado, en efectivo, desde la caja propia. */
 async function vender(page: Page, unidades: number) {
   await page.goto("/ventas");
@@ -410,6 +426,7 @@ async function vender(page: Page, unidades: number) {
   const buscador = page.locator("#product-search-input");
   await buscador.fill(PRODUCTO.barras);
   await buscador.press("Enter");
+  await confirmarEnEspera(page, PRODUCTO.nombre);
   await expect(
     page
       .getByRole("button", { name: `Eliminar ${PRODUCTO.nombre}`, exact: true })

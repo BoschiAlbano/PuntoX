@@ -4,6 +4,7 @@ import { Producto } from "@/lib/validations/producto.schema";
 import { Cliente } from "@/lib/validations/cliente.schema";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
+import { redondearCantidad, redondearCentavos } from "@/lib/ventas/cantidadPos";
 
 export type OrigenPrecio = "normal" | "alternativo";
 
@@ -101,7 +102,8 @@ interface VentaState {
 }
 
 
-const calcularPrecio = (producto: Producto, cantidad: number, listaPrecios: number | null) => {
+/** Precio unitario con lista y promo por cantidad; la pantalla lo usa para el total previo (PD8). */
+export const calcularPrecio = (producto: Producto, cantidad: number, listaPrecios: number | null) => {
   const precioBase = (() => {
     const pl = producto.PreciosLista?.find(p => Number(p.ListaPrecioId) === Number(listaPrecios));
     return pl ? Number(pl.PrecioFinal) : Number(producto.PrecioCosto || 0);
@@ -146,6 +148,8 @@ export const useVentaStore = create<VentaState>()(
       ) => {
         const { items } = get();
         const existing = items.find((i) => i.Id === producto.Id);
+        // R7: cantidad a 3 decimales y subtotal a centavos
+        const cantidadNueva = redondearCantidad(cantidad);
 
         if (existing && unificarRenglones) {
           // Si el precio override es diferente al existente, se agrega como nueva línea
@@ -157,9 +161,9 @@ export const useVentaStore = create<VentaState>()(
                   ...producto,
                   Id: producto.Id + Date.now(),
                   ArticuloId: producto.Id,
-                  cantidad,
+                  cantidad: cantidadNueva,
                   precio: precioOverride,
-                  subtotal: precioOverride * cantidad,
+                  subtotal: redondearCentavos(precioOverride * cantidadNueva),
                   origenPrecio,
                   precioOverride,
                   esPromo: false,
@@ -169,7 +173,7 @@ export const useVentaStore = create<VentaState>()(
               ],
             });
           } else {
-            const newCantidad = existing.cantidad + cantidad;
+            const newCantidad = redondearCantidad(existing.cantidad + cantidad);
             // Recalcular precio con promociones si no hay override manual
             if (precioOverride == null && existing.precioOverride == null) {
               const { precioFinal, esPromo, porcentajeDescuentoAplicado } = calcularPrecio(existing, newCantidad, listaPrecios);
@@ -180,7 +184,7 @@ export const useVentaStore = create<VentaState>()(
                         ...i,
                         cantidad: newCantidad,
                         precio: precioFinal,
-                        subtotal: newCantidad * precioFinal,
+                        subtotal: redondearCentavos(newCantidad * precioFinal),
                         esPromo,
                         porcentajeDescuentoAplicado,
                         ingresadoPorBalanza: i.ingresadoPorBalanza || ingresadoPorBalanza
@@ -195,7 +199,7 @@ export const useVentaStore = create<VentaState>()(
                     ? {
                         ...i,
                         cantidad: newCantidad,
-                        subtotal: newCantidad * i.precio,
+                        subtotal: redondearCentavos(newCantidad * i.precio),
                         ingresadoPorBalanza: i.ingresadoPorBalanza || ingresadoPorBalanza
                       }
                     : i,
@@ -207,7 +211,7 @@ export const useVentaStore = create<VentaState>()(
           // Nuevo renglón: calcular precio con promociones
           const usePromo = precioOverride == null;
           const { precioFinal, esPromo, porcentajeDescuentoAplicado } = usePromo
-            ? calcularPrecio(producto, cantidad, listaPrecios)
+            ? calcularPrecio(producto, cantidadNueva, listaPrecios)
             : { precioFinal: precioOverride!, esPromo: false, porcentajeDescuentoAplicado: 0 };
 
           set({
@@ -218,9 +222,9 @@ export const useVentaStore = create<VentaState>()(
                 // Si ya existe el producto y no se unifica, generar ID único
                 Id: existing && !unificarRenglones ? producto.Id + Date.now() : producto.Id,
                 ArticuloId: producto.Id,
-                cantidad,
+                cantidad: cantidadNueva,
                 precio: precioFinal,
-                subtotal: precioFinal * cantidad,
+                subtotal: redondearCentavos(precioFinal * cantidadNueva),
                 origenPrecio: usePromo ? origenPrecio : (origenPrecio || "normal"),
                 precioOverride,
                 esPromo,
@@ -246,7 +250,7 @@ export const useVentaStore = create<VentaState>()(
                 ...item,
                 precioOverride: precioConDescuento,
                 precio: precioConDescuento,
-                subtotal: precioConDescuento * item.cantidad,
+                subtotal: redondearCentavos(precioConDescuento * item.cantidad),
                 porcentajeDescuentoAplicado: discountPercent,
                 esPromo: false
               };
@@ -258,20 +262,21 @@ export const useVentaStore = create<VentaState>()(
 
       updateItemQuantity: (id, cantidad) => {
         const { items, listaPrecios } = get();
+        const cantidadNueva = redondearCantidad(cantidad);
         set({
           items: items.map((item) => {
             if (item.Id === id) {
               // Si el item tiene un precioOverride manual, no recalcular la promo
               if (item.precioOverride != null) {
-                return { ...item, cantidad, subtotal: item.precio * cantidad };
+                return { ...item, cantidad: cantidadNueva, subtotal: redondearCentavos(item.precio * cantidadNueva) };
               }
               // Recalcular precio con promociones de cantidad
-              const { precioFinal, esPromo, porcentajeDescuentoAplicado } = calcularPrecio(item, cantidad, listaPrecios);
+              const { precioFinal, esPromo, porcentajeDescuentoAplicado } = calcularPrecio(item, cantidadNueva, listaPrecios);
               return {
                 ...item,
-                cantidad,
+                cantidad: cantidadNueva,
                 precio: precioFinal,
-                subtotal: precioFinal * cantidad,
+                subtotal: redondearCentavos(precioFinal * cantidadNueva),
                 esPromo,
                 porcentajeDescuentoAplicado,
               };
@@ -293,7 +298,7 @@ export const useVentaStore = create<VentaState>()(
                   ...item,
                   precioOverride: undefined,
                   precio: precioFinal,
-                  subtotal: precioFinal * item.cantidad,
+                  subtotal: redondearCentavos(precioFinal * item.cantidad),
                   esPromo,
                   porcentajeDescuentoAplicado
                 };
@@ -306,7 +311,7 @@ export const useVentaStore = create<VentaState>()(
                   ...item,
                   precioOverride: precioBase,
                   precio: precioBase,
-                  subtotal: precioBase * item.cantidad,
+                  subtotal: redondearCentavos(precioBase * item.cantidad),
                   esPromo: false,
                   porcentajeDescuentoAplicado: 0
                 };
@@ -344,7 +349,7 @@ export const useVentaStore = create<VentaState>()(
             return {
               ...item,
               precio: newPrecio,
-              subtotal: newPrecio * item.cantidad,
+              subtotal: redondearCentavos(newPrecio * item.cantidad),
               origenPrecio: "normal" as OrigenPrecio,
             };
           }),
@@ -371,7 +376,7 @@ export const useVentaStore = create<VentaState>()(
               ...item,
               precioOverride: precioConDescuento,
               precio: precioConDescuento,
-              subtotal: precioConDescuento * item.cantidad,
+              subtotal: redondearCentavos(precioConDescuento * item.cantidad),
               porcentajeDescuentoAplicado: porcentaje,
               esPromo: false
             };

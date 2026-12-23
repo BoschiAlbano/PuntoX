@@ -8,3 +8,13 @@ Ideas Nuevas de implementaciones a "futuro":
     Factura E: para operaciones de exportación — no aplica a menos que tu negocio (o el de algún cliente del SaaS) exporte.
     
     Factura M: un régimen especial para ciertos monotributistas con retención de terceros — caso puntual, poco común en un POS de retail estándar.
+
+
+
+FALTA IMPLEMENTAR BIEN LA BALANZA.
+    1- CREAR UN INPUT DE CATIDAD/PESO EN VENTAS.
+    2- CREAR UN SERVIDOR WS PARA TOMAR EL VALOR QUE ESTA PESANDO LA BALANZA, EN TIEMPO REAL.
+EL FUJO ES:
+    1- SE BUSCA EL ARTICULO, PRESIONA ENTER.
+    2- EL FOCO SE POSICIONA EN CANTIDAD. SE INGRESA LA CANTIDAD O EL PESO DE LA BALANZA, DEPENDIENDO EL TIPO DE PRODUCTOS SI ES POR PESO O UNIDAD, PRESIONA ENTER.
+    3- SE INGRESA EL PRODUCTO A LA GRILLA Y SE LIMPIA PARA NUEVO PRODUCTO.

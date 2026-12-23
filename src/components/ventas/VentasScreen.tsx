@@ -9,10 +9,19 @@ import {
   ModalFooter,
   ModalHeader,
 } from "@heroui/react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ShoppingCart, CreditCard, Lock, User, AlertTriangle } from "lucide-react";
 
-import ProductSearch from "./ProductSearch";
+import ProductSearch, {
+  type OrigenProducto,
+  type ProductSearchHandle,
+  type ResultadoBusqueda,
+} from "./ProductSearch";
+import CantidadInput from "./CantidadInput";
+import {
+  useArticuloEnEspera,
+  type ArticuloEnEspera,
+} from "./useArticuloEnEspera";
 import VentaProductosPanel from "./VentaProductosPanel";
 import VentaFooter from "./VentaFooter";
 import ClienteSearch from "./ClienteSearch";
@@ -28,6 +37,9 @@ import { usePedidoVenta } from "./usePedidoVenta";
 
 type MobileTab = "productos" | "pago";
 type InnerTab = "carrito" | "buscar";
+
+/** Lo que tarda el modal de la cámara en cerrarse y devolver el foco a su botón. */
+const ESPERA_CIERRE_CAMARA_MS = 400;
 
 interface VentasScreenProps {
   /** `?pedido={id}`: factura un pedido B2B (SPEC-PROV-006, PD6). */
@@ -164,15 +176,26 @@ export default function VentasScreen({
   };
 
   // Handlers
+  /** Cierra los resultados de búsqueda y vuelve al carrito. */
+  const volverAlCarrito = () => {
+    setInnerTab("carrito");
+    setSearchResults([]);
+    setSearchQuery("");
+  };
+
+  /** Devuelve `false` si el artículo no pasó stock, límite u horario (PD6). */
   const handleAddItem = (
     producto: Producto,
     cantidad: number = 1,
     precioOverride?: number,
     origenPrecio?: OrigenPrecio,
     ingresadoPorBalanza?: boolean,
-  ) => {
+  ): boolean => {
     try {
-      const currentQty = items
+      // Se lee del store: en altas encadenadas `items` todavía es el anterior
+      const currentQty = useVentaStore
+        .getState()
+        .items
         .filter((i) => i.CodigoBarra === producto.CodigoBarra)
         .reduce((sum, i) => sum + i.cantidad, 0);
       const totalQty = currentQty + cantidad;
@@ -189,15 +212,8 @@ export default function VentasScreen({
         ingresadoPorBalanza,
       );
 
-      // Al agregar un producto desde el panel de búsqueda, volver al carrito y limpiar la búsqueda
-      if (innerTab === "buscar") {
-        setInnerTab("carrito");
-      }
-      setSearchResults([]);
-      setSearchQuery("");
-
-      // Devolver el foco al buscador para encadenar la próxima búsqueda sin usar el mouse
-      document.getElementById("product-search-input")?.focus();
+      volverAlCarrito();
+      return true;
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Error desconocido";
@@ -206,8 +222,121 @@ export default function VentasScreen({
         description: message,
         color: "danger",
       });
+      return false;
     }
   };
+
+  // ── Campo Cantidad / Peso (SPEC-VENT-002) ──
+  const buscadorRef = useRef<ProductSearchHandle>(null);
+  const cantidadRef = useRef<HTMLInputElement>(null);
+  /** Cómo entregó su artículo la búsqueda en curso. */
+  const entregaRef = useRef<"espera" | "directo" | null>(null);
+  const busquedaDeCamaraRef = useRef(false);
+  const focoCamaraRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const espera = useArticuloEnEspera({
+    onAgregar: handleAddItem,
+    onBuscarCodigo: (codigo) => void buscadorRef.current?.buscar(codigo),
+    onAviso: (mensaje) =>
+      addToast({ title: "Atención", description: mensaje, color: "warning" }),
+    onVolverAlBuscador: () => buscadorRef.current?.enfocar(),
+  });
+
+  const ponerEnEspera = (articulo: ArticuloEnEspera) => {
+    volverAlCarrito();
+    espera.recibirArticulo(articulo);
+  };
+
+  /** Desde el panel de resultados también se pasa por el campo (R1). */
+  const handlePanelSelect = (producto: Producto) =>
+    ponerEnEspera({ producto });
+
+  /** El origen decide si el artículo entra directo o queda en espera (PD2). */
+  const handleProductSelect = (
+    producto: Producto,
+    cantidad: number,
+    precioOverride: number | undefined,
+    origenPrecio: OrigenPrecio | undefined,
+    ingresadoPorBalanza: boolean | undefined,
+    origen: OrigenProducto,
+  ) => {
+    // Se descartó con la búsqueda en curso: la respuesta no se usa
+    if (espera.busquedaCancelada()) return;
+
+    if (
+      origen === "etiqueta" ||
+      (origen === "camara" && producto.TipoVenta !== "PESO")
+    ) {
+      entregaRef.current = "directo";
+      handleAddItem(
+        producto,
+        cantidad,
+        precioOverride,
+        origenPrecio,
+        ingresadoPorBalanza,
+      );
+    } else {
+      entregaRef.current = "espera";
+      ponerEnEspera({ producto, precioOverride, origenPrecio });
+    }
+  };
+
+  const handleSearchStart = (desdeCamara: boolean) => {
+    entregaRef.current = null;
+    busquedaDeCamaraRef.current = desdeCamara;
+    // Con la cámara abierta no se mueve el foco: está en el modal
+    if (!desdeCamara) espera.empezarBusqueda();
+  };
+
+  const handleSearchEnd = (resultado: ResultadoBusqueda) => {
+    // Si quedó en espera, la búsqueda ya está cerrada
+    if (busquedaDeCamaraRef.current || entregaRef.current === "espera") return;
+    espera.terminarBusqueda(
+      resultado === "encontrado" ? "directo" : resultado,
+    );
+  };
+
+  /** Después de la cámara el foco va al campo si quedó un artículo; si no, al buscador. */
+  const handleScannerClose = () => {
+    const enfocar = () => {
+      if (espera.hayPendiente()) cantidadRef.current?.focus();
+      else buscadorRef.current?.enfocar();
+    };
+    enfocar();
+    // Se repite porque el modal, al terminar de cerrarse, mueve el foco
+    clearTimeout(focoCamaraRef.current);
+    focoCamaraRef.current = setTimeout(enfocar, ESPERA_CIERRE_CAMARA_MS);
+  };
+  useEffect(() => () => clearTimeout(focoCamaraRef.current), []);
+
+  /** R8: solo si hay algo, para no robar el foco. */
+  const descartarPendiente = () => {
+    if (espera.hayPendiente()) espera.descartar();
+  };
+
+  const limpiarVenta = () => {
+    descartarPendiente();
+    clearVenta();
+  };
+
+  // R8: cambiar de sucursal, o cargar o salir de un pedido, descarta lo pendiente
+  const sucursalId = currentBranch?.Id;
+  const sucursalRef = useRef(sucursalId);
+  useEffect(() => {
+    const anterior = sucursalRef.current;
+    sucursalRef.current = sucursalId;
+    if (anterior && anterior !== sucursalId) descartarPendiente();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sucursalId]);
+
+  const pedidoEnCursoId = pedido?.id;
+  const pedidoRef = useRef(pedidoEnCursoId);
+  useEffect(() => {
+    if (pedidoRef.current === pedidoEnCursoId) return;
+    pedidoRef.current = pedidoEnCursoId;
+    descartarPendiente();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedidoEnCursoId]);
 
   const handleUpdateQuantity = (id: number, cantidad: number) => {
     try {
@@ -247,6 +376,7 @@ export default function VentasScreen({
   // Handler para búsquedas ambiguas desde ProductSearch:
   // guarda los resultados y activa la pestaña "buscar"
   const handleAmbiguousSearch = (results: Producto[], query: string) => {
+    if (espera.busquedaCancelada()) return;
     setSearchResults(results);
     setSearchQuery(query);
     setInnerTab("buscar");
@@ -298,14 +428,14 @@ export default function VentasScreen({
             e.preventDefault();
             e.stopPropagation();
             const producto = searchResults[highlightedIndex];
-            if (producto) handleAddItem(producto);
+            if (producto) handlePanelSelect(producto);
           }
         }
       }
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [innerTab, searchResults, highlightedIndex, handleAddItem]);
+  }, [innerTab, searchResults, highlightedIndex, handlePanelSelect]);
 
   if (pedidoId && !pedido && (cargandoPedido || errorPedido || reemplazoPendiente)) {
     return (
@@ -428,16 +558,28 @@ export default function VentasScreen({
           }`}
         >
           {/* Toolbar */}
-          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center shrink-0">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 items-stretch sm:items-center shrink-0">
             {/* Buscador */}
-            <div className="flex-1">
+            <div className="flex-1 sm:min-w-[220px]">
               <ProductSearch
-                onProductSelect={handleAddItem}
+                ref={buscadorRef}
+                controlaFoco
+                onProductSelect={handleProductSelect}
                 onAmbiguousSearch={handleAmbiguousSearch}
+                onSearchStart={handleSearchStart}
+                onSearchEnd={handleSearchEnd}
+                onScannerClose={handleScannerClose}
               />
             </div>
 
-            <div className="hidden sm:block h-6 w-px bg-slate-200 mx-2" />
+            {/* Cantidad / Peso y resumen del artículo en espera */}
+            <CantidadInput
+              ref={cantidadRef}
+              espera={espera}
+              listaPrecios={listaPrecios}
+            />
+
+            <div className="hidden xl:block h-6 w-px bg-slate-200 mx-2" />
 
             {/* Lista de precios */}
             <PriceListSelector
@@ -459,7 +601,7 @@ export default function VentasScreen({
             searchResults={searchResults}
             isSearching={isSearchingPanel}
             searchQuery={searchQuery}
-            onProductAdd={handleAddItem}
+            onProductAdd={handlePanelSelect}
             cantidadesPedidas={pedido?.cantidadesPedidas}
             activeTab={innerTab}
             onTabChange={setInnerTab}
@@ -516,7 +658,8 @@ export default function VentasScreen({
               items={items}
               cliente={cliente}
               tipoComprobante={tipoComprobante}
-              handleLimpiar={clearVenta}
+              handleLimpiar={limpiarVenta}
+              hayArticuloEnEspera={espera.fase !== "vacio"}
               onSalirPedido={salirDelPedido}
             />
           </div>

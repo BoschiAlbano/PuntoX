@@ -6,6 +6,8 @@
  * "Cliente CtaCte E2E" con cuenta corriente y plazo de 15 días (Fase 5, 5.12).
  * La Devolución no fiscal (SPEC-COMP-003, 8.24 a 8.29) emite su propio
  * presupuesto y lee el stock y el comprobante de la base con Prisma (solo lectura).
+ * Cantidad y peso (SPEC-VENT-002, 8.30 a 8.32): crea "Producto E2E Peso" y, para la
+ * etiqueta, activa la báscula del comercio y la deja como estaba.
  */
 import { existsSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
@@ -15,6 +17,7 @@ import { fillProductForm } from "../fixtures/productos";
 
 const P1 = { nombre: "Producto E2E", barras: "7790001110003" }; // $1500
 const P2 = { nombre: "Producto E2E Dos", barras: "7790001110004" }; // $500
+const PESO = { nombre: "Producto E2E Peso", barras: "7790001110005" }; // $8000 el kilo
 const CLIENTE = "Cliente Test E2E";
 /** Cliente de la Fase 5 con cuenta corriente activa y 15 días de plazo (SPEC-CTA-001). */
 const CLIENTE_CTACTE = "Cliente CtaCte E2E";
@@ -65,10 +68,31 @@ async function irAVentas(page: Page) {
   ).toBeVisible({ timeout: 30000 });
 }
 
-async function agregarProducto(page: Page, p: { nombre: string; barras: string }) {
+/**
+ * SPEC-VENT-002: el artículo encontrado queda en espera con el foco en
+ * Cantidad / Peso; con Enter entra a la venta y el foco vuelve al buscador.
+ * Sin `cantidad` se confirma el valor inicial.
+ */
+async function confirmarEnEspera(p: Page, nombre: string, cantidad?: string) {
+  const espera = p.getByTestId("articulo-en-espera");
+  await expect(espera.getByText(nombre, { exact: true })).toBeVisible({ timeout: 20000 });
+  const campo = p.locator("#product-quantity-input");
+  await expect(campo).toBeFocused();
+  if (cantidad !== undefined) await campo.fill(cantidad);
+  await campo.press("Enter");
+  await expect(espera).toHaveCount(0);
+  await expect(p.locator("#product-search-input")).toBeFocused();
+}
+
+async function agregarProducto(
+  page: Page,
+  p: { nombre: string; barras: string },
+  cantidad?: string,
+) {
   const buscador = page.locator("#product-search-input");
   await buscador.fill(p.barras);
   await buscador.press("Enter");
+  await confirmarEnEspera(page, p.nombre, cantidad);
   await expect(
     page.getByRole("button", { name: `Eliminar ${p.nombre}`, exact: true }).first(),
   ).toBeAttached({ timeout: 20000 });
@@ -108,12 +132,15 @@ async function cobrarEnEfectivo(page: Page, importe: string) {
   const { comprobante } = await creada.json();
   // SPEC-FISC-003: la respuesta trae el estado fiscal real. El comercio E2E no usa ARCA.
   expect(comprobante.fiscal?.estadoVisible).toBe("No aplica");
-  return comprobante as {
+  const { detalles } = creada.request().postDataJSON();
+  return { ...comprobante, detalles } as {
     id: number;
     numero: number;
     total: number;
     tipoComprobante: number;
     letra: string | null;
+    /** Renglones que mandó el POS. */
+    detalles: { cantidad: number; precio: number; subtotal: number; descripcion: string }[];
   };
 }
 
@@ -320,6 +347,9 @@ test.describe.serial("Fase 8 — Ventas", () => {
     const buscador = page.locator("#product-search-input");
     await buscador.fill(`${data[0].Codigo}*1000`);
     await buscador.press("Enter");
+    // El precio especial se conserva al pasar por el campo de cantidad
+    await expect(page.getByTestId("articulo-en-espera")).toContainText("$1.000,00");
+    await confirmarEnEspera(page, P1.nombre);
     await expect(total(page, "2.500,00")).toBeVisible({ timeout: 20000 });
     const venta = await cobrarEnEfectivo(page, "2500");
     expect(venta.total).toBe(2500);
@@ -360,7 +390,8 @@ test.describe.serial("Fase 8 — Ventas", () => {
     await expect(page.getByText(/Nota de Débito [ABC]/).first()).toBeVisible({
       timeout: 30000,
     });
-    await expect(page.getByText(/Corrige a/).first()).toBeVisible();
+    // El aviso "… emitida" cumple lo anterior antes de que cargue el detalle
+    await expect(page.getByText(/Corrige a/).first()).toBeVisible({ timeout: 30000 });
     await expect(page.getByText(/121,00/).first()).toBeVisible();
     await expect(avisoFiscalAdverso(page)).toHaveCount(0);
 
@@ -432,7 +463,7 @@ test.describe("Fase 8 — Nota de Crédito", () => {
       page.getByRole("link", {
         name: new RegExp(`#${String(venta.numero).padStart(8, "0")}`),
       }),
-    ).toHaveAttribute("href", `/comprobantes/${venta.id}`);
+    ).toHaveAttribute("href", `/comprobantes/${venta.id}`, { timeout: 30000 });
 
     // En la factura queda listada y solo resta 1 por acreditar
     await page.goto(`/comprobantes/${venta.id}`);
@@ -443,6 +474,207 @@ test.describe("Fase 8 — Nota de Crédito", () => {
     await expect(
       page.getByRole("dialog").getByLabel(`Cantidad a devolver de ${P1.nombre}`),
     ).toHaveValue("1");
+  });
+});
+
+// ── SPEC-VENT-002: cantidad escrita, peso a mano y etiqueta de balanza ──
+
+type ConfiguracionApi = Record<string, unknown> & {
+  activarBascula: boolean;
+  etiquetaPorPeso: boolean;
+  codigoBascula: string;
+};
+
+async function leerConfiguracion(page: Page): Promise<ConfiguracionApi> {
+  const res = await page.request.get("/api/configuracion");
+  expect(res.status(), await res.text()).toBe(200);
+  return (await res.json()).configuracion;
+}
+
+/** Guarda la báscula por la API, con el resto de la configuración como está. */
+async function guardarBascula(
+  page: Page,
+  bascula: { activarBascula: boolean; etiquetaPorPeso: boolean; codigoBascula: string },
+) {
+  const actual = await leerConfiguracion(page);
+  // No se reenvían: la modalidad de caja toma locks y la foto no cambia
+  const { modalidadCajaPredeterminada, foto, ShowFoto, email, ...resto } = actual;
+  void modalidadCajaPredeterminada;
+  void foto;
+  void ShowFoto;
+  const res = await page.request.put("/api/configuracion", {
+    data: { ...resto, email: email || null, ...bascula },
+  });
+  expect(res.status(), await res.text()).toBe(200);
+  expect(await leerConfiguracion(page)).toMatchObject(bascula);
+}
+
+/** EAN-13 de balanza: prefijo 20 + código (5) + gramos (5) + dígito verificador. */
+function etiquetaDePeso(codigo: number, gramos: number) {
+  const base = `20${String(codigo).padStart(5, "0")}${String(gramos).padStart(5, "0")}`;
+  const suma = [...base].reduce((acc, d, i) => acc + Number(d) * (i % 2 === 0 ? 1 : 3), 0);
+  return `${base}${(10 - (suma % 10)) % 10}`;
+}
+
+/** Artículo por peso tal como lo ve el POS. */
+async function articuloPeso(page: Page) {
+  const respuesta = page.waitForResponse(
+    (r) => r.url().includes("/api/ventas/productos") && r.url().includes(PESO.barras),
+    { timeout: 30000 },
+  );
+  const buscador = page.locator("#product-search-input");
+  await buscador.fill(PESO.barras);
+  await buscador.press("Enter");
+  const { data } = await (await respuesta).json();
+  expect(data).toHaveLength(1);
+  expect(data[0].TipoVenta, `"${PESO.nombre}" tiene que venderse por peso`).toBe("PESO");
+  return data[0] as { Codigo: number };
+}
+
+/** Cantidades guardadas de los renglones de un comprobante. */
+async function cantidadesGuardadas(id: number) {
+  return leerBase(async (prisma, tenantId) => {
+    const filas = await prisma.detalleComprobante.findMany({
+      where: { ComprobanteId: BigInt(id), TenantId: tenantId },
+      select: { Cantidad: true },
+    });
+    return filas.map((f) => Number(f.Cantidad));
+  });
+}
+
+test.describe.serial("Fase 8 — Cantidad y peso (SPEC-VENT-002)", () => {
+  test("preparación: artículo por peso y stock", async ({ e2ePage: page }) => {
+    test.setTimeout(150_000);
+    await page.goto("/productos");
+    await page.waitForLoadState("networkidle");
+    await buscarEnProductos(page, PESO.nombre);
+    const existe = await page
+      .getByRole("button", { name: `Desactivar ${PESO.nombre}`, exact: true })
+      .count();
+    if (!existe) {
+      await page.goto("/productos/new");
+      await page.waitForLoadState("networkidle");
+      await fillProductForm(page, {
+        descripcion: PESO.nombre,
+        codigoBarras: PESO.barras,
+        precioCosto: "8000",
+      });
+      // El desplegable se puede cerrar solo si la pantalla se desplaza al abrirlo:
+      // se centra antes y se reintenta hasta que quede elegido
+      const tipoVenta = page.getByRole("button", { name: /Tipo de Venta/ });
+      await expect(async () => {
+        await tipoVenta.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await page.waitForTimeout(400);
+        await tipoVenta.click();
+        await page
+          .getByRole("option", { name: "PESO", exact: true })
+          .click({ timeout: 3000 });
+        await expect(tipoVenta).toContainText("PESO", { timeout: 2000 });
+      }).toPass({ timeout: 40000 });
+      await page.getByRole("button", { name: "Guardar" }).click();
+      await expect(
+        page.getByText(/Producto creado correctamente/i).first(),
+      ).toBeVisible({ timeout: 20000 });
+    }
+    await sumarStock(page, PESO.nombre, 10);
+  });
+
+  test("8.30 cantidad escrita: 3 unidades", async ({ e2ePage: page }) => {
+    test.setTimeout(120_000);
+    await irAVentas(page);
+    await agregarProducto(page, P1, "3");
+    await expect(total(page, "4.500,00")).toBeVisible();
+    const venta = await cobrarEnEfectivo(page, "4500");
+    expect(venta.total).toBe(4500);
+    expect(venta.detalles).toHaveLength(1);
+    expect(venta.detalles[0]).toMatchObject({ cantidad: 3, subtotal: 4500 });
+    expect(await cantidadesGuardadas(venta.id)).toEqual([3]);
+  });
+
+  test("8.31 peso escrito a mano: 0,355 kg", async ({ e2ePage: page }) => {
+    test.setTimeout(120_000);
+    await irAVentas(page);
+    await articuloPeso(page);
+    const espera = page.getByTestId("articulo-en-espera");
+    const campo = page.locator("#product-quantity-input");
+    await expect(espera).toContainText("$8.000,00 / kg");
+    await expect(campo).toBeFocused();
+    await expect(campo).toHaveValue("");
+    // Sin peso no entra nada
+    await campo.press("Enter");
+    await expect(page.getByText("Escribí el peso.").first()).toBeVisible();
+    await expect(espera).toBeVisible();
+    await campo.fill("0,355");
+    await expect(espera).toContainText("Total $2.840,00");
+    await confirmarEnEspera(page, PESO.nombre);
+
+    await expect(total(page, "2.840,00")).toBeVisible();
+    const venta = await cobrarEnEfectivo(page, "2840");
+    expect(venta.total).toBe(2840);
+    expect(venta.detalles).toHaveLength(1);
+    expect(venta.detalles[0]).toMatchObject({ cantidad: 0.355, subtotal: 2840 });
+    expect(await cantidadesGuardadas(venta.id)).toEqual([0.355]);
+  });
+});
+
+test.describe("Fase 8 — Etiqueta de balanza (SPEC-VENT-002)", () => {
+  /** Báscula del comercio antes del test, para dejarla como estaba aunque falle. */
+  let original: ConfiguracionApi | null = null;
+
+  test.afterEach(async ({ e2ePage: page }) => {
+    if (!original) return;
+    test.setTimeout(90_000);
+    await guardarBascula(page, {
+      activarBascula: original.activarBascula,
+      etiquetaPorPeso: original.etiquetaPorPeso,
+      codigoBascula: original.codigoBascula,
+    });
+    original = null;
+  });
+
+  test("8.32 etiqueta con peso: entra directo, sin pasar por el campo", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(150_000);
+    original = await leerConfiguracion(page);
+    test.info().annotations.push({
+      type: "bascula-original",
+      description: `activa=${original.activarBascula} porPeso=${original.etiquetaPorPeso} prefijo="${original.codigoBascula}"`,
+    });
+    await guardarBascula(page, {
+      activarBascula: true,
+      etiquetaPorPeso: true,
+      codigoBascula: "20",
+    });
+
+    // El buscador lee la etiqueta con la configuración: hay que esperar a que cargue
+    const configurada = page.waitForResponse(
+      (r) => r.url().endsWith("/api/configuracion") && r.request().method() === "GET",
+      { timeout: 30000 },
+    );
+    await irAVentas(page);
+    expect((await (await configurada).json()).configuracion.activarBascula).toBe(true);
+    const { Codigo } = await articuloPeso(page);
+    const campo = page.locator("#product-quantity-input");
+    await expect(campo).toBeFocused();
+    await campo.press("Escape");
+    await expect(page.getByTestId("articulo-en-espera")).toHaveCount(0);
+
+    const buscador = page.locator("#product-search-input");
+    await buscador.fill(etiquetaDePeso(Codigo, 250));
+    await buscador.press("Enter");
+    await expect(
+      page.getByRole("button", { name: `Eliminar ${PESO.nombre}`, exact: true }).first(),
+    ).toBeAttached({ timeout: 20000 });
+    await expect(page.getByTestId("articulo-en-espera")).toHaveCount(0);
+    await expect(buscador).toBeFocused();
+    await expect(total(page, "2.000,00")).toBeVisible();
+
+    const venta = await cobrarEnEfectivo(page, "2000");
+    expect(venta.total).toBe(2000);
+    expect(venta.detalles).toHaveLength(1);
+    expect(venta.detalles[0]).toMatchObject({ cantidad: 0.25, subtotal: 2000 });
+    expect(await cantidadesGuardadas(venta.id)).toEqual([0.25]);
   });
 });
 

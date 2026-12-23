@@ -232,6 +232,8 @@ describe("PUT /api/configuracion — modalidad de caja predeterminada", () => {
     const res = await pedido({ ...perfil, modalidadCajaPredeterminada: "COMPARTIDA" });
     expect(res.status).toBe(200);
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // Con los 5 s por defecto de Prisma, este cambio se cortaba con la base lenta
+    expect(vi.mocked(prisma.$transaction).mock.calls[0][1]).toMatchObject({ timeout: 30000 });
     expect(tx.configuracion.update).toHaveBeenCalledWith({
       where: { Id: BigInt(1), TenantId: BigInt(1) },
       data: { ModalidadCajaPredeterminada: "COMPARTIDA" },

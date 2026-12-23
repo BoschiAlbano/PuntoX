@@ -8,6 +8,23 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Cantidad o peso en el POS, Etapa A (22/12/2026)
+Spec [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.2.1; plan y tareas aprobados el 22/12/2026), implementada y cerrada el 22/12/2026. Módulo: [ventas.md](modules/ventas.md#cantidad-y-peso). Sin migraciones ni rutas nuevas.
+- **Qué cambia para el usuario:**
+  - **Campo "Cantidad" o "Peso (kg)"** al lado del buscador: se busca el artículo, Enter, se escribe la cantidad o el peso, Enter, y entra a la venta. El foco vuelve al buscador.
+  - **Con lector de código de barras**, escanear el artículo siguiente confirma el anterior con 1 unidad. Si el anterior es por peso, avisa que falta el peso.
+  - **Las etiquetas de balanza**, con peso o con precio, siguen entrando directo.
+  - **No se cobra** con un artículo sin confirmar.
+- **Qué cambia por dentro:**
+  - Nuevos `src/lib/ventas/cantidadPos.ts`, `CantidadInput.tsx` y `useArticuloEnEspera.ts`. `ProductSearch` informa de dónde salió cada artículo.
+  - El carrito redondea la cantidad a 3 decimales y el subtotal a centavos, y la grilla muestra ese subtotal.
+  - **Fuera de la spec, a pedido de Albano:** la transacción de `PUT /api/configuracion` pasa de 5 a 30 s. Con la base lenta se cortaba y respondía 500 al cambiar la modalidad de caja.
+- **Pruebas:**
+  - Unitarios: 9942 pasaron, 137 salteados y 0 fallaron en la última corrida completa en verde; en otra, con la máquina cargada, 3 tests de otras pantallas pasaron su límite de 5 s y, repetidos solos, sus tres archivos pasaron 78/78. Después del cambio a 30 s se corrieron los de esa ruta (45/45), no la suite completa; `tsc` y ESLint sin errores.
+  - E2E: suite completa **243 pasaron, 1 salteado (5.10) y 0 fallaron** (56,2 min). La fase 8 suma 8.30 a 8.32 y su preparación. Después del cambio a 30 s se repitió la fase 7: 26/26.
+  - La conexión local a la base pasó del puerto 6543 al 5432: de unos 300 a 65 ms por consulta ([TESTING](TESTING.md#base-de-datos-para-los-e2e)).
+  - **Sin probar:** un lector y una cámara reales.
+
 ### Recepción en la tienda (22/12/2026)
 Spec [SPEC-PROV-009](../Specs/portal-proveedores/recepcion-tienda/spec.md) (v1.4.3; plan aprobado el 21/12/2026), implementada el 21 y 22/12/2026 y cerrada el 22/12/2026. Es la spec 12 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 12, etapa 2). Módulo: [recepcion-tienda.md](modules/recepcion-tienda.md).
 - **Estado:** ✅ **cerrada el 22/12/2026**.
