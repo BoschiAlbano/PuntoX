@@ -330,12 +330,12 @@ model ArticuloStock {
   SucursalId         BigInt
   TenantId           BigInt
   /// Cantidad actual en stock
-  Stock              Decimal  @default(0) @db.Decimal(18, 2)
+  Stock              Decimal  @default(0) @db.Decimal(18, 3)
   /// Comprometido por pedidos B2B pendientes de facturar (SPEC-PROV-005 D1).
   /// Disponible = Stock - CantidadReservada
-  CantidadReservada  Decimal  @default(0) @db.Decimal(18, 2)
+  CantidadReservada  Decimal  @default(0) @db.Decimal(18, 3)
   /// Stock mÃ­nimo para alertas (hereda de Articulo si es null)
-  StockMinimo        Decimal? @db.Decimal(18, 2)
+  StockMinimo        Decimal? @db.Decimal(18, 3)
   /// UbicaciÃ³n fÃ­sica dentro de la sucursal
   Ubicacion          String?  @db.VarChar(200)
   FechaActualizacion DateTime @updatedAt
@@ -381,13 +381,13 @@ model Articulo {
   PrecioCosto           Decimal                       @default(0) @db.Decimal(18, 2)
   Foto                  String?                       @db.VarChar(1000)
   ActivarLimiteVenta    Boolean
-  LimiteVenta           Decimal                       @db.Decimal(18, 2)
+  LimiteVenta           Decimal                       @db.Decimal(18, 3)
   ActivarHoraVenta      Boolean
   HoraLimiteVentaDesde  DateTime
   HoraLimiteVentaHasta  DateTime
   PermiteStockNegativo  Boolean
   DescuentaStock        Boolean
-  StockMinimo           Decimal                       @db.Decimal(18, 2)
+  StockMinimo           Decimal                       @db.Decimal(18, 3)
   VencimientoDias       Int
   TipoVenta             TiposVenta                    @default(UNIDAD)
   EstaEliminado         Boolean
@@ -399,7 +399,7 @@ model Articulo {
   TenantId              BigInt
   /// Stock global (DEPRECADO: usar ArticuloStock para stock por sucursal)
   /// Se mantiene por compatibilidad durante la migraciÃ³n
-  Stock                 Decimal                       @default(0) @db.Decimal(18, 2)
+  Stock                 Decimal                       @default(0) @db.Decimal(18, 3)
   Iva                   Iva                           @relation(fields: [IvaId], references: [Id], onUpdate: NoAction)
   Marca                 Marca                         @relation(fields: [MarcaId], references: [Id], onUpdate: NoAction)
   Rubro                 Rubro                         @relation(fields: [RubroId], references: [Id], onUpdate: NoAction)
@@ -487,7 +487,7 @@ model BajaArticulo {
   Id                   BigInt      @id @default(autoincrement())
   ArticuloId           BigInt
   MotivoBajaId         BigInt
-  Cantidad             Decimal     @db.Decimal(18, 2)
+  Cantidad             Decimal     @db.Decimal(18, 3)
   Fecha                DateTime
   Observacion          String      @db.VarChar(400)
   EstaEliminado        Boolean
@@ -2332,20 +2332,20 @@ model DetallePedidoB2B {
   NombreUnidadVentaSnapshot   String                     @db.VarChar(30)
   UnidadesPorBultoSnapshot    Int
   /// En la unidad de venta
-  CantidadPedida              Decimal                    @db.Decimal(18, 2)
-  CantidadReservada           Decimal                    @default(0) @db.Decimal(18, 2)
+  CantidadPedida              Decimal                    @db.Decimal(18, 3)
+  CantidadReservada           Decimal                    @default(0) @db.Decimal(18, 3)
   /// Con IVA
   PrecioUnitario              Decimal                    @db.Decimal(18, 2)
   Subtotal                    Decimal                    @db.Decimal(18, 2)
   /// SPEC-PROV-006: lo que se facturó de este renglón
-  CantidadFacturada           Decimal                    @default(0) @db.Decimal(18, 2)
+  CantidadFacturada           Decimal                    @default(0) @db.Decimal(18, 3)
   /// Renglón que no estaba en el pedido y se sumó al facturar (D2, D5)
   AgregadoAlFacturar          Boolean                    @default(false)
   /// SPEC-PROV-008: lo que se entregó de este renglón y por qué hubo diferencia
-  CantidadEntregada           Decimal?                   @db.Decimal(18, 2)
+  CantidadEntregada           Decimal?                   @db.Decimal(18, 3)
   MotivoDiferencia            MotivoDiferencia?
   /// SPEC-PROV-009: lo que contó la tienda, en unidades del proveedor
-  CantidadRecibida            Decimal?                   @db.Decimal(18, 2)
+  CantidadRecibida            Decimal?                   @db.Decimal(18, 3)
   MotivoDiferenciaRecepcion   MotivoDiferenciaRecepcion?
   ComentarioRecepcion         String?                    @db.VarChar(300)
   /// Foto de Articulo.CodigoBarraGenerado del proveedor al pedir (SPEC-PROV-009 PQ3)
@@ -2424,7 +2424,7 @@ model AsociacionArticuloProveedor {
   /// Artículo de la tienda
   ArticuloId          BigInt
   /// Unidades de la tienda por unidad del proveedor
-  Factor              Decimal  @db.Decimal(18, 2)
+  Factor              Decimal  @db.Decimal(18, 3)
   FechaActualizacion  DateTime @updatedAt
   Articulo            Articulo @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
 

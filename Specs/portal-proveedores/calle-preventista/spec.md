@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-CALLE-002` |
-| **Versión** | `1.6.1` |
+| **Versión** | `1.6.2` |
 | **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Fecha de actualización** | 2026-12-22 |
 | **Módulos relacionados** | Módulo de calle (`/calle`), Cartera y ruta, Pedidos B2B, Ventas (factura desde el pedido), Devoluciones, Comunicados, Cuenta corriente |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 19, etapa 4 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `STOCK-8`, `CALLE-4`, `COMP-4` y de lo en calle de `STOCK-1`; comparte `STOCK-9`, `CALLE-1`, `CALLE-3`, `CALLE-5`, `CTA-5`, `CTA-7` y `COMP-6`; usa `CALLE-2` (spec 20), `CTA-3` (spec 3), `STOCK-3` (spec 9), `STOCK-6` (spec 11) y `CALLE-8` (spec 18) |
@@ -16,6 +16,7 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
+| 1.6.2 | 2026-12-22 | Las cantidades pasan a `Decimal(18, 3)`, por [SPEC-STOCK-002](../../stock-tres-decimales/spec.md) D7 (aprobada por Albano). Sin otros cambios. |
 | 1.6.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D13 propuestas y preguntas Q1 a Q6. |
@@ -196,7 +197,7 @@ model ArticuloStock {
   // ...campos actuales y de la spec 8
   /// Lo que llevan las cargas abiertas de los preventistas (D16, `STOCK-8`).
   /// Disponible = Stock - CantidadReservada - CantidadEnCalle (`STOCK-1`)
-  CantidadEnCalle Decimal @default(0) @db.Decimal(18, 2)
+  CantidadEnCalle Decimal @default(0) @db.Decimal(18, 3)
 }
 
 enum EstadoCargaPreventista {
@@ -228,10 +229,10 @@ model CargaPreventistaRenglon {
   Id                BigInt   @id @default(autoincrement())
   CargaId           BigInt
   ArticuloId        BigInt
-  CantidadSalida    Decimal  @db.Decimal(18, 2)              // suma lo que se agrega con la carga abierta
-  CantidadEntregada Decimal  @default(0) @db.Decimal(18, 2)  // entregas en el momento (D9)
-  CantidadVuelta    Decimal? @db.Decimal(18, 2)              // contada a la vuelta (D17)
-  CantidadFaltante  Decimal? @db.Decimal(18, 2)
+  CantidadSalida    Decimal  @db.Decimal(18, 3)              // suma lo que se agrega con la carga abierta
+  CantidadEntregada Decimal  @default(0) @db.Decimal(18, 3)  // entregas en el momento (D9)
+  CantidadVuelta    Decimal? @db.Decimal(18, 3)              // contada a la vuelta (D17)
+  CantidadFaltante  Decimal? @db.Decimal(18, 3)
   BajaArticuloId    BigInt?                                  // la baja "Faltante en calle"
 
   @@unique([CargaId, ArticuloId])
