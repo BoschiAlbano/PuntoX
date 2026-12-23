@@ -37,10 +37,28 @@ export function fechaArgentina(fecha: Date): string {
 }
 
 /** Suma días a una fecha "YYYY-MM-DD" (sin depender de la zona del servidor). */
-function sumarDias(fecha: string, dias: number): string {
+export function sumarDias(fecha: string, dias: number): string {
   const d = new Date(`${fecha}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + dias);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Lee una columna `@db.Date` como "AAAA-MM-DD". Prisma la devuelve a medianoche UTC:
+ * NO usar `fechaArgentina()` acá, que restaría tres horas y daría el día anterior.
+ */
+export function fechaDbAString(fecha: Date): string {
+  return fecha.toISOString().slice(0, 10);
+}
+
+/** Arma el valor para guardar en una columna `@db.Date` desde un "AAAA-MM-DD". */
+export function fechaStringADb(fecha: string): Date {
+  const d = SOLO_FECHA.test(fecha) ? new Date(`${fecha}T00:00:00.000Z`) : null;
+  // Rechaza también días que no existen (2026-02-30), que Date corre al mes siguiente
+  if (!d || Number.isNaN(d.getTime()) || fechaDbAString(d) !== fecha) {
+    throw new Error(`Fecha inválida: se esperaba AAAA-MM-DD y llegó "${fecha}"`);
+  }
+  return d;
 }
 
 /**

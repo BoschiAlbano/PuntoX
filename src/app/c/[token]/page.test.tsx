@@ -116,6 +116,26 @@ describe("página pública /c/[token]", () => {
     expect(screen.queryByText("Consumidor Final")).not.toBeInTheDocument();
   });
 
+  it("devolución: muestra la referencia al comprobante que corrige", async () => {
+    vi.mocked(armarRepresentacion).mockResolvedValue(
+      representacionDePrueba({
+        tipo: "DEVOLUCIÓN",
+        letra: "",
+        leyendaNoValida: "Documento no válido como factura",
+        referencia: "Devolución del Presupuesto N.º 00000120",
+      }),
+    );
+    await abrir();
+    expect(screen.getByText("Devolución")).toBeInTheDocument();
+    expect(screen.getByText("Devolución del Presupuesto N.º 00000120")).toBeInTheDocument();
+    expect(screen.getByText("Documento no válido como factura")).toBeInTheDocument();
+  });
+
+  it("sin referencia (no es una devolución) no muestra la línea", async () => {
+    await abrir();
+    expect(screen.queryByText(/Devolución del/)).not.toBeInTheDocument();
+  });
+
   it("muestra el logo con un img común cuando el comercio lo tiene", async () => {
     vi.mocked(armarRepresentacion).mockResolvedValue({
       ...FACTURA,

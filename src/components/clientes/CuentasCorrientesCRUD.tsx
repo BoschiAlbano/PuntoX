@@ -18,10 +18,170 @@ import {
 } from "@heroui/react";
 import { RefreshCcw, CreditCard, Banknote, Wallet } from "lucide-react";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
-import { LoadingComponent } from "../loading/loading";
-import { useCtaCte, ClienteCtaCte, MovimientoCtaCte } from "@/hooks/useCtaCte";
+import {
+  useCtaCte,
+  ClienteCtaCte,
+  MovimientoCtaCte,
+  FacturaPendienteCtaCte,
+  ResumenCtaCte,
+} from "@/hooks/useCtaCte";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
+import { modalMotionProps } from "@/lib/motionConfig";
+
+/** Clave del selector "Aplicar a la factura" cuando no se elige ninguna (va a lo más viejo). */
+const SIN_FACTURA = "__sin_factura__";
+
+/** Monto en pesos con el formato de toda la pantalla (es-AR). */
+const formatCurrency = (value: number) =>
+  new Intl.NumberFormat("es-AR", {
+    style: "currency",
+    currency: "ARS",
+  }).format(value);
+
+/** "AAAA-MM-DD" → "dd/mm/aaaa" sin pasar por Date (el día es calendario, sin zona). */
+const formatDia = (dia: string | null | undefined) => {
+  if (!dia) return "—";
+  const [anio, mes, diaMes] = dia.slice(0, 10).split("-");
+  return anio && mes && diaMes ? `${diaMes}/${mes}/${anio}` : "—";
+};
+
+/**
+ * Día de un comprobante (fecha con hora) en hora Argentina, dd/mm/aaaa. No usar
+ * `formatDia`: corta el ISO en UTC y una venta de las 22 h figuraría al día siguiente.
+ */
+export const formatDiaComprobante = (fecha: string | null | undefined) => {
+  if (!fecha) return "—";
+  const d = new Date(fecha);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("es-AR", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+};
+
+/** Redondea a centavos para comparar montos sin ruido de coma flotante. */
+const aCentavos = (value: number) => Math.round(value * 100);
+
+/** Nombre de la factura en el selector: "Factura B #00000012". */
+const etiquetaFactura = (f: FacturaPendienteCtaCte) =>
+  f.numero != null
+    ? `${f.tipo} #${String(f.numero).padStart(8, "0")}`
+    : f.tipo;
+
+const chipBase ="font-bold border text-[10px]";
+
+/** Estado de pago de un movimiento: factura (Pagada / Pago parcial / Pendiente, y Vencida) o cobro en espera. */
+function EstadoMovimiento({ item }: { item: MovimientoCtaCte }) {
+  if (item.esperaFactura) {
+    return (
+      <Chip
+        size="sm"
+        className={`${chipBase} bg-blue-50 text-[#0066FF] border-blue-200`}
+      >
+        Espera la factura
+      </Chip>
+    );
+  }
+  if (!item.estadoPago) {
+    return <span className="text-slate-400 text-xs">—</span>;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {item.estadoPago === "PAGADA" && (
+        <Chip
+          size="sm"
+          className={`${chipBase} bg-emerald-50 text-emerald-600 border-emerald-200`}
+        >
+          Pagada
+        </Chip>
+      )}
+      {item.estadoPago === "PARCIAL" && (
+        <Chip
+          size="sm"
+          className={`${chipBase} bg-amber-50 text-amber-700 border-amber-200`}
+        >
+          Pago parcial: faltan {formatCurrency(item.pendiente ?? 0)}
+        </Chip>
+      )}
+      {item.estadoPago === "PENDIENTE" && (
+        <Chip
+          size="sm"
+          className={`${chipBase} bg-slate-100 text-slate-600 border-slate-200`}
+        >
+          Pendiente
+        </Chip>
+      )}
+      {item.vencida && (
+        <Chip
+          size="sm"
+          className={`${chipBase} bg-red-50 text-red-600 border-red-200`}
+        >
+          Vencida
+        </Chip>
+      )}
+    </div>
+  );
+}
+
+/** Tarjetas de arriba: Saldo, Vencido y Días de atraso (rojas si hay algo vencido). */
+function TarjetasResumen({ resumen }: { resumen: ResumenCtaCte }) {
+  const hayVencido = resumen.vencido > 0;
+  const dias = resumen.diasAtraso;
+  const tarjeta = "rounded-xl border bg-white p-4 shadow-sm flex flex-col gap-1";
+  const etiqueta =
+    "text-[10px] font-bold uppercase tracking-wider text-slate-400";
+  return (
+    <div
+      className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+      data-testid="tarjetas-ctacte"
+    >
+      <div className={`${tarjeta} border-slate-200`}>
+        <span className={etiqueta}>Saldo</span>
+        <span
+          className="text-xl font-extrabold text-slate-800"
+          data-testid="tarjeta-saldo"
+        >
+          {formatCurrency(resumen.saldo)}
+        </span>
+        {resumen.saldo < 0 && (
+          <span className="text-xs font-medium text-emerald-600">
+            A favor del cliente
+          </span>
+        )}
+        {resumen.enEspera > 0 && (
+          <span className="text-xs font-medium text-slate-500">
+            A cuenta de pedidos sin facturar: {formatCurrency(resumen.enEspera)}
+          </span>
+        )}
+      </div>
+      <div
+        className={`${tarjeta} ${hayVencido ? "border-red-200 bg-red-50/60" : "border-slate-200"}`}
+      >
+        <span className={etiqueta}>Vencido</span>
+        <span
+          className={`text-xl font-extrabold ${hayVencido ? "text-red-600" : "text-slate-800"}`}
+          data-testid="tarjeta-vencido"
+        >
+          {formatCurrency(resumen.vencido)}
+        </span>
+      </div>
+      <div
+        className={`${tarjeta} ${hayVencido ? "border-red-200 bg-red-50/60" : "border-slate-200"}`}
+      >
+        <span className={etiqueta}>Días de atraso</span>
+        <span
+          className={`text-xl font-extrabold ${hayVencido ? "text-red-600" : "text-slate-800"}`}
+          data-testid="tarjeta-atraso"
+        >
+          {dias} {dias === 1 ? "día" : "días"}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export default function CuentasCorrientesCRUD() {
   const searchParams = useSearchParams();
@@ -29,6 +189,7 @@ export default function CuentasCorrientesCRUD() {
   const {
     useBuscarClientes,
     useMovimientosCliente,
+    useEstadoCliente,
     registrarPago,
     isRegistrandoPago,
   } = useCtaCte();
@@ -81,6 +242,10 @@ export default function CuentasCorrientesCRUD() {
   } = useMovimientosCliente(selectedClient?.Id);
   const movements = movementsData || [];
   const reversedMovements = [...movements].reverse();
+  // Resumen y facturas pendientes: salen de la misma consulta que los movimientos
+  const { data: estadoCliente } = useEstadoCliente(selectedClient?.Id);
+  const resumen = estadoCliente?.resumen ?? null;
+  const facturasPendientes = estadoCliente?.facturasPendientes ?? [];
 
   const { isOpen, onOpen, onOpenChange } = useDisclosure();
 
@@ -94,6 +259,19 @@ export default function CuentasCorrientesCRUD() {
   const [paymentMethod, setPaymentMethod] = useState<string>(
     String(TIPO_PAGO.EFECTIVO),
   );
+  // Factura a la que se aplica el cobro (D8); SIN_FACTURA = a lo más viejo
+  const [facturaElegida, setFacturaElegida] = useState<string>(SIN_FACTURA);
+
+  const facturaSeleccionada: FacturaPendienteCtaCte | undefined =
+    facturaElegida === SIN_FACTURA
+      ? undefined
+      : facturasPendientes.find((f) => String(f.id) === facturaElegida);
+  // Si el cobro supera lo pendiente de la factura elegida, el resto va a las más viejas
+  const montoIngresado = parseFloat(amount);
+  const restoAMasViejas =
+    facturaSeleccionada && !isNaN(montoIngresado)
+      ? aCentavos(montoIngresado) - aCentavos(facturaSeleccionada.pendiente)
+      : 0;
 
   const handleSearch = async () => {
     if (!query) return;
@@ -109,13 +287,6 @@ export default function CuentasCorrientesCRUD() {
     onOpenChange();
   };
 
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat("es-AR", {
-      style: "currency",
-      currency: "ARS",
-    }).format(value);
-  };
-
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleDateString("es-AR", {
       day: "2-digit",
@@ -129,6 +300,7 @@ export default function CuentasCorrientesCRUD() {
   const handleNewPago = () => {
     setAmount("");
     setPaymentMethod(String(TIPO_PAGO.EFECTIVO));
+    setFacturaElegida(SIN_FACTURA);
     onPaymentOpen();
   };
 
@@ -155,6 +327,10 @@ export default function CuentasCorrientesCRUD() {
             monto: montoNumber,
           },
         ],
+        // Solo se manda si se eligió una factura; sin ella, a lo más viejo
+        ...(facturaSeleccionada
+          ? { facturaImputadaId: facturaSeleccionada.id }
+          : {}),
       });
 
       addToast({
@@ -183,6 +359,8 @@ export default function CuentasCorrientesCRUD() {
     { uid: "detalles", name: "DETALLES", align: "start" },
     { uid: "debe", name: "DEBE", align: "center" },
     { uid: "haber", name: "HABER", align: "center" },
+    { uid: "vence", name: "VENCE", align: "center" },
+    { uid: "estado", name: "ESTADO", align: "start" },
     { uid: "saldo", name: "SALDO", align: "center" },
   ];
 
@@ -228,6 +406,18 @@ export default function CuentasCorrientesCRUD() {
             {item.haber > 0 ? formatCurrency(item.haber) : "-"}
           </span>
         );
+      case "vence":
+        return (
+          <span
+            className={`whitespace-nowrap text-xs sm:text-sm font-medium ${
+              item.vencida ? "text-red-600" : "text-slate-600"
+            }`}
+          >
+            {formatDia(item.vencimiento)}
+          </span>
+        );
+      case "estado":
+        return <EstadoMovimiento item={item} />;
       case "saldo":
         return (
           <span className="font-extrabold text-slate-800 text-xs sm:text-sm">
@@ -241,6 +431,11 @@ export default function CuentasCorrientesCRUD() {
 
   return (
     <div className="w-full flex-1 relative flex flex-col gap-4">
+      {selectedClient && resumen && (
+        <div className="w-full px-0 sm:px-4">
+          <TarjetasResumen resumen={resumen} />
+        </div>
+      )}
       <div
         className="flex-1 flex flex-col min-h-0 w-full px-0 sm:px-4 pb-4 focus:outline-none focus:ring-0"
         onKeyDown={(e) => {
@@ -279,7 +474,14 @@ export default function CuentasCorrientesCRUD() {
         />
       </div>
 
-      <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="2xl">
+      <Modal
+        isOpen={isOpen}
+        onOpenChange={onOpenChange}
+        size="2xl"
+        placement="center"
+        backdrop="opaque"
+        motionProps={modalMotionProps}
+      >
         <ModalContent>
           {(onClose) => (
             <>
@@ -335,6 +537,8 @@ export default function CuentasCorrientesCRUD() {
         isOpen={isPaymentOpen}
         onOpenChange={onPaymentOpenChange}
         placement="center"
+        backdrop="opaque"
+        motionProps={modalMotionProps}
         classNames={{
           backdrop: "bg-slate-900/40 backdrop-blur-md",
           base: "font-sans bg-white/95 backdrop-blur-2xl rounded-[24px] shadow-2xl border border-white/60 max-w-md",
@@ -419,6 +623,50 @@ export default function CuentasCorrientesCRUD() {
                       </SelectItem>
                     </Select>
                   </div>
+
+                  {facturasPendientes.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <Select
+                        label="Aplicar a la factura"
+                        labelPlacement="outside"
+                        selectedKeys={[
+                          facturaSeleccionada ? facturaElegida : SIN_FACTURA,
+                        ]}
+                        onChange={(e) =>
+                          setFacturaElegida(e.target.value || SIN_FACTURA)
+                        }
+                        disallowEmptySelection
+                        description="Si no elegís una, se aplica a las facturas más viejas"
+                      >
+                        {[
+                          <SelectItem
+                            key={SIN_FACTURA}
+                            textValue="A lo más viejo"
+                          >
+                            A lo más viejo
+                          </SelectItem>,
+                          ...facturasPendientes.map((f) => (
+                            <SelectItem
+                              key={String(f.id)}
+                              textValue={etiquetaFactura(f)}
+                              description={`${formatDiaComprobante(f.fecha)} · pendiente ${formatCurrency(f.pendiente)} · vence ${formatDia(f.vencimiento)}${f.vencida ? " (vencida)" : ""}`}
+                            >
+                              {etiquetaFactura(f)}
+                            </SelectItem>
+                          )),
+                        ]}
+                      </Select>
+                      {facturaSeleccionada && restoAMasViejas > 0 && (
+                        <p
+                          className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"
+                          data-testid="aviso-sobrante"
+                        >
+                          El resto ({formatCurrency(restoAMasViejas / 100)}) se
+                          aplica a las facturas más viejas
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </ModalBody>
               <ModalFooter>

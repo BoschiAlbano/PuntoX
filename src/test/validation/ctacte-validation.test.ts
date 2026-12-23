@@ -3,7 +3,7 @@
  * Solo lo necesario para detectar monto sin tope.
  */
 import { describe, it, expect } from "vitest";
-import { pagoCtaCteSchema } from "@/app/api/CtaCteCliente/route";
+import { pagoCtaCteSchema } from "@/lib/validations/pagoCtaCte.schema";
 
 const bodyValido = {
   clienteId: 1,

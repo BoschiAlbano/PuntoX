@@ -5,11 +5,15 @@ import { PermisoError } from "@/lib/requirePermiso";
 import { registrarAuditoria } from "@/lib/auditoria/registrarAuditoria";
 import { handleError } from "@/lib/errors/handler";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { bloquearClave } from "@/lib/db/lock";
+import { claveAuthRol } from "@/lib/caja/autorizacionCaja";
 import {
   ALL_PERMISSIONS,
   GET_PERMISSIONS,
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
+import { moduloDeClave } from "@/lib/constants/permissions";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
 
 // Conjunto de todas las claves válidas del sistema de permisos
 const CLAVES_VALIDAS = new Set<string>(ALL_PERMISSIONS);
@@ -29,6 +33,32 @@ export const rolSchema = z.object({
 function mapRolTipo(tipo?: string | null): RolTipo {
   if (tipo === "SUPERADMIN" || tipo === "ADMINISTRADOR" || tipo === "EMPLEADO") return tipo;
   return "EMPLEADO";
+}
+
+/**
+ * R5: un rol solo guarda permisos de módulos del tipo de comercio de la sesión.
+ * Devuelve el 400 si alguna clave existente es de un módulo de otro tipo, o `null`.
+ * Las claves inexistentes no se evalúan acá (se descartan como siempre). El tipo
+ * se consulta solo si hace falta, es decir, si alguna clave es de un módulo restringido.
+ */
+function rechazarClavesDeOtroTipo(
+  claves: string[],
+  tipoDelContexto: unknown,
+): NextResponse | null {
+  const restringidas = claves.filter((clave) => moduloDeClave(clave)?.tipos);
+  if (restringidas.length === 0) return null;
+
+  // El tipo del comercio de la sesión lo da getAuthContext (SPEC-PROV-002 D6)
+  const tipo = tipoComercioDe(tipoDelContexto);
+
+  const ajena = restringidas.find(
+    (clave) => !moduloDeClave(clave)?.tipos?.includes(tipo),
+  );
+  if (!ajena) return null;
+  return NextResponse.json(
+    { error: `El permiso ${ajena} no está disponible para este tipo de comercio` },
+    { status: 400 },
+  );
 }
 
 export async function GET(req: NextRequest) {
@@ -116,10 +146,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await getAuthContext({
-      req,
-      permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
-    });
+    const { tenantId, usuarioId, isAdministrador, isSuperAdmin, tipoComercio } =
+      await getAuthContext({
+        req,
+        permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
+      });
     const json = await req.json().catch(() => null);
     const parsed = rolSchema.safeParse(json);
     if (!parsed.success) {
@@ -154,6 +185,13 @@ export async function POST(req: NextRequest) {
     );
 
     const tenantIdBigInt = BigInt(tenantId);
+
+    // R5: antes de escribir nada, ninguna clave puede ser de otro tipo de comercio.
+    const ajenas = rechazarClavesDeOtroTipo(
+      permisosSolicitados.map((p) => p.trim()),
+      tipoComercio,
+    );
+    if (ajenas) return ajenas;
 
     const existing = await prisma.perfiles.findFirst({
       where: {
@@ -260,10 +298,11 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await getAuthContext({
-      req,
-      permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
-    });
+    const { tenantId, usuarioId, isAdministrador, isSuperAdmin, tipoComercio } =
+      await getAuthContext({
+        req,
+        permission: SET_PERMISSIONS.EMPLEADOS, // Mismo permiso que productos por coherencia
+      });
     const tenantIdBigInt = BigInt(tenantId);
 
     // Leer Id del body (convención GenericCrud) o del query param ?Id= / ?id= como fallback
@@ -411,7 +450,18 @@ export async function PATCH(req: NextRequest) {
       ),
     );
 
+    // R5: antes de escribir nada, ninguna clave puede ser de otro tipo de comercio.
+    const ajenas = rechazarClavesDeOtroTipo(
+      permisosUnicos,
+      tipoComercio,
+    );
+    if (ajenas) return ajenas;
+
     const updated = await prisma.$transaction(async (tx) => {
+      // Lock exclusivo de autorización del rol: espera a las escrituras de caja en
+      // curso (que lo toman compartido) y frena a las nuevas hasta el commit.
+      await bloquearClave(tx, claveAuthRol(tenantIdBigInt, rolIdBigInt));
+
       // Actualizar rol (solo si no es del sistema o si es del sistema pero solo cambian permisos)
       if (!esRolSistema) {
         await tx.perfiles.update({
@@ -590,9 +640,6 @@ export async function DELETE(req: NextRequest) {
       select: {
         Id: true,
         Descripcion: true,
-        PerfilUsuario: {
-          select: { Usuario_Id: true },
-        },
       },
     });
 
@@ -600,16 +647,6 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json(
         { error: "Rol no encontrado o no pertenece a este tenant" },
         { status: 404 },
-      );
-    }
-
-    // Bloquear eliminación si tiene usuarios asignados
-    if (rol.PerfilUsuario.length > 0) {
-      return NextResponse.json(
-        {
-          error: `No se puede eliminar el rol porque tiene ${rol.PerfilUsuario.length} usuario(s) asignado(s). Asigna los usuarios a otro rol primero.`,
-        },
-        { status: 400 },
       );
     }
 
@@ -627,21 +664,18 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Registrar auditoría antes de eliminar
-    await registrarAuditoria({
-      tenantId: tenantIdBigInt,
-      usuarioId,
-      accion: "ELIMINAR_ROL",
-      detalle: `Rol eliminado: ${rol.Descripcion}`,
-      valorAnterior: {
-        nombre: rol.Descripcion,
-        usuariosAsignados: rol.PerfilUsuario.length,
-      },
-      req,
-    });
-
     // Hard delete: eliminar relaciones primero, luego el rol
-    await prisma.$transaction(async (tx) => {
+    const asignados = await prisma.$transaction(async (tx) => {
+      // Lock exclusivo de autorización del rol: espera a las escrituras de caja en
+      // curso (que lo toman compartido) y frena a las nuevas hasta el commit.
+      await bloquearClave(tx, claveAuthRol(tenantIdBigInt, rolIdBigInt));
+
+      // Usuarios asignados, contados ya con el lock tomado (no antes).
+      const usuariosAsignados = await tx.perfilUsuario.count({
+        where: { Perfil_Id: rolIdBigInt, TenantId: tenantIdBigInt },
+      });
+      if (usuariosAsignados > 0) return usuariosAsignados;
+
       // Eliminar permisos del rol
       await tx.perfilPermiso.deleteMany({
         where: {
@@ -656,6 +690,30 @@ export async function DELETE(req: NextRequest) {
           Id: rolIdBigInt,
         },
       });
+      return 0;
+    });
+
+    // Bloquear eliminación si tiene usuarios asignados
+    if (asignados > 0) {
+      return NextResponse.json(
+        {
+          error: `No se puede eliminar el rol porque tiene ${asignados} usuario(s) asignado(s). Asigna los usuarios a otro rol primero.`,
+        },
+        { status: 400 },
+      );
+    }
+
+    // Registrar auditoría de la baja ya confirmada
+    await registrarAuditoria({
+      tenantId: tenantIdBigInt,
+      usuarioId,
+      accion: "ELIMINAR_ROL",
+      detalle: `Rol eliminado: ${rol.Descripcion}`,
+      valorAnterior: {
+        nombre: rol.Descripcion,
+        usuariosAsignados: 0,
+      },
+      req,
     });
 
     return NextResponse.json(

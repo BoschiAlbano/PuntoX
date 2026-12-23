@@ -67,7 +67,7 @@ export interface ArcaRepresentacion {
 
 export interface RepresentacionComprobante {
   comprobanteId: number;
-  /** "FACTURA", "NOTA DE CRÉDITO", "NOTA DE DÉBITO", "PRESUPUESTO" o "REMITO". */
+  /** "FACTURA", "NOTA DE CRÉDITO", "NOTA DE DÉBITO", "PRESUPUESTO", "REMITO" o "DEVOLUCIÓN". */
   tipo: string;
   /** Letra de la factura (la de la factura asociada en las notas); null en presupuestos y remitos. */
   letra: "A" | "B" | "C" | null;
@@ -89,8 +89,10 @@ export interface RepresentacionComprobante {
   /** Null si el comprobante no tiene CAE. */
   arca: ArcaRepresentacion | null;
   leyendaFiscal: string | null;
-  /** "Documento no válido como factura" (presupuestos y remitos) o "Comprobante no válido como factura" (R4). */
+  /** "Documento no válido como factura" (presupuestos, remitos y devoluciones) o "Comprobante no válido como factura" (R4). */
   leyendaNoValida: string | null;
+  /** Solo en devoluciones: a qué comprobante corrige ("Devolución del Presupuesto N.º 00000120"). */
+  referencia: string | null;
   pie: string | null;
   /** URL del logo si el comercio lo tiene activado. */
   logo: string | null;
@@ -184,6 +186,14 @@ export async function armarRepresentacion(
       Comprobante_NotaDebito: {
         select: { FacturaAsociada: { select: { TipoComprobante: true } } },
       },
+      // La devolución cita el presupuesto o remito que corrige
+      Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante: {
+        select: {
+          Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante: {
+            select: { TipoComprobante: true, Numero: true },
+          },
+        },
+      },
     },
   });
   if (!comprobante) throw createError.notFound("Comprobante no encontrado");
@@ -191,10 +201,13 @@ export async function armarRepresentacion(
   const tipoLocal = comprobante.TipoComprobante;
   const esNotaCredito = tipoLocal === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
   const esNotaDebito = tipoLocal === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO;
+  const esDevolucion = tipoLocal === TIPO_COMPROBANTE_VENTA.DEVOLUCION;
   const esFactura = tipoLocal in LETRA_POR_TIPO_FACTURA;
-  const esPresupuestoORemito =
+  // No fiscales: sin letra, CAE ni QR, con la leyenda de "no válido"
+  const esNoFiscal =
     tipoLocal === TIPO_COMPROBANTE_VENTA.PRESUPUESTO ||
-    tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO;
+    tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO ||
+    esDevolucion;
 
   let tipo: string;
   if (esFactura) tipo = "FACTURA";
@@ -202,7 +215,21 @@ export async function armarRepresentacion(
   else if (esNotaDebito) tipo = "NOTA DE DÉBITO";
   else if (tipoLocal === TIPO_COMPROBANTE_VENTA.PRESUPUESTO) tipo = "PRESUPUESTO";
   else if (tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO) tipo = "REMITO";
+  else if (esDevolucion) tipo = "DEVOLUCIÓN";
   else throw createError.notFound("Comprobante no encontrado");
+
+  // "Devolución del Presupuesto N.º 00000120": el origen es un presupuesto o un remito
+  let referencia: string | null = null;
+  if (esDevolucion) {
+    const origen =
+      comprobante.Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante
+        ?.Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante;
+    if (origen) {
+      const nombreOrigen =
+        origen.TipoComprobante === TIPO_COMPROBANTE_VENTA.REMITO ? "Remito" : "Presupuesto";
+      referencia = `Devolución del ${nombreOrigen} N.º ${formatearNumero(null, origen.Numero)}`;
+    }
+  }
 
   // Tipo local de la factura que define la letra
   const tipoFactura = esFactura
@@ -228,7 +255,8 @@ export async function armarRepresentacion(
   else if (tipoFactura && esNotaDebito) codigoArca = getCbteTipoNotaDebito(tipoFactura);
 
   const puntoVenta = tieneCae && fe ? fe.PuntoVenta : null;
-  const numero = tieneCae && fe ? fe.CbteNumero : comprobante.Numero;
+  // CbteNumero es opcional desde FISC-003; una FE con CAE siempre lo tiene.
+  const numero = (tieneCae && fe ? fe.CbteNumero : null) ?? comprobante.Numero;
 
   const datos = await datosImpresionDeComprobante(comprobanteId, tenantId);
 
@@ -329,7 +357,7 @@ export async function armarRepresentacion(
           urlQr: armarUrlQrArca({
             cuit: datos.emisor.cuit,
             puntoVenta: fe.PuntoVenta,
-            cbteNro: fe.CbteNumero,
+            cbteNro: numero,
             tipoCbte: fe.CbteTipo,
             importe: total,
             moneda: "PES",
@@ -341,7 +369,7 @@ export async function armarRepresentacion(
 
   const esFiscal = (TIPOS_COMPROBANTE_FISCAL as readonly number[]).includes(tipoLocal);
   let leyendaNoValida: string | null = null;
-  if (esPresupuestoORemito) leyendaNoValida = "Documento no válido como factura";
+  if (esNoFiscal) leyendaNoValida = "Documento no válido como factura";
   else if (esFiscal && !tieneCae) leyendaNoValida = "Comprobante no válido como factura";
 
   return {
@@ -360,6 +388,7 @@ export async function armarRepresentacion(
     arca,
     leyendaFiscal: datos.leyendaFiscal,
     leyendaNoValida,
+    referencia,
     pie: datos.pie,
     logo,
   };

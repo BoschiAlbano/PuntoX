@@ -7,6 +7,7 @@ import {
   ipDelCliente,
   reiniciarLimite,
   LIMITES_PUBLICO,
+  LIMITES_API,
   assertDentroDelLimite,
   respuestaLimiteExcedido,
   type ReglaLimite,
@@ -170,6 +171,41 @@ describe("LIMITES_PUBLICO.comprobante", () => {
       restantes: 30,
     });
     errorSpy.mockRestore();
+  });
+});
+
+describe("límites de vínculos comerciales (PROV-003, PD7)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("la invitación pública permite 30 por minuto por IP, igual que el comprobante", () => {
+    expect(LIMITES_PUBLICO.invitacion).toMatchObject({ limite: 30, ventanaSeg: 60 });
+    expect(LIMITES_PUBLICO.invitacion.limite).toBe(LIMITES_PUBLICO.comprobante.limite);
+    expect(LIMITES_PUBLICO.invitacion.nombre).not.toBe(LIMITES_PUBLICO.comprobante.nombre);
+  });
+
+  it("la búsqueda por CUIT permite 20 por minuto por usuario", () => {
+    expect(LIMITES_API.busquedaCuit).toMatchObject({ limite: 20, ventanaSeg: 60 });
+  });
+
+  it("el pedido 31 de una invitación se bloquea y el 30 todavía pasa", async () => {
+    fila(30);
+    expect(await consumirLimite(LIMITES_PUBLICO.invitacion, "1.1.1.1")).toEqual({
+      ok: true,
+      restantes: 0,
+    });
+    fila(31, 12);
+    expect(await consumirLimite(LIMITES_PUBLICO.invitacion, "1.1.1.1")).toEqual({
+      ok: false,
+      reintentarEnSeg: 12,
+    });
+  });
+
+  it("la búsqueda por CUIT bloquea el pedido 21", async () => {
+    fila(21, 30);
+    expect(await consumirLimite(LIMITES_API.busquedaCuit, "42")).toEqual({
+      ok: false,
+      reintentarEnSeg: 30,
+    });
   });
 });
 

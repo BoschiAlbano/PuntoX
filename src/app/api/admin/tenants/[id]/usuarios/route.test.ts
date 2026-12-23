@@ -12,8 +12,9 @@ import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
   default: {
-    usuario: { findFirst: vi.fn() },
+    usuario: { findFirst: vi.fn(), update: vi.fn() },
     tenant: { findUnique: vi.fn(), update: vi.fn() },
+    $transaction: vi.fn(),
   },
 }));
 vi.mock("@/lib/supabase/serviceClient", () => ({
@@ -182,5 +183,96 @@ describe("PATCH /api/admin/tenants/[id]/usuarios — hacerDueno", () => {
     const res = await hacerDueno();
     expect(res.status).toBe(400);
     expect(prisma.tenant.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/admin/tenants/[id]/usuarios — block/unblock (CAJA-001 T14)", () => {
+  const armarTx = () => {
+    const orden: string[] = [];
+    const claves: unknown[] = [];
+    const tx = {
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...valores: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("lock_timeout")) orden.push("timeout");
+        else {
+          orden.push(sql.includes("_shared") ? "lock-compartido" : "lock-exclusivo");
+          claves.push(valores[0]);
+        }
+        return 1;
+      }),
+      usuario: {
+        update: vi.fn(async () => {
+          orden.push("usuario.update");
+          return {};
+        }),
+      },
+    };
+    vi.mocked(prisma.$transaction).mockImplementation((async (fn: any) => fn(tx)) as any);
+    return { tx, orden, claves };
+  };
+
+  const pedir = (action: string, tenantUrl = "3") =>
+    PATCH(
+      new NextRequest(`http://localhost:3000/api/admin/tenants/${tenantUrl}/usuarios`, {
+        method: "PATCH",
+        body: JSON.stringify({ usuarioId: 5, action }),
+      }),
+      { params: Promise.resolve({ id: tenantUrl }) },
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ isSuperAdmin: true, usuarioId: 1 } as any);
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue({
+      Id: 5n,
+      AuthUserId: "auth-5",
+      Nombre: "ana",
+    } as any);
+  });
+
+  it("block: timeout → lock EXCLUSIVO del usuario → update, con el comercio de la URL", async () => {
+    const { orden, claves } = armarTx();
+
+    const res = await pedir("block");
+
+    expect(res.status).toBe(200);
+    expect(orden).toEqual(["timeout", "lock-exclusivo", "usuario.update"]);
+    expect(claves).toEqual(["auth-usuario:3:5"]);
+    expect(prisma.usuario.update).not.toHaveBeenCalled();
+  });
+
+  it("unblock: mismo lock y resetea los intentos fallidos", async () => {
+    const { orden, claves, tx } = armarTx();
+
+    const res = await pedir("unblock");
+
+    expect(res.status).toBe(200);
+    expect(orden).toEqual(["timeout", "lock-exclusivo", "usuario.update"]);
+    expect(claves).toEqual(["auth-usuario:3:5"]);
+    expect(tx.usuario.update).toHaveBeenCalledWith({
+      where: { Id: 5n },
+      data: { EstaBloqueado: false, IntentosFallidos: 0, FechaUltimoIntento: null },
+    });
+  });
+
+  it("un usuario que no es del comercio de la URL es 404 y no toma lock", async () => {
+    vi.mocked(prisma.usuario.findFirst).mockResolvedValue(null);
+    const { tx } = armarTx();
+
+    const res = await pedir("block");
+
+    expect(res.status).toBe(404);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("quien no es superadmin recibe 403 sin transacción", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ isSuperAdmin: false } as any);
+    const { tx } = armarTx();
+
+    const res = await pedir("block");
+
+    expect(res.status).toBe(403);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 });

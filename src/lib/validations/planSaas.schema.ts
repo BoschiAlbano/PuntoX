@@ -18,6 +18,33 @@ export const planLimitesSchema = z.object({
 
 export type PlanLimites = z.infer<typeof planLimitesSchema>;
 
+/**
+ * Tipos de comercio. Literal local para poder usarlo también en el cliente
+ * sin traer el enum generado de Prisma.
+ */
+export const TIPOS_COMERCIO = ["TIENDA", "PROVEEDOR"] as const;
+export type TipoComercioPlan = (typeof TIPOS_COMERCIO)[number];
+
+/** Para qué tipo de comercio es un plan. `null` = sirve para los dos. */
+export const tipoComercioPlanSchema = z.enum(TIPOS_COMERCIO, {
+  message: "El tipo de comercio no es válido",
+});
+
+/**
+ * R4 (SPEC-PROV-002): un comercio solo puede tener un plan de su tipo o sin
+ * tipo. Devuelve el mensaje de error si el plan no le corresponde, o `null`
+ * si es válido.
+ */
+export function mensajePlanIncompatible(
+  tipoComercio: TipoComercioPlan | string | null | undefined,
+  tipoPlan: TipoComercioPlan | string | null | undefined,
+): string | null {
+  if (!tipoPlan || tipoPlan === (tipoComercio ?? "TIENDA")) return null;
+  return tipoPlan === "PROVEEDOR"
+    ? "Ese plan es para proveedores"
+    : "Ese plan es para tiendas";
+}
+
 export const createPlanSchema = z.object({
   Nombre: z
     .string({ message: "El nombre es requerido" })
@@ -35,6 +62,8 @@ export const createPlanSchema = z.object({
     .min(0, { message: "El costo no puede ser negativo" })
     .max(99_999_999, { message: "El costo es demasiado alto" }),
   Limites: planLimitesSchema,
+  /** Para qué tipo de comercio es el plan; vacío (null) = para los dos. */
+  TipoComercio: tipoComercioPlanSchema.nullable().optional(),
 });
 
 export const updatePlanSchema = createPlanSchema.partial().extend({

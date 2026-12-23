@@ -48,10 +48,10 @@ const branchAccessCache = new Map<
   { valid: boolean; timestamp: number }
 >();
 
-// Cache del estado de suscripción por tenant
+// Cache del estado de suscripción y del tipo de comercio por tenant
 const suscripcionCache = new Map<
   number,
-  { estado: EstadoSuscripcion; timestamp: number }
+  { estado: EstadoSuscripcion; tipo: TipoComercio; timestamp: number }
 >();
 
 // Cache de sesiones activas (para logout forzado)
@@ -63,6 +63,9 @@ const DB_CACHE_TTL = 30 * 1000; // 30 segundos para datos de DB
 // TIPOS Y INTERFACES
 // ============================================================================
 
+/** Tipo de comercio: tienda (el de siempre) o proveedor del portal. */
+export type TipoComercio = "TIENDA" | "PROVEEDOR";
+
 export interface AuthContext {
   user: User;
   tenantId: number;
@@ -71,6 +74,7 @@ export interface AuthContext {
   isSuperAdmin: boolean;
   isAdministrador: boolean; // Dueño del negocio — acceso completo a su tenant
   permissions: string[]; // Permisos del usuario desde JWT
+  tipoComercio: TipoComercio; // Tipo del comercio de la sesión (siempre presente)
 }
 
 interface GetAuthContextOptions {
@@ -83,6 +87,11 @@ interface GetAuthContextOptions {
    * la suscripción, cerrar sesión.
    */
   permitirSuscripcionBloqueada?: boolean;
+  /**
+   * Tipo de comercio que exige el endpoint. Si el de la sesión es otro, 403.
+   * Vale también para el superadmin: no es un permiso, es lo que el comercio es.
+   */
+  tipoComercio?: TipoComercio;
 }
 
 /** Motivo en `details` del 403 por suscripción bloqueada (lo usa el cliente). */
@@ -91,6 +100,20 @@ export const MOTIVO_SUSCRIPCION_BLOQUEADA = "SUSCRIPCION_BLOQUEADA";
 // ============================================================================
 // FUNCIÓN PRINCIPAL DE AUTENTICACIÓN
 // ============================================================================
+
+/** Rechaza con 403 si el comercio de la sesión no es del tipo pedido. */
+function assertTipoComercio(
+  actual: TipoComercio,
+  requerido: TipoComercio | undefined,
+): void {
+  if (requerido && actual !== requerido) {
+    throw createError.forbidden(
+      requerido === "PROVEEDOR"
+        ? "Esta función es solo para proveedores"
+        : "Esta función es solo para tiendas",
+    );
+  }
+}
 
 /**
  * Función UNIFICADA de seguridad para Backend (API Routes / Server Actions).
@@ -114,6 +137,8 @@ export async function getAuthContext(
   // Si ya validamos este request, retornar resultado cacheado
   const cachedContext = getRequestAuthContext();
   if (cachedContext) {
+    // El tipo de comercio se controla igual con el contexto cacheado
+    assertTipoComercio(cachedContext.tipoComercio, options.tipoComercio);
     // Validar permiso si se requiere uno nuevo
     if (
       options.permission &&
@@ -170,9 +195,10 @@ export async function getAuthContext(
     );
 
   // 5. Suscripción del comercio: vencida (pasada la gracia) o desactivada
-  //    → sin acceso. El superadmin nunca queda bloqueado.
+  //    → sin acceso. El superadmin nunca queda bloqueado. La misma lectura
+  //    (con su caché) trae el tipo de comercio, que va siempre en el contexto.
+  const { estado, tipo: tipoComercio } = await getCachedInfoTenant(tenantId);
   if (!isSuperAdmin && !options.permitirSuscripcionBloqueada) {
-    const estado = await getCachedEstadoSuscripcion(tenantId);
     if (suscripcionBloqueada(estado)) {
       throw createError.forbidden(
         estado === "desactivada"
@@ -182,6 +208,9 @@ export async function getAuthContext(
       );
     }
   }
+
+  // 5a. Tipo de comercio pedido por el endpoint (el superadmin no lo saltea)
+  assertTipoComercio(tipoComercio, options.tipoComercio);
 
   // 5b. 🚀 Validar Sucursal con cache (Si se provee request)
   let sucursalId = 0;
@@ -256,6 +285,7 @@ export async function getAuthContext(
     isSuperAdmin,
     isAdministrador,
     permissions,
+    tipoComercio,
   };
 
   // 🚀 Guardar en request-level cache
@@ -385,24 +415,37 @@ async function getCachedBranchAccess(
 }
 
 /**
- * Estado de la suscripción del tenant (con cache de 30 s: al renovar, el
- * acceso vuelve en menos de medio minuto).
+ * Estado de la suscripción y tipo del tenant en una sola lectura (con cache
+ * de 30 s: al renovar, el acceso vuelve en menos de medio minuto). El tipo
+ * nulo o desconocido cuenta como TIENDA.
+ */
+async function getCachedInfoTenant(
+  tenantId: number,
+): Promise<{ estado: EstadoSuscripcion; tipo: TipoComercio }> {
+  const now = Date.now();
+  const cached = suscripcionCache.get(tenantId);
+  if (cached && now - cached.timestamp < DB_CACHE_TTL) {
+    return { estado: cached.estado, tipo: cached.tipo };
+  }
+
+  const tenant = await prisma.tenant.findUnique({
+    where: { Id: BigInt(tenantId) },
+    select: { EstaActivo: true, FechaVencimiento: true, Tipo: true },
+  });
+  // Sin tenant no hay a quién bloquear: lo rechaza el resto de la validación.
+  const estado = tenant ? estadoSuscripcion(tenant) : "activa";
+  const tipo: TipoComercio = tenant?.Tipo === "PROVEEDOR" ? "PROVEEDOR" : "TIENDA";
+  suscripcionCache.set(tenantId, { estado, tipo, timestamp: now });
+  return { estado, tipo };
+}
+
+/**
+ * Estado de la suscripción del tenant (misma caché de 30 s).
  */
 export async function getCachedEstadoSuscripcion(
   tenantId: number,
 ): Promise<EstadoSuscripcion> {
-  const now = Date.now();
-  const cached = suscripcionCache.get(tenantId);
-  if (cached && now - cached.timestamp < DB_CACHE_TTL) return cached.estado;
-
-  const tenant = await prisma.tenant.findUnique({
-    where: { Id: BigInt(tenantId) },
-    select: { EstaActivo: true, FechaVencimiento: true },
-  });
-  // Sin tenant no hay a quién bloquear: lo rechaza el resto de la validación.
-  const estado = tenant ? estadoSuscripcion(tenant) : "activa";
-  suscripcionCache.set(tenantId, { estado, timestamp: now });
-  return estado;
+  return (await getCachedInfoTenant(tenantId)).estado;
 }
 
 /**

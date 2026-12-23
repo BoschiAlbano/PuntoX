@@ -27,6 +27,7 @@ const FACTURA_B = 2;
 const PRESUPUESTO = 4;
 const REMITO = 5;
 const NOTA_CREDITO = 6;
+const DEVOLUCION = 11;
 
 const DATOS = {
   version: 1,
@@ -398,6 +399,90 @@ describe("armarRepresentacion", () => {
         { alicuota: 21, base: 413.22, importe: 86.78 },
       ]);
       expect(rep.leyendaNoValida).toBe("Comprobante no válido como factura");
+    });
+  });
+
+  describe("Devolución (SPEC-COMP-003)", () => {
+    const devolucion = (origen: unknown) =>
+      comprobanteDb({
+        TipoComprobante: DEVOLUCION,
+        Numero: 7,
+        SubTotal: "500.00",
+        Descuento: "0.00",
+        Total: "500.00",
+        DetalleComprobante: [
+          {
+            Codigo: "A1",
+            Descripcion: "Producto",
+            Cantidad: "2.000",
+            Iva: "21.00",
+            Precio: "250.00",
+            SubTotal: "500.00",
+          },
+        ],
+        Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante: origen
+          ? { Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante: origen }
+          : null,
+      });
+
+    it("no es fiscal: título, sin letra, código, CAE ni QR, y con la leyenda de documento no válido", async () => {
+      cargar(devolucion({ TipoComprobante: PRESUPUESTO, Numero: 120 }));
+      const rep = await armarRepresentacion(COMPROBANTE, TENANT);
+
+      expect(rep).toMatchObject({
+        tipo: "DEVOLUCIÓN",
+        letra: null,
+        codigoArca: null,
+        puntoVenta: null,
+        arca: null,
+        numero: 7,
+        numeroCompleto: "00000007",
+        leyendaNoValida: "Documento no válido como factura",
+      });
+      expect(rep.totales).toEqual({
+        subtotal: 500,
+        descuento: 0,
+        total: 500,
+        netoGravado: null,
+        iva: null,
+      });
+    });
+
+    it("cita su origen: presupuesto o remito", async () => {
+      cargar(devolucion({ TipoComprobante: PRESUPUESTO, Numero: 120 }));
+      expect((await armarRepresentacion(COMPROBANTE, TENANT)).referencia).toBe(
+        "Devolución del Presupuesto N.º 00000120",
+      );
+
+      cargar(devolucion({ TipoComprobante: REMITO, Numero: 33 }));
+      expect((await armarRepresentacion(COMPROBANTE, TENANT)).referencia).toBe(
+        "Devolución del Remito N.º 00000033",
+      );
+    });
+
+    it("sin origen cargado no hay referencia", async () => {
+      cargar(devolucion(null));
+      expect((await armarRepresentacion(COMPROBANTE, TENANT)).referencia).toBeNull();
+    });
+
+    it("los demás comprobantes no tienen referencia", async () => {
+      for (const tipo of [FACTURA_A, FACTURA_B, PRESUPUESTO, REMITO, NOTA_CREDITO]) {
+        cargar(comprobanteDb({ TipoComprobante: tipo }));
+        expect((await armarRepresentacion(COMPROBANTE, TENANT)).referencia).toBeNull();
+      }
+    });
+
+    it("lee el origen del comercio con el comprobante (misma consulta con TenantId)", async () => {
+      cargar(devolucion({ TipoComprobante: PRESUPUESTO, Numero: 120 }));
+      await armarRepresentacion(COMPROBANTE, TENANT);
+      const args = vi.mocked(prisma.comprobante.findFirst).mock.calls[0][0] as {
+        where: unknown;
+        select: Record<string, unknown>;
+      };
+      expect(args.where).toEqual({ Id: COMPROBANTE, TenantId: TENANT });
+      expect(args.select).toHaveProperty(
+        "Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante",
+      );
     });
   });
 

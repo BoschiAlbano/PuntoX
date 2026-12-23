@@ -16,6 +16,10 @@ export enum ErrorCode {
   VALIDATION_ERROR = "VALIDATION_ERROR",
   INVALID_INPUT = "INVALID_INPUT",
   MISSING_REQUIRED_FIELD = "MISSING_REQUIRED_FIELD",
+  /** El stock nuevo queda por debajo de lo reservado para pedidos (SPEC-PROV-005 D15) */
+  STOCK_BAJO_COMPROMETIDO = "STOCK_BAJO_COMPROMETIDO",
+  /** El pedido no llega al monto mínimo del proveedor (SPEC-PROV-005 D5) */
+  MONTO_MINIMO_NO_ALCANZADO = "MONTO_MINIMO_NO_ALCANZADO",
   
   // Errores de recursos (404)
   NOT_FOUND = "NOT_FOUND",

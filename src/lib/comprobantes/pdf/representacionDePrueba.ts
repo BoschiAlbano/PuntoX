@@ -42,6 +42,7 @@ export function representacionDePrueba(
     arca: null,
     leyendaFiscal: null,
     leyendaNoValida: null,
+    referencia: null,
     pie: null,
     logo: null,
     ...extra,

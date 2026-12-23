@@ -34,6 +34,8 @@ Las personas que usan el sistema en un comercio: su ficha, su usuario de acceso,
 
 - Un rol (`Perfiles`) tiene nombre, descripción, **tipo** (`ADMINISTRADOR` o `EMPLEADO`) y una lista de permisos (`PerfilPermiso`).
 - `ADMINISTRADOR` tiene todos los permisos; `EMPLEADO`, los que se le marquen.
+- **Permisos fiscales** (SPEC-FISC-003): el formulario del rol suma `comprobantes`, `facturacion` y `facturacion_supervision`, con su ayuda. **Los roles existentes no los reciben solos:** reprocesar, autorizar pendientes, recuperar, corregir un comprobante rechazado y el reproceso masivo piden ahora `comprobantes:set` (antes `ventas:set`), así que hay que marcarlo en el rol de quien lo necesite. Ver [facturacion-afip.md](facturacion-afip.md#6-permisos).
+- **Módulos según el tipo de comercio** (SPEC-PROV-002): el formulario del rol muestra solo los módulos del tipo del comercio (tienda o proveedor) y `POST`/`PATCH /api/roles` responden 400 si llega una clave de un módulo de otro tipo; hoy los dos tipos ven los mismos 16 módulos. Ver [permisos.md](permisos.md#5-permisos-por-tipo-de-comercio-spec-prov-002).
 - Un administrador de comercio **no puede** crear ni cambiar un rol a tipo `SUPERADMIN`.
 - No se puede eliminar un rol con usuarios asignados ni un rol del sistema.
 - Al cambiar los permisos de un rol, los usuarios los reciben en su JWT (`POST /api/auth/sync-permissions` o el recálculo de `getAuthContext`).
@@ -74,4 +76,4 @@ Hooks: `useEmpleados`, `useRoles`, `useUsuario`. Adaptador: `src/lib/adapters/em
 ## 6. Tests
 
 - **Unitarios**: `src/app/api/{empleados,empleados/cambiar-password,empleados/reenviar-invitacion,roles,auditoria-empleados}/route.test.ts`, `src/components/empleados/*.test.tsx`, `src/lib/empleados/invitacion.test.ts`, `src/lib/tenant/dueno.test.ts`, `src/lib/auditoria/registrarAuditoria.test.ts`, `auditoria-utils.test.ts`, `src/test/validation/{roles,usuario}-validation.test.ts`.
-- **E2E**: Fase 10 — `e2e/journey/09-empleados-roles.spec.ts` (rol con permisos, alta de empleado, cambio de contraseña, auditoría, eliminar empleado y rol).
+- **E2E**: Fase 10 — `e2e/journey/09-empleados-roles.spec.ts` (rol con permisos, alta de empleado, cambio de contraseña, auditoría, eliminar empleado y rol; el 10.18 comprueba que el editor de roles de una tienda ofrece los 16 módulos de siempre y ninguno de proveedor).

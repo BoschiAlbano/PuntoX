@@ -8,6 +8,14 @@ import { requireSuperAdminServer } from "@/lib/requireSuperAdmin";
 import { PerfilTipo, Prisma } from "../../../prisma/generated/prisma";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
 import { invitarEmpleado } from "@/lib/empleados/invitacion";
+import {
+  mensajePlanIncompatible,
+  TIPOS_COMERCIO,
+} from "@/lib/validations/planSaas.schema";
+
+/** El plan no existe o no es del tipo del comercio (se responde tal cual al superadmin). */
+class PlanInvalidoError extends Error {}
+
 // Helper para convertir cadenas vacías a undefined
 const emptyStringToUndefined = z.preprocess(
   (val) => (val === "" || val === null ? undefined : val),
@@ -27,6 +35,8 @@ const registerTenantSchema = z.object({
   // "invitacion": se le envía un email para que la elija él.
   modoAcceso: z.enum(["password", "invitacion"]).optional().default("password"),
   planId: z.coerce.number().positive("Debe seleccionar un plan válido"),
+  // Tipo de comercio: se elige al alta y no cambia (SPEC-PROV-002 D1)
+  tipo: z.enum(TIPOS_COMERCIO).optional().default("TIENDA"),
   // Campos alternativos del otro formulario
   storeName: z.string().min(2).optional(),
   storeEmail: z.union([z.string().email(), z.literal("")]).optional(),
@@ -71,6 +81,7 @@ export async function registerTenant(formData: FormData) {
     adminPassword: getValue("adminPassword", "password"),
     modoAcceso: getValue("modoAcceso"),
     planId: getValue("planId"),
+    tipo: getValue("tipo"),
     // Campos alternativos
     storeName: getValue("storeName"),
     storeEmail: getValue("storeEmail") || "",
@@ -107,8 +118,26 @@ export async function registerTenant(formData: FormData) {
     adminPassword,
     modoAcceso,
     planId,
+    tipo,
   } = parseResult.data;
   const esInvitacion = modoAcceso === "invitacion";
+  const esProveedor = tipo === "PROVEEDOR";
+  // Concordancia en el mensaje: "La tienda fue creada" / "El proveedor fue creado"
+  const fueCreado = esProveedor ? "El proveedor fue creado" : "La tienda fue creada";
+
+  // R4: el plan tiene que existir y ser del tipo del comercio (o sin tipo).
+  // Se valida antes de crear la cuenta en Auth para no crearla y borrarla.
+  const planElegido = await prisma.planSaaS.findUnique({
+    where: { Id: planId },
+    select: { TipoComercio: true },
+  });
+  if (!planElegido) {
+    return { ok: false as const, error: "El plan seleccionado no existe." };
+  }
+  const planIncompatible = mensajePlanIncompatible(tipo, planElegido.TipoComercio);
+  if (planIncompatible) {
+    return { ok: false as const, error: planIncompatible };
+  }
 
   // Generar username desde email si no se proporciona
   // Normalizar: lowercase, sin espacios, solo caracteres permitidos
@@ -177,9 +206,16 @@ export async function registerTenant(formData: FormData) {
     // transaccion prisma
     const tenant = await prisma.$transaction(async (tx) => {
       // Obtener el plan para decidir si lleva fecha de vencimiento
+      // (se vuelve a validar acá adentro por si el plan cambió desde el chequeo previo)
       const selectedPlan = await tx.planSaaS.findUnique({ where: { Id: planId } });
+      if (!selectedPlan) {
+        throw new PlanInvalidoError("El plan seleccionado no existe.");
+      }
+      const incompatible = mensajePlanIncompatible(tipo, selectedPlan.TipoComercio);
+      if (incompatible) throw new PlanInvalidoError(incompatible);
+
       let fechaVencimiento: Date | null = null;
-      if (selectedPlan && selectedPlan.Nombre !== "Plan Ilimitado") {
+      if (selectedPlan.Nombre !== "Plan Ilimitado") {
         fechaVencimiento = new Date();
         fechaVencimiento.setDate(fechaVencimiento.getDate() + 30);
       }
@@ -188,6 +224,7 @@ export async function registerTenant(formData: FormData) {
       const newTenant = await tx.tenant.create({
         data: {
           Nombre: tenantName,
+          Tipo: tipo,
           EstaActivo: true,
           PlanId: planId,
           FechaVencimiento: fechaVencimiento,
@@ -205,6 +242,16 @@ export async function registerTenant(formData: FormData) {
           Direccion: "Sin dirección",
         },
       });
+
+      // El proveedor arranca con Casa Central como depósito de pedidos (D2)
+      if (esProveedor) {
+        await tx.perfilProveedor.create({
+          data: {
+            TenantId: newTenant.Id,
+            DepositoPedidosId: sucursalCentral.Id,
+          },
+        });
+      }
 
       // Buscar una localidad por defecto (la primera disponible)
       const localidadDefault = await tx.localidad.findFirst({
@@ -398,8 +445,8 @@ export async function registerTenant(formData: FormData) {
       ok: true as const,
       tenantId: tenant.Id,
       message: esInvitacion
-        ? `La tienda fue creada. Le enviamos a ${adminEmail} un email para que elija su contraseña.`
-        : "La tienda fue creada con éxito.",
+        ? `${fueCreado}. Le enviamos a ${adminEmail} un email para que elija su contraseña.`
+        : `${fueCreado} con éxito.`,
     };
   } catch (err) {
     console.error("Error en registerTenant:", err);
@@ -412,7 +459,10 @@ export async function registerTenant(formData: FormData) {
     }
     return {
       ok: false as const,
-      error: "Error interno al registrar el comercio.",
+      error:
+        err instanceof PlanInvalidoError
+          ? err.message
+          : "Error interno al registrar el comercio.",
     };
   }
 }

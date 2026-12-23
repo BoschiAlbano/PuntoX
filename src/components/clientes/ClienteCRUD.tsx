@@ -19,6 +19,15 @@ import { clienteListAdapter } from "@/lib/adapters/cliente.adapter";
 import { Cliente } from "@/lib/validations/cliente.schema";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
 import { useBreadcrumbStore } from "@/store/useBreadcrumbStore";
+import { useUserStore } from "@/store/useUserStore";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
+
+/** Texto del indicador de PuntoX según el estado del vínculo (SPEC-PROV-003, T07). */
+const INDICADOR_PUNTOX: Record<string, { texto: string; clases: string }> = {
+  APROBADO: { texto: "En PuntoX", clases: "bg-[#0066FF]/10 text-[#0066FF]" },
+  SUSPENDIDO: { texto: "En PuntoX · Suspendida", clases: "bg-amber-50 text-amber-600" },
+  BLOQUEADO: { texto: "En PuntoX · Bloqueada", clases: "bg-red-50 text-red-500" },
+};
 
 async function bulkPatchClientes(
   ids: (number | string)[],
@@ -41,6 +50,8 @@ export default function ClienteCRUD() {
   const currency = useCurrency();
   const router = useRouter();
   const queryClient = useQueryClient();
+  // El indicador "En PuntoX" es solo de comercios proveedor
+  const esProveedor = useUserStore((state) => tipoComercioDe(state.tenant?.Tipo) === "PROVEEDOR");
   const { setOverride } = useBreadcrumbStore();
   const [bulkEstadoModal, setBulkEstadoModal] = useState<{
     open: boolean;
@@ -272,6 +283,15 @@ export default function ClienteCRUD() {
                           Inactivo
                         </span>
                       )}
+                      {esProveedor &&
+                        item.VinculoPuntoX &&
+                        INDICADOR_PUNTOX[item.VinculoPuntoX.estado] && (
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${INDICADOR_PUNTOX[item.VinculoPuntoX.estado].clases}`}
+                          >
+                            {INDICADOR_PUNTOX[item.VinculoPuntoX.estado].texto}
+                          </span>
+                        )}
                     </span>
                     {item.Dni && (
                       <span className="text-[11px] font-medium text-slate-500">
@@ -360,10 +380,24 @@ export default function ClienteCRUD() {
                       Inactiva
                     </span>
                   )}
+                  {/* Deuda vencida (SPEC-CTA-001, D5): vale con la cuenta corriente activa o no */}
+                  {(item.VencidoCtaCte ?? 0) > 0 && (
+                    <span className="inline-flex flex-col items-start gap-0.5">
+                      <span className="inline-flex px-2 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold tracking-wide uppercase">
+                        Vencida
+                      </span>
+                      <span className="text-[11px] font-semibold text-red-600">
+                        {formatCurrency(Number(item.VencidoCtaCte), currency)}
+                        {(item.DiasAtrasoCtaCte ?? 0) > 0 &&
+                          ` · ${item.DiasAtrasoCtaCte} ${item.DiasAtrasoCtaCte === 1 ? "día" : "días"}`}
+                      </span>
+                    </span>
+                  )}
                 </div>
               );
             case "acciones": {
               const tieneDeudaCliente = (item.SaldoCtaCte ?? 0) > 0;
+              const tieneDeudaVencida = (item.VencidoCtaCte ?? 0) > 0;
               const esConsumidorFinal =
                 item.Nombre === consumidorFinalSchema.Nombre &&
                 item.Apellido === consumidorFinalSchema.Apellido;
@@ -371,11 +405,13 @@ export default function ClienteCRUD() {
                 <div className="flex sm:gap-2 gap-0 w-full justify-center items-center">
                   {!esConsumidorFinal && (
                     <CreditCardButton
-                      hasDebt={tieneDeudaCliente}
+                      hasDebt={tieneDeudaCliente || tieneDeudaVencida}
                       tooltipContent={
-                        tieneDeudaCliente
-                          ? "Tiene deuda — Ver cuenta corriente"
-                          : "Ver cuenta corriente"
+                        tieneDeudaVencida
+                          ? "Deuda vencida — Ver cuenta corriente"
+                          : tieneDeudaCliente
+                            ? "Tiene deuda — Ver cuenta corriente"
+                            : "Ver cuenta corriente"
                       }
                       onPress={() =>
                         router.push(

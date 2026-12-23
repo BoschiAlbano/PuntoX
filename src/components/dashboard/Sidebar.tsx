@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo, memo, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { PackageCheck } from "lucide-react";
 import { SucursalSelector } from "@/components/sucursal";
 import {
   SidebarBrand,
@@ -12,6 +13,13 @@ import {
 import { useUserStore } from "@/store/useUserStore";
 import { useQuery } from "@tanstack/react-query";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
+import { rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { PEDIDOS_RESUMEN_QUERY_KEY } from "@/components/portal-proveedor/pedidos/claves";
+import {
+  pedirSinConfirmar,
+  SIN_CONFIRMAR_QUERY_KEY,
+} from "@/components/marketplace/pedidos/claves";
+import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 type MenuSection = SidebarMenuSection;
 
@@ -43,6 +51,123 @@ const menuSections: MenuSection[] = [
         ),
         label: "Dashboard",
         href: "/dashboard",
+      },
+    ],
+  },
+  {
+    // Solo la ven los comercios proveedor (el filtro por tipo está en el menú filtrado)
+    title: "Proveedor",
+    items: [
+      {
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z"
+            />
+          </svg>
+        ),
+        label: "Perfil comercial",
+        href: "/portal-proveedor/perfil",
+      },
+      {
+        // Con su propio permiso de página `vinculos:page` (SPEC-PROV-003, PD10)
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244"
+            />
+          </svg>
+        ),
+        label: "Tiendas vinculadas",
+        href: "/portal-proveedor/vinculos",
+      },
+      {
+        // Con su propio permiso de página `publicaciones:page` (SPEC-PROV-004, D11)
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9"
+            />
+          </svg>
+        ),
+        label: "Publicaciones",
+        href: "/portal-proveedor/publicaciones",
+      },
+      {
+        // Con su propio permiso de página `pedidos_b2b:page` (SPEC-PROV-005, PD10)
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25ZM6.75 12h.008v.008H6.75V12Zm0 3h.008v.008H6.75V15Zm0 3h.008v.008H6.75V18Z"
+            />
+          </svg>
+        ),
+        label: "Pedidos",
+        href: "/portal-proveedor/pedidos",
+      },
+      {
+        // Con su propio permiso de página `entregas:page` (SPEC-PROV-008, D14).
+        // Va entre Pedidos y Reparto, como el flujo: pedido → entrega → reparto.
+        icon: <PackageCheck className="w-5 h-5" strokeWidth={2} />,
+        label: "Entregas",
+        href: "/portal-proveedor/entregas",
+      },
+      {
+        // Con su propio permiso de página `reparto:page` (SPEC-PROV-007, D10)
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 0 0-10.026 0 1.106 1.106 0 0 0-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"
+            />
+          </svg>
+        ),
+        label: "Reparto",
+        href: "/portal-proveedor/reparto",
       },
     ],
   },
@@ -106,6 +231,26 @@ const menuSections: MenuSection[] = [
         ),
         label: "Historial de Cajas",
         href: "/caja/historial",
+      },
+      {
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z"
+            />
+          </svg>
+        ),
+        label: "Supervisión de caja",
+        href: "/caja/supervision",
       },
       {
         icon: (
@@ -307,6 +452,70 @@ const menuSections: MenuSection[] = [
         ),
         label: "Compras",
         href: "/compras",
+      },
+      {
+        // Solo tiendas (SPEC-PROV-004): catálogo de los proveedores vinculados.
+        // `/compras/marketplace` pide `marketplace:page`; rutaPermitida lo oculta a los proveedores
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72"
+            />
+          </svg>
+        ),
+        label: "Marketplace",
+        href: "/compras/marketplace",
+      },
+      {
+        // Solo tiendas (SPEC-PROV-003, PD10): rutaPermitida lo oculta a los proveedores
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M8.25 18.75a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 0 1-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 0 0-3.213-9.193 2.056 2.056 0 0 0-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 0 0-10.026 0 1.106 1.106 0 0 0-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"
+            />
+          </svg>
+        ),
+        label: "Mis proveedores",
+        href: "/compras/marketplace/proveedores",
+      },
+      {
+        // Solo tiendas (SPEC-PROV-005): pedidos B2B enviados; pide `marketplace:page`
+        icon: (
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25ZM6.75 12h.008v.008H6.75V12Zm0 3h.008v.008H6.75V15Zm0 3h.008v.008H6.75V18Z"
+            />
+          </svg>
+        ),
+        label: "Mis pedidos",
+        href: "/compras/marketplace/pedidos",
       },
     ],
   },
@@ -610,12 +819,31 @@ const menuSections: MenuSection[] = [
   },
 ];
 
+/**
+ * Rutas que además de su permiso de página se muestran con otro (CAJA-001 T14):
+ * `caja_supervision:page` solo habilita la navegación al historial/cajas del
+ * comercio; la consulta real la valida la API con `caja_supervision:get`.
+ */
+const PERMISO_ALTERNATIVO_RUTA: Record<string, string> = {
+  "/caja/historial": "caja_supervision:page",
+};
+
+/**
+ * Rutas que se ven SOLO con ese permiso de página (ADMINISTRADOR y SUPERADMIN
+ * siempre), aunque el usuario tenga `caja:page`: la supervisión de caja (CAJA-002 T13)
+ * no se concede con el permiso de la caja ordinaria.
+ */
+const PERMISO_EXCLUSIVO_RUTA: Record<string, string> = {
+  "/caja/supervision": "caja_supervision:page",
+};
+
 function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
 
   // Use global store
-  const { canAccessRoute, tenant, isSuperAdmin } = useUserStore();
+  const { canAccessRoute, tenant, isSuperAdmin, isAdministrador, permissions } =
+    useUserStore();
 
   // Leer configuración para saber si cobro diferido está habilitado
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
@@ -642,6 +870,42 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   const [openSection, setOpenSection] = useState<string | null>(null);
 
   const isOnboardingComplete = tenant?.OnboardingCompleto;
+  // Qué pantallas ofrece el menú según el tipo de comercio (vacío = tienda)
+  const tipoComercio = tipoComercioDe(tenant?.Tipo);
+
+  // Número de pedidos en revisión junto a "Pedidos": solo un proveedor con acceso a la pantalla
+  // (SPEC-PROV-005, PD8). Si la API no lo da (sin permiso de lectura), no se muestra nada.
+  const verPedidosEnRevision =
+    tipoComercio === "PROVEEDOR" && canAccessRoute("/portal-proveedor/pedidos");
+  const { data: pedidosData } = useQuery({
+    queryKey: PEDIDOS_RESUMEN_QUERY_KEY,
+    queryFn: async () => {
+      const res = await fetch("/api/portal-proveedor/pedidos/resumen", {
+        credentials: "include",
+      });
+      if (!res.ok) return { enRevision: 0 };
+      return res.json() as Promise<{ enRevision: number }>;
+    },
+    enabled: verPedidosEnRevision,
+    refetchInterval: verPedidosEnRevision ? 30000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 10000,
+  });
+  const pedidosEnRevision = verPedidosEnRevision ? (pedidosData?.enRevision ?? 0) : 0;
+
+  // Número de pedidos entregados sin confirmar junto a "Mis pedidos": solo una tienda con acceso a la
+  // pantalla (SPEC-PROV-009, D12). Si la API no lo da, no se muestra nada.
+  const verPedidosSinConfirmar =
+    tipoComercio === "TIENDA" && canAccessRoute("/compras/marketplace/pedidos");
+  const { data: sinConfirmarData } = useQuery({
+    queryKey: SIN_CONFIRMAR_QUERY_KEY,
+    queryFn: pedirSinConfirmar,
+    enabled: verPedidosSinConfirmar,
+    refetchInterval: verPedidosSinConfirmar ? 30000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 10000,
+  });
+  const pedidosSinConfirmar = verPedidosSinConfirmar ? (sinConfirmarData ?? 0) : 0;
 
   const toggleSection = useCallback((title: string) => {
     setOpenSection((prev) => (prev === title ? null : title));
@@ -664,7 +928,27 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
       .map((section) => ({
         ...section,
         items: section.items
-          .filter((item) => canAccessRoute(item.href))
+          .filter((item) => {
+            // Las pantallas de otro tipo de comercio no se muestran (SPEC-PROV-002)
+            if (!rutaPermitida(tipoComercio, item.href)) return false;
+            // Pantallas sin permiso propio que ve solo el administrador
+            if (rutaSoloAdministrador(item.href)) {
+              return isSuperAdmin || isAdministrador;
+            }
+            const exclusivo = PERMISO_EXCLUSIVO_RUTA[item.href];
+            if (exclusivo !== undefined) {
+              return (
+                isSuperAdmin ||
+                isAdministrador ||
+                !!permissions?.includes(exclusivo)
+              );
+            }
+            return (
+              canAccessRoute(item.href) ||
+              (PERMISO_ALTERNATIVO_RUTA[item.href] !== undefined &&
+                !!permissions?.includes(PERMISO_ALTERNATIVO_RUTA[item.href]))
+            );
+          })
           .map((item) => {
             if (item.href === "/caja/cobros" && cobrosCount > 0) {
               return {
@@ -672,11 +956,32 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
                 badge: cobrosCount > 99 ? "99+" : String(cobrosCount),
               };
             }
+            if (item.href === "/portal-proveedor/pedidos" && pedidosEnRevision > 0) {
+              return {
+                ...item,
+                badge: pedidosEnRevision > 99 ? "99+" : String(pedidosEnRevision),
+              };
+            }
+            if (item.href === "/compras/marketplace/pedidos" && pedidosSinConfirmar > 0) {
+              return {
+                ...item,
+                badge: pedidosSinConfirmar > 99 ? "99+" : String(pedidosSinConfirmar),
+              };
+            }
             return item;
           }),
       }))
       .filter((section) => section.items.length > 0);
-  }, [canAccessRoute, cobrosCount]);
+  }, [
+    canAccessRoute,
+    permissions,
+    cobrosCount,
+    pedidosEnRevision,
+    pedidosSinConfirmar,
+    isSuperAdmin,
+    isAdministrador,
+    tipoComercio,
+  ]);
 
   // Prefetch todas las rutas disponibles al montar el componente para navegación instantánea
   useEffect(() => {

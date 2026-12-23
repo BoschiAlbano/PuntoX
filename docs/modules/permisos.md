@@ -1,6 +1,6 @@
 # Módulo: Permisos y roles
 
-**Actualizado:** 2 de diciembre de 2026
+**Actualizado:** 17 de diciembre de 2026 (módulo `reparto`, SPEC-PROV-007; módulo `pedidos_b2b`, SPEC-PROV-005; permisos por tipo de comercio desde SPEC-PROV-002)
 
 Quién puede ver y hacer qué. Los roles se administran desde Empleados ([empleados-roles.md](empleados-roles.md)); acá está el modelo de permisos y cómo se verifica.
 
@@ -20,7 +20,10 @@ Definidos en **un solo lugar**: `PERMISSION_DEFINITIONS` en `src/lib/constants/p
 | Módulo | page | get | set |
 |---|---|---|---|
 | `ventas`, `caja`, `productos`, `proveedores`, `compras`, `empleados`, `clientes`, `configuracion`, `sucursales` | ✅ | ✅ | ✅ |
+| `comprobantes`, `facturacion`, `facturacion_supervision` (SPEC-FISC-003) | ✅ | ✅ | ✅ |
 | `reportes`, `auditoria`, `analiticas` | ✅ | ✅ | — (solo lectura) |
+
+**Módulos fiscales** (detalle y aviso para roles existentes en [facturacion-afip.md](facturacion-afip.md#6-permisos)): `comprobantes:get` consulta comprobantes, historial fiscal y verifica en ARCA (solo lectura); `comprobantes:set` reprocesa, autoriza pendientes, recupera, corrige un comprobante rechazado y lanza el reproceso masivo; `facturacion:get` abre el tablero ARCA y `facturacion:set` elige la oportunidad de autorización; `facturacion_supervision:set` resuelve inconsistencias con motivo. Las rutas validan además el acceso a la sucursal **del comprobante**. Ningún rol existente recibe estos permisos solo.
 
 ### Roles (`Perfiles.Tipo`)
 | Tipo | Permisos |
@@ -77,9 +80,33 @@ El frontend **solo oculta**: la seguridad real está en la API.
 - El dashboard (`/api/dashboard/*`) es visible para cualquier usuario con sesión (decisión del 27/11/2026).
 - `src/app/api/permisos-rutas.test.ts` fija el permiso exigido por las rutas sensibles: si se cambia uno sin querer, falla.
 
-El permiso de cada una de las 168 operaciones está en [API.md](../API.md).
+El permiso de cada operación está en [API.md](../API.md).
 
-## 5. Problemas comunes
+## 5. Permisos por tipo de comercio (SPEC-PROV-002)
+
+Un comercio es una **tienda** o un **proveedor** ([portal-proveedor.md](portal-proveedor.md)). Cada módulo de `PERMISSION_DEFINITIONS` puede declarar para qué tipos es con el campo opcional `tipos` (`readonly ("TIENDA" | "PROVEEDOR")[]`); **si no lo declara, sirve a los dos**. Desde SPEC-PROV-007 (17/12/2026) hay 21 módulos: `vinculos`, `publicaciones`, `pedidos_b2b` y `reparto` (`tipos: ["PROVEEDOR"]`) y `marketplace` (`tipos: ["TIENDA"]`) son de un solo tipo y los otros 16 sirven a los dos, así que el proveedor ve **20 módulos y 57 claves**, y la tienda **17 módulos y 48 claves** (`routePermissions.ts` mapea `/portal-proveedor/vinculos` a `vinculos:page`, `/portal-proveedor/publicaciones` a `publicaciones:page`, `/portal-proveedor/pedidos` a `pedidos_b2b:page`, `/portal-proveedor/reparto` a `reparto:page` y `/compras/marketplace` —con el carrito y "Mis pedidos"— a `marketplace:page`). La tienda pide y cancela con `marketplace:set`; validar el carrito y ver sus pedidos es `marketplace:get`. Las claves nuevas entran en la tabla `Permiso` al guardar un rol o con `scripts/sync-permisos.ts`.
+
+- **Helpers** (`src/lib/constants/permissions.ts`): `modulosDePermisos(tipo)` (definiciones visibles para el tipo, en el orden de siempre), `clavesDeTipo(tipo)` (sus claves `page/get/set`) y `moduloDeClave(clave)` (a qué módulo pertenece una clave). `src/lib/tenant/modulos.ts` los expone al resto del frontend y trata un tipo vacío o desconocido como `TIENDA`.
+- **Editor de roles:** `RolForm` muestra solo los módulos de `modulosDePermisos(tipo del comercio)`.
+- **API de roles:** `POST` y `PATCH /api/roles` responden **400** "El permiso `x` no está disponible para este tipo de comercio" si llega una clave de un módulo de otro tipo, y el rol no cambia (R5). Las claves que no existen se siguen descartando en silencio. El tipo sale de `ctx.tipoComercio` de `getAuthContext`.
+- **Tipo en `getAuthContext`:** devuelve `tipoComercio` siempre y acepta la opción `tipoComercio: "PROVEEDOR" | "TIENDA"`: si el comercio de la sesión es de otro tipo, 403 "Esta función es solo para proveedores" (o "…para tiendas"), **también para el superadmin** (no es un permiso, es lo que el comercio es). El tipo sale de la misma consulta del tenant que ya hace la suscripción, con su caché de 30 s.
+- **Pantallas del perfil del proveedor:** `/portal-proveedor/perfil` y su API no tienen permiso de módulo (Q3): exigen ser administrador o superadmin del comercio. Por eso el menú y `ProtectRoute` usan `rutasSoloAdministrador.ts` (`src/components/portal-proveedor/`).
+- **Cada spec del portal agrega su permiso** (SPEC-PROV-002 no agregó ninguno; SPEC-PROV-003 agregó `vinculos` y `marketplace`; SPEC-PROV-004, `publicaciones`; SPEC-PROV-005, `pedidos_b2b`; SPEC-PROV-007, `reparto`) junto con su pantalla. La tabla fija los nombres para no elegirlos de nuevo (los `_VER` pasan a `:page` y `:get`; `_EDITAR`, `_GESTIONAR`, `_PEDIR` y `_CREAR`, a `:set`):
+
+| Módulo | Para | Lo agrega la spec |
+|---|---|---|
+| `marketplace` | Tienda | 6 (aceptar la invitación) ✅; desde la 7 también el catálogo y desde la 8 el carrito y "Mis pedidos" |
+| `publicaciones` | Proveedor | 7 ✅ |
+| `vinculos` | Proveedor | 6 ✅ |
+| `pedidos_b2b` | Proveedor | 8 ✅ ("Pedidos": bandeja, aceptar, rechazar y pedido interno; la tienda usa `marketplace`) |
+| `reparto` | Proveedor | 10 ✅ ("Reparto": zonas, configuración y vista previa; la fecha del carrito usa `marketplace:get`) |
+| `entregas` | Proveedor | 11 |
+| `devoluciones` | Proveedor | 13 |
+| `comunicados` | Proveedor | 15 (también lo usan las promociones, spec 16) |
+
+Los permisos del módulo de calle (`PREVENTA_*`, `REPARTO_OPERAR`) se definen en sus specs (18 a 20) y el de autoventa (`calle_autoventa`), en la spec 22. La guardia `src/app/api/tipo-comercio-rutas.test.ts` exige que toda ruta de `/api/portal-proveedor/*` pida `tipoComercio: "PROVEEDOR"` y toda de `/api/marketplace/*`, `"TIENDA"`.
+
+## 6. Problemas comunes
 
 | Síntoma | Causa probable |
 |---|---|
@@ -87,6 +114,6 @@ El permiso de cada una de las 168 operaciones está en [API.md](../API.md).
 | La API responde 403 con el permiso asignado | Falta `modulo:get` o `modulo:set` (el `:page` solo habilita la pantalla) |
 | Responde 403 "No tienes acceso a la sucursal solicitada" | El header `x-sucursal-id` es de una sucursal no asignada al empleado |
 
-## 6. Tests
+## 7. Tests
 
-`src/lib/requirePermiso.test.ts`, `src/lib/auth/{permissions,updateUserPermissions}.test.ts`, `src/lib/permissions/routePermissions.test.ts`, `src/app/api/permisos/route.test.ts`, `src/app/api/permisos-rutas.test.ts`, `src/test/validation/roles-validation.test.ts`. E2E: Fase 10.
+`src/lib/requirePermiso.test.ts`, `src/lib/auth/{permissions,updateUserPermissions}.test.ts`, `src/lib/permissions/routePermissions.test.ts`, `src/app/api/permisos/route.test.ts`, `src/app/api/permisos-rutas.test.ts`, `src/test/validation/roles-validation.test.ts`, `src/lib/constants/permissions.test.ts`, `src/lib/tenant/modulos.test.ts`, `src/app/api/tipo-comercio-rutas.test.ts`. E2E: Fase 10 (10.18: el editor de roles de una tienda no ofrece módulos de proveedor).

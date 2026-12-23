@@ -65,4 +65,28 @@ describe("PlanForm", () => {
     guardar();
     expect(onSubmit.mock.calls[0][0].Limites.incluyeAFIP).toBe(false);
   });
+
+  describe("campo Para", () => {
+    it("un plan nuevo es para Ambos (TipoComercio null)", () => {
+      const onSubmit = abrir();
+      fireEvent.change(screen.getByLabelText(/nombre del plan/i), { target: { value: "Plan Nuevo" } });
+      guardar();
+      expect(onSubmit.mock.calls[0][0].TipoComercio).toBeNull();
+    });
+
+    it("carga el tipo del plan y permite cambiarlo a Proveedores", () => {
+      const onSubmit = abrir({ ...planBasico, TipoComercio: "TIENDA" });
+      expect(screen.getByRole("radio", { name: "Tiendas" })).toBeChecked();
+      fireEvent.click(screen.getByRole("radio", { name: "Proveedores" }));
+      guardar();
+      expect(onSubmit.mock.calls[0][0].TipoComercio).toBe("PROVEEDOR");
+    });
+
+    it("Ambos envía null", () => {
+      const onSubmit = abrir({ ...planBasico, TipoComercio: "PROVEEDOR" });
+      fireEvent.click(screen.getByRole("radio", { name: "Ambos" }));
+      guardar();
+      expect(onSubmit.mock.calls[0][0].TipoComercio).toBeNull();
+    });
+  });
 });

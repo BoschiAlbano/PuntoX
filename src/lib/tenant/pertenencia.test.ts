@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import prisma from "@/DB/prisma";
-import { assertReferenciasDelTenant, assertReferenciasFinancieras } from "./pertenencia";
+import {
+  assertReferenciasDelTenant,
+  assertReferenciasFinancieras,
+  assertSucursalActivaDelTenant,
+} from "./pertenencia";
 import { AppErrorClass } from "@/lib/errors/types";
 
 vi.mock("@/DB/prisma", () => ({
@@ -12,6 +16,7 @@ vi.mock("@/DB/prisma", () => ({
     articulo: { count: vi.fn() },
     tarjeta: { count: vi.fn() },
     cheque: { count: vi.fn() },
+    sucursal: { count: vi.fn() },
   },
 }));
 
@@ -168,5 +173,44 @@ describe("assertReferenciasFinancieras", () => {
     await expect(
       assertReferenciasFinancieras(4, { chequeIds: [20] }, tx as never),
     ).rejects.toThrow("Cheque no válido para este comercio");
+  });
+});
+
+/**
+ * SPEC-PROV-002 (R6): el depósito de pedidos tiene que ser una sucursal activa
+ * del comercio.
+ */
+describe("assertSucursalActivaDelTenant", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("acepta una sucursal activa del comercio, filtrando por Id, TenantId y estado", async () => {
+    vi.mocked(prisma.sucursal.count).mockResolvedValue(1);
+    await expect(assertSucursalActivaDelTenant(3, 10)).resolves.toBeUndefined();
+    expect(prisma.sucursal.count).toHaveBeenCalledWith({
+      where: { Id: 10n, TenantId: 3n, EstaEliminado: false, EstaActiva: true },
+    });
+  });
+
+  it("rechaza con 400 una sucursal inexistente, ajena, desactivada o eliminada (no coincide ninguna)", async () => {
+    vi.mocked(prisma.sucursal.count).mockResolvedValue(0);
+    const error = await assertSucursalActivaDelTenant(3, 99).catch((e) => e);
+    expect(error).toBeInstanceOf(AppErrorClass);
+    expect(error.statusCode).toBe(400);
+    expect(error.message).toBe("La sucursal elegida no existe o no está activa en este comercio");
+  });
+
+  it("acepta ids como string o bigint", async () => {
+    vi.mocked(prisma.sucursal.count).mockResolvedValue(1);
+    await assertSucursalActivaDelTenant("3", 7n);
+    expect(prisma.sucursal.count).toHaveBeenCalledWith({
+      where: { Id: 7n, TenantId: 3n, EstaEliminado: false, EstaActiva: true },
+    });
+  });
+
+  it("con un cliente de transacción consulta por el tx y no por el prisma global", async () => {
+    const tx = { sucursal: { count: vi.fn().mockResolvedValue(1) } };
+    await assertSucursalActivaDelTenant(4, 20, tx as never);
+    expect(tx.sucursal.count).toHaveBeenCalledTimes(1);
+    expect(prisma.sucursal.count).not.toHaveBeenCalled();
   });
 });

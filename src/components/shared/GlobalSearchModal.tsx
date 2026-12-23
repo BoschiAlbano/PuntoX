@@ -27,10 +27,12 @@ import {
   Bell,
   Receipt,
   Scale,
+  ShieldCheck,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useUserStore } from "@/store/useUserStore";
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -47,6 +49,8 @@ interface SearchItem {
   icon?: React.ElementType;
   href?: string;
   data?: any;
+  /** Si está, la página solo aparece con alguno de estos permisos (ADMINISTRADOR y SUPERADMIN siempre). */
+  permisos?: string[];
 }
 
 const STATIC_PAGES: SearchItem[] = [
@@ -91,6 +95,15 @@ const STATIC_PAGES: SearchItem[] = [
     subtitle: "Cobros diferidos sin saldar",
     icon: Clock,
     href: "/caja/cobros",
+  },
+  {
+    id: "p-caja-superv",
+    type: "page",
+    title: "Supervisión de Caja",
+    subtitle: "Cajas abiertas y consolidados",
+    icon: ShieldCheck,
+    href: "/caja/supervision",
+    permisos: ["caja_supervision:page"],
   },
   // Artículos
   {
@@ -277,6 +290,20 @@ export default function GlobalSearchModal({
   const debouncedQuery = useDebounce(query, 500);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const { permissions, isSuperAdmin, isAdministrador } = useUserStore();
+
+  // Las páginas con permisos propios solo se ofrecen a quien puede entrar.
+  const paginas = useMemo(
+    () =>
+      STATIC_PAGES.filter(
+        (p) =>
+          !p.permisos ||
+          isSuperAdmin ||
+          isAdministrador ||
+          p.permisos.some((permiso) => permissions.includes(permiso)),
+      ),
+    [permissions, isSuperAdmin, isAdministrador],
+  );
 
   // Reset state when modal opens/closes
   useEffect(() => {
@@ -327,7 +354,7 @@ export default function GlobalSearchModal({
 
     // Filter static pages
     const lowerQ = debouncedQuery.toLowerCase();
-    const filteredPages = STATIC_PAGES.filter(
+    const filteredPages = paginas.filter(
       (p) =>
         p.title.toLowerCase().includes(lowerQ) ||
         p.subtitle?.toLowerCase().includes(lowerQ),
@@ -362,11 +389,11 @@ export default function GlobalSearchModal({
 
     // Default (empty query): show the 8 most-used pages
     if (!debouncedQuery) {
-      result = STATIC_PAGES.slice(0, 8);
+      result = paginas.slice(0, 8);
     }
 
     return result;
-  }, [debouncedQuery, productsData, clientsData]);
+  }, [debouncedQuery, productsData, clientsData, paginas]);
 
   // Adjust selected index if it goes out of bounds
   useEffect(() => {

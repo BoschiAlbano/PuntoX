@@ -1,9 +1,9 @@
 # Tareas — SPEC-CAJA-001 v2: núcleo transversal de caja
 
-Fase 3 SDD. Spec: [spec.md](spec.md) · Plan técnico-documental: [plan.md](plan.md), consolidado por CONSOLIDACION-FINAL-01 y pendiente de aprobación humana junto con estas tareas.
+Fase 3 SDD. Spec: [spec.md](spec.md) · Plan técnico: [plan.md](plan.md), aprobado junto con estas tareas el 10/12/2026.
 
-**Estado:** consolidada por CONSOLIDACION-FINAL-01; pendiente de aprobación humana conjunta antes de implementar.
-**Dictamen:** el alcance funcional está aprobado; implementación no iniciada. No iniciar código, migración ni prueba DEV hasta aprobación explícita de `task.md`. SPEC-CAJA-002 queda fuera de estas tareas; el modelo/contrato debe ser compatible con `POR_USUARIO`, pero ninguna tarea activa esa modalidad. T03 permanece NO-GO hasta que Albano y el Líder SDD decidan la estrategia de unicidad descrita en `plan.md` y resuelvan su compatibilidad con SPEC-COR-001 D5.
+**Estado:** ✅ **APROBADA por Albano el 10/12/2026**, con las correcciones de la revisión: locks compartidos de autorización, CAJA-4 por sucursal en todo el paquete, T05C pasa a SPEC-PAGO-001 y T18 prueba conflictos de lock (no de índice único).
+**Dictamen:** implementación habilitada en DEV desde T01. La migración T03 se aplica sólo en DEV aislado, con el entorno validado por el líder. SPEC-CAJA-002 queda fuera de estas tareas; el modelo/contrato debe ser compatible con `POR_USUARIO`, pero ninguna tarea activa esa modalidad. Unicidad decidida por Albano el 10/12/2026: locks de Postgres, igual que SPEC-COR-001 D5; T03 ya no está bloqueada por eso.
 
 **Fases E2E afectadas:** fases SDD 7 Caja (`06-caja.spec.ts`), 8 Ventas (`07-ventas.spec.ts`), 9 Compras (`08-compras.spec.ts`), 10 Empleados y Roles (`09-empleados-roles.spec.ts`), 11 Sucursales (`10-sucursales.spec.ts`); fase 12 Analytics (`11-analiticas.spec.ts`) si el resumen/datos consumidos cambian. Los números corresponden al índice de Specs/README, no al ordinal del nombre del archivo.
 **Suite completa:** sí, obligatoria al cierre. Incluye setup 0 y fases 1–13 (14 fases totales), Chromium, un worker; afecta Prisma, permisos y multi-sucursal. Confirmar política de datos/reset antes de ejecutar; preservar datos DEV persistentes.
@@ -12,7 +12,7 @@ Fase 3 SDD. Spec: [spec.md](spec.md) · Plan técnico-documental: [plan.md](plan
 
 - El Líder SDD asigna una sola tarea por Implementador y fija ownership de archivos. Nunca dos personas/agentes editan un mismo archivo simultáneamente.
 - Tareas 1–2 son caracterización/validación antes de tocar producción. El líder valida el contrato de SPEC-COR-001 y SPEC-VENT-001, sin reabrir ni modificar esas specs.
-- La modalidad `ModalidadCaja` contiene los tres valores aprobados; la etapa 1 expone y permite sólo `TURNO_UNICO` y `COMPARTIDA`. No implementar `POR_USUARIO`, cajas múltiples por sucursal, monitor multicaja ni consolidados. Mantener CAJA-4 vigente para responsables de apertura.
+- La modalidad `ModalidadCaja` contiene los tres valores aprobados; la etapa 1 expone y permite sólo `TURNO_UNICO` y `COMPARTIDA`. No implementar `POR_USUARIO`, cajas múltiples por sucursal, monitor multicaja ni consolidados. Mantener CAJA-4 (una caja propia abierta por usuario en cada sucursal, spec 2.2.0) para responsables de apertura.
 - Todas las escrituras financieras y pendientes coordinan con el lock de sucursal dentro de su transacción. Ningún selector ejecutado antes de `$transaction` basta para autorizar una escritura.
 - ARCA nunca se llama dentro de la transacción ni se reintenta automáticamente. Una llamada fiscal incierta conserva el mecanismo pendiente/recuperación de SPEC-COR-001.
 - Para cada tarea, Tests añade/corrige pruebas de aceptación sin tocar producción. El líder revisa diff, invariantes financieras, aislamiento tenant/sucursal, errores y datos antes de marcarla.
@@ -23,7 +23,7 @@ Fase 3 SDD. Spec: [spec.md](spec.md) · Plan técnico-documental: [plan.md](plan
 | Bloque | Propietario propuesto | Dependencia/solapamiento |
 |---|---|---|
 | Modelo, locks, permisos backend, resolver, writers, cierre y reconciliación | Implementador asignado; el Líder SDD integra y valida | Secuencial por contratos. Una sola persona modifica Prisma/migración. |
-| UI de configuración tenant/sucursal | Implementador asignado a componentes | Puede avanzar tras T04–T05C y con API congelada; ownership sólo de los componentes listados. |
+| UI de configuración tenant/sucursal | Implementador asignado a componentes | Puede avanzar tras T04–T05B y con API congelada; ownership sólo de los componentes listados. |
 | UI de roles, caja actual e historial | Implementador asignado a componentes | Después de contratos T03/T06/T07/T12; no toca permisos, rutas, hooks financieros ni schema salvo asignación expresa. |
 | Pruebas unitarias/API/componentes | Agente de Pruebas, con aceptación del Líder SDD | Se encadenan después de cada tarea; no modifica producción para acomodar caracterización. |
 | PostgreSQL DEV, migración, concurrencia, E2E final | Implementador asignado bajo aprobación del Líder SDD; ejecución serial | Sólo tras gates y aprobación aplicable. Nunca simultáneo con otro uso de la base, una migración o suites E2E. |
@@ -36,12 +36,12 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 |---|---|---|
 | CAJA-001-T01 | Caracterizar locks y operación financiera actual | — |
 | CAJA-001-T02 | Caracterizar permisos, gastos, settings y cierre | T01 |
-| CAJA-001-T03 | Modelo Prisma y migración aditiva | T01–T02; decisión conjunta de unicidad obligatoria antes de iniciar |
+| CAJA-001-T03 | Modelo Prisma y migración aditiva | T01–T02 |
 | CAJA-001-T04 | Permisos de supervisión y autorización efectiva | T03 |
 | CAJA-001-T05 | Configuración general por tenant | T03–T04 |
 | CAJA-001-T05B | Modalidad propia/heredada y estado de sucursal | T05 |
-| CAJA-001-T05C | Normalización de preferencias de medio de pago | T05 |
-| CAJA-001-T06 | Resolver común, locks y apertura | T03–T05C, T05B |
+| ~~CAJA-001-T05C~~ | ~~Normalización de preferencias de medio de pago~~ → pasó a SPEC-PAGO-001 (10/12/2026) | — |
+| CAJA-001-T06 | Resolver común, locks y apertura | T03–T05, T05B |
 | CAJA-001-T07 | Venta/POS y compatibilidad ARCA | T06 |
 | CAJA-001-T08 | Compra y pago a proveedor | T06 |
 | CAJA-001-T09 | Cobros y pagos de cuenta corriente | T07–T08 |
@@ -51,7 +51,7 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 | CAJA-001-T13 | Clasificador y agregado financiero | T07–T11 + T10B |
 | CAJA-001-T12 | Pendientes, arqueo y cierre atómico | T03–T11 + T10B + T13 |
 | CAJA-001-T14 | Permisos en superficies y ciclo de sesión | T04, T06, T12–T13 |
-| CAJA-001-T15 | UI de configuración y roles | T04–T05C + T05B |
+| CAJA-001-T15 | UI de configuración y roles | T04–T05 + T05B |
 | CAJA-001-T16 | UI de Caja e historial | T12–T14 |
 | CAJA-001-T17 | Reporte imprimible y correo | T12–T13 |
 | CAJA-001-T18 | Concurrencia y gate financiero/fiscal PostgreSQL DEV | T01–T17 |
@@ -65,6 +65,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 
 ### Tarea 1 — Fijar el comportamiento financiero y locks actuales
 
+> ✅ **Validada (10/12/2026):** +127 tests de caracterización en `lock`, `buscarCajaAbierta`, `api/caja`, `crearVenta` y `crearCompra` (46 marcados como comportamiento que cambia). Locks transaccionales; la venta confirma antes de ARCA; ningún writer resuelve la caja dentro de la transacción. Detalle en [caracterizacion.md](caracterizacion.md). Suite 2749/2749.
+
 - **Objetivo:** caracterizar la base que SPEC-CAJA-001 ampliará y comprobar los contratos ya implementados por SPEC-COR-001/SPEC-VENT-001.
 - **Requisitos:** CAJA-1 a CAJA-8; SPEC-COR-001 D5/D9 y R4/R5; SPEC-VENT-001 D4/D8 y R2/R3.
 - **Dependencias:** ninguna. Debe completarse antes de cambiar producción.
@@ -75,6 +77,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Validación del líder:** confirmar que locks son transaccionales; la venta confirma DB antes de ARCA; la compra/venta, cobros y pendientes tienen una transacción identificable; listar writers sin resolver o transacción.
 
 ### Tarea 2 — Caracterizar permisos, settings, gastos y cierre fiscal/comercial
+
+> ✅ **Validada (10/12/2026):** +73 tests en `gastos`, `CtaCteCliente`, `proveedores/cta-cte`, `cobros/[id]` y `comprobantes`, más el inventario de writers, revocadores, fuentes de `FormaPago.Id`, ganancia y resumen del día en [caracterizacion.md](caracterizacion.md) (16 hallazgos asignados a tareas). El control de pendientes no usa el estado fiscal. Suite 2749/2749.
 
 - **Objetivo:** validar los contratos actuales y fallas que deben cambiar por aceptación aprobada.
 - **Requisitos:** CAJA-2 a CAJA-8, pagos mixtos, cierre ajeno prohibido, diferencia con motivo, pendings por sucursal y autorización fiscal separada de cobro.
@@ -91,39 +95,47 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 
 ### Tarea 3 — Modelo Prisma y migración aditiva
 
+> ✅ **Implementada (10/12/2026), migración SIN aplicar:** schema +41 líneas (enums `ModalidadCaja`/`TipoCierreCaja`, campos de Configuracion/Sucursal/Caja/Gasto, índices) y `prisma/migrations/20261210120000_caja_nucleo_transversal/migration.sql` con preflight (`RAISE EXCEPTION` ante caja abierta sin sucursal, dos abiertas por sucursal o CAJA-4 por sucursal) y los 3 CHECK del arqueo. SQL generado con `prisma migrate diff` entre schemas, sin base (el repo no tiene `.env`); sin drift. Cliente regenerado; `tsc`/ESLint OK. **Aplicada (11/12/2026)** con `prisma migrate deploy` en la base de prueba (Supabase del deploy de Vercel, confirmada como no productiva por Albano), con su autorización; preflight sin errores, `migrate status` al día y cliente regenerado.
+
 - **Objetivo:** definir el contrato persistente común extensible a las tres modalidades y cierres históricos íntegros.
 - **Requisitos:** modalidad tenant/sucursal/sesión, responsables, actor de cierre, autoría de gasto, efectivo contado/esperado/diferencia, motivos, tipo de cierre y snapshot histórico.
 - **Dependencias:** T1–T2 aprobadas; antes de T4 en adelante.
 - **Archivos:** `prisma/schema.prisma`, un archivo nuevo `prisma/migrations/<timestamp>_caja_nucleo_transversal/migration.sql`; `prisma/generated/` no se edita manualmente.
 - **Contrato:** enum `ModalidadCaja = TURNO_UNICO | COMPARTIDA | POR_USUARIO`; etapa 1 sólo persiste y expone las dos primeras. `Configuracion.ModalidadCajaPredeterminada` default TURNO_UNICO; `Sucursal.ModalidadCaja` nullable (null hereda); `Caja.ModalidadCaja` snapshot default TURNO_UNICO; `Gasto.UsuarioId` nullable/FK opcional con `onDelete: SetNull`; `MontoCierre` existente continúa como contado; aditivos de Caja `EfectivoEsperadoCierre`, `DiferenciaCierre`, `MotivoDiferencia`, `TipoCierre`, `MotivoCierreExcepcional`, `ResumenFinancieroCierre Json?`, `VersionResumenCierre`. El JSON v1 guarda filas agrupadas `{ usuarioId, usuarioNombre, tipoPago, direccion, monto }`, usando strings para importes Decimal; no duplica totales. Mantener `UsuarioAperturaId`/`UsuarioCierreId`; tipos monetarios Decimal(18,2); índices compuestos del plan.
-- **Criterios de aceptación:** defaults/enum/FKs/índices corresponden al plan; antes de T03 Albano y Líder SDD deciden por escrito y conjuntamente entre (A) advisory locks con cobertura completa demostrada, (B) índices únicos parciales SQL protegidos frente a drift, o (C) restricciones estándar con auxiliares nullable sólo si todos los writers no pueden omitirlas/inconsistirlas; incluir por qué la opción garantiza CAJA-4, unicidad de sucursal/modalidad y concurrencia. Reconciliar SPEC-COR-001 D5. Mientras no haya decisión conjunta, T03 NO-GO y no aplica/genera migración. No `CajaCompartida`, no duplicar MontoCierre/usuario; migración no atribuye gasto histórico ni crea arqueos de cierres previos. Cajas históricas reciben modalidad TURNO_UNICO; snapshot/arqueo histórico siguen null. Preflight aborta ante caja abierta sin sucursal, duplicado CAJA-4 o más de una TURNO_UNICO/COMPARTIDA abierta por sucursal. Luego de aprobación separada de plan/tareas y ambiente DEV, ejecutar migración temprana, inspeccionar SQL/CHECKs/índices y regeneración del cliente; documentar backup y recuperación sin rollback destructivo.
+- **Criterios de aceptación:** defaults/enum/FKs/índices corresponden al plan; sin índices únicos parciales ni columnas auxiliares: la unicidad la dan los locks de Postgres (decisión del 10/12/2026, igual que SPEC-COR-001 D5). No `CajaCompartida`, no duplicar MontoCierre/usuario; migración no atribuye gasto histórico ni crea arqueos de cierres previos. Cajas históricas reciben modalidad TURNO_UNICO; snapshot/arqueo histórico siguen null. Preflight aborta ante caja abierta sin sucursal, duplicado CAJA-4 o más de una TURNO_UNICO/COMPARTIDA abierta por sucursal. Luego de aprobación separada de plan/tareas y ambiente DEV, ejecutar migración temprana, inspeccionar SQL/CHECKs/índices y regeneración del cliente; documentar backup y recuperación sin rollback destructivo.
 - **Pruebas/comandos:** flujo futuro T03: `npx prisma migrate dev --create-only` para generar y revisar SQL, `pnpm prisma:migrate` para aplicar una vez en DEV autorizado, `pnpm prisma:generate` para regenerar Prisma Client, `npx prisma validate`; sin ejecutar comandos Prisma durante esta planificación.
 - **Restricciones:** T03 puede aplicar la migración únicamente en DEV aislado, después de aprobación explícita de estas tareas, aprobación del plan de migración y validación del entorno; no en esta fase de revisión documental ni contra producción. No editar `prisma/generated/` manualmente.
-- **Validación del líder:** revisar versiones instaladas y lockfile, schema/SQL, opción de unicidad decidida, `migrate diff`, objetos existentes, preflight, regeneración del cliente y nullability con base vacía/datos legacy simulados antes de autorizar DEV. La migración T03 es temprana; T18 no la recrea ni reaplica.
+- **Validación del líder:** revisar versiones instaladas y lockfile, schema/SQL, que no haya índices parciales, `migrate diff`, objetos existentes, preflight, regeneración del cliente y nullability con base vacía/datos legacy simulados antes de autorizar DEV. La migración T03 es temprana; T18 no la recrea ni reaplica.
 
 ### Tarea 4 — Permisos de supervisión y autorización efectiva de caja
+
+> ✅ **Implementada (10/12/2026):** módulo `caja_supervision` en el catálogo (sin asignarlo a roles); `bloquearClaveCompartida()`; `src/lib/caja/autorizacionCaja.ts` (locks compartidos `auth-usuario` → `auth-rol` ascendentes, relectura desde la DB, capacidades `consultarCaja`/`operarCaja`/`supervisarConsulta`/`cierreExcepcional`, ADMINISTRADOR y SUPERADMIN con todas); PATCH/DELETE de roles con `auth-rol` exclusivo y el control de usuarios asignados dentro de la transacción. Sucursal inactiva: no se opera, pero se consulta y admite cierre excepcional (plan §Ciclo de vida). **Revocadores de empleados y sucursales: T14/T05B.**
 
 - **Objetivo:** implementar `caja_supervision` con niveles no ambiguos y verificación backend fresca y acotada al núcleo de Caja.
 - **Requisitos:** V5–V6, permisos tenant/sucursal, ADMINISTRADOR, SUPERADMIN, revocaciones y usuarios deshabilitados.
 - **Dependencias:** T3; no paralela con otro cambio del catálogo/roles.
 - **Archivos:** `src/lib/constants/permissions.ts`, `src/lib/caja/autorizacionCaja.ts` (nuevo), `src/lib/caja/autorizacionCaja.test.ts` (nuevo), `src/app/api/roles/route.ts`, `src/app/api/permisos-rutas.test.ts`.
-- **Criterios de aceptación:** page sólo navegación; lectura requiere page+get; excepcional page+get+set; `set` no habilita escritura general; operación requiere `caja:set` + permiso de dominio; ADMINISTRADOR sólo su tenant; SUPERADMIN denegado de caja financiera aunque tenga `*`; permisos y sucursal se revalidan dentro de la transacción sin autoridad de cachés/JWT. Writer y rutas de revocación de usuario/acceso/rol comparten el lock de autorización y orden global; carreras se serializan: revocación confirmada precede a nuevas operaciones, una operación ya serializada termina antes de que la revocación responda. Si cualquier ruta de revocación queda fuera del protocolo, tarea no pasa. No se asignan permisos supervisor por migración.
+- **Criterios de aceptación:** page sólo navegación; lectura requiere page+get; excepcional page+get+set; `set` no habilita escritura general; operación requiere `caja:set` + permiso de dominio; ADMINISTRADOR sólo su tenant; ADMINISTRADOR y SUPERADMIN con supervisión completa (consulta y cierre excepcional) sin asignación de rol (spec 2.2.0); permisos y sucursal se revalidan dentro de la transacción sin autoridad de cachés/JWT. Writer y rutas de revocación de usuario/acceso/rol comparten el lock de autorización y orden global; carreras se serializan: revocación confirmada precede a nuevas operaciones, una operación ya serializada termina antes de que la revocación responda. Si cualquier ruta de revocación queda fuera del protocolo, tarea no pasa. No se asignan permisos supervisor por migración.
 - **Pruebas/comandos:** `npx vitest run src/app/api/permisos-rutas.test.ts src/app/api/roles src/lib/caja/autorizacionCaja.test.ts`.
 - **Restricciones:** no refactor global de `getAuthContext`, roles ni auth.
 - **Validación del líder:** auditar rutas sensibles y acceso por rol/sucursal con casos permitidos y denegados antes de habilitar UI.
 
 ### Tarea 5 — Configuración general por tenant y sucursal
 
+> ✅ **Implementada (10/12/2026):** `src/lib/caja/configuracionModalidad.ts` (fila canónica, modalidad efectiva propia/heredada, cambio con `caja-config` → cajas de sucursales herederas ascendentes y 409 con la lista); `GET/PUT /api/configuracion` con `modalidadCajaPredeterminada` y `modalidadCajaPredeterminadaDisponible`; `POR_USUARIO` da 400 en etapa 1; preferencias de medio y `PuestoCajaSeparado` sin cambios.
+
 - **Objetivo:** administrar la modalidad predeterminada por tenant, serializada frente a aperturas.
 - **Requisitos:** modalidad por tenant/sucursal, TURNO_UNICO predeterminado, transversalidad, exclusión de Tenant.Tipo y Portal.
 - **Dependencias:** T3–T4; la API se integra con cualquier cambio coincidente de SPEC-PROV-002.
 - **Archivos:** `src/app/api/configuracion/route.ts`, `src/app/api/configuracion/route.test.ts`, `src/lib/caja/configuracionModalidad.ts` (nuevo), `src/lib/caja/configuracionModalidad.test.ts` (nuevo).
-- **Criterios de aceptación:** `PUT /api/configuracion` recibe `modalidadCajaPredeterminada`; lectura expone el valor efectivo; usa la fila canónica de configuración del tenant; serializa la actualización con aperturas; etapa 1 acepta sólo TURNO_UNICO/COMPARTIDA; preferencias de medio `null`/`0` mantienen el fallback vigente a efectivo (`1`) y se normalizan en lectura/escritura; no toca `PuestoCajaSeparado`; no filtra por tenant tipo/módulo.
+- **Criterios de aceptación:** `PUT /api/configuracion` recibe `modalidadCajaPredeterminada`; lectura expone el valor efectivo; usa la fila canónica de configuración del tenant; serializa la actualización con aperturas; etapa 1 acepta sólo TURNO_UNICO/COMPARTIDA; preferencias de medio `null`/`0` mantienen el fallback vigente a efectivo (`1`) sin cambiar su codificación (la normalización es de SPEC-PAGO-001); no toca `PuestoCajaSeparado`; no filtra por tenant tipo/módulo.
 - **Pruebas/comandos:** `npx vitest run src/app/api/configuracion/route.test.ts src/lib/caja/configuracionModalidad.test.ts`.
 - **Restricciones:** no migración ni cambios a SPEC-PROV-002; un integrador único de rutas compartidas.
 - **Validación del líder:** verificar acceso cross-tenant, modalidad efectiva y carrera con apertura usando mocks; PostgreSQL en T18.
 
 ### Tarea 5B — Modalidad propia/heredada y estado de sucursal
+
+> ✅ **Implementada (10/12/2026):** alta/edición de sucursal con `modalidadCaja` (propia o `null` para heredar; `POR_USUARIO` 400) y respuesta con `modalidadCajaPropia`/`modalidadCajaEfectiva`/`modalidadHeredada`; cambio de modalidad efectiva, desactivación y baja (incluido `DELETE /api/sucursales`, que antes no controlaba) toman `caja-config` → `caja:{t}:{s}` y responden 409 con caja abierta (antes 400, sin `TenantId`). De paso: `GET/PUT /api/configuracion` respondían 500 sin permiso (getAuthContext fuera del try); ahora 403.
 
 - **Objetivo:** establecer override efectivo y evitar que un cambio/desactivación oculte sesiones abiertas.
 - **Requisitos:** configuración general por sucursal; herencia tenant; conservación de historial.
@@ -134,7 +146,9 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Restricciones:** no migración ni cambios a SPEC-PROV-002; no borrar ni cerrar cajas por desactivación.
 - **Validación del líder:** revisar pertenencia tenant, accesos, herencia y carrera con apertura en PostgreSQL durante T18.
 
-### Tarea 5C — Reconciliación de preferencias predeterminadas de medio de pago
+### ~~Tarea 5C — Reconciliación de preferencias predeterminadas de medio de pago~~
+
+> **Pasó a SPEC-PAGO-001 el 10/12/2026 (decisión de Albano):** no es de caja. Se conserva abajo como insumo para el plan de PAGO-001; no se implementa en CAJA-001 y ninguna tarea de caja depende de ella.
 
 - **Objetivo:** migrar las preferencias de cada origen al contrato canónico `TIPO_PAGO` (1–5), sin adivinar la semántica de valores legacy ni convertirlos por coincidencia numérica.
 - **Requisitos:** integridad de tipos de pago y compatibilidad de preferencias existentes; sin incorporar catálogos ni plataformas de pago.
@@ -147,11 +161,13 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 
 ### Tarea 6 — Resolver común, locks y apertura
 
+> ✅ **Implementada (10/12/2026):** `src/lib/caja/sesionCaja.ts` (`resolverSesionCaja`: auth compartida → `caja:{t}:{s}` exclusivo → caja abierta de la sucursal; capacidades por modalidad, COMPARTIDA suspendida si el responsable pierde permisos/acceso; `consultarSesionCaja` sin locks para lecturas; `exigirCajaParaEscritura` para los writers). `configurarTimeoutLocks` (5 s) y `handleError` mapea 55P03/40P01/40001/P2034 a 409. Apertura en una transacción (`caja-config` compartido → auth → sucursal), sucursal obligatoria, 409 con caja abierta en la sucursal, CAJA-4 por sucursal, modalidad copiada a la caja; sin `caja-usuario`. `GET ?soloAbierta` devuelve la caja de la sucursal con `sesion` (modalidad, responsable, capacidades). `buscarCajaAbierta` queda como adapter hasta T07–T11. **Para T16:** `useCaja.ts` lee `error.error` como texto y los nuevos errores vienen como `{error:{code,message}}`.
+
 - **Objetivo:** fijar la sesión efectiva y capacidades para etapa 1 preservando contrato extensible a POR_USUARIO.
-- **Requisitos:** CAJA-1, CAJA-3, CAJA-4 preparado para etapa 2, CAJA-8, no operación en caja cerrada.
-- **Dependencias:** T3–T5C y T05B; contrato de caja antes de cualquier consumidor.
-- **Archivos:** `src/lib/caja/buscarCajaAbierta.ts`, `src/lib/caja/buscarCajaAbierta.test.ts`, `src/lib/db/lock.ts`, `src/app/api/caja/route.ts`, `src/app/api/caja/route.test.ts`.
-- **Criterios de aceptación:** resolver acepta Prisma o tx, tenant/user/sucursal y capacidades; toda escritura re-resuelve dentro de tx; orden de lock configuración→usuario→roles (IDs ascendentes)→sucursal al abrir, conforme al orden canónico del plan; TURNO_UNICO/COMPARTIDA mantienen una sesión por sucursal y CAJA-4 impide que el usuario responsable tenga más de una caja propia abierta en todo el tenant; `UsuarioAperturaId` identifica responsable; apertura guarda modo efectivo; etapa 1 rechaza `POR_USUARIO` con conflicto claro sin fallback; status de error sigue contrato del plan.
+- **Requisitos:** CAJA-1, CAJA-3, CAJA-4 por sucursal, CAJA-8, no operación en caja cerrada.
+- **Dependencias:** T3–T5 y T05B; contrato de caja antes de cualquier consumidor.
+- **Archivos:** `src/lib/caja/buscarCajaAbierta.ts`, `src/lib/caja/buscarCajaAbierta.test.ts`, `src/lib/db/lock.ts` (agrega `bloquearClaveCompartida()`), `src/lib/db/lock.test.ts`, `src/app/api/caja/route.ts`, `src/app/api/caja/route.test.ts`.
+- **Criterios de aceptación:** resolver acepta Prisma o tx, tenant/user/sucursal y capacidades; toda escritura re-resuelve dentro de tx; orden de lock configuración→usuario→roles (IDs ascendentes)→sucursal al abrir, conforme al orden canónico del plan; la apertura actual toma `caja:` antes que `caja-usuario:` y se reordena (la clave de usuario pasa a `auth-usuario`); usuario y roles se toman en modo compartido en las escrituras y exclusivo en revocaciones; TURNO_UNICO/COMPARTIDA mantienen una sesión por sucursal y CAJA-4 impide que el usuario responsable tenga más de una caja propia abierta en la misma sucursal, pero permite cajas suyas en sucursales distintas; `UsuarioAperturaId` identifica responsable; apertura guarda modo efectivo; etapa 1 rechaza `POR_USUARIO` con conflicto claro sin fallback; status de error sigue contrato del plan.
 - **Pruebas/comandos:** `npx vitest run src/lib/caja/buscarCajaAbierta.test.ts src/app/api/caja/route.test.ts`.
 - **Restricciones:** no habilitar varias cajas por sucursal, monitor ni consolidados de etapa 2. Mantener CAJA-4 existente para responsables/aperturas y dejar estable el contrato de owner que SPEC-CAJA-002 reutilizará.
 - **Validación del líder:** revisar lock-before-read, lock release de transacción, tenant y branch filters; confirmar que todo escritor posterior integra este contrato.
@@ -161,6 +177,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 ## Paso 3 — Writers financieros y atomicidad
 
 ### Tarea 7 — Venta/POS y compatibilidad ARCA
+
+> ✅ **Implementada (10/12/2026):** venta con cobro: timeout → `exigirCajaParaEscritura` (`caja:set` + `ventas:set`) → cliente → contador → creador, transacción de 30 s; `createBaseComprobante` reclama la caja con `updateMany` condicionado (`FechaCierre null`, sucursal) antes de escribir y guarda `SucursalId` y actor en el Movimiento (NC/ND/recibo lo heredan); `TipoPago` 1..5. Venta diferida: toma autorización y lock de la sucursal sin exigir caja (exige `ventas:set`, no `caja:set`) y rechaza con 400 un payload con formas de pago. ARCA sin cambios, después del commit. Se pierde el aviso "tu caja está abierta en otra sucursal": con CAJA-4 por sucursal la respuesta es 409 "No hay una caja abierta en esta sucursal".
 
 - **Objetivo:** serializar venta financiera y cobro diferido con sesión de caja sin alterar el contrato fiscal existente.
 - **Requisitos:** CAJA-2/3/5, pago mixto, R2/R3/R5 de SPEC-VENT-001 y R5 de SPEC-COR-001.
@@ -173,6 +191,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 
 ### Tarea 8 — Compra y pago a proveedor
 
+> ✅ **Implementada (10/12/2026):** compra y pago a proveedor resuelven la caja dentro de la tx (`configurarTimeoutLocks` → `exigirCajaParaEscritura` con `compras:set`/`proveedores:set` → contador); sin caja 409; acumuladores con `updateMany` condicionado (`FechaCierre null`); `TipoPago` 1..5; la línea de cuenta corriente de la compra conserva FormaPago y vínculo pero ya no suma a la caja ni a DetalleCaja; Movimiento con `SucursalId` y actor. El pago a proveedor rechaza el medio 4 (pagar deuda con deuda). La numeración del pago sigue por comercio (sin sucursal), como ventas y compras: pasarle la sucursal reiniciaba la serie.
+
 - **Objetivo:** integrar compra y pago a proveedor al lock y ledger común.
 - **Requisitos:** CAJA-2/3/5/8, dirección de salida y pago mixto.
 - **Dependencias:** T6; contrato igual a T7.
@@ -183,6 +203,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Validación del líder:** reconciliar formas de pago, Movimiento y acumuladores.
 
 ### Tarea 9 — Cobros de cuenta corriente cliente y proveedor
+
+> ✅ **Implementada (10/12/2026):** `POST /api/CtaCteCliente` con el contrato de caja (`clientes:set` + `caja:set` del resolver), sin Supabase; `registrarPagoCuentaCorriente` valida 1..5, **rechaza el medio 4** (pagar deuda con deuda, CTA-PAY-02), reclama la caja condicionada y guarda `SucursalId` y actor. Pendiente para CTA: `POST /api/comprobantes` tipo 7 todavía acepta el medio 4 vía `createBaseComprobante`.
 
 - **Objetivo:** serializar cobros/pagos de saldo y cierres.
 - **Requisitos:** CAJA-2/3/5/8, lock financiero y pagos mixtos.
@@ -195,6 +217,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 
 ### Tarea 10 — Notas de crédito y débito
 
+> ✅ **Implementada (10/12/2026):** NC y ND resuelven la caja dentro de la tx (`ventas:set` + `caja:set`), NC conserva el `FOR UPDATE` de la factura; sin formas de pago no hay flujo. La NC/ND a cuenta corriente todavía suma `TotalSalida/EntradaCtaCte` (proyección legacy que T13 no cuenta como dinero).
+
 - **Objetivo:** cubrir las notas financieras con lock y dirección central.
 - **Requisitos:** CAJA-2, CAJA-5/8, no duplicar NC/ND y estados de pendientes.
 - **Dependencias:** T6–T7.
@@ -206,6 +230,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 
 ### Tarea 10B — Cobro de venta diferida
 
+> ✅ **Implementada (10/12/2026):** cobro con timeout → caja → reclamo condicional por tenant y sucursal (se cobra una vez, el segundo da 409); factura de otra sucursal 409; la parte a crédito crea `FormaPago_CtaCte` pero no suma a la caja; hallazgo 12: el cliente solo cambia en facturas de Consumidor Final y, con medio 4 sobre otra factura, 400.
+
 - **Objetivo:** integrar el cobro de caja de una factura diferida al lock y estado financiero común.
 - **Requisitos:** CAJA-2/3/5/6, pendiente por sucursal, conciliación fiscal externa y cobro exactamente una vez.
 - **Dependencias:** T6–T7.
@@ -216,6 +242,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Validación del líder:** carrera de dos cobros y cobro frente al cierre; comprobar pago antes de autorizar/reprocesar fiscal.
 
 ### Tarea 11 — Autoría y mutaciones de gastos
+
+> ✅ **Implementada (10/12/2026):** autor del gasto asignado por el backend; POST/PUT/DELETE con timeout → `exigirCajaParaEscritura` (sucursal de la caja del gasto en PUT/DELETE) → reclamo condicional; caja cerrada 409; `TipoPago` 1..5 y **medio 4 rechazado** (no hay acreedor: CAJA-PAY-01); GET filtrado por sucursal y con autor.
 
 - **Objetivo:** fijar actor en gastos nuevos y serializar alta/edición/baja frente al cierre.
 - **Requisitos:** CAJA-8, propiedad, formas de pago, históricos sin autor y cierre terminal.
@@ -232,6 +260,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 
 ### Tarea 13 — Clasificador y agregado financiero completo
 
+> ✅ **Implementada (10/12/2026):** `src/lib/caja/resumenFinanciero.ts`: lee todas las FormaPago de la caja (comprobantes por Movimiento y gastos), deduplica por `(TenantId, FormaPago.Id)`, informa inconsistencias sin elegir, aparta la cuenta corriente como crédito, excluye presupuestos/remitos, agrupa por actor/medio/dirección con Decimal, calcula el efectivo esperado, arma el snapshot v1 y concilia contra DetalleCaja/acumuladores (sin cuenta corriente). `GET /api/caja`: `?id=` valida tenant y acceso desde la sucursal de la caja; abierta por ledger, cerrada por snapshot o `LEGACY`; `resumenDia` por sucursal autorizada y día Argentina, sin cuenta corriente en `totalCaja`. `exigirIntegridadFinanciera` (409 `INTEGRIDAD_FINANCIERA_INCONSISTENTE`) queda listo para T12. Revisión transversal de writers: compra 100 % a cuenta corriente ahora reclama la caja (409 si se cerró) y el recibo tipo 7 rechaza el medio 4.
+
 - **Objetivo:** unificar entradas/salidas, usuario y medios sin doble conteo ni límite de 50.
 - **Requisitos:** resumen financiero por usuario, entradas/salidas por medio, pagos mixtos, gastos/compras/ventas/cobros/NC/ND, fondos iniciales, históricos.
 - **Dependencias:** T7–T11 y T10B. Debe completarse antes de T12 para que cierre y snapshot consuman este agregado.
@@ -246,10 +276,12 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Objetivo:** cierre terminal con cash esperado, contado, diferencia, motivo, snapshot y bloqueo correcto de pendientes.
 - **Requisitos:** cierre ordinario/responsable, excepcional/supervisor, persistencia de arqueo, nada post cierre, transacción consistente.
 - **Dependencias:** T3–T11, T10B y T13; el clasificador está listo antes del cierre y todos los writers identificados deben tomar lock.
-- **Archivos:** `src/app/api/caja/route.ts`, `src/app/api/caja/route.test.ts`, `src/lib/caja/pendientesCaja.ts` (nuevo), `src/lib/caja/pendientesCaja.test.ts`, `src/lib/caja/calcularArqueo.ts` (nuevo).
+- **Archivos:** `src/app/api/caja/route.ts`, `src/app/api/caja/route.test.ts`, `src/lib/caja/pendientesCaja.ts` (nuevo), `src/lib/caja/pendientesCaja.test.ts`, `src/lib/caja/calcularArqueo.ts` (nuevo), `src/lib/caja/calcularArqueo.test.ts` (nuevo).
 - **Criterios de aceptación:** consultas/cierre/pendientes filtran tenant+sucursal; reconoce diferido sin formas de pago; excluye crédito de cuenta corriente y estado fiscal ARCA; incluye carrera de creación/cobro; snapshot y campos de Caja se escriben bajo lock y `FechaCierre IS NULL`; `MontoCierre` sigue contado; diferencia = contado−efectivo esperado; requiere motivo si distinta de cero; ordinario sólo responsable; excepcional exige los tres permisos, motivo, usuario y auditoría; doble cierre 409; sesión cerrada no reabre ni admite escritura; error aborta todo. Ganancia comercial no entra al arqueo.
 - **Pruebas/comandos:** `npx vitest run src/app/api/caja/route.test.ts src/lib/caja/pendientesCaja.test.ts src/lib/caja/calcularArqueo.test.ts`.
 - **Restricciones:** no corregir ni alterar estados de comprobantes; no calcular arqueo histórico retroactivo.
+
+> ✅ **Implementada (10/12/2026):** `PATCH /api/caja?accion=cerrar&sucursalId=` en una sola transacción: sesión con lock → permiso (ordinario `operarCaja` + responsable; excepcional `cierreExcepcional` + `cajaId` + motivo) → pendientes de la sucursal (409 `COBROS_PENDIENTES`; los sin sucursal se informan, no bloquean) → integridad del ledger (409) → arqueo (`calcularArqueo`: contado redondeado a centavos, diferencia = contado − esperado, motivo obligatorio si ≠ 0, `null` si 0) → `updateMany` condicionado que escribe los 10 campos y el snapshot v1 (0 filas → 409). Notificación y correo después del commit, sin romper el cierre. El PATCH ya no exige `caja:set` en la entrada (un supervisor sin `caja:set` puede cerrar en excepción); la autorización se decide dentro de la transacción. Ganancia fuera del arqueo. **Para T16:** el front manda solo `montoCierre`; con diferencia responde 400 hasta que pida el motivo. **Ajuste al cierre (11/12/2026), por V11 de la spec aprobada:** los pendientes de la sucursal bloquean sólo el cierre ordinario; el excepcional los exceptúa sin tocarlos y devuelve `pendientesExceptuados` (la UI avisa).
 - **Validación del líder:** revisar queries full-range, lock y consistencia post-commit, leer `ResumenFinancieroCierre` y límites de acceso.
 
 ### Tarea 14 — Permisos de ruta, sucursal y estado de usuario en superficies de Caja
@@ -258,21 +290,25 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Requisitos:** permisos y ciclo de vida de spec §§4, 7, 9, 13.
 - **Dependencias:** T4, T6, T12–T13.
 - **Archivos:** `src/app/api/caja/route.ts` + test, `src/app/api/cajas/route.ts` + test, `src/lib/caja/autorizacionCaja.ts` + test, `src/app/api/permisos-rutas.test.ts`, `src/components/dashboard/Sidebar.tsx`; cambios a `empleados/route.ts`, `roles/route.ts`, `sucursales/route.ts` y `sucursales/[id]/route.ts` con sus pruebas quedan asignados a un Implementador por archivo tras el inventario T02.
-- **Criterios de aceptación:** GET y supervisión usan page+get; cierre excepcional page+get+set; operador compartido con permiso funcional no cierra ajena; ADMIN sólo tenant propio; SUPERADMIN denegado; autorización se revalida en tx y revocación/role change comparte lock; se cubren las rutas de empleados, roles y sucursales inventariadas en T02. Si la persona responsable pierde permiso, es deshabilitada o pierde acceso, se suspenden nuevas escrituras de todos los operadores de la caja compartida y el cierre ordinario; sólo se permite cierre excepcional autorizado. Si sucursal se deshabilita/elimina o se revoca el acceso del operador, se deniegan nuevas operaciones; baja de sucursal con caja abierta es 409; historial cerrado sólo lectura; queries filtran tenant+sucursal según alcance. `GET /api/caja?Id=` resuelve sucursal desde Caja y valida pertenencia/acceso antes de devolverla; `fechaHasta` incluye el día local completo de Argentina mediante límite superior exclusivo, no medianoche UTC. `GET /api/cajas` y `useCajasQuery` comparten respuesta `pagination` (`total`, `page`, `limit`, `totalPages`); armonizar contrato API/hook/UI sin perder total ni filtros.
+- **Criterios de aceptación:** GET y supervisión usan page+get; cierre excepcional page+get+set; operador compartido con permiso funcional no cierra ajena; ADMIN sólo tenant propio; ADMINISTRADOR y SUPERADMIN supervisan; autorización se revalida en tx y revocación/role change comparte lock; se cubren las rutas de empleados, roles y sucursales inventariadas en T02. Si la persona responsable pierde permiso, es deshabilitada o pierde acceso, se suspenden nuevas escrituras de todos los operadores de la caja compartida y el cierre ordinario; sólo se permite cierre excepcional autorizado. Si sucursal se deshabilita/elimina o se revoca el acceso del operador, se deniegan nuevas operaciones; baja de sucursal con caja abierta es 409; historial cerrado sólo lectura; queries filtran tenant+sucursal según alcance. `GET /api/caja?Id=` resuelve sucursal desde Caja y valida pertenencia/acceso antes de devolverla; `fechaHasta` incluye el día local completo de Argentina mediante límite superior exclusivo, no medianoche UTC. `GET /api/cajas` y `useCajasQuery` comparten respuesta `pagination` (`total`, `page`, `limit`, `totalPages`); armonizar contrato API/hook/UI sin perder total ni filtros.
 - **Pruebas/comandos:** `npx vitest run src/app/api/caja src/lib/caja/autorizacionCaja.test.ts src/app/api/permisos-rutas.test.ts`.
 - **Restricciones:** sin cambios globales de auth.
 - **Validación del líder:** recorrer permisos efectivos frescos y aislamiento tenant/sucursal.
+
+> ✅ **Implementada (11/12/2026). Parte A:** revocadores con `auth-usuario` exclusivo (bloqueo/desbloqueo de empleados y del panel superadmin, bloqueo por intentos fallidos, baja de usuario, cambio de rol o de sucursales en `PUT /api/empleados`); `GET /api/cajas` relee permisos sin locks (`caja:get`, `caja_supervision` page+get o ADMIN/SUPERADMIN), filtra por sucursales asignadas, `fechaHasta` hasta el fin del día Argentina y responde `pagination` (el hook mantiene `meta` como alias hasta que `Cajas.tsx` migre en T16); Sidebar muestra el historial con `caja_supervision:page`. **Parte B:** `GET /api/caja` sin permiso en `getAuthContext`; cada variante (`?id=`, `soloAbierta`, `resumenDia`, listado) se autoriza con `consultarSesionCaja` (`caja:get` con acceso, supervisión page+get o ADMIN/SUPERADMIN); el listado ya no cae a las cajas sin sucursal cuando falta acceso (fuga corregida) y sin `sucursalId` sólo lo usa ADMIN; la caja de una sucursal dada de baja la sigue viendo ADMIN/SUPERADMIN, como en `/api/cajas`.
 
 ### Tarea 15 — Configuración y roles visuales
 
 - **Objetivo:** presentar configuración y permisos con componentes actuales y terminología común.
 - **Requisitos:** experiencia de spec §§9, 13; comercio con y sin Portal.
-- **Dependencias:** T4–T5C y T05B APIs/DTO aprobados; después congelar contratos.
+- **Dependencias:** T4–T5 y T05B APIs/DTO aprobados; después congelar contratos.
 - **Archivos:** visuales `src/components/configuracion/ventas/ConfiguracionCaja.tsx`, `src/components/sucursales/SucursalForm.tsx`, `src/components/empleados/RolForm.tsx`; tests de componentes correspondientes. Hook `src/hooks/useConfiguracion.ts` y DTO/API tienen ownership del Implementador de integración; no se edita un mismo archivo en paralelo.
 - **Criterios de aceptación:** selector TURNO_UNICO/COMPARTIDA, estado heredado/propio y explicación del alcance; `PuestoCajaSeparado` dice “Separar venta y cobro”; permisos page/get/set diferenciados; no hay interruptor CajaCompartida; UX común para todo comercio.
 - **Pruebas/comandos:** `npx vitest run src/components/configuracion/ventas/ConfiguracionCaja.test.tsx src/components/empleados`.
 - **Restricciones/ownership:** El Implementador visual edita sólo componentes asignados tras congelar DTO; el Implementador de integración mantiene hooks, APIs, validaciones y permisos. No usar capturas como autoridad.
 - **Validación del líder:** keyboard/mobile/error/disabled states y comprobación de DTO/permiso del server.
+
+> ✅ **Implementada (11/12/2026):** `ConfiguracionCaja` con selector Turno único/Caja compartida, confirmación, 409 con la lista de sucursales y estado "no disponible"; `PuestoCajaSeparado` rotulado "Separar venta y cobro" (contrato igual). `SucursalForm` con "Usar la del comercio (X)"/propia, chip Heredada/Propia; en edición manda la modalidad solo si cambió; el guardado se bloquea después del 409 (el DTO no expone si hay caja abierta). `RolForm` con ayuda por nivel de `caja_supervision` y `aria-label`/`aria-pressed`. `useConfiguracion` lee `{error:{message}}` y conserva `details`. +20 tests.
 
 ### Tarea 16 — UI de caja e historial
 
@@ -285,6 +321,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Restricciones/ownership:** El Implementador visual se limita a componentes después de congelar el contrato API; el Implementador de integración mantiene hooks, navegación funcional, páginas y permisos. No duplicar módulo/ledger ni implementar monitor multicaja.
 - **Validación del líder:** comparar API, pantalla, impreso y email sobre mismo fixture de pagos mixtos y >50 registros.
 
+> ✅ **Implementada (11/12/2026):** `useCaja` con tipos de sesión/capacidades/resumen/arqueo y `leerErrorCaja` (adiós "[object Object]"); botones de `CajaActual` según `sesion.capacidades` (cierre ordinario sólo responsable, "Cierre excepcional" con motivo y `cajaId`); `ModalCerrarCaja` con esperado del backend, diferencia en vivo, motivo obligatorio y 409 de pendientes; `EstadoSesionCaja` (modalidad, rol, suspendida); `CajaResumenCompartido` y el historial usan `presentacionCierre` (legacy sin esperado ni diferencia, solo lectura); `Cajas.tsx` con `pagination` y columna Arqueo; reporte con `resumenFinanciero` y `listaMovimientos`. `resumenDia` sin consumidores en la UI: retirado del cliente, el endpoint queda. `ModalAbrirCaja` muestra el mensaje real del servidor. Decisión de Albano (11/12/2026): en el contado del cierre el punto es separador de miles y la coma, decimal ("6.000" = seis mil; `handleMontoConMiles`/`parseMontoConMiles` en `src/lib/input/number.ts`); el resto de los importes no cambia. Tests permanentes de la UI: +121 (suite 3773). **Para T19:** `06-caja.spec` 7.13 cierra con 0; si el esperado no es 0 ahora exige motivo.
+
 ### Tarea 17 — Reporte imprimible y correo de cierre
 
 - **Objetivo:** presentar en todos los formatos el mismo resumen versionado del cierre.
@@ -296,16 +334,20 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Restricciones:** no cambiar reglas de destinatarios/configuración ni crear un ledger.
 - **Validación del líder:** igualdad de montos entre API, historial, impreso y correo.
 
+> ✅ **Implementada (11/12/2026):** `src/lib/caja/presentacionCierre.ts` (puro, cliente y servidor) agrupa las filas ya clasificadas del snapshot por usuario y medio en centavos; arqueo desde los campos guardados, sin recalcular; LEGACY/ilegible marcados sin arqueo reconstruido; autor desconocido "Sin autor (histórico)". `emailCierre.ts` y `ReporteCajaImprimible.tsx` lo consumen; se eliminó el arqueo local que sumaba acumuladores y el "Total Gastos" re-sumado; `Caja.Ganancia` no se muestra (la ganancia comercial de ventas sólo con rótulo "informativa, no es efectivo"); el correo separa el crédito de cuenta corriente. **Para T16:** pasar `resumenFinanciero` y `listaMovimientos` al reporte desde `CajaActual` y el historial.
+
 ### Tarea 18 — Concurrencia y gate financiero/fiscal en PostgreSQL DEV
 
 - **Objetivo:** demostrar integridad financiera/fiscal y comportamiento concurrente real después de que el usuario apruebe las tareas y se haya aplicado la migración temprana T03.
 - **Requisitos:** todos los criterios aceptados de SPEC-CAJA-001 v2.
 - **Dependencias:** T1–T17 validadas, incluida T03; ejecutarse con DEV aislado y migración ya aplicada/regeneración de Prisma Client registrada.
 - **Archivos:** pruebas de concurrencia nuevas `src/lib/caja/caja.concurrent.test.ts`; SQL pertenece exclusivamente a T03.
-- **Criterios de aceptación:** revalidar aislamiento DEV; no recrear ni re-aplicar migración; concurrencia PostgreSQL: dos aperturas en una sucursal, CAJA-4 por responsable entre sucursales, cambios de modo, revocación vs operación, operación/cierre, doble cierre, gasto vs cierre y pendiente vs cierre; conflictos unique se traducen a 409 y los errores no dejan parcialidad. Fixtures verifican agregado/snapshot/arqueo/reportes y regresión fiscal mock (autorización post-commit, PENDIENTE/recovery, sin reemisión ante incertidumbre); mocks no acreditan seguridad fiscal ni satisfacen gate productivo. T18 permite finalizar Caja en DEV independientemente; COMPARTIDA/POR_USUARIO permanecen bloqueadas en producción hasta completar y verificar SPEC-FISC-003, cerrar hallazgos críticos AUD-FISC-01 y aprobar gate conjunto financiero/fiscal. Nunca ARCA real. Revisión conjunta de Líder SDD y responsable fiscal antes del gate.
+- **Criterios de aceptación:** revalidar aislamiento DEV; no recrear ni re-aplicar migración; concurrencia PostgreSQL: dos aperturas en una sucursal, CAJA-4 por responsable en la misma sucursal (y aperturas válidas en sucursales distintas), cambios de modo, revocación vs operación (lock compartido de escritura frente a exclusivo de revocación), dos ventas del mismo rol en sucursales distintas sin esperarse, operación/cierre, doble cierre, gasto vs cierre y pendiente vs cierre; los conflictos de lock (`55P03`, `40P01`, `40001`/`P2034`) y los reclamos con cero filas se traducen a 409 y los errores no dejan parcialidad. Fixtures verifican agregado/snapshot/arqueo/reportes y regresión fiscal mock (autorización post-commit, PENDIENTE/recovery, sin reemisión ante incertidumbre); mocks no acreditan seguridad fiscal ni satisfacen gate productivo. T18 permite finalizar Caja en DEV independientemente; COMPARTIDA/POR_USUARIO permanecen bloqueadas en producción hasta completar y verificar SPEC-FISC-003, cerrar hallazgos críticos AUD-FISC-01 y aprobar gate conjunto financiero/fiscal. Nunca ARCA real. Revisión conjunta de Líder SDD y responsable fiscal antes del gate.
 - **Pruebas/comandos:** `npx vitest run src/lib/caja/caja.concurrent.test.ts`; sólo ejecutar contra PostgreSQL DEV aislado tras aprobación de tareas y verificación de entorno.
 - **Restricciones:** líder confirma aislamiento/credenciales; nunca prod; no seeds/reset/limpieza; E2E/test concurrency seriales; no commits/push salvo pedido explícito.
 - **Validación del líder:** comprobar resultados del gate completo contra criterios de salida productiva del plan; si falla cualquiera, COMPARTIDA y POR_USUARIO siguen deshabilitadas en producción.
+
+> ✅ **Validada en DEV (11/12/2026):** `src/lib/caja/caja.concurrent.test.ts` (sólo corre con `CAJA_DB_TESTS=1`; `pnpm test` lo saltea) sobre la base de prueba, con un comercio propio "CAJA-001 concurrencia" (Id 5) y locks reales: 32/32 en 530 s. Cubre aperturas simultáneas, CAJA-4 por sucursal, modalidad vs apertura, revocación vs operación, ventas del mismo rol en sucursales distintas en paralelo, venta/gasto/pendiente vs cierre, doble cierre, doble cobro, `55P03`/`40P01`/`P2034`/0 filas → 409, fixture de pagos mixtos (esperado, snapshot, arqueo, CHECK) y regresión fiscal con ARCA mockeado. Sin bugs de producción. No cubre: concurrencia real de compras/pago a proveedor/cuenta corriente/NC/ND (unitarios T04–T16) ni rol de supervisión (se usó ADMINISTRADOR). **Gate productivo de COMPARTIDA sigue cerrado hasta FISC-003.** Riesgo observado: con ~125 ms por consulta al pooler una venta tarda ~6 s y retiene el lock exclusivo de la caja de la sucursal; una segunda operación en la misma sucursal espera hasta `lock_timeout` 5 s y puede dar 409.
 
 ### Tarea 19 — Pruebas E2E focales y suite completa
 
@@ -318,6 +360,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Restricciones:** no seeds/reset/limpieza global; ninguna otra tarea usa el servidor/DB durante la corrida; no llamar a ARCA real.
 - **Validación del líder:** verificar artefactos y resultados completos; detenerse si el puerto o entorno no corresponde al repo local.
 
+> ✅ **Validada (11/12/2026):** E2E completa (login + fases 1–13, un worker, servidor local sobre la base de prueba): **153 pasaron, 1 salteado** (5.10 paginación de clientes, condicional), 32,8 min. Una corrida focal previa falló por la compilación en frío de `next dev` (el cierre se guardó bien pero tardó más de 20 s); se precompilan las rutas antes de correr. `06-caja.spec` completa el motivo si el contado no coincide con el esperado. Corregido de paso: `<p>` con un `Chip` en `SucursalForm` (error de hidratación). Fuera de alcance: `global-setup.ts` encuentra dos inputs `placeholder="juan"` en `/signin` (desde d544168, 27/11) y no puede verificar el comercio, sin efecto en las fases. `pnpm test` 3778 (+32 salteados de T18), `tsc` y ESLint limpios.
+
 ### Tarea 20 — Índices e historial de Specs
 
 - **Objetivo:** retirar contradicciones editoriales y actualizar el estado SDD sin decir “implementada” antes del cierre.
@@ -328,6 +372,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Pruebas/comandos:** `git diff --check`; controles `rg` de referencias caducas; revisión de enlaces internos.
 - **Restricciones:** no editar código ni SPEC-PROV-002.
 - **Validación del líder:** comprobar exactitud de estado SDD y referencias, luego informar el cierre sin commit.
+
+> ✅ **Implementada (11/12/2026), solo documentación:** `Specs/README.md`, `portal-proveedores/README.md` y `flujo-y-reglas.md` (1.6.1) pasan a CAJA-001 v2.2.1 implementada en DEV (migración aplicada en la base de prueba), con COMPARTIDA y POR_USUARIO bloqueadas en producción hasta FISC-003; núcleo Caja = 26 y Caja por Usuario = 27; `caja-por-usuario/spec.md` solo con enlaces y versiones de dependencias (CAJA-001 2.2.1, FISC-003 1.3.0, FISC-004 1.2.1, PAGO-001 0.4.0) y las menciones de CAJA-001 "aún sin implementar"; spec.md de esta spec pasa a 2.2.1 con su fila de historial. La tabla E2E ya tenía setup 0 y fases 1–13. SPEC-PROV-002 no se tocó.
 
 ### Tarea 21 — Documentación operativa y de endpoints
 
@@ -340,6 +386,8 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 - **Restricciones:** no modificar SPEC-PROV-002 ni estado de roadmap antes del cierre de pruebas.
 - **Validación del líder:** comprobar documentación contra rutas, permisos y suite real.
 
+> ✅ **Implementada (11/12/2026), solo documentación:** `docs/API.md` (sección Caja reescrita con el contrato de `GET/POST/PATCH /api/caja` por capacidades, códigos 400/401/403/404/409 incluidos `COBROS_PENDIENTES` e `INTEGRIDAD_FINANCIERA_INCONSISTENTE` y `GET /api/cajas` con `pagination` y alcance por sucursal; filas de configuración, sucursales, roles y empleados), `docs/modules/caja.md` (núcleo general, modalidades, sesión y responsable, supervisión, locks y orden, ledger por `FormaPago`, snapshot v1 y arqueo, LEGACY, resumen diario en hora Argentina, comercial vs financiero y el riesgo de `lock_timeout` de T18), `docs/ROADMAP.md` (sale lo resuelto; COMPARTIDA y CAJA-002 siguen pendientes por el gate FISC-003) y `docs/CHANGELOG.md` (entrada 11/12/2026). Verificado contra `src/app/api/caja/route.ts`, `src/app/api/cajas/route.ts` y `src/lib/caja/*`.
+
 ## Matriz de cumplimiento de CAJA-PLAN-02
 
 `RESUELTO` significa que el contrato, asignación y criterio de aceptación están documentados para aprobación; no implica implementación, migración ni verificación ejecutada.
@@ -347,7 +395,7 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 | Punto solicitado | Estado | Referencia de cumplimiento |
 |---|---|---|
 | 1. Migración DEV temprana, preflight y regeneración Prisma Client | RESUELTO | `plan.md` §Datos y migración futura; T03; T18 no reaplica migración. |
-| 2. Índices únicos parciales y garantías PostgreSQL | PENDIENTE — DECISIÓN HUMANA ANTES DE T03 | `plan.md` §Datos y migración futura y T03: decisión conjunta Albano/Líder SDD entre advisory locks con cobertura probada, índices parciales con control de drift, o restricciones estándar con auxiliares robustas; reconciliar SPEC-COR-001 D5. Prisma de `package.json` ^6.14.0; lockfile resuelve 6.19.3. T03 NO-GO hasta cerrar. |
+| 2. Índices únicos parciales y garantías PostgreSQL | RESUELTO (10/12/2026) | Locks de Postgres, igual que SPEC-COR-001 D5; sin índices parciales. La cobertura de todos los writers se exige en T04/T14 y se prueba en T18. |
 | 3. Permisos frescos y revocaciones concurrentes | RESUELTO | `plan.md` §Locks y §Permisos efectivos, orden de locks user/role; T02/T04/T14/T18. |
 | 4. Ajustes comerciales/fiscales vs flujos monetarios (NC, ND, CtaCte) | RESUELTO | `plan.md` §Ledger y reportes y §Fiscalidad; T07–T10B/T12/T13. |
 | 5. Identidad por FormaPago para deduplicar, conservando múltiples líneas | RESUELTO | `plan.md` §Ledger; T07–T13; matriz AUD-PAGO-01. |
@@ -358,12 +406,12 @@ Coordinación SDD económica: el Líder SDD ajusta secuencia y delegación a la 
 | 10. Coordinación con specs fiscales/cuenta corriente en archivos compartidos | RESUELTO | `plan.md` §Coordinación con specs fiscales y de cuenta corriente; ownership serial para schema, migraciones, writers y servicios. |
 | 11. Dependencias, migración, E2E e índices documentales | RESUELTO | task.md matriz de tareas T03/T13→T12/T18–T21; fases 7–12 con archivos E2E y Specs 26/27; actualización final a cargo de T20/T21. |
 | 12. Camino crítico general con clasificador previo al cierre | RESUELTO | `plan.md` §Bloques y camino crítico; task.md T13 antes de T12 en tabla y dependencias. |
-| Integración de AUD-PAGO-01 y PAGO-D01…D09 | RESUELTO DOCUMENTALMENTE | `plan.md` matriz AUD-PAGO-01 y [SPEC-PAGO-001 v0.3.0](../../gestion-medios-pago/spec.md); preservar PAGO-D01…D09/P01…P07. No crear modelo/campo/migración dentro de CAJA ni implementar pagos en esta spec. |
+| Integración de AUD-PAGO-01 y PAGO-D01…D09 | RESUELTO DOCUMENTALMENTE | `plan.md` matriz AUD-PAGO-01 y [SPEC-PAGO-001 v0.4.1](../../gestion-medios-pago/spec.md); la normalización de preferencias (ex T05C) es de PAGO-001; preservar PAGO-D01…D09/P01…P07. No crear modelo/campo/migración dentro de CAJA ni implementar pagos en esta spec. |
 | Seguridad de tarjeta SEC-TARJETA-01 P0 | ASIGNADO; IMPLEMENTACIÓN PENDIENTE | [SPEC-PAGO-001 §11](../../gestion-medios-pago/spec.md#11-tarjetas-y-seguridad) y `docs/ROADMAP.md` §2; owner de Seguridad independiente de Caja/Pago. |
 | Cobertura de resumen diario, fecha, paginación, caja por ID y ganancia del email | RESUELTO EN CRITERIOS | T02/T13/T14/T16/T17; scopes branch/Argentina, meta vs pagination, validación de pertenencia en servidor, omitir ganancia cero no confiable. |
 | Ownership concreto CTA y Analíticas | ASIGNADO; implementación pendiente | `docs/ROADMAP.md` IDs CTA-PAY-01/02, CAJA-PAY-01, ANL-PAY-01; [SPEC-PAGO-001 §12/§24](../../gestion-medios-pago/spec.md). |
 
-CONSOLIDACION-FINAL-01 preserva los doce requisitos originales y sus owners/criterios ampliados sin declarar su implementación. Se incorporan los hallazgos disponibles de REV-CRUZADA-01A/01B y la matriz AUD-PAGO-01 ya registrada; no se repitieron auditorías generales. No se ejecutaron pruebas, comandos Prisma, migraciones, E2E ni commits. La aprobación humana del paquete documental queda pendiente; T03 permanece NO-GO por la decisión de unicidad; gates productivos fiscales/financieros permanecen obligatorios.
+CONSOLIDACION-FINAL-01 preserva los doce requisitos originales y sus owners/criterios ampliados sin declarar su implementación. Se incorporan los hallazgos disponibles de REV-CRUZADA-01A/01B y la matriz AUD-PAGO-01 ya registrada; no se repitieron auditorías generales. No se ejecutaron pruebas, comandos Prisma, migraciones, E2E ni commits. Paquete aprobado por Albano el 10/12/2026; unicidad resuelta con locks de Postgres; gates productivos fiscales/financieros permanecen obligatorios.
 
 ---
 
@@ -371,4 +419,4 @@ CONSOLIDACION-FINAL-01 preserva los doce requisitos originales y sus owners/crit
 
 **Ninguna identificada que impida implementar el alcance aprobado.** Para preservar seguridad sin crear una regla comercial nueva, las tareas bloquean con 409 la desactivación/baja de una sucursal con caja abierta y mantienen sin atribución las filas históricas con sucursal o autor desconocido. Una caja abierta legacy sin sucursal bloquea el preflight y requiere resolución trazable previa; no se adivina la sucursal.
 
-**Control de cierre:** SPEC funcional aprobada y plan/task consolidados para aprobación humana. Implementación no iniciada. **NO-GO para T03 hasta decisión de unicidad conjunta y reconciliación con SPEC-COR-001 D5; NO-GO productivo hasta el gate fiscal.**
+**Control de cierre:** spec, plan y tareas aprobados el 10/12/2026. Implementación habilitada en DEV. Unicidad resuelta con locks de Postgres (10/12/2026). **NO-GO productivo hasta el gate fiscal.**

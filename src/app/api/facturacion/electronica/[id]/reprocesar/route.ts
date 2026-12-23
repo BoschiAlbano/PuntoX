@@ -3,21 +3,69 @@ import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
-import prisma from "@/DB/prisma";
 import {
   isFacturacionElectronicaHabilitada,
   autorizarComprobante,
 } from "@/lib/services/facturacion.service";
 import { planIncluyeAFIP } from "@/lib/planes/features";
+import {
+  construirRespuestaFiscal,
+  detalleDeArca,
+  type RespuestaFiscal,
+} from "@/lib/facturacion/respuestaFiscal";
+import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
+import {
+  cargarComprobanteConAcceso,
+  parsearComprobanteId,
+  serializarSinSecretos,
+} from "../../accesoComprobante";
 
+/** Texto del reproceso manual según el estado real (el de venta/cobro habla de "la venta"). */
+function mensajeReproceso(estado: EstadoVisibleFiscal, detalle?: string): string {
+  const conDetalle = detalle ? `: ${detalle}` : "";
+  switch (estado) {
+    case "Sí":
+      return "El comprobante está autorizado por ARCA.";
+    case "Rechazada":
+      return `ARCA rechazó el comprobante${conDetalle}. Corregí lo que corresponda y reprocesalo.`;
+    case "Por verificar":
+      return "El comprobante quedó por verificar en ARCA. No lo vuelvas a emitir: verificalo en ARCA.";
+    case "Procesando":
+      return "El comprobante se está autorizando en ARCA en este momento. Consultá su estado en unos segundos.";
+    case "Pendiente":
+      return "El comprobante quedó pendiente de autorización en ARCA.";
+    case "Inconsistente":
+      return "El comprobante quedó inconsistente con ARCA y requiere la revisión de un supervisor.";
+    case "No aplica":
+      return "Este comprobante no requiere autorización de ARCA.";
+    case "No":
+    default:
+      return `El comprobante no se autorizó en ARCA${conDetalle}.`;
+  }
+}
+
+/**
+ * POST /api/facturacion/electronica/[id]/reprocesar (`comprobantes:set`)
+ *
+ * `[id]` es el id del COMPROBANTE. Valida el acceso a su sucursal antes de tocar nada y
+ * usa el flujo fiscal con lease (`autorizarComprobante`): es idempotente si ya está
+ * autorizado y nunca pide un número nuevo si hay una solicitud incierta (va a Verificar /
+ * Recuperar). Responde con el bloque fiscal uniforme además de los campos de siempre.
+ */
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { tenantId, sucursalId: sucursalHeaderId } = await getAuthContext({
+    const {
+      tenantId,
+      usuarioId,
+      isAdministrador,
+      isSuperAdmin,
+      sucursalId: sucursalHeaderId,
+    } = await getAuthContext({
       req,
-      permission: SET_PERMISSIONS.VENTAS,
+      permission: SET_PERMISSIONS.COMPROBANTES,
     });
     if (!tenantId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
@@ -25,8 +73,16 @@ export async function POST(
     await assertDentroDelLimite(LIMITES_API.arcaComercio, String(tenantId), "Demasiados pedidos a ARCA");
 
     const { id } = await params;
-    const comprobanteId = BigInt(id);
+    const comprobanteId = parsearComprobanteId(id);
     const tenantIdBigInt = BigInt(tenantId);
+
+    // Comprobante del comercio + capacidad sobre SU sucursal (403 sin tocar nada)
+    const comprobante = await cargarComprobanteConAcceso(
+      { tenantId, usuarioId, isAdministrador, isSuperAdmin },
+      comprobanteId,
+      "gestionarComprobantes",
+      "No tenés permiso para reprocesar comprobantes de esta sucursal",
+    );
 
     // Verificar primero si el plan incluye AFIP (mensaje distinto de "faltan
     // certificados" para no confundir a un tenant cuyo plan simplemente no
@@ -43,40 +99,13 @@ export async function POST(
     }
 
     // Verificar si la facturación electrónica está habilitada
-    const arcaHabilitada =
-      await isFacturacionElectronicaHabilitada(tenantIdBigInt);
+    const arcaHabilitada = await isFacturacionElectronicaHabilitada(tenantIdBigInt);
     if (!arcaHabilitada) {
       return NextResponse.json(
         {
           error:
             "La facturación electrónica no está habilitada o faltan certificados",
         },
-        { status: 400 },
-      );
-    }
-
-    // Buscar el comprobante y su factura electrónica
-    const comprobante = await prisma.comprobante.findUnique({
-      where: {
-        Id: comprobanteId,
-        TenantId: tenantIdBigInt,
-      },
-      include: {
-        FacturaElectronica: true,
-      },
-    });
-
-    if (!comprobante) {
-      return NextResponse.json(
-        { error: "Comprobante no encontrado" },
-        { status: 404 },
-      );
-    }
-
-    // Si ya está autorizado, no hacer nada
-    if (comprobante.FacturaElectronica?.Estado === "AUTORIZADO") {
-      return NextResponse.json(
-        { error: "Este comprobante ya se encuentra autorizado por AFIP" },
         { status: 400 },
       );
     }
@@ -93,27 +122,51 @@ export async function POST(
       );
     }
 
-    const result = await autorizarComprobante(
+    const resultado = await autorizarComprobante(
       comprobanteId,
       tenantIdBigInt,
       sucursalId,
+      {
+        tipoAccion: comprobante.FacturaElectronica ? "REPROCESO" : "SOLICITUD_INICIAL",
+        procesoOrigen: "REPROCESO",
+        usuarioId: BigInt(usuarioId),
+      },
     );
 
-    if (result.success) {
-      return NextResponse.json(
-        { message: "Comprobante autorizado correctamente", result },
-        { status: 200 },
-      );
-    } else {
+    const { fiscal: base, compat } = construirRespuestaFiscal(resultado, "venta");
+    const detalle = detalleDeArca(resultado);
+    const fiscal: RespuestaFiscal = {
+      ...base,
+      mensaje: mensajeReproceso(base.estadoVisible, detalle),
+    };
+
+    if (resultado.success) {
       return NextResponse.json(
         {
-          error: "Rechazado por AFIP",
-          details: result.errores,
-          observaciones: result.observaciones,
+          message: "Comprobante autorizado correctamente",
+          result: serializarSinSecretos(resultado),
+          fiscal,
+          ...compat,
         },
-        { status: 400 },
+        { status: 200 },
       );
     }
+
+    // Rechazo confirmado o falla local: 400. Bloqueado por una solicitud viva, por
+    // verificar o inconsistente: 409 (no se reintenta, se verifica o se espera).
+    const status =
+      fiscal.estadoVisible === "Rechazada" || fiscal.estadoVisible === "No" ? 400 : 409;
+    return NextResponse.json(
+      {
+        error:
+          fiscal.estadoVisible === "Rechazada" ? "Rechazado por AFIP" : fiscal.mensaje,
+        details: resultado.errores,
+        observaciones: resultado.observaciones,
+        fiscal,
+        ...compat,
+      },
+      { status },
+    );
   } catch (error) {
     return handleError(error);
   }

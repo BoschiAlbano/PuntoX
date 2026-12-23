@@ -30,6 +30,7 @@ export async function GET(
         EstaActivo: true,
         OnboardingCompleto: true,
         EstaEliminado: true,
+        Tipo: true,
         FechaVencimiento: true,
         PlanId: true,
         Plan: {
@@ -86,6 +87,8 @@ export async function GET(
       estaActivo: tenant.EstaActivo,
       onboardingCompleto: tenant.OnboardingCompleto,
       estaEliminado: tenant.EstaEliminado,
+      /** TIENDA | PROVEEDOR: se elige al alta y no cambia (solo lectura). */
+      tipo: tenant.Tipo,
       fechaVencimiento: tenant.FechaVencimiento ? tenant.FechaVencimiento.toISOString() : null,
       suscripcion: estadoSuscripcion(tenant),
       ultimoDiaDeGracia: tenant.FechaVencimiento

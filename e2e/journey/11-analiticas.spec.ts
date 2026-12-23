@@ -109,8 +109,24 @@ function esperarApi(
 
 async function json<T>(respuesta: Promise<Response>): Promise<T> {
   const r = await respuesta;
-  expect(r.status(), `${r.url()}: ${await r.text()}`).toBe(200);
-  return (await r.json()) as T;
+  if (r.status() !== 200) {
+    const cuerpo = await r.text().catch(() => "(sin cuerpo)");
+    expect(r.status(), `${r.url()}: ${cuerpo}`).toBe(200);
+  }
+  try {
+    return (await r.json()) as T;
+  } catch {
+    // El navegador puede descartar el cuerpo si la pantalla vuelve a pedir la misma ruta:
+    // se repite el GET con la misma sesión y la misma sucursal (sin el header
+    // x-sucursal-id, las rutas del dashboard responden 400 "Sucursal no especificada")
+    const sucursal = r.request().headers()["x-sucursal-id"];
+    const otra = await r
+      .frame()
+      .page()
+      .request.get(r.url(), sucursal ? { headers: { "x-sucursal-id": sucursal } } : undefined);
+    expect(otra.status(), `${r.url()}: ${await otra.text()}`).toBe(200);
+    return (await otra.json()) as T;
+  }
 }
 
 /** GET con la sesión de la página (mismas cookies que la pantalla). */
@@ -421,7 +437,8 @@ async function totalesEnBase(desde: Date, hasta: Date, sucursalId?: number) {
 
 // TipoComprobante (src/lib/constants/comprobantes.ts)
 const VENTAS = [1, 2, 3, 4, 5]; // Facturas A/B/C, Presupuesto, Remito
-const NOTA_CREDITO = [6];
+// Créditos que restan: Notas de Crédito y Devoluciones (SPEC-COMP-003)
+const NOTA_CREDITO = [6, 11];
 const NOTA_DEBITO = [10];
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -884,7 +901,35 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       diasParaVencer: number | null;
       pendientes: number | null;
       rechazadas: number | null;
+      porEstado: Record<string, number> | null;
+      dias: number;
     }>(arcaP);
+
+    // FISC-003 (T10): el administrador tiene permiso (200 en `json`); la respuesta trae el
+    // desglose por los 8 estados visibles solo si el comercio emite con ARCA
+    expect(arca.dias).toBe(5);
+    const ESTADOS = [
+      "Sí",
+      "No",
+      "Pendiente",
+      "Procesando",
+      "Rechazada",
+      "Por verificar",
+      "Inconsistente",
+      "No aplica",
+    ];
+    if (arca.estado === "activa" || arca.estado === "vence-pronto") {
+      expect(Object.keys(arca.porEstado ?? {}).sort()).toEqual([...ESTADOS].sort());
+      expect(arca.pendientes).toBe(
+        (arca.porEstado!["No"] ?? 0) + (arca.porEstado!["Pendiente"] ?? 0),
+      );
+      expect(arca.rechazadas).toBe(arca.porEstado!["Rechazada"]);
+    } else {
+      // El comercio E2E no usa ARCA: no hay nada que contar
+      expect(arca.porEstado).toBeNull();
+      expect(arca.pendientes).toBeNull();
+      expect(arca.rechazadas).toBeNull();
+    }
 
     const esperado = (n: number | null) => (n === null ? "—" : String(n));
     await expect(valorStat(page, "Pendientes")).toHaveText(esperado(arca.pendientes));

@@ -61,6 +61,34 @@ describe("clienteAdapter", () => {
   });
 });
 
+describe("clienteAdapter: plazo y deuda vencida", () => {
+  it("mapea DiasPlazoPago, VencidoCtaCte y DiasAtrasoCtaCte", () => {
+    const result = clienteAdapter({
+      Id: 1,
+      Persona_Cliente: { ActivarCtaCte: true, DiasPlazoPago: 30 },
+      SaldoCtaCte: "1200.5",
+      VencidoCtaCte: 800,
+      DiasAtrasoCtaCte: 12,
+    });
+    expect(result.DiasPlazoPago).toBe(30);
+    expect(result.SaldoCtaCte).toBe(1200.5);
+    expect(result.VencidoCtaCte).toBe(800);
+    expect(result.DiasAtrasoCtaCte).toBe(12);
+  });
+
+  it("conserva el plazo 0 (contado) y deja null si no hay plazo", () => {
+    expect(clienteAdapter({ Id: 1, Persona_Cliente: { DiasPlazoPago: 0 } }).DiasPlazoPago).toBe(0);
+    expect(clienteAdapter({ Id: 1, Persona_Cliente: { DiasPlazoPago: null } }).DiasPlazoPago).toBeNull();
+    expect(clienteAdapter({ Id: 1, Persona_Cliente: null }).DiasPlazoPago).toBeNull();
+  });
+
+  it("sin datos de deuda deja vencido y días de atraso undefined", () => {
+    const result = clienteAdapter({ Id: 1, Persona_Cliente: null });
+    expect(result.VencidoCtaCte).toBeUndefined();
+    expect(result.DiasAtrasoCtaCte).toBeUndefined();
+  });
+});
+
 describe("clienteListAdapter", () => {
   it("adapta un array de clientes", () => {
     const apiData = [

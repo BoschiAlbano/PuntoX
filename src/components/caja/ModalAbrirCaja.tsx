@@ -69,7 +69,10 @@ function ModalShell({
 }
 
 export function ModalAbrirCaja({ open, onClose }: ModalAbrirCajaProps) {
-  const { abrirCaja } = useCaja({ enableCaja: true });
+  const { abrirCaja, sesion } = useCaja({ enableCaja: true });
+  // POR_USUARIO con cajas de otros abiertas: cada cajero abre y opera la suya.
+  const esCajaPropia = sesion?.modalidadCajasAbiertas === "POR_USUARIO";
+  const textoAbrir = esCajaPropia ? "Abrir mi caja" : "Abrir Caja";
   const { configuracion } = useConfiguracion({ enableConfiguracion: true });
 
   const ingresoManualHabilitado =
@@ -95,7 +98,10 @@ export function ModalAbrirCaja({ open, onClose }: ModalAbrirCajaProps) {
     } catch (error) {
       addToast({
         title: "Error",
-        description: "Error al abrir caja",
+        description:
+          error instanceof Error && error.message
+            ? error.message
+            : "Error al abrir caja",
         color: "danger",
       });
     } finally {
@@ -106,7 +112,7 @@ export function ModalAbrirCaja({ open, onClose }: ModalAbrirCajaProps) {
   return (
     <ModalShell
       open={open}
-      title="Abrir Caja"
+      title={textoAbrir}
       onClose={onClose}
       footer={
         <>
@@ -121,7 +127,7 @@ export function ModalAbrirCaja({ open, onClose }: ModalAbrirCajaProps) {
             disabled={isOpening}
             className="rounded-lg bg-[#FF6100] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#E65700] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isOpening ? "Abriendo..." : "Abrir Caja"}
+            {isOpening ? "Abriendo..." : textoAbrir}
           </button>
         </>
       }
@@ -143,6 +149,12 @@ export function ModalAbrirCaja({ open, onClose }: ModalAbrirCajaProps) {
           }`}
           aria-label="Monto inicial para abrir la caja"
         />
+        {esCajaPropia && (
+          <p className="text-xs text-slate-500">
+            Otras personas de la sucursal ya tienen su caja abierta. Esta va a
+            ser tu caja: tus operaciones se registran solo en ella.
+          </p>
+        )}
         <p className="text-xs text-slate-500">
           {ingresoManualHabilitado
             ? "Ingrese el monto inicial con el que se abrirá la caja."

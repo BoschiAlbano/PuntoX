@@ -3,8 +3,8 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-FISC-005` *(núcleo)* |
-| **Versión** | `1.2.0` |
-| **Estado** | 🟡 **CONSOLIDADA PARA APROBACIÓN HUMANA** — sin `plan.md` ni `task.md`; mantiene `V1..V4` condicionados a validación contable |
+| **Versión** | `1.2.1` |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026; sin `plan.md` ni `task.md`; `V1..V4` siguen pendientes de validación contable (mientras tanto, esos casos quedan en autorización automática) |
 | **Fecha de actualización** | 2026-12-10 |
 | **Clasificación** | Núcleo transversal de PuntoX; independiente de `Tenant.Tipo` y del Portal de Proveedores |
 | **Módulos relacionados** | Configuración fiscal, Ventas/POS (`crearVenta()`), Venta diferida (`PuestoCajaSeparado`), Cobros (`cobros/[id]`), Cuenta Corriente, Notas de Crédito y Débito, Comprobantes |
@@ -18,6 +18,7 @@
 | 1.0.0 | 2026-12-10 | Borrador inicial (`FISC-DESIGN-01`): política automática predeterminada, delegación controlada, control en UI, 6 fechas y validaciones `V1..V4`. |
 | 1.1.0 | 2026-12-10 | Consolidación (`FISC-CIERRE-01` + complemento): incorpora `FIS-D13`, preferencia inicial conceptual (`Solicitar autorización al confirmar` vs `Autorizar posteriormente`) en modo delegado, simplificación de UX **sin motivo manual ni popups** en operación elegible (registro automático de decisión y fundamento), alineación con estado neutral `No`, diferenciación entre `FechaAutorizacionArca` y `FechaRegistroRecuperacionArca`, rechazo HTTP inequívoco (`403` / `422`) sin cambios comerciales parciales ante intentos inválidos de delegación, matriz común de permisos (`facturacion:set` sin requerir `facturacion_supervision:set`), y referencias normativas directas verificadas. |
 | 1.2.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: ratifica para el núcleo transversal las decisiones previamente aprobadas: `AUTOMATICA` predeterminada; `DELEGADA_CONTROLADA` sólo en operaciones elegibles y con permisos; configuración tenant/sucursal y preferencia inicial existente; trazabilidad automática sin motivo en casos rutinarios y motivo sólo para excepciones sensibles; fechas comercial y fiscal diferenciadas. `V1..V4` continúan pendientes; ventana técnica WSFEv1 no se presenta como autorización legal y la configuración no modifica obligaciones normativas. |
+| 1.2.1 | 2026-12-10 | **Aprobada por Albano** (10/12/2026). Sin cambios de contenido. |
 
 ---
 

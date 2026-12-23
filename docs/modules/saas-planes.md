@@ -20,6 +20,10 @@
 > - **Sucursales inactivas** (01/12/2026): ya no cuentan para el límite;
 >   reactivar una sí lo controla. Esto reemplaza la regla de la sección 3.
 >
+> - **Plan por tipo de comercio** (14/12/2026, SPEC-PROV-002): cada plan puede
+>   ser para tiendas, para proveedores o para los dos; ver la
+>   [sección 8](#8-planes-por-tipo-de-comercio-spec-prov-002).
+>
 > Las secciones 1 a 7 son la definición original (julio de 2026). Donde
 > difieren, vale este cuadro y [saas.md](saas.md).
 
@@ -174,3 +178,14 @@ concreto (orden de archivos, migración de `Caracteristicas` a JSON tipado,
 helper central, endpoints y componentes a modificar, y cómo se edita
 `Caracteristicas` desde `/admin/planes` con un formulario estructurado en vez
 de un textarea libre).
+
+## 8. Planes por tipo de comercio (SPEC-PROV-002)
+
+Desde el 14/12/2026 cada plan puede ser **para tiendas, para proveedores o para los dos** ([SPEC-PROV-002](../../Specs/portal-proveedores/tenant-proveedor/spec.md), D3 y R4). Los comercios son de uno de dos tipos ([portal-proveedor.md](portal-proveedor.md)).
+
+- **Dato:** `PlanSaaS.TipoComercio` (`TIENDA`, `PROVEEDOR` o nulo = para los dos). La migración dejó **los cuatro planes existentes (Básico, Intermedio, Pro e Ilimitado) con tipo nulo**: siguen sirviendo para tiendas y también para proveedores. No se tocaron.
+- **Pantalla `/admin/planes`:** campo **Para** (Tiendas / Proveedores / Ambos) en el formulario y columna "Para" en la tabla. Validado con Zod en `src/lib/validations/planSaas.schema.ts`; la API lo recibe como `TipoComercio` (vacío = para los dos).
+- **Cómo cargar el Plan Proveedor:** el superadmin lo crea como un plan más desde `/admin/planes` > "Nuevo plan": nombre (por ejemplo "Plan Proveedor"), **Para = Proveedores**, los límites del Plan Pro (sucursales, usuarios y artículos sin límite) y ARCA incluido. El precio lo define el negocio. **No va en el seed.**
+- **Quién puede asignar qué:** en el alta (`/admin/tenants/new`) y al cambiar el plan (ficha del comercio, `PATCH /api/admin/tenants` con `changePlan`), solo se ofrecen y se aceptan los planes del tipo del comercio o sin tipo. Un plan de otro tipo responde 400 "Ese plan es para proveedores" (o "Ese plan es para tiendas"). Los selectores piden `GET /api/admin/planes?tipo=` para filtrarlos. Cambiar el plan nunca cambia el tipo del comercio.
+- **Marcar un plan para un solo tipo con comercios del otro:** `PATCH /api/admin/planes` responde 409 "Este plan lo usan tiendas: no se puede marcar solo para proveedores" (o "Este plan lo usan proveedores: no se puede marcar solo para tiendas") y no escribe nada. Pasarlo a "Ambos" siempre se puede.
+- **Nombres de plan escritos en el código:** el vencimiento de 30 días excluye al plan llamado exactamente **"Plan Ilimitado"** (en `registerTenant` y en `changePlan`). Si se renombra ese plan, el cambio hay que hacerlo también en el código; está anotado en el [ROADMAP](../ROADMAP.md).

@@ -1,5 +1,22 @@
 import z from "zod";
 import { documentoSchema } from "./documento";
+
+/**
+ * Plazo de pago del cliente en días (SPEC-CTA-001, D1): entero de 0 a 365.
+ * Vacío (null o texto vacío) = sin plazo; 0 = contado. Que el cliente tenga
+ * cuenta corriente y no sea el Consumidor Final lo controla la ruta.
+ */
+export const diasPlazoPagoSchema = z.preprocess(
+  (v) => (v === "" ? null : v),
+  z
+    .number("El plazo de pago debe ser un número")
+    .int("El plazo de pago debe ser un número entero de días")
+    .min(0, "El plazo de pago no puede ser negativo")
+    .max(365, "El plazo de pago no puede superar los 365 días")
+    .nullable()
+    .optional(),
+);
+
 // Schema para crear cliente
 export const createClienteSchema = z.object({
   Nombre: z.string().min(1, "El nombre es requerido"),
@@ -22,6 +39,7 @@ export const createClienteSchema = z.object({
     )
     .optional()
     .default(0),
+  DiasPlazoPago: diasPlazoPagoSchema,
 });
 
 // Schema para actualizar cliente
@@ -46,6 +64,7 @@ export const updateClienteSchema = z.object({
       "El monto máximo de cuenta corriente no puede exceder el límite",
     )
     .optional(),
+  DiasPlazoPago: diasPlazoPagoSchema,
   EstaEliminado: z.boolean().optional(),
 });
 
@@ -72,6 +91,14 @@ export interface Cliente {
   TieneLimiteCompra: boolean;
   MontoMaximoCtaCte: number;
   ListaPrecioId?: number | null;
+  /** Plazo de pago en días; null = sin plazo (SPEC-CTA-001). */
+  DiasPlazoPago?: number | null;
   SaldoCtaCte?: number;
+  /** Deuda vencida a hoy (SPEC-CTA-001). */
+  VencidoCtaCte?: number;
+  /** Días de atraso de la deuda vencida más vieja; 0 si no hay. */
+  DiasAtrasoCtaCte?: number;
   EstaEliminado?: boolean;
+  /** Vínculo con una tienda en PuntoX; solo lo trae la API para comercios proveedor (SPEC-PROV-003). */
+  VinculoPuntoX?: { id: number; estado: string } | null;
 }

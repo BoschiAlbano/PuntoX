@@ -2,41 +2,76 @@ import React from "react";
 import { Caja } from "@/hooks/useCaja";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { TIPO_MOVIMIENTO, TIPO_PAGO_LABELS } from "@/lib/constants/comprobantes";
+import {
+  type CamposCajaCierre,
+  type EntradaResumenCierre,
+  type LineaMedio,
+  presentarCierre,
+  resumenDesdeCaja,
+  textoDiferenciaCierre,
+} from "@/lib/caja/presentacionCierre";
+
+/** Campos del cierre (T12) que devuelve `GET /api/caja?id=`; todos opcionales por compatibilidad. */
+type CajaConCierre = Caja & CamposCajaCierre;
 
 interface ReporteCajaImprimibleProps {
-  cajaActual: Caja;
+  cajaActual: CajaConCierre;
   nombreEmpresa?: string;
+  /**
+   * `resumenFinanciero` de `GET /api/caja` (misma fuente que la pantalla). Si no
+   * viene y la caja está cerrada, se lee del snapshot de `cajaActual`; si está
+   * abierta, sólo se muestran los acumulados como referencia.
+   */
+  resumenFinanciero?: EntradaResumenCierre | null;
+  /** `listaMovimientos` de la API: avisa cuando el detalle está acotado a los últimos movimientos. */
+  listaMovimientos?: { total: number; mostrados: number; truncada: boolean } | null;
+}
+
+const imp = (valor: string | number | null | undefined) => formatCurrency(Number(valor ?? 0));
+
+function TablaMedios({ medios, titulo }: { medios: LineaMedio[]; titulo?: string }) {
+  return (
+    <table className="w-full text-left border-collapse mb-3">
+      <thead>
+        <tr className="bg-gray-100">
+          <th className="py-1 px-3 border border-gray-300">{titulo ?? "Medio de pago"}</th>
+          <th className="py-1 px-3 border border-gray-300 text-right">Entradas</th>
+          <th className="py-1 px-3 border border-gray-300 text-right">Salidas</th>
+          <th className="py-1 px-3 border border-gray-300 text-right">Neto</th>
+        </tr>
+      </thead>
+      <tbody>
+        {medios.map((m) => (
+          <tr key={m.tipoPago}>
+            <td className="py-1 px-3 border border-gray-300">{m.medio}</td>
+            <td className="py-1 px-3 border border-gray-300 text-right text-green-700">
+              {imp(m.entradas)}
+            </td>
+            <td className="py-1 px-3 border border-gray-300 text-right text-red-700">
+              {imp(m.salidas)}
+            </td>
+            <td className="py-1 px-3 border border-gray-300 text-right font-medium">
+              {imp(m.neto)}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 export const ReporteCajaImprimible = React.forwardRef<
   HTMLDivElement,
   ReporteCajaImprimibleProps
->(({ cajaActual, nombreEmpresa }, ref) => {
+>(({ cajaActual, nombreEmpresa, resumenFinanciero, listaMovimientos }, ref) => {
   if (!cajaActual) return null;
 
-  const totalEntradas =
-    Number(cajaActual.TotalEntradaEfectivo || 0) +
-    Number(cajaActual.TotalEntradaTarjeta || 0) +
-    Number(cajaActual.TotalEntradaTransf || 0) +
-    Number(cajaActual.TotalEntradaCheque || 0) +
-    Number(cajaActual.TotalEntradaCtaCte || 0);
-
-  const totalSalidas =
-    Number(cajaActual.TotalSalidaEfectivo || 0) +
-    Number(cajaActual.TotalSalidaTarjeta || 0) +
-    Number(cajaActual.TotalSalidaTransf || 0) +
-    Number(cajaActual.TotalSalidaCheque || 0) +
-    Number(cajaActual.TotalSalidaCtaCte || 0);
-
-  const totalGastos = (cajaActual.Gasto || []).reduce(
-    (sum, g) => sum + Number(g.Monto),
-    0,
-  );
-
-  const saldoEfectivo =
-    Number(cajaActual.MontoInicial || 0) +
-    Number(cajaActual.TotalEntradaEfectivo || 0) -
-    Number(cajaActual.TotalSalidaEfectivo || 0);
+  // Un único resumen: el DTO de la API o el snapshot guardado. Nunca se vuelve a
+  // sumar FormaPago / Movimiento / DetalleCaja ni se recalcula el efectivo esperado.
+  const resumen = resumenFinanciero ?? resumenDesdeCaja(cajaActual);
+  const cierre = presentarCierre(resumen, cajaActual);
+  const arqueo = cierre.arqueo;
+  const gananciaVentas = Number(cajaActual.GananciaVentas ?? 0);
 
   return (
     <div
@@ -79,6 +114,16 @@ export const ReporteCajaImprimible = React.forwardRef<
         </div>
       </div>
 
+      {cierre.aviso && (
+        <div
+          role="note"
+          data-testid="aviso-cierre"
+          className="mb-6 border border-gray-400 bg-gray-50 p-3 text-gray-800"
+        >
+          {cierre.aviso}
+        </div>
+      )}
+
       {/* Resumen de Totales */}
       <div className="mb-8">
         <h3 className="text-lg font-bold border-b border-gray-300 mb-3 pb-1">
@@ -87,60 +132,181 @@ export const ReporteCajaImprimible = React.forwardRef<
         <div className="grid grid-cols-2 gap-x-12 gap-y-2">
           <div className="flex justify-between">
             <span>Monto Inicial:</span>
-            <span className="font-semibold">
-              {formatCurrency(cajaActual.MontoInicial)}
-            </span>
+            <span className="font-semibold">{imp(cierre.montoInicial)}</span>
           </div>
-          <div className="flex justify-between">
-            <span>Efectivo Físico Esperado:</span>
-            <span className="font-semibold text-lg">
-              {formatCurrency(saldoEfectivo)}
-            </span>
-          </div>
-
-          <div className="flex justify-between">
-            <span>Total Entradas (Todas las formas):</span>
-            <span className="font-semibold text-green-700">
-              {formatCurrency(totalEntradas)}
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span>Ganancia de Ventas:</span>
-            <span className="font-semibold text-blue-700">
-              {formatCurrency(cajaActual.GananciaVentas || 0)}
-            </span>
-          </div>
-
-          <div className="flex justify-between">
-            <span>Total Salidas (Todas las formas):</span>
-            <span className="font-semibold text-red-700">
-              {formatCurrency(totalSalidas)}
-            </span>
-          </div>
-          {totalGastos > 0 && (
+          {cierre.totales && (
+            <>
+              <div className="flex justify-between">
+                <span>Total Entradas (dinero):</span>
+                <span className="font-semibold text-green-700">
+                  {imp(cierre.totales.entradas)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Total Salidas (dinero):</span>
+                <span className="font-semibold text-red-700">
+                  {imp(cierre.totales.salidas)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Neto del turno:</span>
+                <span className="font-semibold">{imp(cierre.totales.neto)}</span>
+              </div>
+            </>
+          )}
+          {cierre.legacyDatos?.montoCierre != null && (
             <div className="flex justify-between">
-              <span>Total Gastos:</span>
-              <span className="font-semibold text-red-700">
-                {formatCurrency(totalGastos)}
-              </span>
+              <span>Efectivo Contado (Cierre):</span>
+              <span className="font-bold">{imp(cierre.legacyDatos.montoCierre)}</span>
             </div>
           )}
-          {cajaActual.MontoCierre !== null && (
-            <div className="flex justify-between pt-2 border-t border-gray-200">
-              <span>Efectivo Contado (Cierre):</span>
-              <span className="font-bold text-lg">
-                {formatCurrency(cajaActual.MontoCierre)}
-              </span>
+          {gananciaVentas !== 0 && (
+            <div className="flex justify-between">
+              <span>Ganancia comercial de ventas (informativa, no es efectivo):</span>
+              <span className="font-semibold text-blue-700">{imp(gananciaVentas)}</span>
             </div>
           )}
         </div>
       </div>
+
+      {/* Arqueo de efectivo (sólo con resumen versionado) */}
+      {arqueo && (
+        <div className="mb-8" data-testid="arqueo">
+          <h3 className="text-lg font-bold border-b border-gray-300 mb-3 pb-1">
+            Arqueo de Efectivo
+          </h3>
+          <div className="grid grid-cols-2 gap-x-12 gap-y-2">
+            {arqueo.esperado !== null && (
+              <div className="flex justify-between">
+                <span>Efectivo Esperado:</span>
+                <span className="font-semibold">{imp(arqueo.esperado)}</span>
+              </div>
+            )}
+            {arqueo.contado !== null && (
+              <div className="flex justify-between">
+                <span>Efectivo Contado:</span>
+                <span className="font-semibold">{imp(arqueo.contado)}</span>
+              </div>
+            )}
+            {arqueo.diferencia !== null && (
+              <div className="flex justify-between">
+                <span>Diferencia:</span>
+                <span className="font-bold">{textoDiferenciaCierre(arqueo.diferencia)}</span>
+              </div>
+            )}
+            {arqueo.tipoCierre && (
+              <div className="flex justify-between">
+                <span>Tipo de cierre:</span>
+                <span className="font-semibold">
+                  {arqueo.tipoCierre === "EXCEPCIONAL" ? "Excepcional" : "Ordinario"}
+                </span>
+              </div>
+            )}
+          </div>
+          {arqueo.motivoDiferencia && (
+            <p className="mt-2">
+              <strong>Motivo de la diferencia:</strong> {arqueo.motivoDiferencia}
+            </p>
+          )}
+          {arqueo.motivoCierreExcepcional && (
+            <p className="mt-1">
+              <strong>Motivo del cierre excepcional:</strong> {arqueo.motivoCierreExcepcional}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Entradas y salidas por medio de pago */}
+      {cierre.porMedio && cierre.porMedio.length > 0 && (
+        <div className="mb-8">
+          <h3 className="text-lg font-bold border-b border-gray-300 mb-3 pb-1">
+            Entradas y Salidas por Medio de Pago
+          </h3>
+          <TablaMedios medios={cierre.porMedio} />
+        </div>
+      )}
+
+      {/* Por usuario */}
+      {cierre.porUsuario && cierre.porUsuario.length > 0 && (
+        <div className="mb-8" data-testid="por-usuario">
+          <h3 className="text-lg font-bold border-b border-gray-300 mb-3 pb-1">
+            Detalle por Usuario
+          </h3>
+          {cierre.porUsuario.map((u) => (
+            <div key={u.usuarioId ?? "sin-autor"} className="mb-4 break-inside-avoid">
+              <p className="font-semibold mb-1">
+                {u.nombre}
+                <span className="ml-3 font-normal text-gray-700">
+                  Entradas {imp(u.entradas)} · Salidas {imp(u.salidas)}
+                </span>
+              </p>
+              <TablaMedios medios={u.medios} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Cuenta corriente: crédito, no dinero */}
+      {cierre.cuentaCorriente && (
+        <div className="mb-8">
+          <h3 className="text-lg font-bold border-b border-gray-300 mb-3 pb-1">
+            Cuenta Corriente (crédito, no es dinero)
+          </h3>
+          <div className="grid grid-cols-2 gap-x-12 gap-y-2">
+            <div className="flex justify-between">
+              <span>Crédito otorgado:</span>
+              <span className="font-semibold">{imp(cierre.cuentaCorriente.creditoOtorgado)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Crédito recibido:</span>
+              <span className="font-semibold">{imp(cierre.cuentaCorriente.creditoRecibido)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Importes guardados (caja sin snapshot o sin resumen) */}
+      {cierre.legacyDatos && cierre.legacyDatos.acumuladores.length > 0 && (
+        <div className="mb-8" data-testid="acumuladores">
+          <h3 className="text-lg font-bold border-b border-gray-300 mb-3 pb-1">
+            Acumulados de la Caja (referencia)
+          </h3>
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-gray-100">
+                <th className="py-1 px-3 border border-gray-300">Concepto</th>
+                <th className="py-1 px-3 border border-gray-300 text-right">Entradas</th>
+                <th className="py-1 px-3 border border-gray-300 text-right">Salidas</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cierre.legacyDatos.acumuladores.map((a) => (
+                <tr key={a.medio}>
+                  <td className="py-1 px-3 border border-gray-300">{a.medio}</td>
+                  <td className="py-1 px-3 border border-gray-300 text-right">
+                    {a.entradas === null ? "-" : imp(a.entradas)}
+                  </td>
+                  <td className="py-1 px-3 border border-gray-300 text-right">
+                    {a.salidas === null ? "-" : imp(a.salidas)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Detalle de Movimientos */}
       <div className="mb-4">
         <h3 className="text-lg font-bold border-b border-gray-300 mb-3 pb-1">
           Detalle de Movimientos
         </h3>
+        <p className="mb-2 text-xs text-gray-600">
+          Listado informativo de operaciones (importe del comprobante). Los importes por medio
+          de pago y por usuario son los del resumen de arriba.
+          {listaMovimientos?.truncada &&
+            ` Se muestran los últimos ${listaMovimientos.mostrados} de ${listaMovimientos.total} movimientos.`}
+        </p>
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-gray-100">
@@ -245,16 +411,6 @@ export const ReporteCajaImprimible = React.forwardRef<
                   </td>
                 </tr>
               ))}
-              <tr className="font-bold bg-gray-50">
-                <td colSpan={4} className="py-2 px-3 border border-gray-300 text-right">
-                  Total Gastos:
-                </td>
-                <td className="py-2 px-3 border border-gray-300 text-right text-red-700">
-                  {formatCurrency(
-                    cajaActual.Gasto.reduce((sum, g) => sum + Number(g.Monto), 0),
-                  )}
-                </td>
-              </tr>
             </tbody>
           </table>
         </div>

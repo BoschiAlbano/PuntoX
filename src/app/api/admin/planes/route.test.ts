@@ -21,6 +21,7 @@ vi.mock("@/DB/prisma", () => ({
       create: vi.fn(),
       update: vi.fn(),
     },
+    tenant: { count: vi.fn() },
   },
 }));
 
@@ -100,5 +101,98 @@ describe("/api/admin/planes", () => {
     vi.mocked(getAuthContext).mockResolvedValue({ isSuperAdmin: false } as any);
     const res = await POST(pedido("POST", { Nombre: "X", CostoMensual: 1, Limites: LIMITES_BASICO }));
     expect(res.status).toBe(403);
+  });
+
+  describe("tipo de comercio del plan", () => {
+    it("GET devuelve TipoComercio (null = para los dos)", async () => {
+      vi.mocked(prisma.planSaaS.findMany).mockResolvedValue([
+        { ...filaPlan(JSON.stringify(LIMITES_BASICO)), TipoComercio: "PROVEEDOR" },
+        { ...filaPlan(JSON.stringify(LIMITES_BASICO)), Id: 3n, TipoComercio: null },
+      ] as any);
+      vi.mocked(prisma.planSaaS.count).mockResolvedValue(2);
+      const data = await (await GET(new NextRequest("http://localhost/api/admin/planes"))).json();
+      expect(data.data.map((p: any) => p.TipoComercio)).toEqual(["PROVEEDOR", null]);
+    });
+
+    it("GET ?tipo= devuelve los del tipo o sin tipo, en el where del listado y del total", async () => {
+      vi.mocked(prisma.planSaaS.findMany).mockResolvedValue([] as any);
+      vi.mocked(prisma.planSaaS.count).mockResolvedValue(0);
+      const res = await GET(new NextRequest("http://localhost/api/admin/planes?tipo=TIENDA"));
+      expect(res.status).toBe(200);
+      const where = {
+        AND: [{ OR: [{ TipoComercio: "TIENDA" }, { TipoComercio: null }] }],
+      };
+      expect(vi.mocked(prisma.planSaaS.findMany).mock.calls[0][0]?.where).toEqual(where);
+      expect(vi.mocked(prisma.planSaaS.count).mock.calls[0][0]).toEqual({ where });
+    });
+
+    it("GET ?tipo= inválido responde 400", async () => {
+      const res = await GET(new NextRequest("http://localhost/api/admin/planes?tipo=OTRO"));
+      expect(res.status).toBe(400);
+      expect(prisma.planSaaS.findMany).not.toHaveBeenCalled();
+    });
+
+    it("POST guarda el tipo; sin tipo queda en null (para los dos)", async () => {
+      vi.mocked(prisma.planSaaS.findUnique).mockResolvedValue(null);
+      vi.mocked(prisma.planSaaS.create).mockImplementation(
+        (async ({ data }: any) => ({ Id: 5n, ...data })) as any,
+      );
+      const res = await POST(
+        pedido("POST", { Nombre: "Plan Proveedor", CostoMensual: 1, Limites: LIMITES_BASICO, TipoComercio: "PROVEEDOR" }),
+      );
+      expect(res.status).toBe(200);
+      expect(vi.mocked(prisma.planSaaS.create).mock.calls[0][0].data.TipoComercio).toBe("PROVEEDOR");
+      expect((await res.json()).TipoComercio).toBe("PROVEEDOR");
+
+      await POST(pedido("POST", { Nombre: "Otro", CostoMensual: 1, Limites: LIMITES_BASICO }));
+      expect(vi.mocked(prisma.planSaaS.create).mock.calls[1][0].data.TipoComercio).toBeNull();
+    });
+
+    it("POST rechaza un tipo desconocido", async () => {
+      const res = await POST(
+        pedido("POST", { Nombre: "X", CostoMensual: 1, Limites: LIMITES_BASICO, TipoComercio: "OTRO" }),
+      );
+      expect(res.status).toBe(400);
+      expect(prisma.planSaaS.create).not.toHaveBeenCalled();
+    });
+
+    it("PATCH cambia el tipo (null lo deja para los dos) y sin el campo no lo toca", async () => {
+      vi.mocked(prisma.tenant.count).mockResolvedValue(0);
+      vi.mocked(prisma.planSaaS.update).mockResolvedValue(filaPlan(JSON.stringify(LIMITES_BASICO)) as any);
+      await PATCH(pedido("PATCH", { Id: 2, TipoComercio: "PROVEEDOR" }));
+      expect(vi.mocked(prisma.planSaaS.update).mock.calls[0][0].data).toEqual({ TipoComercio: "PROVEEDOR" });
+      await PATCH(pedido("PATCH", { Id: 2, TipoComercio: null }));
+      expect(vi.mocked(prisma.planSaaS.update).mock.calls[1][0].data).toEqual({ TipoComercio: null });
+      await PATCH(pedido("PATCH", { Id: 2, CostoMensual: 5 }));
+      expect(vi.mocked(prisma.planSaaS.update).mock.calls[2][0].data).not.toHaveProperty("TipoComercio");
+    });
+    it("PATCH responde 409 si el plan lo usan comercios del otro tipo y no lo cambia", async () => {
+      vi.mocked(prisma.tenant.count).mockResolvedValue(3);
+      const res = await PATCH(pedido("PATCH", { Id: 2, TipoComercio: "PROVEEDOR" }));
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.message).toBe(
+        "Este plan lo usan tiendas: no se puede marcar solo para proveedores",
+      );
+      expect(vi.mocked(prisma.tenant.count).mock.calls[0][0]).toEqual({
+        where: { PlanId: 2n, Tipo: "TIENDA" },
+      });
+      expect(prisma.planSaaS.update).not.toHaveBeenCalled();
+
+      const res2 = await PATCH(pedido("PATCH", { Id: 2, TipoComercio: "TIENDA" }));
+      expect(res2.status).toBe(409);
+      expect((await res2.json()).error.message).toBe(
+        "Este plan lo usan proveedores: no se puede marcar solo para tiendas",
+      );
+      expect(vi.mocked(prisma.tenant.count).mock.calls[1][0]).toEqual({
+        where: { PlanId: 2n, Tipo: "PROVEEDOR" },
+      });
+    });
+
+    it("PATCH a 'para los dos' no consulta los comercios", async () => {
+      vi.mocked(prisma.planSaaS.update).mockResolvedValue(filaPlan(JSON.stringify(LIMITES_BASICO)) as any);
+      const res = await PATCH(pedido("PATCH", { Id: 2, TipoComercio: null }));
+      expect(res.status).toBe(200);
+      expect(prisma.tenant.count).not.toHaveBeenCalled();
+    });
   });
 });

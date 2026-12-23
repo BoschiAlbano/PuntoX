@@ -1,30 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
-import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
 import {
   TIPO_COMPROBANTE_VENTA,
   TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
-import {
-  registrarPagoCuentaCorriente,
-  formaPagoSchema,
-} from "@/lib/services/comprobantes";
+import { registrarPagoCuentaCorriente } from "@/lib/services/comprobantes";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
-import { getSupabaseServerClient } from "@/lib/supabase/serverClient";
-import { z } from "zod";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
+import {
+  estadoCuentaCorriente,
+  hoyArgentina,
+  leerMovimientosCtaCte,
+  TIPOS_DEBE_CTA_CTE,
+} from "@/lib/cuentaCorriente";
+import { pagoCtaCteSchema } from "@/lib/validations/pagoCtaCte.schema";
 
-export const pagoCtaCteSchema = z.object({
-  clienteId: z.number().int().positive(),
-  monto: z
-    .number()
-    .positive()
-    .max(999_999_999_999, "El monto no puede exceder el límite permitido"),
-  formasPago: z.array(formaPagoSchema).min(1),
-});
+/** Nombre del tipo de comprobante en la pantalla (los que no tienen uno propio figuran como "Venta"). */
+function nombreTipo(tipoComprobante: number): string {
+  switch (tipoComprobante) {
+    case TIPO_COMPROBANTE_VENTA.FACTURA_A:
+      return "Factura A";
+    case TIPO_COMPROBANTE_VENTA.FACTURA_B:
+      return "Factura B";
+    case TIPO_COMPROBANTE_VENTA.FACTURA_C:
+      return "Factura C";
+    case TIPO_COMPROBANTE_VENTA.NOTA_DEBITO:
+      return "Nota de Débito";
+    case TIPO_COMPROBANTE_VENTA.NOTA_CREDITO:
+      return "Nota de Crédito";
+    case TIPO_COMPROBANTE_VENTA.DEVOLUCION:
+      return "Devolución";
+    case TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE:
+      return "Pago";
+    default:
+      return "Venta";
+  }
+}
 
+/**
+ * Cuenta corriente de un cliente: movimientos con saldo acumulado, resumen (saldo,
+ * vencido, días de atraso, cobros en espera) y facturas pendientes para aplicar un cobro.
+ * Todo sale de `src/lib/cuentaCorriente/` (SPEC-CTA-001, R1): la ruta no suma nada.
+ */
 export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await getAuthContext({
@@ -45,189 +67,149 @@ export async function GET(req: NextRequest) {
     const clienteId = BigInt(clienteIdStr);
     const tenantIdBigInt = BigInt(tenantId);
 
-    // 1. Fetch Invoices (Debits) that have a CtaCte payment component
-    // We look for Comprobantes that have at least one FormaPago of type CUENTA_CORRIENTE (4)
-    // linked to this client.
-    const facturas = await prisma.comprobante.findMany({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        FormaPago: {
-          some: {
-            TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
-            FormaPago_CtaCte: {
-              ClienteId: clienteId,
-            },
-          },
-        },
-      },
-      include: {
-        FormaPago: {
+    // 1. Movimientos y estado: la lectura única filtra por el comercio de la sesión (R7)
+    const movimientos =
+      (await leerMovimientosCtaCte(prisma, tenantIdBigInt, [clienteId])).get(
+        clienteId.toString(),
+      ) ?? [];
+    const estado = estadoCuentaCorriente(movimientos, hoyArgentina());
+
+    // 2. Datos para mostrar (tipo, número, descripción): no entran en ningún cálculo
+    const datos = movimientos.length
+      ? await prisma.comprobante.findMany({
           where: {
-            TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
+            TenantId: tenantIdBigInt,
+            EstaEliminado: false,
+            Id: { in: [...new Set(movimientos.map((m) => BigInt(m.comprobanteId)))] },
           },
-        },
-        Movimiento: true, // Include Movimiento to get description
-      },
-    });
+          select: {
+            Id: true,
+            Numero: true,
+            TipoComprobante: true,
+            Movimiento: { select: { Descripcion: true } },
+          },
+        })
+      : [];
+    const datosPorId = new Map(datos.map((d) => [Number(d.Id), d]));
 
-    // 2. Fetch Payments/Credits (Credits)
-    // Includes Payment Receipts (Type 7) and Credit Notes (Type 6) if they affect CtaCte?
-    // Usually Credit Notes for CtaCte invoices should impact CtaCte.
-    // For now, let's focus on Type 7 (Pagos a Cta Cte) which are explicitly payments.
-    // Also, usually Nota Credito might offset debt.
-    // Let's check if Nota Credito has FormaPago CtaCte?
-    // Usually NC reflects a return. If the original sale was CtaCte, the NC might be applied to CtaCte.
-    // If it is applied to CtaCte, it should have a negative effect or appear as Credit.
-    // But in this system, NC is a separate document.
-    // Let's fetch Type 7 first.
-    const pagos = await prisma.comprobante.findMany({
-      where: {
-        TenantId: tenantIdBigInt,
-        EstaEliminado: false,
-        TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
-        Comprobante_CuentaCorriente: {
-          ClienteId: clienteId,
-        },
-      },
-      include: {
-        Movimiento: true, // Include Movimiento
-      },
-    });
+    const estadoPagoPorId = new Map(estado.estadosPago.map((e) => [e.comprobanteId, e]));
+    const pendientePorId = new Map(estado.pendientes.map((p) => [p.comprobanteId, p]));
 
-    // We also need to consider NOTA_CREDITO (6) ?
-    // If a NC is issued, it acts as a credit.
-    // Does NC have FormaPago? Yes.
-    // If NC has FormaPago CtaCte, it means we are crediting the CtaCte.
-    // So logic for Factura (Debit) works for NC (Credit) if we assume NC decreases balance.
-    // But `facturas` query above includes ANY composed with CtaCte FormaPago.
-    // If TipoComprobante is Nota Credito (6), it should be treated as Credit (Haber).
-
-    // Let's map everything to a timeline.
-    const movimientos = [];
-
-    // Process "Facturas" (which implies any doc with CtaCte payment form)
-    for (const f of facturas) {
-      // Sum only CtaCte parts
-      const montoCtaCte = f.FormaPago.reduce(
-        (sum: number, fp: { Monto: any }) => sum + Number(fp.Monto),
-        0,
-      );
-
-      const isNotaCredito =
-        f.TipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
-
-      const descripcion =
-        f.Movimiento?.[0]?.Descripcion || `Comp. #${f.Numero}`;
-
-      // If it's a Sale (Factura, Remito...), it's a Debit (Debe).
-      // If it's a NC, it's a Credit (Haber).
-      if (isNotaCredito) {
-        movimientos.push({
-          id: Number(f.Id),
-          fecha: f.Fecha,
-          tipo: "Nota de Crédito",
-          detalles: descripcion,
-          debe: 0,
-          haber: montoCtaCte,
-        });
-      } else {
-        // Factura A, B, C, Presupuesto? Presupuesto usually doesn't generate debt until invoiced.
-        // Assuming filters catch valid sales.
-        let tipoStr = "Venta";
-        if (f.TipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_A)
-          tipoStr = "Factura A";
-        if (f.TipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_B)
-          tipoStr = "Factura B";
-        if (f.TipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_C)
-          tipoStr = "Factura C";
-        if (f.TipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO)
-          tipoStr = "Nota de Débito";
-
-        movimientos.push({
-          id: Number(f.Id),
-          fecha: f.Fecha,
-          tipo: tipoStr,
-          detalles: descripcion,
-          debe: montoCtaCte,
-          haber: 0,
-        });
-      }
-    }
-
-    // Process Explicit Payments (Type 7) if not already included
-    // Type 7 usually has NO FormaPago linked? Or maybe it does?
-    // Let's check createCuentaCorrienteCliente.
-    // It calls createBaseComprobante. It creates FormaPago... wait?
-    // CreateCuentaCorrienteCliente calls createBaseComprobante with formasPago.
-    // But `createCuentaCorrienteCliente` logic in backend code shows:
-    // It creates `Comprobante_CuentaCorriente`.
-    // And inside `createBaseComprobante`, it creates `FormaPago`.
-    // The Input to `createCuentaCorrienteCliente` has `formasPago`.
-    // These `formasPago` represent HOW the client paid (Cash, Check, etc.).
-    // So the "Comprobante" itself represents the Payment to the Account.
-    // So the TOTAL of the Comprobante is the verified payment amount.
-
-    // Check if `pagos` overlaps with `facturas`.
-    // `facturas` query checks for `FormaPago` with `TipoPago = 4` (CtaCte).
-    // A Payment Receipt (Recibo de Cobranza) usually has `FormaPago` = Cash/Card.
-    // So it will NOT be in `facturas`. Good.
-
-    for (const p of pagos) {
-      const descripcion =
-        p.Movimiento?.[0]?.Descripcion || `Comp. #${p.Numero}`;
-
-      movimientos.push({
-        id: Number(p.Id),
-        fecha: p.Fecha,
-        tipo: "Pago",
-        detalles: descripcion,
-        debe: 0,
-        haber: Number(p.Total),
-      });
-    }
-
-    // Sort by Date
-    movimientos.sort(
+    // 3. Línea de tiempo por fecha (el orden de la lectura desempata) con el saldo acumulado
+    const ordenados = [...movimientos].sort(
       (a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime(),
     );
+    let acumuladoCentavos = 0;
+    const items = ordenados.map((m) => {
+      const dato = datosPorId.get(m.comprobanteId);
+      const esDebe = m.tipo === "DEBE";
+      const esCobro = dato?.TipoComprobante === TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE;
+      acumuladoCentavos += Math.round(m.monto * 100) * (esDebe ? 1 : -1);
 
-    // Calculate Running Balance
-    let saldo = 0;
-    const items = movimientos.map((m) => {
-      saldo += m.debe - m.haber;
+      const estadoPago = esDebe ? estadoPagoPorId.get(m.comprobanteId) : undefined;
+      const pendiente = esDebe ? pendientePorId.get(m.comprobanteId) : undefined;
       return {
-        ...m,
-        saldo: parseFloat(saldo.toFixed(2)),
+        id: m.comprobanteId,
+        fecha: m.fecha,
+        tipo: dato ? nombreTipo(dato.TipoComprobante) : esCobro ? "Pago" : "Venta",
+        detalles: dato?.Movimiento?.[0]?.Descripcion || `Comp. #${dato?.Numero ?? m.comprobanteId}`,
+        debe: esDebe ? m.monto : 0,
+        haber: esDebe ? 0 : m.monto,
+        saldo: acumuladoCentavos / 100,
+        // Solo los movimientos del debe tienen vencimiento, pendiente y estado de pago
+        vencimiento: esDebe ? m.vencimiento : null,
+        pendiente: esDebe ? (estadoPago?.pendiente ?? 0) : null,
+        estadoPago: esDebe ? (estadoPago?.estado ?? null) : null,
+        vencida: pendiente?.vencida ?? false,
+        // Solo los cobros pueden esperar una factura o estar aplicados a una (D8, D10)
+        esperaFactura: m.esperaFactura ?? false,
+        facturaImputadaId: m.facturaImputadaId ?? null,
       };
     });
 
-    return NextResponse.json({ items, saldoTotal: saldo }, { status: 200 });
+    // 4. Facturas con algo pendiente, para el selector "Aplicar a la factura" (D8)
+    const fechaPorId = new Map(movimientos.map((m) => [m.comprobanteId, m.fecha]));
+    const facturasPendientes = estado.pendientes.map((p) => {
+      const dato = datosPorId.get(p.comprobanteId);
+      return {
+        id: p.comprobanteId,
+        tipo: dato ? nombreTipo(dato.TipoComprobante) : "Venta",
+        numero: dato?.Numero ?? null,
+        fecha: fechaPorId.get(p.comprobanteId) ?? null,
+        pendiente: p.pendiente,
+        vencimiento: p.vencimiento,
+        vencida: p.vencida,
+      };
+    });
+
+    return NextResponse.json(
+      {
+        items,
+        saldoTotal: estado.saldo,
+        resumen: {
+          saldo: estado.saldo,
+          vencido: estado.vencido,
+          diasAtraso: estado.diasAtraso,
+          enEspera: estado.enEspera,
+        },
+        facturasPendientes,
+      },
+      { status: 200 },
+    );
   } catch (error) {
     return handleError(error);
   }
 }
 
+/**
+ * Valida la factura a la que se aplica un cobro (D8): del comercio de la sesión, de un tipo
+ * que suma al debe, con parte en cuenta corriente de este cliente y algo pendiente.
+ * Lee con `leerMovimientosCtaCte(tx, ...)`, así que el cliente y el comercio salen del mismo
+ * cálculo de la cuenta corriente. Si no cumple, 400.
+ */
+async function validarFacturaImputada(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  tenantId: bigint,
+  clienteId: bigint,
+  facturaId: bigint,
+) {
+  const factura = await tx.comprobante.findFirst({
+    where: { Id: facturaId, TenantId: tenantId, EstaEliminado: false },
+    select: { Id: true, TipoComprobante: true },
+  });
+  if (!factura) {
+    throw createError.validation("La factura elegida no existe");
+  }
+  if (!TIPOS_DEBE_CTA_CTE.includes(factura.TipoComprobante)) {
+    throw createError.validation("El comprobante elegido no es una factura que sume a la cuenta corriente");
+  }
+
+  const movimientos =
+    (await leerMovimientosCtaCte(tx, tenantId, [clienteId])).get(clienteId.toString()) ?? [];
+  const estado = estadoCuentaCorriente(movimientos, hoyArgentina());
+  const deLaFactura = estado.estadosPago.find((e) => e.comprobanteId === Number(facturaId));
+  if (!deLaFactura) {
+    throw createError.validation("La factura elegida no tiene deuda en la cuenta corriente de este cliente");
+  }
+  if (deLaFactura.pendiente <= 0) {
+    throw createError.validation("La factura elegida ya está pagada");
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId, sucursalId: ctxSucursalId } = await getAuthContext({
+    const {
+      tenantId,
+      usuarioId: ctxUsuarioId,
+      sucursalId: ctxSucursalId,
+    } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CLIENTES,
     });
     const tenantIdBigInt = BigInt(tenantId);
 
-    // Get User and Service Data
-    const supabase = await getSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-    }
-
     const usuario = await prisma.usuario.findFirst({
-      where: { AuthUserId: user.id, EstaEliminado: false },
+      where: { Id: BigInt(ctxUsuarioId), TenantId: tenantIdBigInt, EstaEliminado: false },
       select: {
         Id: true,
         EmpleadoId: true,
@@ -272,20 +254,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Caja abierta del usuario en la sucursal (400 si la tiene en otra)
-    const caja = await buscarCajaAbierta({
-      tenantId: tenantIdBigInt,
-      usuarioId: usuario.Id,
-      sucursalId,
-    });
-
-    if (!caja) {
-      return NextResponse.json(
-        { error: "No tienes una caja abierta para registrar el pago" },
-        { status: 400 },
-      );
-    }
-
     // Parse Body
     const body = await req.json();
     const parsed = pagoCtaCteSchema.safeParse(body);
@@ -297,7 +265,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { clienteId, monto, formasPago } = parsed.data;
+    const { clienteId, monto, formasPago, facturaImputadaId } = parsed.data;
 
     // Validate Total Matches FormasPago
     const totalPago = formasPago.reduce((sum, fp) => sum + fp.monto, 0);
@@ -307,6 +275,14 @@ export async function POST(req: NextRequest) {
         {
           error: `El total de formas de pago (${totalPago}) no coincide con el monto (${monto})`,
         },
+        { status: 400 },
+      );
+    }
+
+    // La cuenta corriente es deuda, no plata: una deuda no se cobra con otra deuda (CTA-PAY-02)
+    if (formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)) {
+      return NextResponse.json(
+        { error: "No se puede cobrar una deuda con cuenta corriente" },
         { status: 400 },
       );
     }
@@ -323,29 +299,49 @@ export async function POST(req: NextRequest) {
     // Recibo de cuenta corriente del cliente
     const tipoComprobante = TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE;
 
-    const resultado = await prisma.$transaction(async (tx) => {
-      // Número del recibo: el servicio toma el lock del contador dentro de esta transacción.
-      const numero = await getNextNumeroComprobante(
-        tenantIdBigInt,
-        tipoComprobante,
-        sucursalId,
-        tx,
-      );
+    const resultado = await prisma.$transaction(
+      async (tx) => {
+        // Timeout de locks, autorización (caja:set + clientes:set) y lock de la caja de la
+        // sucursal (403/409). Va antes que el contador: el orden de locks es único.
+        await configurarTimeoutLocks(tx);
+        const { caja } = await exigirCajaParaEscritura(
+          tx,
+          { tenantId: tenantIdBigInt, usuarioId: usuario.Id, sucursalId },
+          { permisoDominio: SET_PERMISSIONS.CLIENTES },
+        );
 
-      // Registrar el pago
-      return registrarPagoCuentaCorriente(
-        tx,
-        tenantIdBigInt,
-        usuario.Id,
-        usuario.EmpleadoId!,
-        sucursalId,
-        caja.Id,
-        clienteId,
-        monto,
-        formasPago,
-        numero,
-      );
-    });
+        // Factura elegida (D8): se valida con el mismo cálculo de la cuenta corriente, sin lock (PD4)
+        if (facturaImputadaId !== undefined) {
+          await validarFacturaImputada(tx, tenantIdBigInt, BigInt(clienteId), BigInt(facturaImputadaId));
+        }
+
+        // Número del recibo: el servicio toma el lock del contador dentro de esta transacción.
+        const numero = await getNextNumeroComprobante(
+          tenantIdBigInt,
+          tipoComprobante,
+          sucursalId,
+          tx,
+        );
+
+        // Registrar el pago
+        return registrarPagoCuentaCorriente(
+          tx,
+          tenantIdBigInt,
+          usuario.Id,
+          usuario.EmpleadoId!,
+          sucursalId,
+          caja.Id,
+          clienteId,
+          monto,
+          formasPago,
+          numero,
+          facturaImputadaId !== undefined
+            ? { facturaImputadaId: BigInt(facturaImputadaId) }
+            : undefined,
+        );
+      },
+      { timeout: 30000 },
+    );
 
     return NextResponse.json(
       {

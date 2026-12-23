@@ -98,7 +98,7 @@ export async function GET(req: NextRequest) {
 
     const provIds = proveedores.map(p => p.Id);
 
-    const [comprasCtaCte, pagosCtaCte] = await Promise.all([
+    const [comprasCtaCte, pagosCtaCte, notasCredito] = await Promise.all([
       prisma.comprobante.findMany({
         where: {
           TenantId: BigInt(tenantId),
@@ -126,6 +126,19 @@ export async function GET(req: NextRequest) {
           Total: true,
         },
       }),
+      // NC de proveedor (SPEC-PROV-009): bajan el saldo igual que un pago
+      prisma.comprobante.findMany({
+        where: {
+          TenantId: BigInt(tenantId),
+          EstaEliminado: false,
+          TipoComprobante: TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR,
+          Comprobante_Compra: { ProveedorId: { in: provIds } },
+        },
+        select: {
+          Comprobante_Compra: { select: { ProveedorId: true } },
+          Total: true,
+        },
+      }),
     ]);
 
     const deudaMap = new Map<string, number>();
@@ -140,6 +153,12 @@ export async function GET(req: NextRequest) {
       const provId = p.Comprobante_CtaCteProveedor?.ProveedorId?.toString();
       if (!provId) continue;
       pagosMap.set(provId, (pagosMap.get(provId) ?? 0) + Number(p.Total));
+    }
+    const notasCreditoMap = new Map<string, number>();
+    for (const nc of notasCredito ?? []) {
+      const provId = nc.Comprobante_Compra?.ProveedorId?.toString();
+      if (!provId) continue;
+      notasCreditoMap.set(provId, (notasCreditoMap.get(provId) ?? 0) + Number(nc.Total));
     }
 
     const formattedProveedores = proveedores.map(prov => ({
@@ -157,7 +176,13 @@ export async function GET(req: NextRequest) {
       Provincia: prov.Localidad?.Departamento?.Provincia?.Descripcion ?? null,
       CondicionIvaId: Number(prov.CondicionIvaId),
       CondicionIva: prov.CondicionIva?.Descripcion ?? null,
-      SaldoCtaCte: parseFloat(((deudaMap.get(prov.Id.toString()) ?? 0) - (pagosMap.get(prov.Id.toString()) ?? 0)).toFixed(2)),
+      SaldoCtaCte: parseFloat(
+        (
+          (deudaMap.get(prov.Id.toString()) ?? 0) -
+          (pagosMap.get(prov.Id.toString()) ?? 0) -
+          (notasCreditoMap.get(prov.Id.toString()) ?? 0)
+        ).toFixed(2),
+      ),
       EstaEliminado: prov.EstaEliminado,
     }));
 

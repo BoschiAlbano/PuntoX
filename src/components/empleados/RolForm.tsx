@@ -1,16 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Input, Select, SelectItem, Textarea } from "@heroui/react";
 import { ShieldCheck } from "lucide-react";
+import { TIPO_PERFIL, type TipoPerfil } from "@/lib/constants/comprobantes";
 import {
-  PERMISSION_MODULES,
-  PERMISSION_MODULE_LABELS,
-  WRITABLE_MODULES,
-  TIPO_PERFIL,
-  type TipoPerfil,
-  type PermissionModule,
-} from "@/lib/constants/comprobantes";
+  modulosDePermisos,
+  tipoComercioDe,
+  type DefinicionPermiso,
+} from "@/lib/tenant/modulos";
+import { useUserStore } from "@/store/useUserStore";
 
 // ─── Tipo del ítem de rol (Id mayúscula para backward compatibilidad) ───────────
 export type RolItem = {
@@ -23,16 +22,31 @@ export type RolItem = {
 };
 
 // ─── Constantes ────────────────────────────────────────────────────────────────
-const WRITABLE_MODULE_SET = new Set<PermissionModule>(
-  WRITABLE_MODULES as PermissionModule[],
-);
+/** Nombre de cada nivel, para los botones de la matriz (lector de pantalla). */
+const NIVEL_LABEL = { page: "Página", get: "Leer", set: "Escribir" } as const;
+
+/** Ayuda corta por módulo: qué da cada nivel cuando no es obvio. */
+const AYUDA_MODULO: Partial<Record<string, string>> = {
+  caja: "Escribir: operar la caja. Ver y cerrar cajas de otras personas es el módulo Supervisión de caja.",
+  caja_supervision:
+    "Página: ver la sección · Leer: consultar las cajas de otras personas · Escribir: cierre excepcional de una caja ajena. No permite operar la caja.",
+  comprobantes:
+    "Leer: consultar comprobantes, historial fiscal y verificar en ARCA (solo lectura) · Escribir: reprocesar rechazados, autorizar pendientes y recuperar autorizaciones. No resuelve inconsistencias.",
+  facturacion:
+    "Leer: tablero y alertas de facturación · Escribir: elegir cuándo solicitar la autorización en ARCA en las operaciones elegibles. No da resolución de inconsistencias.",
+  facturacion_supervision:
+    "Leer: auditar series bloqueadas e inconsistencias · Escribir: resolver inconsistencias fiscales con motivo obligatorio. Pensado para quien supervisa, no para operadores.",
+};
 
 // ─── Tabla de permisos ─────────────────────────────────────────────────────────
 function PermisosTable({
+  modulos,
   permisos,
   onChange,
   readOnly = false,
 }: {
+  /** Módulos visibles para el tipo de comercio de la sesión (R5). */
+  modulos: DefinicionPermiso[];
   permisos: string[];
   onChange?: (permisos: string[]) => void;
   readOnly?: boolean;
@@ -45,25 +59,28 @@ function PermisosTable({
     onChange(next);
   };
 
-  const toggleRow = (mod: PermissionModule, checked: boolean) => {
+  const toggleRow = (rowKeys: string[], checked: boolean) => {
     if (readOnly || !onChange) return;
-    const rowKeys = [
-      `${mod}:page`,
-      `${mod}:get`,
-      ...(WRITABLE_MODULE_SET.has(mod) ? [`${mod}:set`] : []),
-    ];
     const next = checked
       ? Array.from(new Set([...permisos, ...rowKeys]))
       : permisos.filter((p) => !rowKeys.includes(p));
     onChange(next);
   };
 
+  const etiquetasModulo = new Map(modulos.map((m) => [m.module, m.label]));
+
   const CellBtn = ({ clave, color }: { clave: string; color: string }) => {
     const active = permisos.includes(clave);
+    const [modulo, nivel] = clave.split(":");
+    const etiqueta = `${etiquetasModulo.get(modulo) ?? modulo}: ${
+      NIVEL_LABEL[nivel as keyof typeof NIVEL_LABEL] ?? nivel
+    }`;
     return (
       <button
         type="button"
         disabled={readOnly}
+        aria-label={etiqueta}
+        aria-pressed={active}
         onClick={() => toggle(clave)}
         className={`w-full h-8 rounded-md text-[11px] font-bold transition-all border ${
           active ? color : "bg-white text-slate-400 border-slate-200"
@@ -94,8 +111,9 @@ function PermisosTable({
           </tr>
         </thead>
         <tbody>
-          {PERMISSION_MODULES.map((mod) => {
-            const hasWrite = WRITABLE_MODULE_SET.has(mod);
+          {modulos.map((definicion) => {
+            const mod = definicion.module;
+            const hasWrite = !!definicion.set;
             const rowKeys = [
               `${mod}:page`,
               `${mod}:get`,
@@ -117,15 +135,20 @@ function PermisosTable({
                       type="checkbox"
                       disabled={readOnly}
                       checked={allActive}
-                      onChange={(e) => toggleRow(mod, e.target.checked)}
+                      onChange={(e) => toggleRow(rowKeys, e.target.checked)}
                       className={`w-4 h-4 rounded accent-[#0F2233] ${
                         readOnly ? "cursor-default" : "cursor-pointer"
                       }`}
                     />
                     <span className="font-semibold text-slate-700">
-                      {PERMISSION_MODULE_LABELS[mod]}
+                      {definicion.label}
                     </span>
                   </label>
+                  {AYUDA_MODULO[mod] && (
+                    <p className="mt-1 ml-7 max-w-md text-[11px] leading-snug text-slate-500">
+                      {AYUDA_MODULO[mod]}
+                    </p>
+                  )}
                 </td>
                 <td className="py-2 px-2">
                   <CellBtn
@@ -194,6 +217,12 @@ export default function RolForm({
   onCancel,
 }: RolFormProps) {
   const [formData, setFormData] = useState<Partial<RolItem>>(rolPorDefecto);
+  // Solo los módulos del tipo de comercio de la sesión (R5); sin tipo = tienda (R8).
+  const tipoComercio = useUserStore((s) => s.tenant?.Tipo);
+  const modulos = useMemo(
+    () => modulosDePermisos(tipoComercioDe(tipoComercio)),
+    [tipoComercio],
+  );
 
   const isEdit = !!initialData;
   const esRolSistema =
@@ -343,6 +372,7 @@ export default function RolForm({
             </div>
             <div className="sm:p-6 p-1 flex-1 bg-slate-50/30">
               <PermisosTable
+                modulos={modulos}
                 permisos={formData.permisos ?? []}
                 onChange={(permisos) => handleChange("permisos", permisos)}
                 readOnly={isSaving}

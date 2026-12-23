@@ -8,10 +8,16 @@ import prisma from "@/DB/prisma";
 import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { handleError } from "@/lib/errors/handler";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import {
+  mensajePlanIncompatible,
+  tipoComercioPlanSchema,
+} from "@/lib/validations/planSaas.schema";
 
 /**
  * GET /api/admin/tenants
  * Obtiene todos los tenants con información resumida
+ * Filtros: q, status, plan y `tipo=TIENDA|PROVEEDOR` (va en el where, antes
+ * de paginar: el total cuenta bien). Un `tipo` inválido responde 400.
  * Requiere SuperAdmin
  */
 export async function GET(req: NextRequest) {
@@ -28,6 +34,11 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get("q") || searchParams.get("search") || "";
     const status = searchParams.get("status") || "todos";
     const plan = searchParams.get("plan") || "todos";
+    const tipoParam = searchParams.get("tipo");
+    const tipo = tipoParam ? tipoComercioPlanSchema.safeParse(tipoParam) : null;
+    if (tipo && !tipo.success) {
+      return NextResponse.json({ error: "Tipo de comercio inválido" }, { status: 400 });
+    }
     const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
     const limit = Math.min(
       100,
@@ -59,6 +70,10 @@ export async function GET(req: NextRequest) {
       where.EstaActivo = status === "activo";
     }
 
+    if (tipo?.success) {
+      where.Tipo = tipo.data;
+    }
+
     // Total count for pagination (ignoring skip/take)
     const totalTenants = await prisma.tenant.count({ where });
 
@@ -73,6 +88,7 @@ export async function GET(req: NextRequest) {
         Dominio: true,
         EstaActivo: true,
         OnboardingCompleto: true,
+        Tipo: true,
         PlanId: true,
         FechaVencimiento: true,
         Plan: {
@@ -173,6 +189,7 @@ export async function GET(req: NextRequest) {
         email: configuracion?.Email || "",
         razonSocial: configuracion?.RazonSocial || "",
         dominio: tenant.Dominio || "",
+        tipo: tenant.Tipo,
         status: status as "activo" | "pendiente" | "cancelado",
         plan: tenant.Plan?.Nombre || "Base",
         fechaVencimiento: tenant.FechaVencimiento?.toISOString() || null,
@@ -220,7 +237,9 @@ export async function GET(req: NextRequest) {
 
 /**
  * PATCH /api/admin/tenants
- * Actualiza el estado de un tenant (activar/desactivar)
+ * Actualiza el estado de un tenant (activar/desactivar, renovar, cambiar plan).
+ * El tipo de comercio no se cambia nunca: el body solo aporta tenantId, action
+ * y planId (R1). El cambio de plan rechaza un plan de otro tipo (R4).
  * Requiere SuperAdmin
  */
 export async function PATCH(req: NextRequest) {
@@ -249,6 +268,7 @@ export async function PATCH(req: NextRequest) {
       select: {
         FechaVencimiento: true,
         PlanId: true,
+        Tipo: true,
         Plan: {
           select: {
             Nombre: true,
@@ -300,7 +320,7 @@ export async function PATCH(req: NextRequest) {
 
         const selectedPlan = await prisma.planSaaS.findUnique({
           where: { Id: BigInt(planIdNumber) },
-          select: { Id: true, Nombre: true },
+          select: { Id: true, Nombre: true, TipoComercio: true },
         });
 
         if (!selectedPlan) {
@@ -308,6 +328,15 @@ export async function PATCH(req: NextRequest) {
             { error: "Plan no encontrado" },
             { status: 404 },
           );
+        }
+
+        // R4: el plan tiene que ser del tipo del comercio o no tener tipo
+        const planIncompatible = mensajePlanIncompatible(
+          currentTenant.Tipo,
+          selectedPlan.TipoComercio,
+        );
+        if (planIncompatible) {
+          return NextResponse.json({ error: planIncompatible }, { status: 400 });
         }
 
         updateData.PlanId = BigInt(planIdNumber);

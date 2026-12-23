@@ -10,6 +10,11 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DatosImpresionRespuesta } from "@/lib/comprobantes/datosImpresion";
 
+const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
+vi.mock("@heroui/react", async () => {
+  const actual = await vi.importActual<typeof import("@heroui/react")>("@heroui/react");
+  return { ...actual, addToast };
+});
 vi.mock("@/hooks/useConfiguracion", () => ({
   useConfiguracion: vi.fn(),
 }));
@@ -452,3 +457,177 @@ describe("ComprobanteDetalleScreen: botón Compartir (SPEC-COMP-002, R4, R9, D10
   });
 });
 
+
+describe("ComprobanteDetalleScreen: Enviar a entregas (SPEC-PROV-008, D13)", () => {
+  let respuestaPost: () => Promise<unknown>;
+
+  function simularApi(respuestaDetalle: Record<string, unknown>) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("/api/portal-proveedor/pedidos/desde-factura")) return respuestaPost();
+      if (String(url).startsWith("/api/comprobantes/enlace")) return { ok: true, json: async () => ({ enlace: null }) };
+      return { ok: true, json: async () => respuestaDetalle };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ComprobanteDetalleScreen id={10} />
+      </QueryClientProvider>,
+    );
+    return fetchMock;
+  }
+
+  const factura = (cambios: Record<string, unknown> = {}) =>
+    detalle({
+      TipoComprobante: TIPO_FACTURA_B,
+      cliente: { Nombre: "María", Apellido: "López", Dni: "20123456786", Telefono: null },
+      Comprobante_Factura: { Estado: 2 },
+      ...cambios,
+    });
+
+  const sesion = (extra: Record<string, unknown> = {}) =>
+    vi.mocked(useUserStore).mockReturnValue({
+      isAdministrador: false,
+      isSuperAdmin: false,
+      permissions: ["ventas:set", "entregas:set"],
+      tenant: { Tipo: "PROVEEDOR" },
+      hasPermission: () => false,
+      ...extra,
+    } as any);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    respuestaPost = async () => ({
+      ok: true,
+      status: 201,
+      json: async () => ({ pedido: { id: 55, numero: 123, numeroTexto: "PED-000123" } }),
+    });
+    vi.mocked(useConfiguracion).mockReturnValue({
+      configuracion: { nombreFantasia: "Comercio Actual", razonSocial: "Comercio Actual SA", ShowFoto: false },
+    } as any);
+    sesion();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["factura", () => factura()],
+    ["presupuesto", () => detalle({ TipoComprobante: TIPO_PRESUPUESTO, cliente: { Nombre: "María", Apellido: "López", Dni: "20123456786" } })],
+    ["remito", () => detalle({ TipoComprobante: 5, cliente: { Nombre: "María", Apellido: "López", Dni: "20123456786" } })],
+  ])("un proveedor con entregas:set ve el botón en un %s", async (_nombre, armar) => {
+    simularApi(armar());
+    expect(await screen.findByTestId("enviar-a-entregas")).toHaveTextContent("Enviar a entregas");
+  });
+
+  it("una tienda no lo ve", async () => {
+    sesion({ tenant: { Tipo: "TIENDA" } });
+    simularApi(factura());
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByTestId("enviar-a-entregas")).not.toBeInTheDocument();
+  });
+
+  it("sin entregas:set no lo ve", async () => {
+    sesion({ permissions: ["ventas:set"] });
+    simularApi(factura());
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByTestId("enviar-a-entregas")).not.toBeInTheDocument();
+  });
+
+  it("el administrador lo ve sin tener el permiso listado", async () => {
+    sesion({ isAdministrador: true, permissions: [] });
+    simularApi(factura());
+    expect(await screen.findByTestId("enviar-a-entregas")).toBeInTheDocument();
+  });
+
+  it("no lo ofrece al Consumidor Final, a una factura sin cobrar ni a una anulada", async () => {
+    simularApi(factura({ cliente: null }));
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByTestId("enviar-a-entregas")).not.toBeInTheDocument();
+  });
+
+  it("no lo ofrece en una factura pendiente de cobro", async () => {
+    simularApi(factura({ Comprobante_Factura: { Estado: 1 } }));
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByTestId("enviar-a-entregas")).not.toBeInTheDocument();
+  });
+
+  it("no lo ofrece en una factura anulada", async () => {
+    simularApi(factura({ Comprobante_Factura: { Estado: 3 } }));
+    await screen.findByText("Total Facturado");
+    expect(screen.queryByTestId("enviar-a-entregas")).not.toBeInTheDocument();
+  });
+
+  it("no lo ofrece en una nota de crédito", async () => {
+    simularApi(detalle({ TipoComprobante: 6, cliente: { Nombre: "María", Apellido: "López", Dni: "20123456786" } }));
+    await screen.findByRole("button", { name: /Reimprimir/ });
+    expect(screen.queryByTestId("enviar-a-entregas")).not.toBeInTheDocument();
+  });
+
+  it("manda el comprobante, avisa y deja un link al pedido creado", async () => {
+    const user = userEvent.setup();
+    const fetchMock = simularApi(factura());
+
+    await user.click(await screen.findByTestId("enviar-a-entregas"));
+
+    const post = await waitFor(() => {
+      const llamada = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(llamada).toBeDefined();
+      return llamada!;
+    });
+    expect(post[0]).toBe("/api/portal-proveedor/pedidos/desde-factura");
+    expect(JSON.parse(post[1]!.body as string)).toEqual({ comprobanteId: 10 });
+
+    const link = await screen.findByTestId("ver-pedido-entregas");
+    expect(link).toHaveTextContent("Ver PED-000123");
+    expect(link).toHaveAttribute("href", "/portal-proveedor/pedidos/55");
+    expect(screen.queryByTestId("enviar-a-entregas")).not.toBeInTheDocument();
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Enviado a entregas", color: "success" }),
+    );
+  });
+
+  it("si ya tiene un pedido (409) avisa con el número y deja el botón", async () => {
+    respuestaPost = async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        error: { code: "CONFLICT", message: "Este comprobante ya tiene el pedido PED-000099", details: { numeroPedido: 99 } },
+      }),
+    });
+    const user = userEvent.setup();
+    simularApi(factura());
+
+    await user.click(await screen.findByTestId("enviar-a-entregas"));
+
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Ya está en entregas",
+          description: "Este comprobante ya tiene el pedido PED-000099",
+          color: "warning",
+        }),
+      ),
+    );
+    expect(screen.getByTestId("enviar-a-entregas")).toBeInTheDocument();
+  });
+
+  it("cualquier otro error se muestra tal cual", async () => {
+    respuestaPost = async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: { code: "VALIDATION_ERROR", message: "El comprobante no es de venta" } }),
+    });
+    const user = userEvent.setup();
+    simularApi(factura());
+
+    await user.click(await screen.findByTestId("enviar-a-entregas"));
+
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "No se pudo enviar a entregas", description: "El comprobante no es de venta", color: "danger" }),
+      ),
+    );
+  });
+});

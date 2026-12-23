@@ -1,89 +1,97 @@
 /**
- * Tests de POST /api/facturacion/electronica/bulk-reprocesar.
+ * Tests de POST /api/facturacion/electronica/bulk-reprocesar (SPEC-FISC-003 T09, D1 opción A).
  *
- * Cubre el gating de plan y, de SPEC-COR-001 (Tarea 2):
- * - A3: no se borra ninguna FE antes de `autorizarComprobante`; ante P2002 (u otra
- *   excepción) el ítem queda con error, no se borran FE de otros comprobantes y
- *   el lote sigue.
- * - A4: con FE PENDIENTE no se cambia fecha ni tipo.
- * - A5 / D8: sucursal del comprobante; si no tiene, la del header; si no hay, error.
- * - Tras `success:false`, una FE PENDIENTE no se borra; una RECHAZADA sí.
+ * La ruta crea un lote y responde enseguida (202); el procesamiento corre por tramos con
+ * `after()`. La lógica del lote (elegibilidad, sucursal por ítem, orden, mediodía ART, sin
+ * sintéticos ni borrados, lease) se prueba en `src/lib/facturacion/lotes.test.ts`; acá se
+ * cubre el contrato HTTP: permiso `comprobantes:set`, validación del body, gating de plan,
+ * respuesta inmediata y que el tramo se agende sin esperar a ARCA.
+ *
+ * Reemplaza a la caracterización de T01 ("cambia en FISC-003 (T09)"): ya no hay borrado de
+ * FE, `RECHAZADO` sintético `DocTipo 99`, fecha a las 00:00 UTC ni respuesta recién al
+ * terminar todos los ítems.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { PermisoError } from "@/lib/requirePermiso";
 import { planIncluyeAFIP } from "@/lib/planes/features";
-import prisma from "@/DB/prisma";
 import {
   isFacturacionElectronicaHabilitada,
   autorizarComprobante,
 } from "@/lib/services/facturacion.service";
+import { crearLote, programarTramoLote } from "@/lib/facturacion/lotes";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
-vi.mock("@/lib/planes/features", () => ({
-  planIncluyeAFIP: vi.fn(),
+vi.mock("@/lib/rateLimit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rateLimit")>()),
+  assertDentroDelLimite: vi.fn(),
 }));
+vi.mock("@/lib/planes/features", () => ({ planIncluyeAFIP: vi.fn() }));
 vi.mock("@/lib/services/facturacion.service", () => ({
   isFacturacionElectronicaHabilitada: vi.fn(),
   autorizarComprobante: vi.fn(),
 }));
-vi.mock("@/lib/services/arca.service", () => ({
-  getArcaConfig: vi.fn(),
-  getUltimoComprobanteAutorizado: vi.fn(),
+vi.mock("@/lib/facturacion/lotes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/facturacion/lotes")>()),
+  crearLote: vi.fn(),
+  programarTramoLote: vi.fn(),
 }));
-vi.mock("@/DB/prisma", () => ({
-  default: {
-    comprobante: { findUnique: vi.fn(), update: vi.fn() },
-    configuracion: { findFirst: vi.fn() },
-    facturaElectronica: {
-      delete: vi.fn(),
-      findMany: vi.fn(),
-      findUnique: vi.fn(),
-      create: vi.fn(),
-      aggregate: vi.fn(),
-    },
-    facturaElectronicaIva: { deleteMany: vi.fn() },
-  },
-}));
+// La ruta no debe tocar la base: todo pasa por el módulo de lotes
+vi.mock("@/DB/prisma", () => ({ default: {} }));
 
-const db = prisma as any;
-
-function crearReq(body: unknown) {
+function crearReq(body: unknown, raw = false) {
   return new NextRequest(
     "http://localhost:3000/api/facturacion/electronica/bulk-reprocesar",
-    { method: "POST", body: JSON.stringify(body) },
+    {
+      method: "POST",
+      body: raw ? (body as string) : JSON.stringify(body),
+      headers: { host: "localhost:3000" },
+    },
   );
 }
 
-function comprobante(overrides: Record<string, unknown> = {}) {
-  return {
-    Id: 1n,
-    TenantId: 1n,
-    SucursalId: 5n,
-    TipoComprobante: 3,
-    Total: "100.00",
-    FacturaElectronica: null,
-    ...overrides,
-  };
-}
+const loteCreado = (overrides: Record<string, unknown> = {}) => ({
+  loteId: 900n,
+  estadoGeneral: "PENDIENTE",
+  tipoAccion: "SOLICITUD_MASIVA",
+  totalSeleccionados: 3,
+  elegibles: 2,
+  excluidos: [{ comprobanteId: 3n, motivo: "Ya está autorizado en ARCA" }],
+  noEncontrados: [],
+  ...overrides,
+});
 
 describe("POST /api/facturacion/electronica/bulk-reprocesar", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(getAuthContext).mockResolvedValue({
-      tenantId: 1,
-      sucursalId: 0,
-    } as any);
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, usuarioId: 7, sucursalId: 0 } as any);
     vi.mocked(planIncluyeAFIP).mockResolvedValue(true);
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
-    // Para el bloque final (FE sintética): se asume que ya tiene FE y no crea nada
-    db.facturaElectronica.findUnique.mockResolvedValue({ Id: 99n });
+    vi.mocked(crearLote).mockResolvedValue(loteCreado() as any);
+  });
+
+  it("pide comprobantes:set (no ventas:set)", async () => {
+    await POST(crearReq({ comprobantesIds: [1] }));
+
+    expect(vi.mocked(getAuthContext).mock.calls[0][0]).toMatchObject({
+      permission: "comprobantes:set",
+    });
+  });
+
+  it("sin el permiso responde 403 y no crea nada", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+
+    const res = await POST(crearReq({ comprobantesIds: [1] }));
+
+    expect(res.status).toBe(403);
+    expect(crearLote).not.toHaveBeenCalled();
+    expect(programarTramoLote).not.toHaveBeenCalled();
   });
 
   it("retorna 403 cuando el plan no incluye Facturación Electrónica", async () => {
-    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1 } as any);
     vi.mocked(planIncluyeAFIP).mockResolvedValue(false);
 
     const res = await POST(crearReq({ comprobantesIds: [1, 2] }));
@@ -92,291 +100,145 @@ describe("POST /api/facturacion/electronica/bulk-reprocesar", () => {
     expect(res.status).toBe(403);
     expect(data.error).toContain("no incluye Facturación Electrónica");
     expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+    expect(crearLote).not.toHaveBeenCalled();
   });
 
-  describe("A3: no se borra la FE antes de autorizarComprobante", () => {
-    it("con una FE previa RECHAZADA, no borra nada antes de llamar a autorizarComprobante", async () => {
-      db.comprobante.findUnique.mockResolvedValue(
-        comprobante({
-          FacturaElectronica: { Id: 10n, Estado: "RECHAZADO" },
-        }),
-      );
-      const eventos: string[] = [];
-      db.facturaElectronica.delete.mockImplementation(async () => {
-        eventos.push("delete");
-      });
-      db.facturaElectronicaIva.deleteMany.mockImplementation(async () => {
-        eventos.push("deleteMany");
-      });
-      vi.mocked(autorizarComprobante).mockImplementation(async () => {
-        eventos.push("autorizar");
-        return { success: true, cae: "123" } as any;
-      });
+  it("retorna 400 si la facturación electrónica no está habilitada o faltan certificados", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
 
-      const res = await POST(crearReq({ comprobantesIds: [1] }));
-      const data = await res.json();
+    const res = await POST(crearReq({ comprobantesIds: [1] }));
 
-      expect(res.status).toBe(200);
-      expect(data.resumen).toEqual({ exitosos: 1, fallidos: 0, total: 1 });
-      expect(eventos).toEqual(["autorizar"]);
-      expect(db.facturaElectronica.delete).not.toHaveBeenCalled();
-      expect(db.facturaElectronicaIva.deleteMany).not.toHaveBeenCalled();
+    expect(res.status).toBe(400);
+    expect(crearLote).not.toHaveBeenCalled();
+  });
+
+  describe("validación del body", () => {
+    it.each([
+      ["sin comprobantesIds", {}],
+      ["lista vacía", { comprobantesIds: [] }],
+      ["ids que no son enteros positivos", { comprobantesIds: [1, "abc"] }],
+      ["un id en cero", { comprobantesIds: [0] }],
+      ["una fecha mal formada", { comprobantesIds: [1], fecha: "01/12/2026" }],
+      ["un tipo que no es factura", { comprobantesIds: [1], tipoComprobante: 10 }],
+      ["más ids que el tope por lote", { comprobantesIds: Array.from({ length: 501 }, (_, i) => i + 1) }],
+    ])("%s: 400 sin crear el lote", async (_nombre, body) => {
+      const res = await POST(crearReq(body));
+
+      expect(res.status).toBe(400);
+      expect(crearLote).not.toHaveBeenCalled();
+      expect(programarTramoLote).not.toHaveBeenCalled();
     });
 
-    it("ante P2002: ítem con error de conflicto, no borra FE de otros comprobantes y sigue con el siguiente", async () => {
-      db.comprobante.findUnique
-        .mockResolvedValueOnce(
-          comprobante({ Id: 1n, FacturaElectronica: { Id: 10n, Estado: "RECHAZADO" } }),
-        )
-        .mockResolvedValueOnce(comprobante({ Id: 2n }));
-      vi.mocked(autorizarComprobante)
-        .mockRejectedValueOnce(
-          Object.assign(new Error("Unique constraint failed"), {
-            code: "P2002",
-          }),
-        )
-        .mockResolvedValueOnce({ success: true, cae: "999" } as any);
-
-      const res = await POST(crearReq({ comprobantesIds: [1, 2] }));
-      const data = await res.json();
-
-      expect(res.status).toBe(200);
-      expect(data.resumen).toEqual({ exitosos: 1, fallidos: 1, total: 2 });
-      expect(data.resultados[0]).toMatchObject({ id: 1, status: "error" });
-      expect(data.resultados[0].message).toContain(
-        "Conflicto de número de comprobante",
-      );
-      expect(data.resultados[1]).toMatchObject({
-        id: 2,
-        status: "success",
-        cae: "999",
-      });
-      expect(autorizarComprobante).toHaveBeenCalledTimes(2);
-      expect(db.facturaElectronica.findMany).not.toHaveBeenCalled();
-      expect(db.facturaElectronica.delete).not.toHaveBeenCalled();
-      expect(db.facturaElectronicaIva.deleteMany).not.toHaveBeenCalled();
+    it("un body que no es JSON: 400", async () => {
+      const res = await POST(crearReq("no es json", true));
+      expect(res.status).toBe(400);
+      expect(crearLote).not.toHaveBeenCalled();
     });
 
-    it("ante otra excepción: ítem con 'Error inesperado', no borra y el lote sigue", async () => {
-      db.comprobante.findUnique
-        .mockResolvedValueOnce(comprobante({ Id: 1n }))
-        .mockResolvedValueOnce(comprobante({ Id: 2n }));
-      vi.mocked(autorizarComprobante)
-        .mockRejectedValueOnce(new Error("timeout de red"))
-        .mockResolvedValueOnce({ success: true, cae: "5" } as any);
+    it("una fecha imposible que pasa el formato (2026-02-31) la rechaza el alta con 400", async () => {
+      const { createError } = await import("@/lib/errors/types");
+      vi.mocked(crearLote).mockRejectedValue(createError.validation("Fecha inválida: 2026-02-31"));
 
-      const res = await POST(crearReq({ comprobantesIds: [1, 2] }));
-      const data = await res.json();
+      const res = await POST(crearReq({ comprobantesIds: [1], fecha: "2026-02-31" }));
 
-      expect(res.status).toBe(200);
-      expect(data.resumen).toEqual({ exitosos: 1, fallidos: 1, total: 2 });
-      expect(data.resultados[0].status).toBe("error");
-      expect(data.resultados[0].message).toContain("timeout de red");
-      expect(data.resultados[1].status).toBe("success");
-      expect(db.facturaElectronica.findMany).not.toHaveBeenCalled();
-      expect(db.facturaElectronica.delete).not.toHaveBeenCalled();
+      expect(res.status).toBe(400);
+      expect(programarTramoLote).not.toHaveBeenCalled();
     });
   });
 
-  describe("A4: FE PENDIENTE no admite cambiar fecha ni tipo", () => {
-    const pendiente = () =>
-      comprobante({ FacturaElectronica: { Id: 10n, Estado: "PENDIENTE" } });
-
-    it("con fecha en el body: ítem con error, sin update ni autorizar", async () => {
-      db.comprobante.findUnique.mockResolvedValue(pendiente());
-
-      const res = await POST(
-        crearReq({ comprobantesIds: [1], fecha: "2026-12-01" }),
-      );
+  describe("alta del lote y respuesta inmediata", () => {
+    it("responde 202 con el id del lote y el resumen, sin esperar a ARCA", async () => {
+      const res = await POST(crearReq({ comprobantesIds: [1, 2, 3] }));
       const data = await res.json();
 
-      expect(res.status).toBe(200);
-      expect(data.resumen).toEqual({ exitosos: 0, fallidos: 1, total: 1 });
-      expect(data.resultados[0]).toMatchObject({ id: 1, status: "error" });
-      expect(data.resultados[0].message).toBe(
-        "Tiene una autorización pendiente de verificar: reprocesalo primero sin cambiar fecha ni tipo",
-      );
-      expect(db.comprobante.update).not.toHaveBeenCalled();
+      expect(res.status).toBe(202);
+      expect(data).toMatchObject({
+        loteId: 900,
+        estadoGeneral: "PENDIENTE",
+        tipoAccion: "SOLICITUD_MASIVA",
+        resumen: { total: 3, elegibles: 2, excluidos: 1, noEncontrados: 0 },
+        excluidos: [{ comprobanteId: 3, motivo: "Ya está autorizado en ARCA" }],
+        noEncontrados: [],
+      });
+      // la ruta nunca autoriza: eso lo hace el tramo
       expect(autorizarComprobante).not.toHaveBeenCalled();
     });
 
-    it("con tipoComprobante en el body: ítem con error, sin update ni autorizar", async () => {
-      db.comprobante.findUnique.mockResolvedValue(pendiente());
-
-      const res = await POST(
-        crearReq({ comprobantesIds: [1], tipoComprobante: 1 }),
+    it("pasa al alta el comercio y el usuario de la SESIÓN, los ids como BigInt y la fecha y el tipo", async () => {
+      await POST(
+        crearReq({ comprobantesIds: [1, "2"], fecha: "2026-12-01", tipoComprobante: 2 }),
       );
-      const data = await res.json();
 
-      expect(data.resultados[0].message).toContain(
-        "Tiene una autorización pendiente de verificar",
-      );
-      expect(db.comprobante.update).not.toHaveBeenCalled();
-      expect(autorizarComprobante).not.toHaveBeenCalled();
+      expect(crearLote).toHaveBeenCalledWith({
+        tenantId: 1n,
+        usuarioId: 7n,
+        comprobantesIds: [1n, 2n],
+        fecha: "2026-12-01",
+        tipoComprobante: 2,
+      });
     });
 
-    it("sin fecha ni tipo: la FE PENDIENTE se reprocesa normalmente", async () => {
-      db.comprobante.findUnique.mockResolvedValue(pendiente());
-      vi.mocked(autorizarComprobante).mockResolvedValue({
-        success: true,
-        cae: "77",
-      } as any);
+    it("el comercio sale de la sesión: un tenantId en el body se ignora", async () => {
+      await POST(crearReq({ comprobantesIds: [1], tenantId: 999 }));
+
+      expect(vi.mocked(crearLote).mock.calls[0][0].tenantId).toBe(1n);
+    });
+
+    it("sin fecha ni tipo (la UI manda cadenas vacías o nada) los pasa como null", async () => {
+      await POST(crearReq({ comprobantesIds: [1], fecha: "", tipoComprobante: "" }));
+
+      expect(vi.mocked(crearLote).mock.calls[0][0]).toMatchObject({
+        fecha: null,
+        tipoComprobante: null,
+      });
+    });
+
+    it("con elegibles agenda el primer tramo con after() (vía programarTramoLote) con el id del lote", async () => {
+      await POST(crearReq({ comprobantesIds: [1, 2, 3] }));
+
+      expect(programarTramoLote).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(programarTramoLote).mock.calls[0][0]).toBe(900n);
+    });
+
+    it("sin elegibles no agenda nada: el lote nace FINALIZADO y se informa claro", async () => {
+      vi.mocked(crearLote).mockResolvedValue(
+        loteCreado({ estadoGeneral: "FINALIZADO", elegibles: 0 }) as any,
+      );
+
+      const res = await POST(crearReq({ comprobantesIds: [3] }));
+      const data = await res.json();
+
+      expect(res.status).toBe(202);
+      expect(data.estadoGeneral).toBe("FINALIZADO");
+      expect(data.message).toMatch(/ningún comprobante es elegible/i);
+      expect(programarTramoLote).not.toHaveBeenCalled();
+    });
+
+    it("informa los ids que no existen en el comercio", async () => {
+      vi.mocked(crearLote).mockResolvedValue(loteCreado({ noEncontrados: [99n] }) as any);
+
+      const data = await (await POST(crearReq({ comprobantesIds: [1, 99] }))).json();
+
+      expect(data.noEncontrados).toEqual([99]);
+      expect(data.resumen.noEncontrados).toBe(1);
+    });
+
+    it("sin sesión de comercio responde 401", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 0 } as any);
 
       const res = await POST(crearReq({ comprobantesIds: [1] }));
-      const data = await res.json();
 
-      expect(data.resumen).toEqual({ exitosos: 1, fallidos: 0, total: 1 });
-      expect(autorizarComprobante).toHaveBeenCalledTimes(1);
-      expect(db.comprobante.update).not.toHaveBeenCalled();
-    });
-
-    it("el lote sigue: el ítem pendiente falla y otro sin FE con fecha sí se actualiza y autoriza", async () => {
-      db.comprobante.findUnique
-        .mockResolvedValueOnce(pendiente())
-        .mockResolvedValueOnce(comprobante({ Id: 2n }));
-      vi.mocked(autorizarComprobante).mockResolvedValue({
-        success: true,
-        cae: "88",
-      } as any);
-
-      const res = await POST(
-        crearReq({ comprobantesIds: [1, 2], fecha: "2026-12-01" }),
-      );
-      const data = await res.json();
-
-      expect(data.resumen).toEqual({ exitosos: 1, fallidos: 1, total: 2 });
-      expect(db.comprobante.update).toHaveBeenCalledTimes(1);
-      expect(db.comprobante.update).toHaveBeenCalledWith({
-        where: { Id: 2n },
-        data: { Fecha: new Date(Date.UTC(2026, 11, 1)) },
-      });
-      expect(autorizarComprobante).toHaveBeenCalledTimes(1);
-    });
-
-    it("una FE RECHAZADA sí admite cambiar fecha", async () => {
-      db.comprobante.findUnique.mockResolvedValue(
-        comprobante({ FacturaElectronica: { Id: 10n, Estado: "RECHAZADO" } }),
-      );
-      vi.mocked(autorizarComprobante).mockResolvedValue({
-        success: true,
-        cae: "1",
-      } as any);
-
-      const res = await POST(
-        crearReq({ comprobantesIds: [1], fecha: "2026-12-01" }),
-      );
-      const data = await res.json();
-
-      expect(data.resumen.exitosos).toBe(1);
-      expect(db.comprobante.update).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(401);
+      expect(crearLote).not.toHaveBeenCalled();
     });
   });
 
-  describe("A5 / D8: sucursal del reproceso", () => {
-    it("usa la sucursal del comprobante como tercer argumento", async () => {
-      vi.mocked(getAuthContext).mockResolvedValue({
-        tenantId: 1,
-        sucursalId: 9,
-      } as any);
-      db.comprobante.findUnique.mockResolvedValue(
-        comprobante({ SucursalId: 5n }),
-      );
-      vi.mocked(autorizarComprobante).mockResolvedValue({
-        success: true,
-        cae: "1",
-      } as any);
+  it("un error del alta lo resuelve handleError (500/409) y no agenda el tramo", async () => {
+    vi.mocked(crearLote).mockRejectedValue(new Error("base caída"));
 
-      await POST(crearReq({ comprobantesIds: [1] }));
+    const res = await POST(crearReq({ comprobantesIds: [1] }));
 
-      expect(autorizarComprobante).toHaveBeenCalledWith(1n, 1n, 5n);
-    });
-
-    it("sin sucursal en el comprobante usa la del header", async () => {
-      vi.mocked(getAuthContext).mockResolvedValue({
-        tenantId: 1,
-        sucursalId: 9,
-      } as any);
-      db.comprobante.findUnique.mockResolvedValue(
-        comprobante({ SucursalId: null }),
-      );
-      vi.mocked(autorizarComprobante).mockResolvedValue({
-        success: true,
-        cae: "1",
-      } as any);
-
-      await POST(crearReq({ comprobantesIds: [1] }));
-
-      expect(autorizarComprobante).toHaveBeenCalledWith(1n, 1n, 9n);
-    });
-
-    it.each([0, undefined])(
-      "sin sucursal en el comprobante y header %s: 'Sin sucursal asignada' sin autorizar",
-      async (header) => {
-        vi.mocked(getAuthContext).mockResolvedValue({
-          tenantId: 1,
-          sucursalId: header,
-        } as any);
-        db.comprobante.findUnique.mockResolvedValue(
-          comprobante({ SucursalId: null }),
-        );
-
-        const res = await POST(crearReq({ comprobantesIds: [1] }));
-        const data = await res.json();
-
-        expect(data.resumen).toEqual({ exitosos: 0, fallidos: 1, total: 1 });
-        expect(data.resultados[0]).toMatchObject({
-          id: 1,
-          status: "error",
-          message: "Sin sucursal asignada",
-        });
-        expect(autorizarComprobante).not.toHaveBeenCalled();
-      },
-    );
-  });
-
-  describe("resultado success:false con facturaElectronicaId", () => {
-    const rechazoARCA = {
-      success: false,
-      errores: "Rechazado por ARCA",
-      facturaElectronicaId: 55n,
-    };
-
-    it("FE PENDIENTE: no se borra (se verifica en el próximo reproceso)", async () => {
-      db.comprobante.findUnique.mockResolvedValue(comprobante());
-      vi.mocked(autorizarComprobante).mockResolvedValue(rechazoARCA as any);
-      db.facturaElectronica.findUnique.mockResolvedValue({
-        Estado: "PENDIENTE",
-      });
-
-      const res = await POST(crearReq({ comprobantesIds: [1] }));
-      const data = await res.json();
-
-      expect(data.resumen).toEqual({ exitosos: 0, fallidos: 1, total: 1 });
-      expect(data.resultados[0].status).toBe("error");
-      expect(db.facturaElectronica.findUnique).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { Id: 55n } }),
-      );
-      expect(db.facturaElectronica.delete).not.toHaveBeenCalled();
-      expect(db.facturaElectronicaIva.deleteMany).not.toHaveBeenCalled();
-    });
-
-    it("FE RECHAZADA: se borra con sus IVA, como antes", async () => {
-      db.comprobante.findUnique.mockResolvedValue(comprobante());
-      vi.mocked(autorizarComprobante).mockResolvedValue(rechazoARCA as any);
-      db.facturaElectronica.findUnique.mockResolvedValue({
-        Estado: "RECHAZADO",
-      });
-
-      const res = await POST(crearReq({ comprobantesIds: [1] }));
-      const data = await res.json();
-
-      expect(data.resumen.fallidos).toBe(1);
-      expect(db.facturaElectronicaIva.deleteMany).toHaveBeenCalledWith({
-        where: { FacturaElectronicaId: 55n },
-      });
-      expect(db.facturaElectronica.delete).toHaveBeenCalledWith({
-        where: { Id: 55n },
-      });
-    });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(programarTramoLote).not.toHaveBeenCalled();
   });
 });

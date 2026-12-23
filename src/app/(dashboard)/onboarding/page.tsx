@@ -1,14 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button, Card, CardBody, addToast } from "@heroui/react";
 import { PerfilTab } from "@/components/configuracion/PerfilTab";
 import { FiscalTab } from "@/components/configuracion/FiscalTab";
 import { VentasTab } from "@/components/configuracion/VentasTab";
 import { SeguridadTab } from "@/components/configuracion/SeguridadTab";
 import { NotificacionesTab } from "@/components/configuracion/NotificacionesTab";
-import { Building2, Receipt, Settings, Bell, ShieldCheck, CheckCircle2, ChevronRight, ChevronLeft } from "lucide-react";
+import { PerfilComercialForm } from "@/components/portal-proveedor/PerfilComercialForm";
+import { Building2, Receipt, Settings, Bell, ShieldCheck, CheckCircle2, ChevronRight, ChevronLeft, Store } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { pasosOnboarding, tipoComercioDe, type PasoOnboardingId } from "@/lib/tenant/modulos";
 import { useUserStore } from "@/store/useUserStore";
 import { useMutation } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
@@ -17,13 +19,18 @@ import {
   useHasUnsavedChanges,
 } from "@/components/configuracion/OnboardingDirtyContext";
 
-const steps = [
-  { id: "perfil", title: "Perfil de Negocio", icon: Building2, component: PerfilTab },
-  { id: "fiscal", title: "Facturación (AFIP)", icon: Receipt, component: FiscalTab },
-  { id: "ventas", title: "Preferencias", icon: Settings, component: VentasTab },
-  { id: "seguridad", title: "Seguridad", icon: ShieldCheck, component: SeguridadTab },
-  { id: "notificaciones", title: "Notificaciones", icon: Bell, component: NotificacionesTab },
-];
+/** Datos de cada paso; qué pasos se muestran y en qué orden lo define `pasosOnboarding(tipo)`. */
+const DEFINICION_PASOS: Record<
+  PasoOnboardingId,
+  { title: string; icon: typeof Building2; component: React.ComponentType }
+> = {
+  perfil: { title: "Perfil de Negocio", icon: Building2, component: PerfilTab },
+  "perfil-comercial": { title: "Perfil comercial", icon: Store, component: PerfilComercialForm },
+  fiscal: { title: "Facturación (AFIP)", icon: Receipt, component: FiscalTab },
+  ventas: { title: "Preferencias", icon: Settings, component: VentasTab },
+  seguridad: { title: "Seguridad", icon: ShieldCheck, component: SeguridadTab },
+  notificaciones: { title: "Notificaciones", icon: Bell, component: NotificacionesTab },
+};
 
 export default function OnboardingPage() {
   return (
@@ -37,6 +44,11 @@ function OnboardingWizard() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const router = useRouter();
   const refreshUserData = useUserStore((s) => s.refreshUserData);
+  const tipoComercio = tipoComercioDe(useUserStore((s) => s.tenant?.Tipo));
+  const steps = useMemo(
+    () => pasosOnboarding(tipoComercio).map((id) => ({ id, ...DEFINICION_PASOS[id] })),
+    [tipoComercio],
+  );
   const hasUnsavedChanges = useHasUnsavedChanges();
 
   const completeMutation = useMutation({

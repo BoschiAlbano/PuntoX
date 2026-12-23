@@ -106,6 +106,99 @@ test.describe.serial("Fase 10 — Empleados y Roles", () => {
     await expect(page.getByRole("button", { name: "Crear rol" })).toBeDisabled();
   });
 
+  test("10.17 el formulario de roles ofrece los permisos fiscales nuevos (FISC-003 T02)", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/empleados/roles/nuevo");
+    await expect(page.getByPlaceholder("Ej: Supervisor de turno")).toBeVisible({
+      timeout: 30000,
+    });
+    const modulos = [
+      {
+        nombre: "Comprobantes",
+        ayuda: /reprocesar rechazados, autorizar pendientes y recuperar autorizaciones/,
+      },
+      {
+        nombre: "Facturación",
+        ayuda: /elegir cuándo solicitar la autorización en ARCA/,
+      },
+      {
+        nombre: "Supervisión fiscal",
+        ayuda: /resolver inconsistencias fiscales con motivo obligatorio/,
+      },
+    ];
+    for (const { nombre, ayuda } of modulos) {
+      // Fila del módulo: casilla de la fila, ayuda y los tres niveles (Página, Leer, Escribir)
+      await expect(
+        page.getByRole("checkbox", { name: nombre, exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(ayuda)).toBeVisible();
+      for (const nivel of ["Página", "Leer", "Escribir"]) {
+        const celda = page.getByRole("button", { name: `${nombre}: ${nivel}`, exact: true });
+        await expect(celda).toBeVisible();
+        await expect(celda).toHaveAttribute("aria-pressed", "false");
+      }
+    }
+
+    // Marcar la fila de "Comprobantes" activa sus tres niveles; no toca los otros módulos fiscales
+    await page.getByRole("checkbox", { name: "Comprobantes", exact: true }).check();
+    for (const nivel of ["Página", "Leer", "Escribir"]) {
+      await expect(
+        page.getByRole("button", { name: `Comprobantes: ${nivel}`, exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        page.getByRole("button", { name: `Supervisión fiscal: ${nivel}`, exact: true }),
+      ).toHaveAttribute("aria-pressed", "false");
+    }
+    // Sin guardar: el rol no se crea (la limpieza no tiene nada que borrar)
+  });
+
+  test("10.18 el editor de roles de una tienda no ofrece módulos de proveedor (SPEC-PROV-002 y PROV-003)", async ({
+    e2ePage: page,
+  }) => {
+    await page.goto("/empleados/roles/nuevo");
+    await expect(page.getByPlaceholder("Ej: Supervisor de turno")).toBeVisible({
+      timeout: 30000,
+    });
+    // Los 16 módulos comunes más "Marketplace", que es solo de tiendas (SPEC-PROV-003)
+    const modulos = [
+      "Ventas",
+      "Caja",
+      "Supervisión de caja",
+      "Comprobantes",
+      "Facturación",
+      "Supervisión fiscal",
+      "Productos",
+      "Proveedores",
+      "Compras",
+      "Empleados",
+      "Clientes",
+      "Reportes",
+      "Configuracion",
+      "Sucursales",
+      "Auditoria",
+      "Analiticas",
+      "Marketplace",
+    ];
+    for (const nombre of modulos) {
+      await expect(
+        page.getByRole("checkbox", { name: nombre, exact: true }),
+      ).toBeVisible();
+    }
+    await expect(page.locator("tbody input[type='checkbox']")).toHaveCount(
+      modulos.length,
+    );
+    // Nada de proveedor (el módulo "Proveedores" es el de la tienda)
+    await expect(
+      page.getByRole("checkbox", { name: "Proveedor", exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/perfil comercial|portal de proveedor/i)).toHaveCount(0);
+    // "Vínculos comerciales" es solo de proveedores (SPEC-PROV-003)
+    await expect(
+      page.getByRole("checkbox", { name: "Vínculos comerciales", exact: true }),
+    ).toHaveCount(0);
+  });
+
   test("10.3 y 10.4 crear un rol con permisos → aparece en la tabla", async ({
     e2ePage: page,
   }) => {

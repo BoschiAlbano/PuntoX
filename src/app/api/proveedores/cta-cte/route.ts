@@ -6,12 +6,10 @@ import { handleError } from "@/lib/errors/handler";
 import {
   TIPO_COMPROBANTE_COMPRA,
   TIPO_PAGO,
-  TIPO_MOVIMIENTO,
 } from "@/lib/constants/comprobantes";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
 import { z } from "zod";
-import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { formaPagoSchema } from "@/lib/services/comprobantes";
+import { registrarPagoProveedor } from "@/lib/compras/registrarPagoProveedor";
 
 export const pagoCtaCteProveedorSchema = z.object({
   proveedorId: z.number().int().positive(),
@@ -63,6 +61,7 @@ export async function GET(req: NextRequest) {
           },
         },
         Movimiento: true,
+        Comprobante_Compra: { select: { PedidoB2BId: true, Observacion: true } },
       },
     });
 
@@ -81,6 +80,26 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    // 3. Notas de Crédito del proveedor (tipo 13, reducen la deuda). No tienen
+    // Movimiento (no mueven caja): se leen directo del comprobante (SPEC-PROV-009 D9).
+    const notasCredito = await prisma.comprobante.findMany({
+      where: {
+        TenantId: tenantIdBigInt,
+        EstaEliminado: false,
+        TipoComprobante: TIPO_COMPROBANTE_COMPRA.NOTA_CREDITO_PROVEEDOR,
+        Comprobante_Compra: {
+          ProveedorId: proveedorId,
+        },
+      },
+      select: {
+        Id: true,
+        Fecha: true,
+        Numero: true,
+        Total: true,
+        Comprobante_Compra: { select: { Observacion: true, PedidoB2BId: true } },
+      },
+    });
+
     const movimientos = [];
 
     // Por convención: Debe = Pagos efectuados (Reduce deuda) | Haber = Compras realizadas (Aumenta deuda)
@@ -91,8 +110,12 @@ export async function GET(req: NextRequest) {
         0,
       );
 
+      const base = c.Movimiento?.[0]?.Descripcion || `Compra #${c.Numero}`;
+      // La descripción del movimiento ya puede traer la observación: no se repite
+      const observacion = c.Comprobante_Compra?.Observacion;
       const descripcion =
-        c.Movimiento?.[0]?.Descripcion || `Compra #${c.Numero}`;
+        observacion && !base.includes(observacion) ? `${base} - ${observacion}` : base;
+      const pedidoB2BId = c.Comprobante_Compra?.PedidoB2BId;
 
       movimientos.push({
         id: Number(c.Id),
@@ -101,6 +124,8 @@ export async function GET(req: NextRequest) {
         detalles: descripcion,
         debe: montoCtaCte, // Lo que incrementa la deuda (Debe para nosotros, Haber para el proveedor)
         haber: 0,
+        // Compra que vino de un pedido del marketplace (link al pedido en la pantalla)
+        ...(pedidoB2BId != null ? { pedidoB2BId: Number(pedidoB2BId) } : {}),
       });
     }
 
@@ -115,6 +140,23 @@ export async function GET(req: NextRequest) {
         detalles: descripcion,
         debe: 0,
         haber: Number(p.Total), // Lo que reduce la deuda
+      });
+    }
+
+    for (const nc of notasCredito ?? []) {
+      const observacion = nc.Comprobante_Compra?.Observacion;
+      movimientos.push({
+        id: Number(nc.Id),
+        fecha: nc.Fecha,
+        tipo: "Nota de crédito",
+        detalles: observacion
+          ? `Nota de crédito #${nc.Numero} - ${observacion}`
+          : `Nota de crédito #${nc.Numero}`,
+        debe: 0,
+        haber: Number(nc.Total), // Lo que reduce la deuda
+        ...(nc.Comprobante_Compra?.PedidoB2BId != null
+          ? { pedidoB2BId: Number(nc.Comprobante_Compra.PedidoB2BId) }
+          : {}),
       });
     }
 
@@ -179,15 +221,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Sucursal no encontrada" }, { status: 400 });
     }
 
-    // Caja abierta del usuario en la sucursal (400 si la tiene en otra)
-    const caja = await buscarCajaAbierta({
-      tenantId: tenantIdBigInt,
-      usuarioId: usuario.Id,
-      sucursalId,
-    });
-
-    if (!caja) return NextResponse.json({ error: "Caja cerrada" }, { status: 400 });
-
     const body = await req.json();
     const parsed = pagoCtaCteProveedorSchema.safeParse(body);
     if (!parsed.success) {
@@ -201,6 +234,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Los pagos no cuadran" }, { status: 400 });
     }
 
+    // La cuenta corriente es deuda, no plata: una deuda no se paga con otra deuda
+    if (formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)) {
+      return NextResponse.json(
+        { error: "No se puede pagar una deuda con cuenta corriente" },
+        { status: 400 },
+      );
+    }
+
     // El proveedor tiene que ser del comercio (puede estar dado de baja: se le puede pagar deuda igual).
     const proveedor = await prisma.proveedor.findFirst({
       where: { Id: BigInt(proveedorId), TenantId: tenantIdBigInt },
@@ -210,128 +251,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Proveedor no encontrado" }, { status: 404 });
     }
 
-    const resultado = await prisma.$transaction(async (tx) => {
-      const fecha = new Date();
-
-      const numero = await getNextNumeroComprobante(
-        tenantIdBigInt,
-        TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,
-        null,
-        tx,
-      );
-
-      const comprobante = await tx.comprobante.create({
-        data: {
-          TenantId: tenantIdBigInt,
-          UsuarioId: usuario.Id,
-          EmpleadoId: usuario.EmpleadoId,
-          SucursalId: sucursalId,
-          Fecha: fecha,
-          Numero: numero,
-          SubTotal: monto,
-          Descuento: 0,
-          Total: monto,
-          Iva21: 0,
-          Iva105: 0,
-          TipoComprobante: TIPO_COMPROBANTE_COMPRA.CTA_CORRIENTE_PROVEEDOR,
-          EstaEliminado: false,
-        },
-      });
-
-      // 2. Asociar el comprobante a Cta Cte Proveedor
-      await tx.comprobante_CtaCteProveedor.create({
-        data: {
-          Id: comprobante.Id,
-          ProveedorId: BigInt(proveedorId),
-          Estado: 1, // Ej: Registrado
-        },
-      });
-
-      // 3. Crear formas de pago y descontar caja
-      for (const fp of formasPago) {
-        if (!fp.monto) continue;
-
-        await tx.formaPago.create({
-          data: {
-            TenantId: tenantIdBigInt,
-            ComprobanteId: comprobante.Id,
-            TipoPago: fp.tipoPago,
-            Monto: fp.monto,
-            EstaEliminado: false,
-          },
-        });
-
-        // Actualizar salidas en caja
-        let fieldToUpdate: string | undefined;
-        switch (fp.tipoPago) {
-          case TIPO_PAGO.EFECTIVO: fieldToUpdate = "TotalSalidaEfectivo"; break;
-          case TIPO_PAGO.TARJETA: fieldToUpdate = "TotalSalidaTarjeta"; break;
-          case TIPO_PAGO.CHEQUE: fieldToUpdate = "TotalSalidaCheque"; break;
-          case TIPO_PAGO.TRANSFERENCIA: fieldToUpdate = "TotalSalidaTransf"; break;
-          // No deberíamos pagar con Cta Cte una deuda de Cta Cte, pero por las dudas
-          case TIPO_PAGO.CUENTA_CORRIENTE: fieldToUpdate = "TotalSalidaCtaCte"; break;
-        }
-
-        if (fieldToUpdate) {
-          await tx.caja.update({
-            where: { Id: caja.Id },
-            data: {
-              [fieldToUpdate]: { increment: fp.monto },
-            },
-          });
-        }
-
-        // 4. Detalle de Caja (Registro negativo por ser Salida)
-        const detalleParams = {
-          CajaId: caja.Id,
-          TipoPago: fp.tipoPago,
-          TenantId: tenantIdBigInt,
-          EstaEliminado: false,
-        };
-
-        const existingDetalle = await tx.detalleCaja.findFirst({
-          where: detalleParams,
-        });
-
-        if (existingDetalle) {
-          await tx.detalleCaja.update({
-            where: { Id: existingDetalle.Id },
-            data: { Monto: { decrement: fp.monto } }, // Decrement as it is an outflow
-          });
-        } else {
-          await tx.detalleCaja.create({
-            data: {
-              ...detalleParams,
-              Monto: -fp.monto,
-            },
-          });
-        }
-      }
-
-      // 5. Movimiento de Salida (Egreso de Dinero a Favor del Prov)
-      const movimiento = await tx.movimiento.create({
-        data: {
-          CajaId: caja.Id,
-          TenantId: tenantIdBigInt,
-          UsuarioId: usuario.Id,
-          ComprobanteId: comprobante.Id,
-          Monto: monto,
-          Fecha: fecha,
-          Descripcion: `Pago Cta Cte Proveedor - Comp #${numero}`,
-          TipoMovimiento: TIPO_MOVIMIENTO.SALIDA,
-          EstaEliminado: false,
-        },
-      });
-
-      // 6. Vinculación exclusiva a Movimiento Cta Cte Proveedor
-      await tx.movimiento_CuentaCorrienteProveedor.create({
-        data: {
-          Id: movimiento.Id,
-          ProveedorId: BigInt(proveedorId),
-        },
-      });
-
-      return comprobante;
+    // El pago (caja, numeración, movimientos) vive en registrarPagoProveedor()
+    const resultado = await registrarPagoProveedor({
+      tenantId: tenantIdBigInt,
+      usuarioId: usuario.Id,
+      empleadoId: usuario.EmpleadoId,
+      sucursalId,
+      proveedorId: BigInt(proveedorId),
+      monto,
+      formasPago,
     });
 
     return NextResponse.json(

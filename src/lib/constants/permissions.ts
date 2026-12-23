@@ -5,6 +5,22 @@
  * labels, claves, descripciones y catalogos para UI/scripts.
  */
 
+/**
+ * Tipo de comercio para el cliente (espejo de `TipoTenant` de Prisma, sin importarlo).
+ * Vive acá para que las definiciones puedan declarar `tipos` sin ciclos con `modulos.ts`.
+ */
+export type TipoComercio = "TIENDA" | "PROVEEDOR";
+
+/** Forma mínima de una definición de módulo. `tipos` ausente = sirve a los dos tipos. */
+export interface DefinicionPermiso {
+  module: string;
+  label: string;
+  page: string;
+  get: string;
+  set?: string;
+  tipos?: readonly TipoComercio[];
+}
+
 export const PERMISSION_DEFINITIONS = {
   VENTAS: {
     module: "ventas",
@@ -19,6 +35,54 @@ export const PERMISSION_DEFINITIONS = {
     page: "caja:page",
     get: "caja:get",
     set: "caja:set",
+  },
+  /**
+   * Supervisión de caja (SPEC-CAJA-001). page: navegación; page+get: consultar
+   * cajas de otras personas; page+get+set: solo cierre excepcional auditado.
+   * `set` nunca habilita operar ventas, gastos ni movimientos.
+   */
+  CAJA_SUPERVISION: {
+    module: "caja_supervision",
+    label: "Supervisión de caja",
+    page: "caja_supervision:page",
+    get: "caja_supervision:get",
+    set: "caja_supervision:set",
+  },
+  /**
+   * Comprobantes (SPEC-FISC-003). page: navegación; get: consultar comprobantes,
+   * historial de intentos fiscales y verificar en ARCA (solo lectura); set:
+   * reprocesar, autorizar pendientes y recuperar autorizaciones. No resuelve
+   * inconsistencias fiscales (eso es `facturacion_supervision`).
+   */
+  COMPROBANTES: {
+    module: "comprobantes",
+    label: "Comprobantes",
+    page: "comprobantes:page",
+    get: "comprobantes:get",
+    set: "comprobantes:set",
+  },
+  /**
+   * Facturación electrónica (SPEC-FISC-003). get: tablero y alertas fiscales;
+   * set: elegir la oportunidad de autorización ("Solicitar autorización en ARCA")
+   * en operaciones elegibles. No da resolución de inconsistencias.
+   */
+  FACTURACION: {
+    module: "facturacion",
+    label: "Facturación",
+    page: "facturacion:page",
+    get: "facturacion:get",
+    set: "facturacion:set",
+  },
+  /**
+   * Supervisión fiscal (SPEC-FISC-003). get: auditar series bloqueadas e
+   * inconsistencias; set: resolver inconsistencias con motivo obligatorio.
+   */
+  FACTURACION_SUPERVISION: {
+    module: "facturacion_supervision",
+    label: "Supervisión fiscal",
+    page: "facturacion_supervision:page",
+    get: "facturacion_supervision:get",
+    set: "facturacion_supervision:set",
   },
   PRODUCTOS: {
     module: "productos",
@@ -87,7 +151,80 @@ export const PERMISSION_DEFINITIONS = {
     page: "analiticas:page",
     get: "analiticas:get",
   },
-} as const;
+  /**
+   * Vínculos comerciales del lado proveedor (SPEC-PROV-003, D12). Solo existe para
+   * comercios `PROVEEDOR`: solicitudes, tiendas vinculadas e invitaciones.
+   */
+  VINCULOS: {
+    module: "vinculos",
+    label: "Vínculos comerciales",
+    page: "vinculos:page",
+    get: "vinculos:get",
+    set: "vinculos:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
+   * Publicaciones del proveedor (SPEC-PROV-004, D11): qué artículos muestra a sus
+   * tiendas vinculadas. Solo existe para comercios `PROVEEDOR`.
+   */
+  PUBLICACIONES: {
+    module: "publicaciones",
+    label: "Publicaciones",
+    page: "publicaciones:page",
+    get: "publicaciones:get",
+    set: "publicaciones:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
+   * Pedidos B2B recibidos por el proveedor (SPEC-PROV-005, PD10): bandeja, aceptar,
+   * rechazar y pedidos internos. Solo existe para comercios `PROVEEDOR`; la tienda
+   * usa `marketplace:get` / `marketplace:set`.
+   */
+  PEDIDOS_B2B: {
+    module: "pedidos_b2b",
+    label: "Pedidos",
+    page: "pedidos_b2b:page",
+    get: "pedidos_b2b:get",
+    set: "pedidos_b2b:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
+   * Entregas del proveedor (SPEC-PROV-008, D14): carga del vehículo, hoja de carga,
+   * entregas y bajas de stock. Solo existe para comercios `PROVEEDOR`.
+   */
+  ENTREGAS: {
+    module: "entregas",
+    label: "Entregas",
+    page: "entregas:page",
+    get: "entregas:get",
+    set: "entregas:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
+   * Reparto del proveedor (SPEC-PROV-007, D10): zonas, localidades, días y fechas sin
+   * reparto, y la configuración de entrega. Solo existe para comercios `PROVEEDOR`.
+   */
+  REPARTO: {
+    module: "reparto",
+    label: "Reparto",
+    page: "reparto:page",
+    get: "reparto:get",
+    set: "reparto:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
+   * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
+   * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.
+   */
+  MARKETPLACE: {
+    module: "marketplace",
+    label: "Marketplace",
+    page: "marketplace:page",
+    get: "marketplace:get",
+    set: "marketplace:set",
+    tipos: ["TIENDA"],
+  },
+} as const satisfies Record<string, DefinicionPermiso>;
 
 type PermissionDefinitions = typeof PERMISSION_DEFINITIONS;
 type PermissionDefinitionKey = keyof PermissionDefinitions;
@@ -191,11 +328,69 @@ export const ALL_PERMISSIONS = PERMISSION_MODULES.flatMap((module) =>
   getModulePermissions(module),
 ) as Permission[];
 
+/**
+ * Definiciones visibles para un tipo de comercio, en el orden de siempre.
+ * Un módulo sin `tipos` sirve a los dos. `definiciones` se inyecta solo en tests.
+ */
+export function modulosDePermisos(
+  tipo: TipoComercio,
+  definiciones: Readonly<Record<string, DefinicionPermiso>> = PERMISSION_DEFINITIONS,
+): DefinicionPermiso[] {
+  return Object.values(definiciones).filter(
+    (definicion) => !definicion.tipos || definicion.tipos.includes(tipo),
+  );
+}
+
+/** Claves `page/get/set` permitidas para un tipo de comercio. */
+export function clavesDeTipo(
+  tipo: TipoComercio,
+  definiciones: Readonly<Record<string, DefinicionPermiso>> = PERMISSION_DEFINITIONS,
+): string[] {
+  return modulosDePermisos(tipo, definiciones).flatMap((definicion) => {
+    const claves = [definicion.page, definicion.get];
+    if (definicion.set) claves.push(definicion.set);
+    return claves;
+  });
+}
+
+/** Definición del módulo al que pertenece una clave (`undefined` si no existe). */
+export function moduloDeClave(
+  clave: string,
+  definiciones: Readonly<Record<string, DefinicionPermiso>> = PERMISSION_DEFINITIONS,
+): DefinicionPermiso | undefined {
+  return Object.values(definiciones).find(
+    (definicion) =>
+      definicion.page === clave ||
+      definicion.get === clave ||
+      definicion.set === clave,
+  );
+}
+
 export function getModuleLabel(module: PermissionModule): string {
   return PERMISSION_MODULE_LABELS[module] ?? module;
 }
 
+/** Descripciones específicas (las claves fiscales necesitan más que "Acceso a Modificar"). */
+const DESCRIPCIONES_ESPECIFICAS: Record<string, string> = {
+  "comprobantes:page": "Ver la pantalla de comprobantes",
+  "comprobantes:get":
+    "Consultar comprobantes, su historial de intentos fiscales y verificar en ARCA (solo lectura)",
+  "comprobantes:set":
+    "Reprocesar comprobantes rechazados, autorizar pendientes y recuperar autorizaciones en ARCA",
+  "facturacion:page": "Ver la sección de facturación electrónica",
+  "facturacion:get": "Consultar el tablero y las alertas de facturación electrónica",
+  "facturacion:set":
+    "Elegir cuándo solicitar la autorización en ARCA en las operaciones elegibles (no resuelve inconsistencias)",
+  "facturacion_supervision:page": "Ver la sección de supervisión fiscal",
+  "facturacion_supervision:get":
+    "Auditar series fiscales bloqueadas e inconsistencias con ARCA",
+  "facturacion_supervision:set":
+    "Resolver inconsistencias fiscales con motivo obligatorio",
+};
+
 export function getPermissionDescription(permission: string): string {
+  const especifica = DESCRIPCIONES_ESPECIFICAS[permission];
+  if (especifica) return especifica;
   const [module, level] = permission.split(":");
   const label = PERMISSION_MODULE_LABELS[module as PermissionModule] ?? module;
 

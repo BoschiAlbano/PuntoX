@@ -160,6 +160,45 @@ describe("GET /api/productos", () => {
   });
 });
 
+describe("GET /api/productos: CantidadReservada (SPEC-PROV-005 T12)", () => {
+  const filaStock = (extra: Record<string, unknown>) => ({
+    ...articuloConPrecio,
+    ArticuloStock: [{ Stock: 10, StockMinimo: 0, Sucursal: { Nombre: "Central" }, ...extra }],
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.articulo.count).mockResolvedValue(1);
+  });
+
+  it("devuelve lo reservado de la sucursal y pide CantidadReservada a la base", async () => {
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      filaStock({ CantidadReservada: "8" }),
+    ] as any);
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/productos?limit=20"));
+    const data = await res.json();
+
+    expect(data.data[0].CantidadReservada).toBe(8);
+    expect(data.data[0].Stock).toBe(10);
+    const select = vi.mocked(prisma.articulo.findMany).mock.calls[0][0] as any;
+    expect(select.select.ArticuloStock.select.CantidadReservada).toBe(true);
+  });
+
+  it("sin reservas (o sin fila de stock) devuelve 0", async () => {
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      filaStock({ CantidadReservada: 0 }),
+      { ...articuloConPrecio, Id: BigInt(2), ArticuloStock: [] },
+    ] as any);
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/productos?limit=20"));
+    const data = await res.json();
+
+    expect(data.data.map((p: any) => p.CantidadReservada)).toEqual([0, 0]);
+  });
+});
+
 describe("POST /api/productos", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -482,7 +521,8 @@ describe("PATCH /api/productos: stock por diferencia (INV-02, A22, A23)", () => 
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
       cb({
         articulo: { update: vi.fn().mockResolvedValue({ Id: 1 }) },
-        articuloStock: { upsert },
+        // D15: sin reservas (findMany vacío) nunca pregunta
+        articuloStock: { upsert, findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn() },
       }),
     );
   });
@@ -680,5 +720,138 @@ describe("PATCH /api/productos: foto vieja después de la transacción (R6, A24)
     });
     await patchFoto();
     expect(storageMocks.remove).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * SPEC-PROV-005 D15 / PD7: bajar el stock por debajo de lo reservado pide confirmación.
+ */
+describe("PATCH /api/productos: stock por debajo de lo comprometido (PROV-005 D15)", () => {
+  let upsert: ReturnType<typeof vi.fn>;
+  let findMany: ReturnType<typeof vi.fn>;
+  let findFirst: ReturnType<typeof vi.fn>;
+
+  /** Fila de la sucursal 3 con `stock` físico y `reservado` por pedidos. */
+  function conStock(stock: number, reservado: number) {
+    findMany.mockResolvedValue([{ ArticuloId: 1n, CantidadReservada: reservado }]);
+    findFirst.mockResolvedValue({ Stock: stock });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      sucursalId: 3,
+      usuarioId: 7,
+      isSuperAdmin: false,
+    } as any);
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue({
+      Id: BigInt(1),
+      Codigo: 100,
+      CodigoBarra: "111",
+      EstaEliminado: false,
+      Foto: null,
+    } as any);
+    upsert = vi.fn().mockResolvedValue({});
+    findMany = vi.fn().mockResolvedValue([]);
+    findFirst = vi.fn().mockResolvedValue(null);
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
+      cb({
+        articulo: { update: vi.fn().mockResolvedValue({ Id: 1 }) },
+        articuloStock: { upsert, findMany, findFirst },
+      }),
+    );
+  });
+
+  const patch = (body: Record<string, unknown>) =>
+    PATCH(
+      new NextRequest("http://localhost:3000/api/productos", {
+        method: "PATCH",
+        body: JSON.stringify({ Id: 1, ...body }),
+      }),
+    );
+
+  it("10 con 8 reservadas, baja a 5: 400 STOCK_BAJO_COMPROMETIDO con lo reservado y no escribe", async () => {
+    conStock(10, 8);
+    const res = await patch({ Stock: 5, StockAnterior: 10 });
+    const json = await res.json();
+    expect(res.status).toBe(400);
+    expect(json.error.code).toBe("STOCK_BAJO_COMPROMETIDO");
+    expect(json.error.message).toBe("Hay 8 reservadas para pedidos: el stock quedaría por debajo");
+    expect(json.error.details).toEqual({ reservado: 8 });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("la lectura de lo reservado es de la sucursal de la sesión y del tenant", async () => {
+    conStock(10, 8);
+    await patch({ Stock: 5, StockAnterior: 10 });
+    const where = findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({ SucursalId: 3n, TenantId: 1n });
+  });
+
+  it("con confirmarBajoComprometido: true guarda igual (los pedidos conservan la reserva)", async () => {
+    conStock(10, 8);
+    const res = await patch({ Stock: 5, StockAnterior: 10, confirmarBajoComprometido: true });
+    expect(res.status).toBe(201);
+    expect(upsert.mock.calls[0][0].update.Stock).toEqual({ increment: -5 });
+  });
+
+  it("baja justo hasta lo reservado: no pregunta", async () => {
+    conStock(10, 8);
+    const res = await patch({ Stock: 8, StockAnterior: 10 });
+    expect(res.status).toBe(201);
+  });
+
+  it("sin StockAnterior (valor absoluto) también controla", async () => {
+    conStock(10, 8);
+    const res = await patch({ Stock: 3 });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("STOCK_BAJO_COMPROMETIDO");
+  });
+
+  it("el cálculo usa el stock actual de la base, no el del formulario (ventas mientras tanto)", async () => {
+    // El formulario abrió con 10 y quiere 6 (delta -4), pero ya hay 9: quedaría en 5 < 8
+    conStock(9, 8);
+    const res = await patch({ Stock: 6, StockAnterior: 10 });
+    expect(res.status).toBe(400);
+  });
+
+  it("subir el stock (aunque siga por debajo de lo reservado) no pregunta", async () => {
+    conStock(5, 8);
+    const res = await patch({ Stock: 7, StockAnterior: 5 });
+    expect(res.status).toBe(201);
+  });
+
+  it("stock ya por debajo y sin cambio de stock: no vuelve a preguntar", async () => {
+    conStock(5, 8);
+    const res = await patch({ Stock: 5, StockAnterior: 5, StockMinimo: 2 });
+    expect(res.status).toBe(201);
+  });
+
+  it("sin reservas nunca aparece y no lee la fila de stock (R9)", async () => {
+    findMany.mockResolvedValue([{ ArticuloId: 1n, CantidadReservada: 0 }]);
+    const res = await patch({ Stock: 0, StockAnterior: 10 });
+    expect(res.status).toBe(201);
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+
+  it("sin fila de stock en la sucursal: no hay reservas, no pregunta", async () => {
+    const res = await patch({ Stock: 4 });
+    expect(res.status).toBe(201);
+  });
+
+  it("sin Stock en el body no consulta reservas", async () => {
+    conStock(10, 8);
+    const res = await patch({ Descripcion: "Otro nombre" });
+    expect(res.status).toBe(201);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it("una sola reservada: texto en singular", async () => {
+    conStock(10, 1);
+    const res = await patch({ Stock: 0, StockAnterior: 10 });
+    expect((await res.json()).error.message).toBe(
+      "Hay 1 reservada para pedidos: el stock quedaría por debajo",
+    );
   });
 });

@@ -11,12 +11,12 @@ import {
 } from "@/lib/constants/comprobantes";
 import { ESTADO_FACTURA_ELECTRONICA } from "@/lib/constants/afip";
 import { createNotaDebito } from "@/lib/services/comprobantes";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
-import {
-  autorizarComprobante,
-  isFacturacionElectronicaHabilitada,
-} from "@/lib/services/facturacion.service";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
+import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
+import { respuestaFiscalSinEnvio } from "@/lib/facturacion/respuestaFiscal";
 import { crearNotaDebitoSchema } from "@/lib/validations/notaDebito.schema";
 
 const FACTURAS: number[] = [
@@ -30,6 +30,10 @@ const FACTURAS: number[] = [
  * por intereses, gastos, diferencia de precio). La letra es la de la
  * factura. Si el comercio tiene ARCA habilitado, la factura tiene que estar
  * autorizada y la nota se envía a ARCA con la factura asociada.
+ *
+ * CAJA-001 T10: la caja se resuelve DENTRO de la transacción. Orden de locks:
+ * timeout → autorización + lock de la sucursal (403/409) → contador → escrituras. Sólo la forma de pago real mueve la caja: una
+ * ND a cuenta corriente es deuda, no efectivo. ARCA va después del commit.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -104,45 +108,59 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const caja = await buscarCajaAbierta({ tenantId, usuarioId: usuario.Id, sucursalId });
-    if (!caja) throw createError.validation("No tenés una caja abierta");
-
     // La C no discrimina IVA
     const alicuotaIva =
       factura.TipoComprobante === TIPO_COMPROBANTE_VENTA.FACTURA_C ? 0 : datos.alicuotaIva;
 
-    const nota = await prisma.$transaction(async (tx) => {
-      const numero = await getNextNumeroComprobante(
-        tenantId,
-        TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-        null,
-        tx,
-      );
-      return createNotaDebito(tx, {
-        tenantId,
-        usuarioId: usuario.Id,
-        empleadoId: usuario.EmpleadoId,
-        sucursalId,
-        cajaId: caja.Id,
-        numero,
-        clienteId: Number(factura.Comprobante_Factura!.ClienteId),
-        facturaAsociadaId: factura.Id,
-        concepto: datos.concepto,
-        importe: datos.importe,
-        alicuotaIva,
-        tipoPago: datos.tipoPago,
-      });
-    });
+    const nota = await prisma.$transaction(
+      async (tx) => {
+        // Timeout de locks y caja de la sucursal resuelta con auth + lock (403/409):
+        // va antes que el contador.
+        await configurarTimeoutLocks(tx);
+        const { caja } = await exigirCajaParaEscritura(
+          tx,
+          { tenantId, usuarioId: usuario.Id, sucursalId },
+          { permisoDominio: SET_PERMISSIONS.VENTAS },
+        );
 
-    // ARCA: si falla, la nota queda registrada y se puede reprocesar desde Caja
-    let arca = null;
-    if (arcaHabilitada) {
-      try {
-        arca = await autorizarComprobante(nota.Id, tenantId, sucursalId);
-      } catch (err) {
-        console.error("[ARCA] Error no manejado al autorizar la Nota de Débito:", err);
-      }
-    }
+        const numero = await getNextNumeroComprobante(
+          tenantId,
+          TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
+          null,
+          tx,
+        );
+        return createNotaDebito(tx, {
+          tenantId,
+          usuarioId: usuario.Id,
+          empleadoId: usuario.EmpleadoId,
+          sucursalId,
+          cajaId: caja.Id,
+          numero,
+          clienteId: Number(factura.Comprobante_Factura!.ClienteId),
+          facturaAsociadaId: factura.Id,
+          concepto: datos.concepto,
+          importe: datos.importe,
+          alicuotaIva,
+          tipoPago: datos.tipoPago,
+        });
+      },
+      // Margen para el lock de caja (hasta 5 s) y el resto de la nota
+      { timeout: 30000 },
+    );
+
+    // ARCA va después del commit y sin locks: si falla, la nota queda registrada y el
+    // bloque `fiscal` dice el estado real (verificar o reprocesar desde Caja, según el caso)
+    const { fiscal, compat } = arcaHabilitada
+      ? await autorizarPostCommit({
+          comprobanteId: nota.Id,
+          tenantId,
+          sucursalId,
+          operacion: "nota-debito",
+          usuarioId: usuario.Id,
+        })
+      : respuestaFiscalSinEnvio("nota-debito", "No aplica", {
+          mensaje: "La nota de débito quedó registrada. El comercio no tiene ARCA habilitada.",
+        });
 
     return NextResponse.json(
       {
@@ -151,12 +169,10 @@ export async function POST(req: NextRequest) {
           numero: nota.Numero,
           total: Number(nota.Total),
           fecha: nota.Fecha.toISOString(),
-          arcaStatus: arca ? (arca.success ? "AUTORIZADO" : "RECHAZADO") : null,
-          cae: arca?.cae,
-          arcaErrores:
-            arca?.success === false
-              ? [arca.errores, arca.observaciones].filter(Boolean).join(" | ")
-              : undefined,
+          // Campos de siempre, calculados desde el estado real
+          ...compat,
+          // Estado fiscal uniforme (SPEC-FISC-003)
+          fiscal,
         },
       },
       { status: 201 },

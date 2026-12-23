@@ -18,6 +18,9 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Cliente } from "@/lib/validations/cliente.schema";
 import { useCurrency } from "@/hooks/useCurrency";
+import { useUserStore } from "@/store/useUserStore";
+import { tipoComercioDe } from "@/lib/tenant/modulos";
+import { SeccionPuntoX } from "./SeccionPuntoX";
 import { getCurrencyFormatOptions } from "@/lib/utils/formatCurrency";
 import { User, MapPin, CreditCard, Save } from "lucide-react";
 
@@ -78,7 +81,16 @@ const clientePorDefecto: Partial<Cliente> = {
   TieneLimiteCompra: false,
   MontoMaximoCtaCte: 0,
   ListaPrecioId: null,
+  DiasPlazoPago: null,
 };
+
+/** Plazo de pago válido: vacío (sin plazo) o entero de 0 a 365 (SPEC-CTA-001, D1). */
+function errorPlazo(valor: number | null | undefined): string | null {
+  if (valor === null || valor === undefined) return null;
+  if (!Number.isInteger(valor)) return "Ingresá un número entero de días";
+  if (valor < 0 || valor > 365) return "El plazo va de 0 a 365 días";
+  return null;
+}
 
 interface ClienteFormProps {
   initialData: Cliente | null;
@@ -95,6 +107,9 @@ export default function ClienteForm({
 }: ClienteFormProps) {
   const [formData, setFormData] = useState<Partial<Cliente>>(clientePorDefecto);
   const currency = useCurrency();
+  const tenant = useUserStore((state) => state.tenant);
+  // La sección PuntoX (vínculos con tiendas) es solo de comercios proveedor
+  const esProveedor = tipoComercioDe(tenant?.Tipo) === "PROVEEDOR";
 
   // Queries
   const { data: condicionesIva = [], isLoading: isLoadingCondiciones } =
@@ -145,6 +160,7 @@ export default function ClienteForm({
         TieneLimiteCompra: initialData.TieneLimiteCompra,
         MontoMaximoCtaCte: initialData.MontoMaximoCtaCte,
         ListaPrecioId: initialData.ListaPrecioId,
+        DiasPlazoPago: initialData.DiasPlazoPago ?? null,
       });
     } else {
       setFormData({ ...clientePorDefecto });
@@ -161,6 +177,9 @@ export default function ClienteForm({
         newData.LocalidadId = 0;
       } else if (field === "DepartamentoId") {
         newData.LocalidadId = 0;
+      } else if (field === "ActivarCtaCte" && !value) {
+        // Sin cuenta corriente no hay plazo de pago (D1)
+        newData.DiasPlazoPago = null;
       }
 
       return newData;
@@ -196,10 +215,18 @@ export default function ClienteForm({
       MontoMaximoCtaCte: formData?.TieneLimiteCompra
         ? Number(formData?.MontoMaximoCtaCte) || 0
         : 0,
+      // Vacío = sin plazo (null); sin cuenta corriente, siempre null
+      DiasPlazoPago: formData?.ActivarCtaCte
+        ? (formData?.DiasPlazoPago ?? null)
+        : null,
     };
 
     onSubmit(payload);
   };
+
+  const errorDePlazo = formData?.ActivarCtaCte
+    ? errorPlazo(formData?.DiasPlazoPago)
+    : null;
 
   const isEdit = !!initialData;
 
@@ -234,7 +261,7 @@ export default function ClienteForm({
           <Button
             onPress={handleSubmit}
             isLoading={isSaving}
-            isDisabled={!!errorDocumento(documento) || !formData.Nombre || !formData.Apellido || !formData.Direccion || !formData.LocalidadId || !formData.Mail || !formData.CondicionIvaId}
+            isDisabled={!!errorDocumento(documento) || !!errorDePlazo || !formData.Nombre || !formData.Apellido || !formData.Direccion || !formData.LocalidadId || !formData.Mail || !formData.CondicionIvaId}
             className="flex-1 sm:flex-none bg-[#0F2233] hover:bg-[#1a364d] text-white font-semibold shadow-md shadow-[#0F2233]/20"
           >
             {isEdit ? "Actualizar" : "Guardar"}
@@ -473,7 +500,31 @@ export default function ClienteForm({
                 >
                   Activar Cuenta Corriente
                 </Switch>
-                
+
+                <Input
+                  label="Plazo de pago (días)"
+                  type="number"
+                  min={0}
+                  max={365}
+                  step={1}
+                  placeholder="Sin plazo"
+                  value={
+                    formData.ActivarCtaCte &&
+                    formData.DiasPlazoPago !== null &&
+                    formData.DiasPlazoPago !== undefined
+                      ? String(formData.DiasPlazoPago)
+                      : ""
+                  }
+                  onValueChange={(val) =>
+                    handleChange("DiasPlazoPago", val === "" ? null : Number(val))
+                  }
+                  isDisabled={!formData.ActivarCtaCte}
+                  isInvalid={!!errorDePlazo}
+                  errorMessage={errorDePlazo}
+                  description="Vacío: sin plazo. 0: contado"
+                  classNames={inputClassNames}
+                />
+
                 {formData.ActivarCtaCte && (
                   <div className="p-4 rounded-xl border border-slate-100 bg-slate-50/80 space-y-4">
                     <Switch
@@ -505,6 +556,9 @@ export default function ClienteForm({
               </div>
             </CardBody>
           </Card>
+
+          {/* PUNTOX: invitar al cliente o ver su vínculo (solo proveedores, solo al editar) */}
+          {isEdit && esProveedor && initialData && <SeccionPuntoX cliente={initialData} />}
         </div>
       </div>
     </div>

@@ -453,6 +453,27 @@ describe("armarDatosImpresion", () => {
       expect(datos.leyendaFiscal).toBeNull();
     });
 
+    it("Devolución: el receptor sale del presupuesto o remito que corrige, sin leyenda fiscal", async () => {
+      const { tx } = dbFalso({
+        comprobante: baseComprobante({
+          TipoComprobante: 11,
+          Comprobante_Devolucion_Comprobante_Devolucion_IdToComprobante: {
+            Comprobante_Comprobante_Devolucion_ComprobanteIdToComprobante: {
+              TipoComprobante: 4,
+              Comprobante_Factura: null,
+              Comprobante_Presupuesto: cliente({ nombre: "Marta", apellido: "Gómez" }),
+              Comprobante_Remito: null,
+              Comprobante_CuentaCorriente: null,
+            },
+          },
+        }),
+      });
+      const datos = await armarDatosImpresion(tx, COMPROBANTE, TENANT);
+
+      expect(datos.receptor).toMatchObject({ nombre: "Marta", apellido: "Gómez" });
+      expect(datos.leyendaFiscal).toBeNull();
+    });
+
     it("una nota sin factura asociada cargada queda sin receptor", async () => {
       // La nota no tiene ficha de cliente propia
       const sinFactura = dbFalso({

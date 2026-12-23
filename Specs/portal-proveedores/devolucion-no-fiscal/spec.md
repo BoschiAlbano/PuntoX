@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-COMP-003` *(núcleo)* |
-| **Versión** | `1.0.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.0.3` |
+| **Estado** | ✅ **Implementada y cerrada el 17/12/2026**. Spec aprobada el 06/12/2026; [plan](plan.md) y [tareas](task.md) aprobados y ejecutados el 17/12/2026. Migración aplicada solo en la base de prueba. Módulo: [ventas.md](../../../docs/modules/ventas.md#4-notas-de-crédito-devoluciones-y-notas-de-débito) |
+| **Fecha de actualización** | 2026-12-17 |
 | **Módulos relacionados** | Ventas (POS), Comprobantes, Caja, Cuenta corriente, Stock, Analíticas, Pedidos B2B y entregas |
 | **Mapa** | [Portal de Proveedores](../README.md): spec 25, etapa 2, antes de la 11 · reglas `COMP-2` y `STOCK-5` de [flujo-y-reglas](../flujo-y-reglas.md) |
 | **Depende de** | [SPEC-VENT-001](../orquestacion-venta-compra/spec.md) (sucursal explícita y caja de la sucursal) y [SPEC-CTA-001](../plazo-pago-deuda-vencida/spec.md) (imputación al comprobante de origen) |
@@ -14,8 +14,10 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.0.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
+| 1.0.3 | 2026-12-17 | **Implementada y cerrada.** Sin cambios de decisiones. Nombres reales: el núcleo quedó en `src/lib/comprobantes/acreditar.ts` (paso común `acreditarComprobante()` y `acreditarEnTransaccion()`), `crearNotaCredito.ts`, `crearDevolucion.ts` y `devolucion.db.ts` (§9 decía `devolucion.ts`); la imputación de la cuenta corriente se prueba en `cuentaCorriente/movimientos.test.ts` (§7 decía `estado.test.ts`). Por D13, en el escenario 1 la plata devuelta en efectivo queda como `Movimiento` de salida pero no resta de la caja; el escenario del remito de entrega queda para la spec 19 (D15). Unitarios 8224 verdes; E2E de la fase 8 y suite completa: (E2E: fase 8 16/16 dos veces seguidas (6,3 min cada una); suite completa 230 pasaron / 1 salteado; el 12.11 se corrigió y la fase 12 pasó 14/14). |
+| 1.0.2 | 2026-12-17 | **Plan aprobado por Albano** (17/12/2026) con PQ1 a PQ4 como se propusieron: D13 a D16. Correcciones del plan: lo devuelto se cuenta por artículo, como la NC; `DescontoStock` es el interruptor del comprobante y al devolver se repite el control por artículo. |
+| 1.0.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 | 1.0.0 | 2026-12-05 | Borrador. Sale de la revisión del flujo completo: el usuario decidió que un pedido se puede facturar con presupuesto o remito y que, en un pedido, cualquier comprobante descuenta stock (`STOCK-3`). Hoy un presupuesto o un remito no se pueden corregir, porque la NC solo acredita facturas. |
 
 ---
@@ -92,6 +94,10 @@ Relevado el 05/12/2026:
 | D9 | `DescontoStock` | `Comprobante.DescontoStock Boolean?`: lo guarda `createBaseComprobante()` en cada venta, presupuesto o remito (true si descontó). Queda null en los anteriores. | ✅ Aprobada (06/12/2026) |
 | D10 | Funciones del núcleo | `crearDevolucion({ tenantId, usuarioId, empleadoId, sucursalId, comprobanteOrigenId, renglones, formaDevolucion, alConfirmar? })`, en una transacción. La NC se ordena igual: `crearNotaCredito({ … })` con sucursal explícita, para que los pedidos (specs 11, 13 y 20) la llamen con el depósito. Las rutas quedan finas, como en la spec 1. | ✅ Aprobada (06/12/2026) |
 | D11 | Permisos | `ventas:set` para emitir y `ventas:get` para consultar, como la NC. | ✅ Aprobada (06/12/2026) |
+| D13 | Caja de una devolución en efectivo (PQ1) | La devolución sigue a su origen: como el presupuesto y el remito no cuentan como plata en la caja (regla 19 de caja), la devolución deja su `Movimiento` de salida como registro, pero no resta de los totales ni del arqueo. La cuenta corriente sí se mueve (D7). Ajusta D6. | ✅ Aprobada (17/12/2026) |
+| D14 | Numeración (PQ2) | Por comercio, con su propio contador del tipo 11, como el resto de los comprobantes. Ajusta D1. | ✅ Aprobada (17/12/2026) |
+| D15 | Otros tipos (PQ3) | Hoy: un tipo que no sea 4 ni 5 responde 400 "La devolución es solo para presupuestos y remitos de venta"; una factura, "Las facturas se corrigen con una Nota de Crédito". "Un remito de entrega no se devuelve" lo suma la spec 19 al crear el tipo 12. | ✅ Aprobada (17/12/2026) |
+| D16 | E2E (PQ4) | La fase 8 (ventas) suma un paso: presupuesto en efectivo, devolución de 1 unidad, "Devuelto: 1 de N", link público con la leyenda, stock espejo y el límite de lo que queda. | ✅ Aprobada (17/12/2026) |
 | D12 | Interfaz | En el detalle de un presupuesto o remito de venta, **"Devolución"**, con el modal de la NC (`NotaCreditoModal`) en modo devolución. El origen muestra lo devuelto ("Devuelto: 2 de 5") y la devolución se comparte por link (SPEC-COMP-002). | ✅ Aprobada (06/12/2026) |
 
 ---

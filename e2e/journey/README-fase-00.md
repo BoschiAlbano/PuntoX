@@ -67,6 +67,7 @@ pnpm test:e2e
 
 - El globalSetup es **idempotente**: si la tienda ya existe, no la vuelve a crear.
 - Para resetear la tienda E2E: ir a `/admin/tenants` y eliminar "Tienda E2E PuntoX", luego volver a correr los tests.
+- SPEC-PROV-002: el alta de `/admin/tenants/new` tiene un grupo de opciones "Tipo de comercio" (Tienda / Proveedor, antes del plan). El globalSetup marca **Tienda** explícitamente (ya es el default) y, como el formulario invita por email por defecto, elige "Definir contraseña ahora" antes de cargar la contraseña. El primer desplegable de la página sigue siendo el plan (el tipo es un `RadioGroup`, no un `Select`). Verificado en la suite completa del 14/12/2026; el comercio E2E existente no se recrea.
 - El usuario `admin_e2e` tiene permisos de administrador completo en su tenant.
 
 ## Estado

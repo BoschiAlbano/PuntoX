@@ -6,6 +6,8 @@ import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { registrarAuditoria } from "@/lib/auditoria/registrarAuditoria";
 import { notificarPasswordCambiadaPorAdmin } from "@/lib/notificaciones/seguridad";
 import { idDuenoDelTenant } from "@/lib/tenant/dueno";
+import { bloquearClave, configurarTimeoutLocks } from "@/lib/db/lock";
+import { claveAuthUsuario } from "@/lib/caja/autorizacionCaja";
 
 /**
  * GET /api/admin/tenants/[id]/usuarios
@@ -156,9 +158,15 @@ export async function PATCH(
 
     switch (action) {
       case "block": {
-        await prisma.usuario.update({
-          where: { Id: BigInt(usuarioId) },
-          data: { EstaBloqueado: true },
+        // Lock exclusivo de autorización del usuario (CAJA-001 T14): espera a sus
+        // escrituras de caja en curso y frena las nuevas hasta el commit.
+        await prisma.$transaction(async (tx) => {
+          await configurarTimeoutLocks(tx);
+          await bloquearClave(tx, claveAuthUsuario(tenantId, usuario.Id));
+          await tx.usuario.update({
+            where: { Id: usuario.Id },
+            data: { EstaBloqueado: true },
+          });
         });
         return NextResponse.json({
           success: true,
@@ -167,13 +175,17 @@ export async function PATCH(
       }
 
       case "unblock": {
-        await prisma.usuario.update({
-          where: { Id: BigInt(usuarioId) },
-          data: {
-            EstaBloqueado: false,
-            IntentosFallidos: 0,
-            FechaUltimoIntento: null,
-          },
+        await prisma.$transaction(async (tx) => {
+          await configurarTimeoutLocks(tx);
+          await bloquearClave(tx, claveAuthUsuario(tenantId, usuario.Id));
+          await tx.usuario.update({
+            where: { Id: usuario.Id },
+            data: {
+              EstaBloqueado: false,
+              IntentosFallidos: 0,
+              FechaUltimoIntento: null,
+            },
+          });
         });
         return NextResponse.json({
           success: true,

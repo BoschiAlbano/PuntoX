@@ -3,17 +3,34 @@ import { z } from "zod";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { verifyUserBranchAccess } from "@/lib/sucursal/verifyUserBranch";
-import { buscarCajaAbierta } from "@/lib/caja/buscarCajaAbierta";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
-import { PERMISSIONS, SET_PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import { SET_PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import type { Prisma } from "../../../../prisma/generated/prisma";
 
+/**
+ * Gastos de caja (SPEC-CAJA-001 T11).
+ *
+ * Alta, edición y baja siguen el contrato común de los writers de caja: dentro de la
+ * transacción, primero `configurarTimeoutLocks`, después `exigirCajaParaEscritura`
+ * (autorización compartida + lock exclusivo `caja:{tenant}:{sucursal}` + caja abierta
+ * re-resuelta) y recién ahí el reclamo condicional y las escrituras. Ninguna lectura
+ * previa a la transacción autoriza nada: solo sirve para saber qué sucursal bloquear.
+ */
+
 type Tx = Prisma.TransactionClient;
 
+/** Tiempo máximo de la transacción (mayor que el `lock_timeout` de 5 s, que corta primero). */
+const OPCIONES_TX = { timeout: 30_000 } as const;
+
+const MENSAJE_GASTO_CAMBIADO =
+  "El gasto ya fue modificado o eliminado, o su caja ya se cerró";
+
 /** Campo de `Caja` con el total de salidas de cada medio de pago. */
-const CAMPO_SALIDA_CAJA: Record<number, keyof Prisma.CajaUpdateInput> = {
+const CAMPO_SALIDA_CAJA: Record<number, keyof Prisma.CajaUpdateManyMutationInput> = {
   [TIPO_PAGO.EFECTIVO]: "TotalSalidaEfectivo",
   [TIPO_PAGO.TARJETA]: "TotalSalidaTarjeta",
   [TIPO_PAGO.CHEQUE]: "TotalSalidaCheque",
@@ -21,32 +38,55 @@ const CAMPO_SALIDA_CAJA: Record<number, keyof Prisma.CajaUpdateInput> = {
   [TIPO_PAGO.TRANSFERENCIA]: "TotalSalidaTransf",
 };
 
+type PagoGasto = { tipoPago: number; monto: number };
+
 /**
- * Arma el `data` del `caja.update` para los totales de salida. Si hay varios pagos del
- * mismo medio, se suman en un solo `increment`/`decrement` (no se pisan). Con un pago
- * por medio el resultado es el mismo de siempre.
+ * Junta los pagos por medio: dos líneas del mismo medio suman un solo monto, así cada
+ * medio actualiza su salida (Caja y DetalleCaja) una única vez. Redondea a centavos
+ * solo al sumar, para no arrastrar error de coma flotante.
  */
-function totalesSalidaCaja(
-  pagos: { tipoPago: number; monto: number }[],
-  operacion: "increment" | "decrement",
-): Prisma.CajaUpdateInput {
-  const acumulado = new Map<keyof Prisma.CajaUpdateInput, number>();
+function agruparPorMedio(pagos: PagoGasto[]): PagoGasto[] {
+  const porMedio = new Map<number, number>();
   for (const p of pagos) {
-    const campo = CAMPO_SALIDA_CAJA[p.tipoPago];
-    if (!campo) continue;
-    const previo = acumulado.get(campo);
-    // Redondeo a centavos solo al sumar, para no arrastrar error de coma flotante
-    acumulado.set(
-      campo,
+    const previo = porMedio.get(p.tipoPago);
+    porMedio.set(
+      p.tipoPago,
       previo === undefined ? p.monto : Math.round((previo + p.monto) * 100) / 100,
     );
   }
+  return Array.from(porMedio, ([tipoPago, monto]) => ({ tipoPago, monto }));
+}
 
+/** Arma el `data` del update de `Caja` con los totales de salida (un `increment`/`decrement` por medio). */
+function totalesSalidaCaja(
+  pagos: PagoGasto[],
+  operacion: "increment" | "decrement",
+): Prisma.CajaUpdateManyMutationInput {
   const data: Record<string, { increment: number } | { decrement: number }> = {};
-  for (const [campo, monto] of acumulado) {
-    data[campo] = operacion === "increment" ? { increment: monto } : { decrement: monto };
+  for (const p of agruparPorMedio(pagos)) {
+    const campo = CAMPO_SALIDA_CAJA[p.tipoPago];
+    if (!campo) continue;
+    data[campo] = operacion === "increment" ? { increment: p.monto } : { decrement: p.monto };
   }
-  return data as Prisma.CajaUpdateInput;
+  return data as Prisma.CajaUpdateManyMutationInput;
+}
+
+/**
+ * Aplica los totales de salida a la caja con `updateMany` condicionado a que siga
+ * abierta. Si afecta 0 filas la caja se cerró en el medio: 409 y rollback.
+ */
+async function actualizarSalidasCaja(
+  tx: Tx,
+  params: { cajaId: bigint; tenantId: bigint; data: Prisma.CajaUpdateManyMutationInput },
+) {
+  if (Object.keys(params.data).length === 0) return;
+  const res = await tx.caja.updateMany({
+    where: { Id: params.cajaId, TenantId: params.tenantId, FechaCierre: null },
+    data: params.data,
+  });
+  if (res.count === 0) {
+    throw createError.conflict("La caja ya fue cerrada: no se puede modificar el gasto");
+  }
 }
 
 /**
@@ -90,13 +130,46 @@ async function moverDetalleCaja(
   }
 }
 
+/** Mueve el `DetalleCaja` de todos los medios del gasto, una vez por medio. */
+async function moverDetalleDePagos(
+  tx: Tx,
+  params: {
+    cajaId: bigint;
+    tenantId: bigint;
+    pagos: PagoGasto[];
+    modo: "salida" | "reversa";
+  },
+) {
+  for (const p of agruparPorMedio(params.pagos)) {
+    await moverDetalleCaja(tx, {
+      cajaId: params.cajaId,
+      tenantId: params.tenantId,
+      tipoPago: p.tipoPago,
+      monto: p.monto,
+      modo: params.modo,
+    });
+  }
+}
+
+/** Medio de pago de una línea de gasto: 1..5, y sin cuenta corriente (ver nota). */
+const tipoPagoGastoSchema = z
+  .number()
+  .int("El medio de pago no es válido")
+  .min(1, "El medio de pago no es válido")
+  .max(5, "El medio de pago no es válido")
+  // CAJA-PAY-01: un gasto a cuenta corriente exige acreedor y contrato de deuda, que
+  // hoy no existen en gastos. Hasta definirlos no se acepta (y deuda no es salida de caja).
+  .refine((v) => v !== TIPO_PAGO.CUENTA_CORRIENTE, {
+    message: "Los gastos a cuenta corriente no están disponibles",
+  });
+
 export const createGastoSchema = z.object({
-  conceptoGastoId: z.number(),
+  conceptoGastoId: z.number().int().positive(),
   descripcion: z.string().min(1, "La descripción es requerida"),
   pagos: z
     .array(
       z.object({
-        tipoPago: z.number(),
+        tipoPago: tipoPagoGastoSchema,
         monto: z
           .number()
           .min(0.01)
@@ -106,9 +179,68 @@ export const createGastoSchema = z.object({
     .min(1, "Debe agregar al menos un pago"),
 });
 
+/** Id numérico positivo de un parámetro de URL, o null si no es válido. */
+function parsearId(valor: string | null): bigint | null {
+  if (!valor || !/^\d{1,18}$/.test(valor.trim())) return null;
+  const id = BigInt(valor.trim());
+  return id > BigInt(0) ? id : null;
+}
+
+/** `Number(v)` o null si el valor no existe (gastos históricos sin autor o sin sucursal). */
+function numeroONull(valor: bigint | null | undefined): number | null {
+  return valor === null || valor === undefined ? null : Number(valor);
+}
+
+/** Lee y valida el body JSON con el schema de gastos (antes de abrir la transacción). */
+async function leerBodyGasto(req: NextRequest) {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    throw createError.validation("El cuerpo de la solicitud no es un JSON válido");
+  }
+  return createGastoSchema.parse(body);
+}
+
+/** Verifica que el concepto exista en el comercio (se llama ya dentro de la transacción). */
+async function exigirConcepto(tx: Tx, tenantId: bigint, conceptoGastoId: number) {
+  const concepto = await tx.conceptoGastos.findFirst({
+    where: { Id: BigInt(conceptoGastoId), TenantId: tenantId, EstaEliminado: false },
+  });
+  if (!concepto) throw createError.notFound("Concepto de gasto no encontrado");
+}
+
+/**
+ * Lee el gasto a mutar solo para saber de qué sucursal es (la de su caja) y bloquearla.
+ * NO autoriza: la autorización, la caja y el estado se resuelven de nuevo dentro de la
+ * transacción. Devuelve null si no existe en el comercio, si está dado de baja o si el
+ * pedido trae una sucursal explícita distinta de la del gasto.
+ */
+async function ubicarGastoAMutar(
+  req: NextRequest,
+  tenantId: bigint,
+  gastoId: bigint,
+) {
+  const gasto = await prisma.gasto.findFirst({
+    where: { Id: gastoId, TenantId: tenantId, EstaEliminado: false },
+    select: { Id: true, CajaId: true, Caja: { select: { SucursalId: true } } },
+  });
+  if (!gasto) return null;
+
+  // Sucursal explícita en la URL (la pantalla la manda al editar): si no coincide con la
+  // del gasto, es un gasto ajeno a esa sucursal. La sucursal que se bloquea siempre es la del gasto.
+  const pedida = parsearId(req.nextUrl.searchParams.get("sucursalId"));
+  const sucursalDelGasto = gasto.Caja.SucursalId;
+  if (pedida !== null && sucursalDelGasto !== null && pedida !== sucursalDelGasto) {
+    return null;
+  }
+
+  return { gasto, sucursalDelGasto };
+}
+
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId, user } = await getAuthContext({
+    const { tenantId, sucursalId: sucursalHeader, user } = await getAuthContext({
       req,
       permission: GET_PERMISSIONS.CAJA,
     });
@@ -126,11 +258,32 @@ export async function GET(req: NextRequest) {
         { status: 400 },
       );
     }
+    const gastoIdBig = parsearId(gastoId);
+    if (gastoIdBig === null) {
+      return NextResponse.json({ error: "ID del gasto inválido" }, { status: 400 });
+    }
+
+    // Sucursal autorizada: la del pedido (verificada) o, si no viene, la del header
+    // `x-sucursal-id` que ya validó getAuthContext.
+    const sucursalParam = searchParams.get("sucursalId");
+    let sucursalId: bigint | null = null;
+    if (sucursalParam) {
+      const pedida = parsearId(sucursalParam);
+      if (pedida === null) throw createError.validation("La sucursal no es válida");
+      const access = await verifyUserBranchAccess(BigInt(tenantId), user.id, pedida);
+      sucursalId = access?.sucursal.Id ?? null;
+    } else if (sucursalHeader > 0) {
+      sucursalId = BigInt(sucursalHeader);
+    }
+    if (sucursalId === null) {
+      throw createError.validation("Indicá la sucursal del gasto");
+    }
 
     const gasto = await prisma.gasto.findFirst({
       where: {
-        Id: BigInt(gastoId),
+        Id: gastoIdBig,
         TenantId: BigInt(tenantId),
+        SucursalId: sucursalId,
         EstaEliminado: false,
       },
       include: {
@@ -147,6 +300,10 @@ export async function GET(req: NextRequest) {
             FechaCierre: true,
             MontoInicial: true,
           },
+        },
+        // Autor del gasto: null en los históricos (nunca se completó con backfill)
+        Usuario: {
+          select: { Id: true, Nombre: true },
         },
       },
     });
@@ -165,6 +322,11 @@ export async function GET(req: NextRequest) {
         CajaId: Number(gasto.CajaId),
         ConceptoGastoId: Number(gasto.ConceptoGastoId),
         TenantId: Number(gasto.TenantId),
+        SucursalId: numeroONull(gasto.SucursalId),
+        UsuarioId: numeroONull(gasto.UsuarioId),
+        Usuario: gasto.Usuario
+          ? { Id: Number(gasto.Usuario.Id), Nombre: gasto.Usuario.Nombre }
+          : null,
         FormaPago: gasto.FormaPago.map((p) => ({
           ...p,
           Id: Number(p.Id),
@@ -189,7 +351,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId, user } = await getAuthContext({
+    const { tenantId, usuarioId, sucursalId: sucursalHeader, user } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CAJA,
     });
@@ -198,80 +360,43 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No autenticado" }, { status: 401 });
     }
 
-    const usuario = await prisma.usuario.findFirst({
-      where: { AuthUserId: user.id, EstaEliminado: false },
-      select: { Id: true },
-    });
-
-    if (!usuario) {
-      return NextResponse.json(
-        { error: "Usuario no encontrado" },
-        { status: 401 },
-      );
+    // Sucursal del gasto: la del pedido o, si no viene, la del header. No autoriza
+    // nada: el acceso y la caja se resuelven dentro de la transacción.
+    const sucursalId =
+      parsearId(req.nextUrl.searchParams.get("sucursalId")) ??
+      (sucursalHeader > 0 ? BigInt(sucursalHeader) : null);
+    if (sucursalId === null) {
+      throw createError.validation("Indicá la sucursal del gasto");
     }
 
-    const sucursalIdParam = req.nextUrl.searchParams.get("sucursalId");
-
-    let sucursalId: bigint | null = null;
-
-    if (sucursalIdParam) {
-      const access = await verifyUserBranchAccess(
-        BigInt(tenantId),
-        user.id,
-        sucursalIdParam,
-      );
-      if (access) {
-        sucursalId = access.sucursal.Id;
-      }
-    }
-
-    // Caja abierta del usuario en la sucursal del gasto (D8). Sin sucursal no
-    // hay caja que buscar: responde el mismo mensaje de siempre.
-    const cajaAbierta = sucursalId
-      ? await buscarCajaAbierta({
-          tenantId: BigInt(tenantId),
-          usuarioId: usuario.Id,
-          sucursalId,
-        })
-      : null;
-
-    if (!cajaAbierta) {
-      return NextResponse.json(
-        { error: "No tienes una caja abierta en esta sucursal" },
-        { status: 400 },
-      );
-    }
-
-    const body = await req.json();
-    const data = createGastoSchema.parse(body);
+    const data = await leerBodyGasto(req);
 
     // Calcular monto total
-    const montoTotal = data.pagos.reduce((acc, p) => acc + p.monto, 0);
+    const montoTotal =
+      Math.round(data.pagos.reduce((acc, p) => acc + p.monto, 0) * 100) / 100;
 
-    // Verificar concepto
-    const concepto = await prisma.conceptoGastos.findFirst({
-      where: {
-        Id: BigInt(data.conceptoGastoId),
-        TenantId: BigInt(tenantId),
-        EstaEliminado: false,
-      },
-    });
+    const tenant = BigInt(tenantId);
 
-    if (!concepto) {
-      return NextResponse.json(
-        { error: "Concepto de gasto no encontrado" },
-        { status: 404 },
-      );
-    }
-
-    // Transacción para consistencia
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Crear Gasto
+      await configurarTimeoutLocks(tx);
+
+      // Autorización + lock de sucursal + caja abierta (de cualquier usuario si es COMPARTIDA)
+      const sesion = await exigirCajaParaEscritura(
+        tx,
+        { tenantId: tenant, usuarioId: BigInt(usuarioId), sucursalId },
+        { permisoDominio: SET_PERMISSIONS.CAJA },
+      );
+      const cajaId = sesion.caja.Id;
+
+      await exigirConcepto(tx, tenant, data.conceptoGastoId);
+
+      // 1. Crear Gasto. El autor sale de la sesión, nunca del body.
       const nuevoGasto = await tx.gasto.create({
         data: {
-          TenantId: BigInt(tenantId),
+          TenantId: tenant,
           SucursalId: sucursalId,
-          CajaId: cajaAbierta.Id,
+          CajaId: cajaId,
+          UsuarioId: BigInt(usuarioId),
           ConceptoGastoId: BigInt(data.conceptoGastoId),
           Fecha: new Date(),
           Descripcion: data.descripcion,
@@ -283,7 +408,7 @@ export async function POST(req: NextRequest) {
       // 2. Crear Formas de Pago asociadas al Gasto
       await tx.formaPago.createMany({
         data: data.pagos.map((p) => ({
-          TenantId: BigInt(tenantId),
+          TenantId: tenant,
           GastoId: nuevoGasto.Id,
           TipoPago: p.tipoPago,
           Monto: p.monto,
@@ -291,29 +416,23 @@ export async function POST(req: NextRequest) {
         })),
       });
 
-      // 3. Actualizar totales de la CAJA (Salidas)
-      const updates = totalesSalidaCaja(data.pagos, "increment");
-
-      if (Object.keys(updates).length > 0) {
-        await tx.caja.update({
-          where: { Id: cajaAbierta.Id },
-          data: updates,
-        });
-      }
+      // 3. Actualizar totales de la CAJA (Salidas), condicionado a que siga abierta
+      await actualizarSalidasCaja(tx, {
+        cajaId,
+        tenantId: tenant,
+        data: totalesSalidaCaja(data.pagos, "increment"),
+      });
 
       // 4. Detalle de caja por medio de pago (salida = monto negativo)
-      for (const p of data.pagos) {
-        await moverDetalleCaja(tx, {
-          cajaId: cajaAbierta.Id,
-          tenantId: BigInt(tenantId),
-          tipoPago: p.tipoPago,
-          monto: p.monto,
-          modo: "salida",
-        });
-      }
+      await moverDetalleDePagos(tx, {
+        cajaId,
+        tenantId: tenant,
+        pagos: data.pagos,
+        modo: "salida",
+      });
 
       return nuevoGasto;
-    });
+    }, OPCIONES_TX);
 
     return NextResponse.json({
       gasto: {
@@ -322,6 +441,7 @@ export async function POST(req: NextRequest) {
         CajaId: Number(result.CajaId),
         ConceptoGastoId: Number(result.ConceptoGastoId),
         TenantId: Number(result.TenantId),
+        UsuarioId: numeroONull(result.UsuarioId),
       },
     });
   } catch (error) {
@@ -337,7 +457,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const { tenantId, user } = await getAuthContext({
+    const { tenantId, usuarioId, user } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CAJA,
     });
@@ -346,92 +466,94 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "No autenticado" }, { status: 401 });
     }
 
-    const searchParams = req.nextUrl.searchParams;
-    const gastoId = searchParams.get("id");
-
-    if (!gastoId) {
+    const gastoIdParam = req.nextUrl.searchParams.get("id");
+    if (!gastoIdParam) {
       return NextResponse.json(
         { error: "ID del gasto es requerido" },
         { status: 400 },
       );
     }
+    const gastoId = parsearId(gastoIdParam);
+    if (gastoId === null) {
+      return NextResponse.json({ error: "ID del gasto inválido" }, { status: 400 });
+    }
 
-    // Buscar el gasto (404 y caja cerrada); los pagos a revertir se leen dentro de la transacción
-    const gasto = await prisma.gasto.findFirst({
-      where: {
-        Id: BigInt(gastoId),
-        TenantId: BigInt(tenantId),
-        EstaEliminado: false,
-      },
-      include: {
-        Caja: true, // Para verificar estado de la caja si es necesario
-      },
-    });
+    const tenant = BigInt(tenantId);
 
-    if (!gasto) {
+    // Solo para saber qué sucursal bloquear (la de la caja del gasto); no autoriza.
+    const ubicado = await ubicarGastoAMutar(req, tenant, gastoId);
+    if (!ubicado) {
       return NextResponse.json(
         { error: "Gasto no encontrado" },
         { status: 404 },
       );
     }
-
-    // Opcional: Validar si la caja está cerrada.
-    // Si la caja ya está cerrada, quizás no deberíamos permitir eliminar el gasto
-    // porque alteraría los totales de un cierre pasado.
-    if (gasto.Caja.FechaCierre) {
-      return NextResponse.json(
-        { error: "No se puede eliminar un gasto de una caja cerrada" },
-        { status: 400 },
+    if (ubicado.sucursalDelGasto === null) {
+      throw createError.conflict(
+        "El gasto pertenece a una caja sin sucursal asignada: no se puede eliminar",
       );
     }
+    const sucursalId = ubicado.sucursalDelGasto;
 
     await prisma.$transaction(async (tx) => {
-      // 0. Reclamar la baja: primera escritura, condicional. Si otro DELETE/PUT ya
-      // tocó el gasto, no hay filas y no se revierte nada (evita descontar dos veces).
+      await configurarTimeoutLocks(tx);
+
+      const sesion = await exigirCajaParaEscritura(
+        tx,
+        { tenantId: tenant, usuarioId: BigInt(usuarioId), sucursalId },
+        { permisoDominio: SET_PERMISSIONS.CAJA },
+      );
+      const cajaId = sesion.caja.Id;
+
+      // El gasto tiene que ser de la caja abierta de su sucursal; si no, su caja ya cerró.
+      if (ubicado.gasto.CajaId !== cajaId) {
+        throw createError.conflict("No se puede eliminar un gasto de una caja cerrada");
+      }
+
+      // 0. Reclamar la baja: primera escritura, condicional (gasto vigente y de la caja
+      // abierta). Si otro DELETE/PUT ya lo tocó, o la caja cerró, no hay filas y no se
+      // revierte nada (evita descontar dos veces).
       const reclamo = await tx.gasto.updateMany({
-        where: { Id: gasto.Id, TenantId: BigInt(tenantId), EstaEliminado: false },
+        where: {
+          Id: gastoId,
+          TenantId: tenant,
+          EstaEliminado: false,
+          CajaId: cajaId,
+          Caja: { FechaCierre: null },
+        },
         data: { EstaEliminado: true },
       });
       if (reclamo.count === 0) {
-        throw createError.conflict("El gasto ya fue modificado o eliminado");
+        throw createError.conflict(MENSAJE_GASTO_CAMBIADO);
       }
 
       // Pagos vigentes leídos ya con el gasto reclamado (un PUT concurrente pudo cambiarlos)
       const pagos = await tx.formaPago.findMany({
-        where: { GastoId: gasto.Id, TenantId: BigInt(tenantId), EstaEliminado: false },
+        where: { GastoId: gastoId, TenantId: tenant, EstaEliminado: false },
+      });
+      const pagosGasto = pagos.map((p) => ({ tipoPago: p.TipoPago, monto: Number(p.Monto) }));
+
+      // 1. Revertir totales de la CAJA: como se elimina el gasto, la salida disminuye.
+      await actualizarSalidasCaja(tx, {
+        cajaId,
+        tenantId: tenant,
+        data: totalesSalidaCaja(pagosGasto, "decrement"),
       });
 
-      // 1. Revertir totales de la CAJA -> RESTAR lo que se había sumado a salida
-      // Como estamos eliminando el gasto, la "Salida" disminuye, por lo tanto "decrement".
-      const updates = totalesSalidaCaja(
-        pagos.map((p) => ({ tipoPago: p.TipoPago, monto: Number(p.Monto) })),
-        "decrement",
-      );
-
-      if (Object.keys(updates).length > 0) {
-        await tx.caja.update({
-          where: { Id: gasto.CajaId },
-          data: updates,
-        });
-      }
-
       // 2. Revertir el detalle de caja por medio de pago
-      for (const p of pagos) {
-        await moverDetalleCaja(tx, {
-          cajaId: gasto.CajaId,
-          tenantId: BigInt(tenantId),
-          tipoPago: p.TipoPago,
-          monto: Number(p.Monto),
-          modo: "reversa",
-        });
-      }
+      await moverDetalleDePagos(tx, {
+        cajaId,
+        tenantId: tenant,
+        pagos: pagosGasto,
+        modo: "reversa",
+      });
 
       // 3. Soft Delete FormaPago (el gasto ya quedó eliminado con el reclamo)
       await tx.formaPago.updateMany({
-        where: { GastoId: gasto.Id },
+        where: { GastoId: gastoId, TenantId: tenant, EstaEliminado: false },
         data: { EstaEliminado: true },
       });
-    });
+    }, OPCIONES_TX);
 
     return NextResponse.json({ message: "Gasto eliminado correctamente" });
   } catch (error) {
@@ -441,7 +563,7 @@ export async function DELETE(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
-    const { tenantId, user } = await getAuthContext({
+    const { tenantId, usuarioId, user } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.CAJA,
     });
@@ -450,73 +572,65 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "No autenticado" }, { status: 401 });
     }
 
-    const searchParams = req.nextUrl.searchParams;
-    const gastoId = searchParams.get("id");
-
-    if (!gastoId) {
+    const gastoIdParam = req.nextUrl.searchParams.get("id");
+    if (!gastoIdParam) {
       return NextResponse.json(
         { error: "ID del gasto es requerido" },
         { status: 400 },
       );
     }
+    const gastoId = parsearId(gastoIdParam);
+    if (gastoId === null) {
+      return NextResponse.json({ error: "ID del gasto inválido" }, { status: 400 });
+    }
 
-    const body = await req.json();
-    const data = createGastoSchema.parse(body); // Reusing create schema as structure is same
+    const data = await leerBodyGasto(req); // Mismo schema que el alta: la estructura es igual
 
-    // Buscar el gasto existente
-    const gastoExistente = await prisma.gasto.findFirst({
-      where: {
-        Id: BigInt(gastoId),
-        TenantId: BigInt(tenantId),
-        EstaEliminado: false,
-      },
-      include: {
-        Caja: true,
-      },
-    });
+    const tenant = BigInt(tenantId);
 
-    if (!gastoExistente) {
+    // Solo para saber qué sucursal bloquear (la de la caja del gasto); no autoriza.
+    const ubicado = await ubicarGastoAMutar(req, tenant, gastoId);
+    if (!ubicado) {
       return NextResponse.json(
         { error: "Gasto no encontrado" },
         { status: 404 },
       );
     }
-
-    if (gastoExistente.Caja.FechaCierre) {
-      return NextResponse.json(
-        { error: "No se puede modificar un gasto de una caja cerrada" },
-        { status: 400 },
+    if (ubicado.sucursalDelGasto === null) {
+      throw createError.conflict(
+        "El gasto pertenece a una caja sin sucursal asignada: no se puede modificar",
       );
     }
+    const sucursalId = ubicado.sucursalDelGasto;
 
-    const montoTotal = data.pagos.reduce((acc, p) => acc + p.monto, 0);
-
-    // Verificar concepto
-    const concepto = await prisma.conceptoGastos.findFirst({
-      where: {
-        Id: BigInt(data.conceptoGastoId),
-        TenantId: BigInt(tenantId),
-        EstaEliminado: false,
-      },
-    });
-
-    if (!concepto) {
-      return NextResponse.json(
-        { error: "Concepto de gasto no encontrado" },
-        { status: 404 },
-      );
-    }
+    const montoTotal =
+      Math.round(data.pagos.reduce((acc, p) => acc + p.monto, 0) * 100) / 100;
 
     const result = await prisma.$transaction(async (tx) => {
-      // 0. Reclamar el gasto: primera escritura, condicional (EstaEliminado = false).
-      // Ya aplica los datos nuevos del gasto; si otro DELETE/PUT lo tocó antes, no hay
-      // filas y se corta con 409 sin tocar la caja. Mientras dura la transacción la fila
-      // queda bloqueada, así que un PUT/DELETE concurrente espera y ve el resultado ya confirmado.
+      await configurarTimeoutLocks(tx);
+
+      const sesion = await exigirCajaParaEscritura(
+        tx,
+        { tenantId: tenant, usuarioId: BigInt(usuarioId), sucursalId },
+        { permisoDominio: SET_PERMISSIONS.CAJA },
+      );
+      const cajaId = sesion.caja.Id;
+
+      // El gasto tiene que ser de la caja abierta de su sucursal; si no, su caja ya cerró.
+      if (ubicado.gasto.CajaId !== cajaId) {
+        throw createError.conflict("No se puede modificar un gasto de una caja cerrada");
+      }
+
+      // 0. Reclamar el gasto: primera escritura, condicional (vigente y de la caja
+      // abierta). Ya aplica los datos nuevos; si otro DELETE/PUT lo tocó antes o la caja
+      // cerró, no hay filas y se corta con 409 sin tocar la caja. El autor no cambia.
       const reclamo = await tx.gasto.updateMany({
         where: {
-          Id: gastoExistente.Id,
-          TenantId: BigInt(tenantId),
+          Id: gastoId,
+          TenantId: tenant,
           EstaEliminado: false,
+          CajaId: cajaId,
+          Caja: { FechaCierre: null },
         },
         data: {
           ConceptoGastoId: BigInt(data.conceptoGastoId),
@@ -526,58 +640,49 @@ export async function PUT(req: NextRequest) {
         },
       });
       if (reclamo.count === 0) {
-        throw createError.conflict("El gasto ya fue modificado o eliminado");
+        throw createError.conflict(MENSAJE_GASTO_CAMBIADO);
       }
 
-      // Pagos anteriores vigentes, leídos con el gasto ya reclamado (no el dato previo a la transacción)
-      const pagosAnteriores = await tx.formaPago.findMany({
-        where: {
-          GastoId: gastoExistente.Id,
-          TenantId: BigInt(tenantId),
-          EstaEliminado: false,
-        },
+      // El concepto nuevo tiene que existir en el comercio (si no, rollback del reclamo)
+      await exigirConcepto(tx, tenant, data.conceptoGastoId);
+
+      // Pagos anteriores vigentes, leídos con el gasto ya reclamado
+      const pagosAnteriores = (
+        await tx.formaPago.findMany({
+          where: { GastoId: gastoId, TenantId: tenant, EstaEliminado: false },
+        })
+      ).map((p) => ({ tipoPago: p.TipoPago, monto: Number(p.Monto) }));
+
+      // 1. Revertir impacto de pagos ANTERIORES en la caja (eran salidas: DECREMENTAR)
+      await actualizarSalidasCaja(tx, {
+        cajaId,
+        tenantId: tenant,
+        data: totalesSalidaCaja(pagosAnteriores, "decrement"),
       });
 
-      // 1. Revertir impacto de pagos ANTERIORES en la caja (Restar lo sumado)
-      // Como eran salidas, "revertir" significa DECREMENTAR la salida.
-      const reverseUpdates = totalesSalidaCaja(
-        pagosAnteriores.map((p) => ({ tipoPago: p.TipoPago, monto: Number(p.Monto) })),
-        "decrement",
-      );
-
-      if (Object.keys(reverseUpdates).length > 0) {
-        await tx.caja.update({
-          where: { Id: gastoExistente.CajaId },
-          data: reverseUpdates,
-        });
-      }
-
       // 1b. Revertir el detalle de caja de los pagos anteriores
-      for (const p of pagosAnteriores) {
-        await moverDetalleCaja(tx, {
-          cajaId: gastoExistente.CajaId,
-          tenantId: BigInt(tenantId),
-          tipoPago: p.TipoPago,
-          monto: Number(p.Monto),
-          modo: "reversa",
-        });
-      }
+      await moverDetalleDePagos(tx, {
+        cajaId,
+        tenantId: tenant,
+        pagos: pagosAnteriores,
+        modo: "reversa",
+      });
 
       // 2. Eliminar (soft delete) las formas de pago anteriores
       await tx.formaPago.updateMany({
-        where: { GastoId: gastoExistente.Id },
+        where: { GastoId: gastoId, TenantId: tenant, EstaEliminado: false },
         data: { EstaEliminado: true },
       });
 
       // 3. Gasto ya actualizado en el reclamo (paso 0): se relee para devolverlo
       const gastoActualizado = await tx.gasto.findFirstOrThrow({
-        where: { Id: gastoExistente.Id, TenantId: BigInt(tenantId) },
+        where: { Id: gastoId, TenantId: tenant },
       });
 
       // 4. Crear NUEVAS Formas de Pago
       await tx.formaPago.createMany({
         data: data.pagos.map((p) => ({
-          TenantId: BigInt(tenantId),
+          TenantId: tenant,
           GastoId: gastoActualizado.Id,
           TipoPago: p.tipoPago,
           Monto: p.monto,
@@ -585,29 +690,23 @@ export async function PUT(req: NextRequest) {
         })),
       });
 
-      // 5. Aplicar impacto de NUEVOS pagos en la caja (Sumar a salida)
-      const forwardUpdates = totalesSalidaCaja(data.pagos, "increment");
-
-      if (Object.keys(forwardUpdates).length > 0) {
-        await tx.caja.update({
-          where: { Id: gastoExistente.CajaId }, // La caja no cambia
-          data: forwardUpdates,
-        });
-      }
+      // 5. Aplicar impacto de NUEVOS pagos en la caja (sumar a salida). La caja no cambia.
+      await actualizarSalidasCaja(tx, {
+        cajaId,
+        tenantId: tenant,
+        data: totalesSalidaCaja(data.pagos, "increment"),
+      });
 
       // 6. Detalle de caja de los NUEVOS pagos (salida = monto negativo)
-      for (const p of data.pagos) {
-        await moverDetalleCaja(tx, {
-          cajaId: gastoExistente.CajaId,
-          tenantId: BigInt(tenantId),
-          tipoPago: p.tipoPago,
-          monto: p.monto,
-          modo: "salida",
-        });
-      }
+      await moverDetalleDePagos(tx, {
+        cajaId,
+        tenantId: tenant,
+        pagos: data.pagos,
+        modo: "salida",
+      });
 
       return gastoActualizado;
-    });
+    }, OPCIONES_TX);
 
     return NextResponse.json({
       gasto: {
@@ -616,6 +715,7 @@ export async function PUT(req: NextRequest) {
         CajaId: Number(result.CajaId),
         ConceptoGastoId: Number(result.ConceptoGastoId),
         TenantId: Number(result.TenantId),
+        UsuarioId: numeroONull(result.UsuarioId),
       },
       message: "Gasto actualizado correctamente",
     });

@@ -14,14 +14,15 @@ import {
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
 import { assertCodigosLibres } from "@/lib/productos/codigos";
-import { createError } from "@/lib/errors/types";
+import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
+import { comprometido } from "@/lib/stock/disponible";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
 import { fotoDefault } from "@/utilities/fotoDefault";
 import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { resolveStockNotifications } from "@/lib/services/notificaciones";
 import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/features";
 import { guardarEnCacheSiCorresponde } from "@/lib/services/imagenProductoCache";
-import { ImagenCacheFuente } from "../../../../prisma/generated/prisma";
+import { ImagenCacheFuente, type Prisma } from "../../../../prisma/generated/prisma";
 import { optimizeImageToWebp } from "@/lib/utils/imageOptimizer";
 
 export async function GET(req: NextRequest) {
@@ -116,7 +117,7 @@ export async function GET(req: NextRequest) {
           Rubro: { select: { Descripcion: true } },
           Precios: { select: { ListaPrecioId: true, PorcentajeGanancia: true, PrecioFinal: true, ListaPrecio: { select: { Nombre: true } } } },
           PromocionesCantidad: { select: { Id: true, Cantidad: true, DescuentoPorcentaje: true, EstaActiva: true } },
-          ArticuloStock: { where: { SucursalId: BigInt(sucursalId) }, take: 1, select: { Stock: true, StockMinimo: true, Sucursal: { select: { Nombre: true } } } },
+          ArticuloStock: { where: { SucursalId: BigInt(sucursalId) }, take: 1, select: { Stock: true, CantidadReservada: true, StockMinimo: true, Sucursal: { select: { Nombre: true } } } },
           ArticulosCombo: {
             select: {
               CantidadRequerida: true,
@@ -190,6 +191,7 @@ export async function GET(req: NextRequest) {
           take: 1,
           select: {
             Stock: true,
+            CantidadReservada: true,
             StockMinimo: true,
             Sucursal: {
               select: {
@@ -269,6 +271,11 @@ export async function GET(req: NextRequest) {
 
         // Stock logic (StockMinimo: sucursal o valor global)
         Stock: stockCalculado,
+        // Reservado por pedidos B2B en esta sucursal (SPEC-PROV-005); en un combo no aplica
+        CantidadReservada:
+          producto.EsCombo || !stockSucursal
+            ? 0
+            : Number(stockSucursal.CantidadReservada ?? 0),
         StockMinimo:
           stockSucursal?.StockMinimo != null
             ? Number(stockSucursal.StockMinimo)
@@ -514,6 +521,55 @@ export async function POST(req: NextRequest) {
   }
 }
 
+/**
+ * D15 (SPEC-PROV-005, PD7): al bajar el stock de una sucursal por debajo de lo
+ * reservado por pedidos, avisa y pide confirmación. Sin `confirmarBajoComprometido`
+ * lanza 400 `STOCK_BAJO_COMPROMETIDO` con `details.reservado`; con la confirmación
+ * los pedidos conservan su reserva (el disponible queda negativo). Solo molesta si
+ * el stock baja: tocar otros campos con el stock ya por debajo no vuelve a preguntar.
+ * Corre dentro de la transacción y antes de escribir, así no queda nada a medias.
+ */
+async function controlarStockBajoComprometido(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantId: bigint;
+    sucursalId: bigint;
+    articuloId: number;
+    stockNuevo: number;
+    /** `null` si el stock llega absoluto (sin `StockAnterior`). */
+    delta: number | null;
+    confirmado: boolean;
+  },
+): Promise<void> {
+  const mapa = await comprometido(tx, {
+    tenantId: params.tenantId,
+    sucursalId: params.sucursalId,
+    articuloIds: [params.articuloId],
+  });
+  const reservado = mapa.get(params.articuloId) ?? 0;
+  if (reservado <= 0) return; // sin reservas, nunca pregunta
+
+  const fila = await tx.articuloStock.findFirst({
+    where: {
+      ArticuloId: BigInt(params.articuloId),
+      SucursalId: params.sucursalId,
+      TenantId: params.tenantId,
+    },
+    select: { Stock: true },
+  });
+  const actual = Number(fila?.Stock ?? 0);
+  const nuevo = params.delta === null ? params.stockNuevo : actual + params.delta;
+  if (nuevo >= reservado || nuevo >= actual || params.confirmado) return;
+
+  const cuantas = reservado === 1 ? "1 reservada" : `${reservado} reservadas`;
+  throw new AppErrorClass(
+    ErrorCode.STOCK_BAJO_COMPROMETIDO,
+    `Hay ${cuantas} para pedidos: el stock quedaría por debajo`,
+    400,
+    { reservado },
+  );
+}
+
 export async function PATCH(req: NextRequest) {
   try {
     const { tenantId, sucursalId, isSuperAdmin, usuarioId } = await getAuthContext({
@@ -523,6 +579,8 @@ export async function PATCH(req: NextRequest) {
 
     const body = await req.json();
     const validarProducto = updateProductoSchema.parse(body);
+    // D15: el cliente confirma que el stock quede por debajo de lo reservado
+    const confirmarBajoComprometido = body?.confirmarBajoComprometido === true;
     // Marca, rubro, unidad, listas y componentes tienen que ser de este comercio
     await assertReferenciasDelTenant(tenantId, {
       marcaId: validarProducto.MarcaId,
@@ -579,6 +637,21 @@ export async function PATCH(req: NextRequest) {
     const producto = await prisma.$transaction(async (tx) => {
       // Si la transacción se reintenta, no arrastramos un path de la corrida anterior
       fotoViejaABorrar = null;
+
+      // D15: antes de escribir nada, si el stock baja por debajo de lo reservado
+      if (sucursalId && validarProducto.Stock !== undefined) {
+        await controlarStockBajoComprometido(tx, {
+          tenantId: tenantIdBigInt,
+          sucursalId: BigInt(sucursalId),
+          articuloId: Number(validarProducto.Id),
+          stockNuevo: validarProducto.Stock,
+          delta:
+            validarProducto.StockAnterior !== undefined
+              ? Math.round((validarProducto.Stock - validarProducto.StockAnterior) * 1000) / 1000
+              : null,
+          confirmado: confirmarBajoComprometido,
+        });
+      }
       // 1. Update PreciosLista (Only if provided)
       if (validarProducto.PreciosLista && validarProducto.PreciosLista.length > 0) {
         // Eliminar precios anteriores (podrías hacer upsert, pero recrear es más fácil si envían todo)

@@ -4,11 +4,8 @@ import { assertReferenciasDelTenant } from "@/lib/tenant/pertenencia";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import {
-  PERMISSIONS,
   GET_PERMISSIONS,
   SET_PERMISSIONS,
-  TIPO_COMPROBANTE_VENTA,
-  TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
 import {
   parsePaginationParams,
@@ -21,12 +18,21 @@ import {
   updateClienteSchema,
 } from "@/lib/validations/cliente.schema";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
+import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
+import {
+  ClienteInvalidoError,
+  MENSAJE_PLAZO_CONSUMIDOR_FINAL,
+  MENSAJE_PLAZO_SIN_CTA_CTE,
+  crearCliente,
+} from "@/lib/clientes/crearCliente";
+import { estadoDeClientes, hoyArgentina } from "@/lib/cuentaCorriente";
 import { Prisma } from "../../../../prisma/generated/prisma";
+
 
 // GET: Listar clientes
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const { tenantId, tipoComercio } = await getAuthContext({
       req,
       permission: GET_PERMISSIONS.CLIENTES,
     });
@@ -107,6 +113,7 @@ export async function GET(req: NextRequest) {
               TieneLimiteCompra: true,
               MontoMaximoCtaCte: true,
               ListaPrecioId: true,
+              DiasPlazoPago: true,
               CondicionIva: {
                 select: {
                   Id: true,
@@ -124,47 +131,31 @@ export async function GET(req: NextRequest) {
 
     const clienteIds = clientes.map((c) => c.Id);
 
-    const [ventasCtaCte, pagosCtaCte] = await Promise.all([
-      prisma.formaPago.findMany({
-        where: {
-          TenantId: BigInt(tenantId),
-          TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
-          Comprobante: { EstaEliminado: false },
-          FormaPago_CtaCte: { ClienteId: { in: clienteIds } },
-        },
-        select: {
-          Monto: true,
-          FormaPago_CtaCte: { select: { ClienteId: true } },
-        },
-      }),
-      prisma.comprobante.findMany({
-        where: {
-          TenantId: BigInt(tenantId),
-          EstaEliminado: false,
-          TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
-          Comprobante_CuentaCorriente: { ClienteId: { in: clienteIds } },
-        },
-        select: {
-          Total: true,
-          Comprobante_CuentaCorriente: { select: { ClienteId: true } },
-        },
-      }),
-    ]);
+    // Saldo, vencido y días de atraso: un solo cálculo (SPEC-CTA-001, R1)
+    const estados = await estadoDeClientes(
+      prisma,
+      BigInt(tenantId),
+      clienteIds,
+      hoyArgentina(),
+    );
 
-    const deudaMap = new Map<string, number>();
-    for (const fp of ventasCtaCte) {
-      const clienteId = fp.FormaPago_CtaCte?.ClienteId?.toString();
-      if (!clienteId) continue;
-      deudaMap.set(
-        clienteId,
-        (deudaMap.get(clienteId) ?? 0) + Number(fp.Monto),
-      );
-    }
-    const pagosMap = new Map<string, number>();
-    for (const p of pagosCtaCte) {
-      const clienteId = p.Comprobante_CuentaCorriente?.ClienteId?.toString();
-      if (!clienteId) continue;
-      pagosMap.set(clienteId, (pagosMap.get(clienteId) ?? 0) + Number(p.Total));
+    // Vínculo con PuntoX (SPEC-PROV-003): solo proveedores, una consulta por lote
+    const vinculoPorCliente = new Map<string, { id: number; estado: string }>();
+    if (tipoComercio === "PROVEEDOR" && clienteIds.length > 0) {
+      const vinculos = await prisma.vinculoComercial.findMany({
+        where: {
+          ProveedorTenantId: BigInt(tenantId),
+          PersonaClienteId: { in: clienteIds },
+        },
+        select: { Id: true, Estado: true, PersonaClienteId: true },
+      });
+      for (const v of vinculos) {
+        if (v.PersonaClienteId === null) continue;
+        vinculoPorCliente.set(v.PersonaClienteId.toString(), {
+          id: Number(v.Id),
+          estado: v.Estado,
+        });
+      }
     }
 
     const formattedClientes = clientes.map((c) => ({
@@ -179,12 +170,13 @@ export async function GET(req: NextRequest) {
       EstaEliminado: c.EstaEliminado,
       Localidad: c.Localidad,
       Persona_Cliente: c.Persona_Cliente,
-      SaldoCtaCte: parseFloat(
-        (
-          (deudaMap.get(c.Id.toString()) ?? 0) -
-          (pagosMap.get(c.Id.toString()) ?? 0)
-        ).toFixed(2),
-      ),
+      SaldoCtaCte: estados.get(c.Id.toString())?.saldo ?? 0,
+      VencidoCtaCte: estados.get(c.Id.toString())?.vencido ?? 0,
+      DiasAtrasoCtaCte: estados.get(c.Id.toString())?.diasAtraso ?? 0,
+      // Las tiendas no ven este campo: su respuesta queda como siempre
+      ...(tipoComercio === "PROVEEDOR" && {
+        VinculoPuntoX: vinculoPorCliente.get(c.Id.toString()) ?? null,
+      }),
     }));
 
     const paginatedResponse = createPaginationResponse(
@@ -220,199 +212,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const data = parsed.data;
-
-    // La lista de precios tiene que ser de este comercio
-    await assertReferenciasDelTenant(tenantId, {
-      listaPrecioIds: data.ListaPrecioId ? [data.ListaPrecioId] : [],
-    });
-
-    // Validar localidad
-    const localidadIdNumber = Number(data.LocalidadId);
-    if (!Number.isInteger(localidadIdNumber)) {
-      return NextResponse.json(
-        { error: "Localidad inválida" },
-        { status: 400 },
-      );
+    try {
+      const cliente = await crearCliente(prisma, tenantId, parsed.data);
+      return NextResponse.json({ cliente }, { status: 201 });
+    } catch (error) {
+      // Datos del alta que no sirven: misma respuesta de siempre ({ error }, 400)
+      if (error instanceof ClienteInvalidoError) {
+        return NextResponse.json(
+          { error: error.message },
+          { status: error.status },
+        );
+      }
+      throw error;
     }
-
-    const localidadValida = await prisma.localidad.findFirst({
-      where: {
-        Id: BigInt(localidadIdNumber),
-        EstaEliminado: false,
-      },
-    });
-
-    if (!localidadValida) {
-      return NextResponse.json(
-        { error: "Localidad no válida" },
-        { status: 400 },
-      );
-    }
-
-    // Validar condición IVA
-    const condicionIvaIdNumber = Number(data.CondicionIvaId);
-    if (!Number.isInteger(condicionIvaIdNumber)) {
-      return NextResponse.json(
-        { error: "Condición IVA inválida" },
-        { status: 400 },
-      );
-    }
-
-    const condicionIvaValida = await prisma.condicionIva.findFirst({
-      where: {
-        Id: BigInt(condicionIvaIdNumber),
-        EstaEliminado: false,
-      },
-    });
-
-    if (!condicionIvaValida) {
-      return NextResponse.json(
-        { error: "Condición IVA no válida" },
-        { status: 400 },
-      );
-    }
-
-    // Validar email único
-    const mailNormalized = data.Mail.trim().toLowerCase();
-    const existingPersona = await prisma.persona.findFirst({
-      where: {
-        Mail: mailNormalized,
-        TenantId: tenantId,
-        EstaEliminado: false,
-      },
-    });
-
-    if (existingPersona) {
-      return NextResponse.json(
-        { error: "El correo ya está registrado" },
-        { status: 400 },
-      );
-    }
-
-    const dataPersona = {
-      TenantId: tenantId,
-      Nombre: data.Nombre.trim(),
-      Apellido: data.Apellido.trim(),
-      Dni: data.Dni?.trim() || null,
-      Direccion: data.Direccion.trim(),
-      Telefono: data.Telefono?.trim() || null,
-      Mail: mailNormalized,
-      LocalidadId: localidadIdNumber,
-      EstaEliminado: false,
-    };
-
-    // Crear Persona + Persona_Cliente en transacción y retornar datos completos
-    const clienteCompleto = await prisma.$transaction(async (tx) => {
-      // Crear Persona
-      const persona = await tx.persona.create({
-        data: {
-          TenantId: tenantId,
-          Nombre: data.Nombre.trim(),
-          Apellido: data.Apellido.trim(),
-          Dni: data.Dni?.trim() || null,
-          Direccion: data.Direccion.trim(),
-          Telefono: data.Telefono?.trim() || null,
-          Mail: mailNormalized,
-          LocalidadId: localidadIdNumber,
-          EstaEliminado: false,
-        },
-      });
-
-      // Crear Persona_Cliente
-      await tx.persona_Cliente.create({
-        data: {
-          Id: persona.Id,
-          CondicionIvaId: BigInt(condicionIvaIdNumber),
-          ActivarCtaCte: data.ActivarCtaCte ?? false,
-          TieneLimiteCompra: data.TieneLimiteCompra ?? false,
-          MontoMaximoCtaCte: data.MontoMaximoCtaCte
-            ? new Prisma.Decimal(data.MontoMaximoCtaCte)
-            : new Prisma.Decimal(0),
-          ListaPrecioId: data.ListaPrecioId ? BigInt(data.ListaPrecioId) : null,
-        },
-      });
-
-      // Retornar datos completos directamente de la transacción
-      return await tx.persona.findUnique({
-        where: { Id: persona.Id },
-        select: {
-          Id: true,
-          Nombre: true,
-          Apellido: true,
-          Dni: true,
-          Direccion: true,
-          Telefono: true,
-          Mail: true,
-          LocalidadId: true,
-          Localidad: {
-            select: {
-              Id: true,
-              Descripcion: true,
-              Departamento: {
-                select: {
-                  Id: true,
-                  Descripcion: true,
-                  Provincia: { select: { Id: true, Descripcion: true } },
-                },
-              },
-            },
-          },
-          Persona_Cliente: {
-            select: {
-              CondicionIvaId: true,
-              ActivarCtaCte: true,
-              TieneLimiteCompra: true,
-              MontoMaximoCtaCte: true,
-              ListaPrecioId: true,
-              CondicionIva: {
-                select: {
-                  Descripcion: true,
-                },
-              },
-            },
-          },
-        },
-      });
-    });
-
-    const clienteResponse = {
-      id: Number(clienteCompleto!.Id),
-      nombre: clienteCompleto!.Nombre,
-      apellido: clienteCompleto!.Apellido,
-      nombreCompleto: `${clienteCompleto!.Nombre} ${clienteCompleto!.Apellido}`,
-      dni: clienteCompleto!.Dni,
-      direccion: clienteCompleto!.Direccion,
-      telefono: clienteCompleto!.Telefono,
-      mail: clienteCompleto!.Mail,
-      localidadId: Number(clienteCompleto!.LocalidadId),
-      localidad: clienteCompleto!.Localidad?.Descripcion ?? null,
-      departamentoId: Number(clienteCompleto!.Localidad?.Departamento?.Id ?? 0),
-      departamento:
-        clienteCompleto!.Localidad?.Departamento?.Descripcion ?? null,
-      provinciaId: Number(
-        clienteCompleto!.Localidad?.Departamento?.Provincia?.Id ?? 0,
-      ),
-      provincia:
-        clienteCompleto!.Localidad?.Departamento?.Provincia?.Descripcion ??
-        null,
-      condicionIvaId: Number(
-        clienteCompleto!.Persona_Cliente?.CondicionIvaId ?? 0,
-      ),
-      condicionIva:
-        clienteCompleto!.Persona_Cliente?.CondicionIva?.Descripcion ?? null,
-      activarCtaCte: clienteCompleto!.Persona_Cliente?.ActivarCtaCte ?? false,
-      tieneLimiteCompra:
-        clienteCompleto!.Persona_Cliente?.TieneLimiteCompra ?? false,
-      montoMaximoCtaCte: clienteCompleto!.Persona_Cliente?.MontoMaximoCtaCte
-        ? Number(clienteCompleto!.Persona_Cliente.MontoMaximoCtaCte)
-        : 0,
-      listaPrecioId: clienteCompleto!.Persona_Cliente?.ListaPrecioId
-        ? Number(clienteCompleto!.Persona_Cliente.ListaPrecioId)
-        : null,
-    };
-
-    return NextResponse.json({ cliente: clienteResponse }, { status: 201 });
   } catch (error: unknown) {
     return handleError(error);
   }
@@ -447,9 +259,12 @@ export async function PATCH(req: NextRequest) {
       },
       select: {
         Id: true,
+        Nombre: true,
+        Apellido: true,
         Persona_Cliente: {
           select: {
             Id: true,
+            ActivarCtaCte: true,
           },
         },
       },
@@ -460,6 +275,31 @@ export async function PATCH(req: NextRequest) {
         { error: "Cliente no encontrado" },
         { status: 404 },
       );
+    }
+
+    // D1 / PD7: el plazo requiere cuenta corriente (la del body o, si no
+    // viene, la guardada) y no va en el Consumidor Final
+    const ctaCteQuedaActiva =
+      validarCliente.ActivarCtaCte ??
+      clienteExistente.Persona_Cliente?.ActivarCtaCte ??
+      false;
+    if (validarCliente.DiasPlazoPago != null) {
+      const personaFinal = {
+        Nombre: validarCliente.Nombre ?? clienteExistente.Nombre,
+        Apellido: validarCliente.Apellido ?? clienteExistente.Apellido,
+      };
+      if (esConsumidorFinal(personaFinal)) {
+        return NextResponse.json(
+          { error: MENSAJE_PLAZO_CONSUMIDOR_FINAL },
+          { status: 400 },
+        );
+      }
+      if (!ctaCteQuedaActiva) {
+        return NextResponse.json(
+          { error: MENSAJE_PLAZO_SIN_CTA_CTE },
+          { status: 400 },
+        );
+      }
     }
 
     // Validar localidad si se proporciona
@@ -572,6 +412,11 @@ export async function PATCH(req: NextRequest) {
         };
       if (validarCliente.ActivarCtaCte !== undefined)
         updateClienteData.ActivarCtaCte = validarCliente.ActivarCtaCte;
+      // Plazo: se guarda lo que llega; al apagar la cuenta corriente se borra
+      if (validarCliente.ActivarCtaCte === false)
+        updateClienteData.DiasPlazoPago = null;
+      else if (validarCliente.DiasPlazoPago !== undefined)
+        updateClienteData.DiasPlazoPago = validarCliente.DiasPlazoPago;
       if (validarCliente.TieneLimiteCompra !== undefined)
         updateClienteData.TieneLimiteCompra = validarCliente.TieneLimiteCompra;
       if (validarCliente.MontoMaximoCtaCte !== undefined)
@@ -629,6 +474,7 @@ export async function PATCH(req: NextRequest) {
               TieneLimiteCompra: true,
               MontoMaximoCtaCte: true,
               ListaPrecioId: true,
+              DiasPlazoPago: true,
               CondicionIva: {
                 select: {
                   Descripcion: true,
@@ -670,6 +516,7 @@ export async function PATCH(req: NextRequest) {
       listaPrecioId: clienteCompleto!.Persona_Cliente?.ListaPrecioId
         ? Number(clienteCompleto!.Persona_Cliente.ListaPrecioId)
         : null,
+      diasPlazoPago: clienteCompleto!.Persona_Cliente?.DiasPlazoPago ?? null,
     };
 
     return NextResponse.json({ cliente: clienteResponse }, { status: 200 });

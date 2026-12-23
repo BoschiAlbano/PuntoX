@@ -13,7 +13,7 @@ import {
   CreditCard,
 } from "lucide-react";
 import { registerTenant } from "@/app/actions/register-tenant";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Radio, RadioGroup, Select, SelectItem } from "@heroui/react";
 
 type RegisterState = {
@@ -22,6 +22,11 @@ type RegisterState = {
   error?: string;
   tenantId?: bigint;
 };
+
+/** Tipo de comercio (literal local: el enum de Prisma es solo del servidor). */
+type TipoComercio = "TIENDA" | "PROVEEDOR";
+
+type PlanOpcion = { Id: number; Nombre: string };
 
 const initialState: RegisterState = {
   ok: false,
@@ -32,6 +37,8 @@ const initialState: RegisterState = {
 export default function NewTenantPage() {
   const router = useRouter();
   const [modoAcceso, setModoAcceso] = useState<"invitacion" | "password">("invitacion");
+  const [tipo, setTipo] = useState<TipoComercio>("TIENDA");
+  const [planId, setPlanId] = useState("");
   const [state, formAction, isPending] = useActionState(
     async (
       _prev: RegisterState,
@@ -48,14 +55,26 @@ export default function NewTenantPage() {
     initialState,
   );
 
-  const { data: planes, isLoading: loadingPlanes } = useQuery({
-    queryKey: ["admin-planes"],
+  // Solo los planes del tipo elegido (o sin tipo); los filtra la API
+  const {
+    data: planes,
+    isLoading: loadingPlanes,
+    isFetching: fetchingPlanes,
+  } = useQuery<PlanOpcion[]>({
+    queryKey: ["admin-planes", "alta", tipo],
     queryFn: async () => {
-      const res = await fetch("/api/admin/planes");
+      const res = await fetch(`/api/admin/planes?tipo=${tipo}&limit=100`);
       const json = await res.json();
       return json.data || [];
     },
+    placeholderData: keepPreviousData,
   });
+
+  // Si el plan elegido deja de ser válido al cambiar el tipo, se limpia
+  useEffect(() => {
+    if (fetchingPlanes || !planId) return;
+    if (!(planes ?? []).some((p) => String(p.Id) === planId)) setPlanId("");
+  }, [planes, fetchingPlanes, planId]);
 
   useEffect(() => {
     if (!state.message && !state.error) return;
@@ -143,6 +162,28 @@ export default function NewTenantPage() {
                   </div>
 
                   <div className="grid gap-5">
+                    {/* Va antes del plan: define qué planes se pueden elegir.
+                        Es un grupo de opciones (no un desplegable) para que el
+                        primer desplegable de la página siga siendo el plan. */}
+                    <RadioGroup
+                      name="tipo"
+                      label="Tipo de comercio"
+                      orientation="horizontal"
+                      value={tipo}
+                      onValueChange={(v) => setTipo(v as TipoComercio)}
+                      classNames={{ label: "font-medium text-slate-700 text-sm" }}
+                    >
+                      <Radio value="TIENDA" description="Vende al público">
+                        Tienda
+                      </Radio>
+                      <Radio
+                        value="PROVEEDOR"
+                        description="Distribuidora, mayorista o fabricante"
+                      >
+                        Proveedor
+                      </Radio>
+                    </RadioGroup>
+
                     <Select
                       name="planId"
                       label="Plan asignado"
@@ -152,13 +193,14 @@ export default function NewTenantPage() {
                       classNames={{ label: "font-medium text-slate-700" }}
                       isRequired
                       isLoading={loadingPlanes}
+                      selectedKeys={planId ? new Set([planId]) : new Set<string>()}
+                      onSelectionChange={(keys) => {
+                        const value = Array.from(keys)[0];
+                        setPlanId(value ? String(value) : "");
+                      }}
                     >
-                      {(planes || []).map((plan: any) => (
-                        <SelectItem
-                          key={plan.id?.toString() || plan.Id?.toString()}
-                        >
-                          {plan.nombre || plan.Nombre}
-                        </SelectItem>
+                      {(planes || []).map((plan) => (
+                        <SelectItem key={String(plan.Id)}>{plan.Nombre}</SelectItem>
                       ))}
                     </Select>
 

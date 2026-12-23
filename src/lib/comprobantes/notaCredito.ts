@@ -82,14 +82,18 @@ export function calcularNotaCredito(
   factura: { subtotal: number; descuento: number; lineas: LineaFactura[] },
   acreditado: CantidadArticulo[],
   pedido: PedidoNotaCredito[],
+  /** Textos de una devolución (SPEC-COMP-003): "devolver" y "este comprobante". */
+  modo: "nota-credito" | "devolucion" = "nota-credito",
 ): ResultadoNotaCredito {
+  const esDevolucion = modo === "devolucion";
+  const verbo = esDevolucion ? "devolver" : "acreditar";
   const disponibles = disponiblesPorLinea(factura.lineas, acreditado);
   const vistos = new Set<number>();
   const detalles: Omit<LineaFactura, "detalleId">[] = [];
 
   for (const { detalleId, cantidad } of pedido) {
     const linea = factura.lineas.find((l) => l.detalleId === detalleId);
-    if (!linea) return { ok: false, error: "Un renglón no es de esta factura" };
+    if (!linea) return { ok: false, error: esDevolucion ? "Un renglón no es de este comprobante" : "Un renglón no es de esta factura" };
     if (vistos.has(detalleId)) {
       return { ok: false, error: "Hay un renglón repetido" };
     }
@@ -100,7 +104,7 @@ export function calcularNotaCredito(
     if (cant > disponible + TOLERANCIA) {
       return {
         ok: false,
-        error: `De "${linea.descripcion}" se puede acreditar como máximo ${disponible}`,
+        error: `De "${linea.descripcion}" se puede ${verbo} como máximo ${disponible}`,
       };
     }
     const proporcion = cant / linea.cantidad;
@@ -117,7 +121,7 @@ export function calcularNotaCredito(
   }
 
   if (detalles.length === 0) {
-    return { ok: false, error: "Elegí al menos un producto para acreditar" };
+    return { ok: false, error: `Elegí al menos un producto para ${verbo}` };
   }
 
   const subtotal = redondear(detalles.reduce((s, d) => s + d.subtotal, 0));
@@ -128,7 +132,7 @@ export function calcularNotaCredito(
       : 0;
   const total = redondear(subtotal - descuento);
   if (total <= 0) {
-    return { ok: false, error: "El importe a acreditar es cero" };
+    return { ok: false, error: `El importe a ${verbo} es cero` };
   }
 
   const factor = subtotal > 0 ? 1 - descuento / subtotal : 1;

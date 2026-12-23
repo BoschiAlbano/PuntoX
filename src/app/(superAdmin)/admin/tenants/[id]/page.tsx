@@ -58,6 +58,8 @@ type TenantDetail = {
   estaActivo: boolean;
   onboardingCompleto: boolean;
   estaEliminado: boolean;
+  /** Tipo de comercio: se elige al alta y no se cambia. */
+  tipo: "TIENDA" | "PROVEEDOR";
   fechaVencimiento: string | null;
   suscripcion: "activa" | "por_vencer" | "en_gracia" | "vencida" | "desactivada";
   ultimoDiaDeGracia: string | null;
@@ -128,12 +130,14 @@ export default function TenantDetailPage() {
   const { data: plansData } = useQuery<{
     data: { Id: number; Nombre: string; CostoMensual: number }[];
   }>({
-    queryKey: ["admin-plans-options"],
+    // Solo los planes del tipo del comercio (o sin tipo): los filtra la API
+    queryKey: ["admin-plans-options", tenant?.tipo],
     queryFn: async () => {
-      const res = await fetch("/api/admin/planes?limit=100");
+      const res = await fetch(`/api/admin/planes?limit=100&tipo=${tenant?.tipo}`);
       if (!res.ok) throw new Error("Error al cargar planes");
       return res.json();
     },
+    enabled: !!tenant?.tipo,
   });
 
   const availablePlans = useMemo(() => plansData?.data ?? [], [plansData]);
@@ -286,6 +290,13 @@ export default function TenantDetailPage() {
                   }
                 >
                   {tenant.estaActivo ? "Activo" : "Inactivo"}
+                </Chip>
+                <Chip
+                  size="sm"
+                  variant="flat"
+                  color={tenant.tipo === "PROVEEDOR" ? "secondary" : "default"}
+                >
+                  {tenant.tipo === "PROVEEDOR" ? "Proveedor" : "Tienda"}
                 </Chip>
                 {tenant.plan && (
                   <Chip size="sm" variant="flat" color="primary">
@@ -490,6 +501,11 @@ export default function TenantDetailPage() {
               </CardHeader>
               <Divider />
               <CardBody className="space-y-3">
+                <InfoRow
+                  label="Tipo de comercio"
+                  value={tenant.tipo === "PROVEEDOR" ? "Proveedor" : "Tienda"}
+                  icon={<Store className="w-3.5 h-3.5" />}
+                />
                 <InfoRow
                   label="Plan"
                   value={tenant.plan?.nombre || "Sin plan"}

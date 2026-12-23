@@ -2,9 +2,9 @@
 
 | Metadato | Detalle |
 |---|---|
-| **Versión** | `1.5.2` |
-| **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026); el resto de reglas conserva el estado aprobado previo |
-| **Fecha de actualización** | 2026-12-09 |
+| **Versión** | `1.6.3` |
+| **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026) y `CAJA-4` por sucursal aprobada por Albano (10/12/2026); SPEC-CAJA-001 (núcleo de caja, spec 26) implementada en DEV el 10–11/12/2026, con `COMPARTIDA` y `POR_USUARIO` bloqueadas en producción hasta el gate FISC-003. El resto conserva la aprobación del usuario de la 1.4.1 (06/12/2026 y 09/12/2026) |
+| **Fecha de actualización** | 2026-12-16 |
 | **Mapa** | [Portal de Proveedores](README.md) |
 | **Ejemplos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso con nombres y montos |
 
@@ -25,6 +25,10 @@ Las descripciones de aprobación o revisión de las versiones anteriores refleja
 | 1.5.0 | 2026-12-09 | Adenda transversal de caja para SPEC-CAJA-001 v2 y SPEC-CAJA-002: actualiza CAJA-1/3/4, modalidades por etapa, cierre responsable/supervisado, arqueo y controles financieros. Pendiente de aprobación conjunta; no se atribuye aprobación de Albano. |
 | 1.5.1 | 2026-12-09 | Aprobación conjunta confirmada por el usuario con autorización de Albano para las reglas de caja transversales y ambas specs. No autoriza por sí sola la implementación; siguen aplicando aprobación de plan/tareas y restricciones de entorno. |
 | 1.5.2 | 2026-12-09 | Alineación editorial de la terminología de modalidades y de los ejemplos con reglas vigentes; se aclara que §8 es historial y se actualiza la aprobación técnica PLAN-01/tareas. Sin cambio funcional. |
+| 1.6.0 | 2026-12-10 | **Decisión de Albano:** `CAJA-4` pasa de "una caja abierta por usuario en todo el tenant" a "una caja abierta por usuario en cada sucursal": un usuario puede tener cajas abiertas en distintas sucursales a la vez. |
+| 1.6.1 | 2026-12-11 | Actualización editorial por la implementación de SPEC-CAJA-001 (v2.2.1): se corrigen las referencias de versión y de estado. Sin cambio de reglas. Con `CAJA-4` por sucursal, la venta ya no avisa "tu caja está abierta en otra sucursal": responde que no hay caja abierta en esta sucursal. |
+| 1.6.3 | 2026-12-17 | **Decisión de Albano (17/12/2026, PQ3 del plan de la spec 11):** nueva fila **T13b**: con la carga `EN_CURSO`, una parada `ENTREGADO` o `NO_ENTREGADO` que no generó NC, devolución, cobro, baja ni pendiente se deshace (`DESHACER_ENTREGA`) y el pedido vuelve a `EN_REPARTO`. |
+| 1.6.2 | 2026-12-16 | **Decisión de Albano (16/12/2026, PQ1 del plan de la spec 9):** T8 también desde `EN_REVISION`: facturar un pedido en revisión cuenta como aceptado (spec 9, D1 y D5). |
 
 ---
 
@@ -120,12 +124,13 @@ Nada de esto se hace sin una spec nueva aprobada:
 | T5 | `EN_REVISION` | `ACEPTAR` | `PENDIENTE` | Proveedor | Reserva lo disponible. Si está **entregado en la calle** (spec 24, D18), no reserva: la mercadería ya salió de la carga; queda `PENDIENTE`, entregado en la calle, y sigue por T9 (1.4.0). | 8, 24 |
 | T6 | `EN_REVISION` · `PENDIENTE` | `RECHAZAR` | `RECHAZADO` | Proveedor | Con motivo; no si está entregado en la calle. | 8 |
 | T7 | `EN_REVISION` · `PENDIENTE` | `CANCELAR` | `CANCELADO` | Tienda | No si está entregado en la calle. | 8 |
-| T8 | `PENDIENTE` | `FACTURAR` | `FACTURADO` | Caja | Sin entrega en la calle. | 9 |
+| T8 | `PENDIENTE`, `EN_REVISION` | `FACTURAR` | `FACTURADO` | Caja | Sin entrega en la calle. Desde `EN_REVISION` cuenta como aceptado (1.6.2). | 9 |
 | T9 | `PENDIENTE`, entregado en la calle | `FACTURAR` | `ENTREGADO` | Caja | Con las cantidades entregadas; aplica los recibos a rendir. | 9, 19, 22 |
 | T10 | `PENDIENTE`, entregado en la calle | `DESHACER_ENTREGA` | `PENDIENTE` sin la marca (pedido del preventista) o `CANCELADO` (autoventa) | Administración | Sin facturar y con la carga abierta. | 19, 22 |
 | T11 | `FACTURADO` · `NO_ENTREGADO` | `ARMAR_CARGA` | `EN_REPARTO` | Administración | Forma de entrega reparto (`R13` de la spec 11). | 11 |
 | T12 | `EN_REPARTO` | `QUITAR_DE_CARGA` | El estado anterior (`FACTURADO` o `NO_ENTREGADO`) | Administración | Con la carga armada, antes de "Salió". | 11 |
 | T13 | `EN_REPARTO` | `ENTREGAR` | `ENTREGADO` | Repartidor o administración | — | 11, 20 |
+| T13b | `ENTREGADO` · `NO_ENTREGADO` | `DESHACER_ENTREGA` | `EN_REPARTO` | Administración | Solo con la carga `EN_CURSO` y si la parada no generó NC, devolución, cobro, baja ni pendiente (spec 11, D21). | 11 |
 | T14 | `EN_REPARTO` | `ENTREGAR_PARCIAL` | `ENTREGADO_PARCIAL` | Repartidor o administración | Con motivo; NC o devolución por la diferencia. | 11, 20 |
 | T15 | `EN_REPARTO` | `NO_ENTREGAR` | `NO_ENTREGADO` | Repartidor o administración | No si la tienda ya confirmó la recepción. | 11, 20 |
 | T16 | `FACTURADO` · `NO_ENTREGADO` | `ENTREGAR_EN_LOCAL` | `ENTREGADO` · `ENTREGADO_PARCIAL` | Con `entregas:set` | Fuera de una carga (spec 11, D18). | 11 |
@@ -196,7 +201,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 | `CAJA-1` | En etapas `TURNO_UNICO`/`COMPARTIDA`, una caja abierta por sucursal; en `POR_USUARIO` (spec 27), una caja propia abierta por usuario y puede haber varias por sucursal. La rendición de calle conserva su cajero de turno (`CAJA-7`); la calle cobra a rendir. | 20, 26, 27 |
 | `CAJA-2` | Toda operación que mueve plata, también a cuenta corriente, necesita una caja abierta (R8 de la spec 1). | 1 |
 | `CAJA-3` | La caja de una operación es la caja autorizada de la sucursal de operación: responsable en `TURNO_UNICO`, compartida autorizada en `COMPARTIDA`, propia del usuario actuante en `POR_USUARIO`. Nunca usar una caja de otra sucursal; si ya tiene caja propia abierta allí, informar dónde está. | 1, 26, 27 |
-| `CAJA-4` | Un usuario no puede tener más de una caja propia abierta simultáneamente en todo el tenant, independientemente de la sucursal. La regla de apertura se serializa. No limita a otros usuarios a abrir su propia caja en esa misma sucursal. | 1, 27 |
+| `CAJA-4` | Un usuario puede tener como máximo **una caja propia abierta por sucursal**; puede tener cajas abiertas en distintas sucursales a la vez (decisión de Albano, 10/12/2026). La regla de apertura se serializa. No limita a otros usuarios a abrir su propia caja en esa misma sucursal. | 1, 27 |
 | `CAJA-5` | La sucursal de una operación es la del encabezado `x-sucursal-id`, o la por defecto del usuario si no viene, en ventas, compras, cobros de cuenta corriente, pagos a proveedores, gastos, NC, ND y devoluciones. | 1 (D8), 25 |
 | `CAJA-6` | Quien no puede usar una caja abierta en esa sucursal **no carga datos falsos**: lo que necesita caja queda **pendiente para la caja** en Caja › Cobros ("NC por emitir", "Cobro por registrar"), y lo confirma quien tiene la caja. | 11 (la usa la 20) |
 | `CAJA-7` | La plata de la calle entra en la caja del local una sola vez, al **recibir la rendición**, con el usuario de la calle en cada movimiento. La rendición la recibe solo el **cajero de turno**, quien abrió la caja de la sucursal, también con la caja compartida. **Sin caja abierta no se rinde**: la plata sigue a rendir y la calle sigue tomando pedidos, entregando y cobrando (decisión del usuario, 06/12/2026). | 20 |
@@ -321,7 +326,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 | Anticipado | Se cobra al facturar, en la caja. | 9 |
 | Con presupuesto o remito | Descuenta stock igual que la factura (`STOCK-3`), sin percepciones; se corrige con devolución no fiscal. | 9, 25 |
 | "La factura descuenta stock" apagado en la configuración | No afecta a los pedidos (`STOCK-3`). | 9 |
-| El usuario tiene la caja abierta en otra sucursal | No deja facturar: "Tu caja está abierta en Casa Central: cambiá a esa sucursal" (`CAJA-3`). | 1, 9 |
+| El usuario tiene la caja abierta en otra sucursal | No usa esa caja (`CAJA-3`): en esta sucursal no tiene caja abierta, así que puede abrir una acá (`CAJA-4` por sucursal, 1.6.0) o cambiar a la otra sucursal. | 1, 9 |
 | La sucursal activa no es el depósito | El POS no deja seguir (D1 de la spec 9). | 9 |
 | ARCA rechaza la factura | El pedido queda `FACTURADO` y la factura se corrige como hoy; no admite NC hasta que se autorice, y la tienda recibe el aviso cuando está autorizada (`COMP-3`). | 9, 11 |
 | Hay que anular la factura de un pedido | No se anula: se acredita entera con NC o devolución, el pedido pasa a `ANULADO` y la mercadería vuelve al depósito. | 11, 25 |
@@ -429,7 +434,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 
 ## 8. Cambios que genera esta revisión
 
-**Registro histórico de cambios:** las filas de esta sección describen versiones pasadas y no son instrucciones vigentes. La modalidad actual se expresa como `TURNO_UNICO`/`COMPARTIDA`/`POR_USUARIO`; el interruptor y la redacción “con la opción prendida” pertenecen a la propuesta histórica. Las reglas vigentes están en §5.1 y en [SPEC-CAJA-001 v2.1.3](caja-compartida/spec.md).
+**Registro histórico de cambios:** las filas de esta sección describen versiones pasadas y no son instrucciones vigentes. La modalidad actual se expresa como `TURNO_UNICO`/`COMPARTIDA`/`POR_USUARIO`; el interruptor y la redacción “con la opción prendida” pertenecen a la propuesta histórica. Las reglas vigentes están en §5.1 y en [SPEC-CAJA-001 v2.2.1](caja-compartida/spec.md).
 
 Cada spec de la lista subió de versión con el cambio en su historial. El usuario aprobó todas el 06/12/2026.
 
@@ -456,4 +461,4 @@ Cada spec de la lista subió de versión con el cambio en su historial. El usuar
 | 22 · [autoventa](autoventa/spec.md) | 1.0.0 (reescrita) | 1.2.0 del mapa: `CALLE-9`; pedido `AUTOVENTA` desde la carga, alta rápida, solo contado con deuda; factura la caja. |
 | 24 · [calle-sin-conexion](calle-sin-conexion/spec.md) | 1.2.0 · 1.3.0 (autoventa sin señal) | `STOCK-9` y `CALLE-7`: la carga sin señal (en revisión, ya facturado, carga cerrada), no cerrar sesión con plata o mercadería sin enviar y la clave de la spec 20. |
 | 25 · [devolucion-no-fiscal](devolucion-no-fiscal/spec.md) | 1.0.0 (nueva) | `COMP-2` y `STOCK-5`. |
-| 26 · [caja-compartida](caja-compartida/spec.md) | 1.1.0 (histórico); vigente 2.1.3 | Antecedente de `CAJA-3`/`CAJA-8`; el interruptor descrito allí fue sustituido por modalidad efectiva tenant/sucursal. Reglas actuales y cierre se describen en SPEC-CAJA-001 v2.1.3. |
+| 26 · [caja-compartida](caja-compartida/spec.md) | 1.1.0 (histórico); vigente 2.2.1 | Antecedente de `CAJA-3`/`CAJA-8`; el interruptor descrito allí fue sustituido por modalidad efectiva tenant/sucursal. Reglas actuales y cierre se describen en SPEC-CAJA-001 v2.2.1. |

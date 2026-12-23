@@ -8,7 +8,7 @@
  * corrección E12 y multi-tenant (R4).
  * El comportamiento fino de la ruta ya lo fija `src/app/api/comprobantes/route.test.ts`.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { crearVenta } from "./crearVenta";
 import prisma from "@/DB/prisma";
 import {
@@ -22,12 +22,14 @@ import {
   createComprobanteBaseSchema,
 } from "@/lib/services/comprobantes";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
+import { bloquearClave, configurarTimeoutLocks } from "@/lib/db/lock";
+import { exigirCajaParaEscritura, resolverSesionCaja } from "@/lib/caja/sesionCaja";
 import { triggerStockBajoNotifications } from "@/lib/services/notificaciones";
 import {
   isFacturacionElectronicaHabilitada,
   autorizarComprobante,
 } from "@/lib/services/facturacion.service";
-import { AppErrorClass, ErrorCode } from "@/lib/errors/types";
+import { AppErrorClass, ErrorCode, createError } from "@/lib/errors/types";
 import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
 
 vi.mock("@/DB/prisma", () => ({
@@ -37,7 +39,7 @@ vi.mock("@/DB/prisma", () => ({
     persona: { findFirst: vi.fn() },
     articulo: { findMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
-    caja: { findFirst: vi.fn() },
+    facturaElectronica: { findFirst: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -62,6 +64,13 @@ vi.mock("@/lib/services/notificaciones", () => ({
 vi.mock("@/lib/services/facturacion.service", () => ({
   isFacturacionElectronicaHabilitada: vi.fn(),
   autorizarComprobante: vi.fn(),
+}));
+// CAJA-001 T07: el timeout de locks y la sesión de caja (auth + lock de sucursal +
+// caja abierta) se mockean; se prueba el orden y los argumentos con que se llaman.
+vi.mock("@/lib/db/lock", () => ({ bloquearClave: vi.fn(), configurarTimeoutLocks: vi.fn() }));
+vi.mock("@/lib/caja/sesionCaja", () => ({
+  exigirCajaParaEscritura: vi.fn(),
+  resolverSesionCaja: vi.fn(),
 }));
 
 // ---------------------------------------------------------------------------
@@ -137,6 +146,20 @@ function datosOk(overrides: Record<string, unknown> = {}) {
   });
 }
 
+/** Autorización releída en la tx de un usuario con ventas:set y acceso a la sucursal. */
+function autorizacionVentas(overrides: Record<string, unknown> = {}) {
+  return {
+    usuarioActivo: true,
+    accesoSucursal: true,
+    sucursalActiva: true,
+    esSuperAdmin: false,
+    esAdministrador: false,
+    permisos: ["ventas:set"],
+    operarCaja: false,
+    ...overrides,
+  };
+}
+
 const receptorConCuit = {
   Dni: "20123456786",
   Persona_Cliente: { CondicionIva: { Descripcion: "Monotributista" } },
@@ -153,6 +176,8 @@ let log: string[];
 let confirmado: string[];
 let tx: Tx;
 let stock: Map<bigint, number>;
+/** Reservado por pedidos B2B por sucursal (PROV-005); vacío = sin reservas. */
+let reservado: Map<bigint, number>;
 let articulosEnBase: ArticuloBase[];
 let comprobanteDevuelto: Record<string, unknown>;
 
@@ -160,6 +185,10 @@ function crearTx() {
   return {
     persona: {
       findFirst: vi.fn(async () => ({ Id: BigInt(CLIENTE_ID), TenantId: TENANT_ID })),
+    },
+    // Cuenta corriente y plazo del cliente (SPEC-CTA-001): por defecto activa y sin plazo
+    persona_Cliente: {
+      findFirst: vi.fn(async (): Promise<unknown> => ({ ActivarCtaCte: true, DiasPlazoPago: null })),
     },
     // Tabla propia del "flujo que llama" (la usa el gancho en los tests)
     pedidoPropio: {
@@ -183,11 +212,22 @@ function prepararCaminoFeliz() {
     [CENTRO, 10],
     [NORTE, 0],
   ]);
+  reservado = new Map();
   articulosEnBase = [articuloBase()];
 
   vi.mocked(prisma.persona.findFirst).mockResolvedValue(receptorConCuit as never);
   vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(configuracion() as never);
-  vi.mocked(prisma.caja.findFirst).mockResolvedValue({ Id: CAJA_ID } as never);
+  vi.mocked(configurarTimeoutLocks).mockImplementation(async () => {
+    log.push("timeout");
+  });
+  vi.mocked(exigirCajaParaEscritura).mockImplementation((async () => {
+    log.push("auth+caja");
+    return { caja: { Id: CAJA_ID } };
+  }) as never);
+  vi.mocked(resolverSesionCaja).mockImplementation((async () => {
+    log.push("auth+sucursal");
+    return { caja: null, autorizacion: autorizacionVentas() };
+  }) as never);
   vi.mocked(prisma.articulo.findMany).mockImplementation((async (arg: {
     include: { ArticuloStock: { where: { SucursalId: bigint } } };
   }) => {
@@ -195,7 +235,14 @@ function prepararCaminoFeliz() {
     return articulosEnBase.map((a) => ({
       ...a,
       ArticuloStock: stock.has(sucursal)
-        ? [{ ArticuloId: a.Id, SucursalId: sucursal, Stock: stock.get(sucursal) }]
+        ? [
+            {
+              ArticuloId: a.Id,
+              SucursalId: sucursal,
+              Stock: stock.get(sucursal),
+              CantidadReservada: reservado.get(sucursal) ?? 0,
+            },
+          ]
         : [],
     }));
   }) as never);
@@ -531,22 +578,6 @@ describe("crearVenta — si una validación falla no corre el gancho", () => {
       status: 400,
       code: ErrorCode.VALIDATION_ERROR,
     },
-    {
-      nombre: "sin caja abierta",
-      preparar: () => vi.mocked(prisma.caja.findFirst).mockResolvedValue(null),
-      datos: () => datosOk(),
-      mensaje: "No tienes una caja abierta",
-      status: 400,
-      code: ErrorCode.VALIDATION_ERROR,
-    },
-    {
-      nombre: "cuenta corriente sin caja abierta",
-      preparar: () => vi.mocked(prisma.caja.findFirst).mockResolvedValue(null),
-      datos: () => datosOk({ tipoComprobante: T.CUENTA_CORRIENTE_CLIENTE, clienteId: CLIENTE_ID }),
-      mensaje: "No tienes una caja abierta",
-      status: 400,
-      code: ErrorCode.VALIDATION_ERROR,
-    },
   ];
 
   it.each(casos)(
@@ -573,18 +604,16 @@ describe("crearVenta — si una validación falla no corre el gancho", () => {
     await rechazo(parametros({ datos: datosOk({ tipoComprobante: T.NOTA_CREDITO }) }));
     expect(prisma.articulo.findMany).not.toHaveBeenCalled();
     expect(prisma.configuracion.findFirst).not.toHaveBeenCalled();
-    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
   });
 
-  it("busca la caja abierta del usuario que vende", async () => {
+  it("resuelve la caja con el usuario que vende, la sucursal de la venta y el permiso ventas:set, dentro del tx", async () => {
     await crearVenta(parametros());
-    expect(prisma.caja.findFirst).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        UsuarioAperturaId: USUARIO_ID,
-        UsuarioCierreId: null,
-        EstaEliminado: false,
-      }),
-    });
+    expect(exigirCajaParaEscritura).toHaveBeenCalledWith(
+      tx,
+      { tenantId: TENANT_ID, usuarioId: USUARIO_ID, sucursalId: CENTRO },
+      { permisoDominio: "ventas:set" },
+    );
     expect(args(createFacturaB)[11]).toBe(CAJA_ID);
   });
 });
@@ -890,7 +919,7 @@ describe("crearVenta — cuenta corriente de cliente (E12)", () => {
   });
 
   it("con otra sucursal y otra caja no se invierten los ids", async () => {
-    vi.mocked(prisma.caja.findFirst).mockResolvedValue({ Id: 777n } as never);
+    vi.mocked(exigirCajaParaEscritura).mockResolvedValue({ caja: { Id: 777n } } as never);
     await crearVenta(
       parametros({
         sucursalId: 888n,
@@ -908,60 +937,167 @@ describe("crearVenta — cuenta corriente de cliente (E12)", () => {
 // ---------------------------------------------------------------------------
 
 describe("crearVenta — resultado", () => {
-  it("con ARCA autorizado devuelve el comprobante, esDiferido=false y el resultado de ARCA", async () => {
-    const arca = { success: true, cae: "70123456789012", errores: [], observaciones: [] };
+  it("con ARCA autorizado devuelve el comprobante, el resultado de ARCA y el bloque fiscal `Sí`", async () => {
+    const arca = {
+      success: true,
+      cae: "70123456789012",
+      caeFchVto: "2026-12-21T00:00:00.000Z",
+      cbteNumero: 15,
+      estadoVisible: "Sí",
+      intentoId: 9n,
+    };
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(autorizarComprobante).mockResolvedValue(arca as never);
 
     const r = await crearVenta(parametros());
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: arca });
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.esDiferido).toBe(false);
+    expect(r.arcaResult).toEqual(arca);
+    expect(r.fiscal).toEqual({
+      estadoVisible: "Sí",
+      mensaje: "La venta quedó registrada y la factura fue autorizada por ARCA.",
+      cae: "70123456789012",
+      cbteNumero: 15,
+      intentoId: 9,
+    });
+    expect(r.arcaCompat).toMatchObject({ arcaStatus: "AUTORIZADO", cae: "70123456789012" });
     expect(isFacturacionElectronicaHabilitada).toHaveBeenCalledWith(TENANT_ID);
-    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, TENANT_ID, CENTRO);
+    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, TENANT_ID, CENTRO, {
+      procesoOrigen: "VENTA",
+      usuarioId: USUARIO_ID,
+    });
   });
 
   it("autoriza en ARCA después de confirmar la transacción", async () => {
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(autorizarComprobante).mockImplementation(async () => {
       expect(confirmado).toContain("createFacturaB");
-      return { success: true } as never;
+      return { success: true, estadoVisible: "Sí" } as never;
     });
     await crearVenta(parametros());
     expect(autorizarComprobante).toHaveBeenCalledTimes(1);
   });
 
-  it("con ARCA que rechaza devuelve igual la venta, con el resultado del rechazo", async () => {
+  it("con ARCA que rechaza (confirmado) devuelve igual la venta y el estado `Rechazada`", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const arca = { success: false, errores: ["CUIT inválido"], observaciones: [], resultado: "R" };
+    const arca = {
+      success: false,
+      errores: "CUIT inválido",
+      observaciones: "",
+      resultado: "R",
+      estadoVisible: "Rechazada",
+      motivo: "RECHAZO_ARCA",
+    };
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
     vi.mocked(autorizarComprobante).mockResolvedValue(arca as never);
 
     const r = await crearVenta(parametros());
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: arca });
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.arcaResult).toEqual(arca);
+    expect(r.fiscal.estadoVisible).toBe("Rechazada");
+    expect(r.fiscal.motivo).toBe("RECHAZO_ARCA");
+    expect(r.fiscal.mensaje).toContain("ARCA rechazó la factura: CUIT inválido");
+    expect(r.arcaCompat).toMatchObject({ arcaStatus: "RECHAZADO", arcaErrores: "CUIT inválido" });
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
 
-  it("con la facturación electrónica deshabilitada devuelve arcaResult null y no autoriza", async () => {
+  it("con un corte de red (resultado incierto) NO informa un rechazo: `Por verificar`", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: false,
+      errores: "timeout",
+      estadoVisible: "Por verificar",
+      motivo: "RESULTADO_INCIERTO",
+      intentoId: 4n,
+    } as never);
+
+    const r = await crearVenta(parametros());
+
+    expect(r.fiscal).toEqual({
+      estadoVisible: "Por verificar",
+      mensaje: expect.stringContaining("La venta quedó registrada; la factura quedó por verificar en ARCA"),
+      intentoId: 4,
+      motivo: "RESULTADO_INCIERTO",
+    });
+    expect(r.arcaCompat.arcaStatus).toBe("PENDIENTE");
+    warn.mockRestore();
+  });
+
+  it("con la facturación electrónica deshabilitada devuelve arcaResult null, `No aplica` y no autoriza", async () => {
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
     const r = await crearVenta(parametros());
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: null });
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.esDiferido).toBe(false);
+    expect(r.arcaResult).toBeNull();
+    expect(r.fiscal.estadoVisible).toBe("No aplica");
+    expect(r.arcaCompat.arcaStatus).toBeNull();
     expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
-  it("si ARCA lanza un error inesperado, la venta ya confirmada no rechaza (arcaResult null)", async () => {
+  describe("si ARCA lanza un error inesperado la venta ya confirmada no rechaza", () => {
+    let spyError: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      spyError = vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      vi.mocked(autorizarComprobante).mockRejectedValue(new Error("timeout ARCA"));
+    });
+    afterEach(() => spyError.mockRestore());
+
+    it("con la factura electrónica reservada o enviada: `Por verificar`", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue({
+        Estado: "PENDIENTE",
+        EstadoTecnico: "RESULTADO_INCIERTO",
+        CAE: null,
+        CAEFchVto: null,
+        CbteNumero: 31,
+        IntentoVigenteId: 8n,
+      } as never);
+
+      const r = await crearVenta(parametros());
+
+      expect(r.arcaResult).toBeNull();
+      expect(r.fiscal.estadoVisible).toBe("Por verificar");
+      expect(r.fiscal.intentoId).toBe(8);
+      expect(r.fiscal.cbteNumero).toBeUndefined();
+      expect(r.arcaCompat.arcaStatus).toBe("PENDIENTE");
+      expect(prisma.facturaElectronica.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { ComprobanteId: COMPROBANTE_ID, TenantId: TENANT_ID } }),
+      );
+    });
+
+    it("sin factura electrónica (nada reservado ni enviado): `No` con detalle", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockResolvedValue(null);
+
+      const r = await crearVenta(parametros());
+
+      expect(r.fiscal.estadoVisible).toBe("No");
+      expect(r.fiscal.mensaje).toContain("antes de enviarla a ARCA");
+      expect(r.arcaCompat.arcaStatus).toBe("PENDIENTE");
+    });
+
+    it("si ni siquiera se puede leer la factura electrónica: `Por verificar`, nunca `Rechazada`", async () => {
+      vi.mocked(prisma.facturaElectronica.findFirst).mockRejectedValue(new Error("base caída"));
+
+      const r = await crearVenta(parametros());
+
+      expect(r.comprobante).toEqual(comprobanteDevuelto);
+      expect(r.fiscal.estadoVisible).toBe("Por verificar");
+    });
+  });
+
+  it("si no se puede leer la configuración fiscal, la venta queda registrada y el estado es `No`", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
-    vi.mocked(autorizarComprobante).mockRejectedValue(new Error("timeout ARCA"));
+    vi.mocked(isFacturacionElectronicaHabilitada).mockRejectedValue(new Error("base caída"));
 
     const r = await crearVenta(parametros());
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: false, arcaResult: null });
-    expect(spy).toHaveBeenCalledWith(
-      "[ARCA] Error no manejado al autorizar comprobante:",
-      expect.any(Error),
-    );
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.fiscal.estadoVisible).toBe("No");
+    expect(autorizarComprobante).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 
@@ -969,16 +1105,18 @@ describe("crearVenta — resultado", () => {
     ["Presupuesto", T.PRESUPUESTO],
     ["Remito", T.REMITO],
     ["Cuenta corriente de cliente", T.CUENTA_CORRIENTE_CLIENTE],
-  ])("%s no requiere ARCA: no consulta si está habilitada y arcaResult es null", async (_n, tipo) => {
+  ])("%s no requiere ARCA: no consulta si está habilitada, arcaResult es null y es `No aplica`", async (_n, tipo) => {
     const r = await crearVenta(
       parametros({ datos: datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }) }),
     );
     expect(r.arcaResult).toBeNull();
+    expect(r.fiscal.estadoVisible).toBe("No aplica");
+    expect(r.arcaCompat.arcaStatus).toBeNull();
     expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
     expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
-  it("en modo diferido (PuestoCajaSeparado) devuelve esDiferido=true, sin caja, sin formas de pago y sin ARCA", async () => {
+  it("en modo diferido (PuestoCajaSeparado) devuelve esDiferido=true, sin caja, sin formas de pago y sin llamar a ARCA (`No`: se autoriza al cobrar)", async () => {
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
       configuracion({ PuestoCajaSeparado: true }) as never,
     );
@@ -986,12 +1124,17 @@ describe("crearVenta — resultado", () => {
 
     const r = await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
 
-    expect(r).toEqual({ comprobante: comprobanteDevuelto, esDiferido: true, arcaResult: null });
-    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(r.comprobante).toEqual(comprobanteDevuelto);
+    expect(r.esDiferido).toBe(true);
+    expect(r.arcaResult).toBeNull();
+    expect(r.fiscal.estadoVisible).toBe("No");
+    expect(r.fiscal.mensaje).toBe(
+      "La venta quedó registrada; la factura se autorizará en ARCA cuando se cobre.",
+    );
+    expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
     const a = args(createFacturaB);
     expect(a[11]).toBeUndefined(); // cajaId
     expect(a[12]).toBe(true); // esDiferido
-    expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
     expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
@@ -999,9 +1142,12 @@ describe("crearVenta — resultado", () => {
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
       configuracion({ PuestoCajaSeparado: true }) as never,
     );
-    vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+      createError.conflict("No hay una caja abierta en esta sucursal"),
+    );
     const e = await rechazo(parametros({ datos: datosOk({ tipoComprobante: T.PRESUPUESTO }) }));
-    expectErrorDeNegocio(e, "No tienes una caja abierta", 400, ErrorCode.VALIDATION_ERROR);
+    expectErrorDeNegocio(e, "No hay una caja abierta en esta sucursal", 409, ErrorCode.CONFLICT);
+    expect(resolverSesionCaja).not.toHaveBeenCalled();
   });
 
   it("en modo diferido el gancho también corre dentro de la transacción", async () => {
@@ -1017,7 +1163,7 @@ describe("crearVenta — resultado", () => {
   it("abre una sola transacción por venta", async () => {
     await crearVenta(parametros());
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function));
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000 });
   });
 
   it("sin cliente resuelve el consumidor final dentro de la transacción y se lo pasa al creador", async () => {
@@ -1084,7 +1230,7 @@ describe("crearVenta — multi-tenant (R4)", () => {
     await crearVenta(parametros({ tenantId: 5, datos: datosOk({ clienteId: null }) }));
     expect(ensureConsumerFinal).toHaveBeenCalledWith(tx, 5n);
     expect(isFacturacionElectronicaHabilitada).toHaveBeenCalledWith(5n);
-    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, 5n, CENTRO);
+    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, 5n, CENTRO, expect.any(Object));
   });
 
   it("el tenantId no se toma de datos: un tenantId dentro del body se ignora", async () => {
@@ -1098,69 +1244,1477 @@ describe("crearVenta — multi-tenant (R4)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Caja de la sucursal de la venta (D8, R10, CAJA-3)
+// Caja de la sucursal de la venta (D8, R10, CAJA-3), resuelta en la tx (CAJA-001 T07)
 // ---------------------------------------------------------------------------
 
-describe("crearVenta — caja abierta en otra sucursal (D8)", () => {
-  const MSG_NORTE = "Tu caja está abierta en Norte: cambiá a esa sucursal";
-
-  function cajaEnNorte() {
-    vi.mocked(prisma.caja.findFirst)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ Id: 21n, Sucursal: { Nombre: "Norte" } } as never);
-  }
-
-  it("sin caja en la sucursal pero con una abierta en otra: AppErrorClass 400 con el nombre de esa sucursal", async () => {
-    cajaEnNorte();
+describe("crearVenta — la caja es la de la sucursal de la venta (CAJA-3)", () => {
+  it("sin caja abierta en la sucursal: 409 del resolver, sin gancho, sin número ni comprobante", async () => {
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+      createError.conflict("No hay una caja abierta en esta sucursal"),
+    );
     const alConfirmar = vi.fn(async () => {});
 
     const e = await rechazo(parametros({ alConfirmar }));
 
-    expectErrorDeNegocio(e, MSG_NORTE, 400, ErrorCode.VALIDATION_ERROR);
-    expectSinEfectos(alConfirmar);
-    expect(log).toEqual([]);
+    expectErrorDeNegocio(e, "No hay una caja abierta en esta sucursal", 409, ErrorCode.CONFLICT);
+    expect(alConfirmar).not.toHaveBeenCalled();
+    expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+    expect(createFacturaB).not.toHaveBeenCalled();
+    expect(confirmado).toEqual([]);
+    expect(triggerStockBajoNotifications).not.toHaveBeenCalled();
+    expect(autorizarComprobante).not.toHaveBeenCalled();
   });
 
-  it("la caja se busca en la sucursal recibida y después en las demás", async () => {
-    stock.set(NORTE, 10); // por defecto Norte no tiene stock y la venta se rechazaría antes
-    cajaEnNorte();
-
-    await rechazo(parametros({ sucursalId: NORTE }));
-
-    const llamadas = vi.mocked(prisma.caja.findFirst).mock.calls;
-    expect(llamadas).toHaveLength(2);
-    expect(llamadas[0][0]!.where).toMatchObject({ SucursalId: NORTE });
-    expect(llamadas[1][0]!.where).toMatchObject({ SucursalId: { not: NORTE } });
-  });
-
-  it("una cuenta corriente de cliente con la caja en otra sucursal también se rechaza con ese mensaje", async () => {
-    cajaEnNorte();
-
+  it("una cuenta corriente de cliente sin caja también da 409 y no numera", async () => {
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+      createError.conflict("No hay una caja abierta en esta sucursal"),
+    );
     const e = await rechazo(
       parametros({
         datos: datosOk({ tipoComprobante: T.CUENTA_CORRIENTE_CLIENTE, clienteId: CLIENTE_ID }),
       }),
     );
-
-    expectErrorDeNegocio(e, MSG_NORTE, 400, ErrorCode.VALIDATION_ERROR);
-    expectSinEfectos();
+    expect((e as AppErrorClass).statusCode).toBe(409);
+    expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+    expect(createCuentaCorrienteCliente).not.toHaveBeenCalled();
   });
 
-  it("la venta usa la caja de la sucursal y no hace la segunda búsqueda", async () => {
+  it("el resolver recibe la sucursal de la venta y los creadores la caja que devuelve", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    vi.mocked(exigirCajaParaEscritura).mockResolvedValue({ caja: { Id: 888n } } as never);
+
+    await crearVenta(parametros({ sucursalId: NORTE }));
+
+    expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][1]).toEqual({
+      tenantId: TENANT_ID,
+      usuarioId: USUARIO_ID,
+      sucursalId: NORTE,
+    });
+    expect(args(createFacturaB)[10]).toBe(NORTE);
+    expect(args(createFacturaB)[11]).toBe(888n);
+  });
+});
+// ---------------------------------------------------------------------------
+// CAJA-001 T01: caracterización del flujo financiero actual de la venta.
+// Los tests con "Caracterización CAJA-001 T01: comportamiento actual" fijan algo
+// que SPEC-CAJA-001 va a cambiar. Los creadores de comprobante (que escriben
+// Movimiento, FormaPago, Caja y DetalleCaja) están mockeados: acá se fija lo
+// que crearVenta les entrega, en qué transacción y en qué orden.
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — transacción identificable (CAJA-001 T01)", () => {
+  it("todo lo que escribe la venta (número, cliente, creador y gancho) usa el mismo tx de una única $transaction", async () => {
+    const alConfirmar = vi.fn(async () => {});
+
+    await crearVenta(parametros({ datos: datosOk({ clienteId: null }), alConfirmar }));
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getNextNumeroComprobante).mock.calls[0][3]).toBe(tx);
+    expect(vi.mocked(ensureConsumerFinal).mock.calls[0][0]).toBe(tx);
+    expect(args(createFacturaB)[0]).toBe(tx);
+    expect(alConfirmar.mock.calls[0][0]).toBe(tx);
+  });
+
+  it("la numeración se pide con el tx, sin sucursal y con el tipo del comprobante", async () => {
     await crearVenta(parametros());
 
-    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
-    expect(args(createFacturaB)[11]).toBe(CAJA_ID);
+    expect(getNextNumeroComprobante).toHaveBeenCalledWith(TENANT_ID, T.FACTURA_B, null, tx);
   });
 
-  it("en modo diferido no busca la caja, ni la de la sucursal ni la de otra", async () => {
+  it("el número se pide dentro de la transacción y antes de crear el comprobante", async () => {
+    await crearVenta(parametros());
+
+    expect(log.indexOf("numero")).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf("numero")).toBeLessThan(log.indexOf("createFacturaB"));
+    expect(confirmado).toContain("numero");
+  });
+
+  it("la $transaction lleva timeout de 30 s, como la compra (el lock de caja espera hasta 5 s)", async () => {
+    await crearVenta(parametros());
+
+    expect(vi.mocked(prisma.$transaction).mock.calls[0]).toHaveLength(2);
+    expect(vi.mocked(prisma.$transaction).mock.calls[0][1]).toEqual({ timeout: 30000 });
+  });
+});
+
+describe("crearVenta — sesión de caja dentro de la transacción (CAJA-001 T07)", () => {
+  it("el orden dentro del tx es: timeout de locks, autorización + caja, cliente, contador, comprobante", async () => {
+    await crearVenta(parametros());
+
+    expect(log).toEqual(["timeout", "auth+caja", "ensureConsumerFinal", "numero", "createFacturaB"]);
+  });
+
+  it("el timeout y la caja se piden con el mismo tx que el contador y los creadores, y no antes de abrir la transacción", async () => {
+    await crearVenta(parametros());
+
+    expect(vi.mocked(configurarTimeoutLocks).mock.calls[0][0]).toBe(tx);
+    expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][0]).toBe(tx);
+    expect(vi.mocked(configurarTimeoutLocks).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(prisma.$transaction).mock.invocationCallOrder[0],
+    );
+    expect(vi.mocked(exigirCajaParaEscritura).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(prisma.$transaction).mock.invocationCallOrder[0],
+    );
+  });
+
+  it("el resolver vive dentro de la tx: sin tx no se llama (las validaciones previas rechazan antes)", async () => {
+    stock.set(CENTRO, 0);
+    await rechazo(parametros());
+
+    expect(configurarTimeoutLocks).not.toHaveBeenCalled();
+    expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
+  });
+
+  it("pide caja:set y ventas:set vía el resolver (permisoDominio ventas:set) con el actor autenticado", async () => {
+    await crearVenta(parametros());
+
+    expect(exigirCajaParaEscritura).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][1]).toEqual({
+      tenantId: TENANT_ID,
+      usuarioId: USUARIO_ID,
+      sucursalId: CENTRO,
+    });
+    expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][2]).toEqual({
+      permisoDominio: "ventas:set",
+    });
+  });
+
+  it("no toma locks por su cuenta: de caja se ocupa el resolver y del contador getNextNumeroComprobante", async () => {
+    await crearVenta(parametros());
+
+    expect(bloquearClave).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sin caja:set o sin ventas:set", 403, "No tenés permiso para realizar esta operación"],
+    ["no es el responsable en TURNO_UNICO", 403, "La caja está a cargo de Laura: solo el responsable puede operarla"],
+  ])("403 del resolver (%s): no numera, no crea nada y no llama a ARCA", async (_n, status, mensaje) => {
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(createError.forbidden(mensaje));
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+
+    const e = await rechazo(parametros());
+
+    expectErrorDeNegocio(e, mensaje, status, ErrorCode.FORBIDDEN);
+    expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+    expect(createFacturaB).not.toHaveBeenCalled();
+    expect(confirmado).toEqual([]);
+    expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+  });
+
+  it("COMPARTIDA: cualquier operador habilitado vende en la caja del responsable (el comprobante es del actor)", async () => {
+    // El resolver devuelve la caja abierta por otro (responsable 99); el actor es USUARIO_ID.
+    vi.mocked(exigirCajaParaEscritura).mockResolvedValue({
+      caja: { Id: CAJA_ID, UsuarioAperturaId: 99n },
+      modalidad: "COMPARTIDA",
+    } as never);
+
+    await crearVenta(parametros());
+
+    const a = args(createFacturaB);
+    expect(a[3]).toBe(USUARIO_ID);
+    expect(a[11]).toBe(CAJA_ID);
+  });
+
+  it("caja cerrada entre medio: el creador falla con 409 y no se confirma nada ni se llama a ARCA ni al aviso de stock", async () => {
+    vi.mocked(createFacturaB).mockRejectedValue(
+      createError.conflict("La caja se cerró mientras se registraba la operación"),
+    );
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+
+    const e = await rechazo(parametros());
+
+    expect((e as AppErrorClass).statusCode).toBe(409);
+    expect(confirmado).toEqual([]);
+    expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+    expect(triggerStockBajoNotifications).not.toHaveBeenCalled();
+  });
+
+  it("la tx tiene timeout de 30 s (el lock de caja puede esperar hasta 5 s)", async () => {
+    await crearVenta(parametros());
+
+    expect(vi.mocked(prisma.$transaction).mock.calls[0][1]).toEqual({ timeout: 30000 });
+  });
+
+  it("un presupuesto o un remito también exigen la caja, dentro de la tx", async () => {
+    await crearVenta(parametros({ datos: datosOk({ tipoComprobante: T.PRESUPUESTO }) }));
+
+    expect(log.indexOf("auth+caja")).toBeLessThan(log.indexOf("numero"));
+    expect(args(createPresupuesto)[9]).toBe(CAJA_ID);
+  });
+});
+
+describe("crearVenta — TipoPago solo 1..5 (CAJA-001 T07)", () => {
+  // Se arma el payload sin pasar por el schema, como lo haría un llamador directo.
+  const conTipoPago = (tipoPago: number) =>
+    ({
+      ...datosOk(),
+      formasPago: [{ tipoPago, monto: 200 }],
+    }) as ReturnType<typeof datosOk>;
+
+  it.each([0, 6, 99, -1, 1.5, Number.NaN])(
+    "tipoPago %s: 400 antes de leer o escribir nada, sin coerción",
+    async (tipoPago) => {
+      const e = await rechazo(parametros({ datos: conTipoPago(tipoPago) }));
+
+      expect(e).toBeInstanceOf(AppErrorClass);
+      expect((e as AppErrorClass).statusCode).toBe(400);
+      expect(e).toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      expectSinEfectos();
+      expect(prisma.articulo.findMany).not.toHaveBeenCalled();
+      expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([1, 2, 3, 4, 5])("tipoPago %s es válido", async (tipoPago) => {
+    // El medio 4 (cuenta corriente) exige un cliente identificado con la cuenta activa (PQ2)
+    await crearVenta(
+      parametros({ datos: { ...conTipoPago(tipoPago), clienteId: CLIENTE_ID } }),
+    );
+    expect(createFacturaB).toHaveBeenCalledTimes(1);
+  });
+
+  it("una línea inválida entre líneas válidas rechaza la venta entera", async () => {
+    const datos = {
+      ...datosOk(),
+      formasPago: [
+        { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+        { tipoPago: 99, monto: 100 },
+      ],
+    } as ReturnType<typeof datosOk>;
+    const e = await rechazo(parametros({ datos }));
+    expect((e as AppErrorClass).statusCode).toBe(400);
+    expect(createFacturaB).not.toHaveBeenCalled();
+  });
+});
+
+describe("crearVenta — venta diferida con lock de sucursal (CAJA-001 T07)", () => {
+  beforeEach(() => {
     vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
       configuracion({ PuestoCajaSeparado: true }) as never,
     );
-    cajaEnNorte();
+  });
+
+  it("no exige caja pero toma la autorización y el lock de la sucursal, antes del contador y del comprobante", async () => {
+    const r = await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    expect(r.esDiferido).toBe(true);
+    expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
+    expect(resolverSesionCaja).toHaveBeenCalledTimes(1);
+    // D1 (CAJA-002): la pendiente toma `caja:` COMPARTIDO (modo "escritura")
+    expect(vi.mocked(resolverSesionCaja).mock.calls[0]).toEqual([
+      tx,
+      { tenantId: TENANT_ID, usuarioId: USUARIO_ID, sucursalId: CENTRO },
+      "escritura",
+    ]);
+    expect(log).toEqual([
+      "timeout",
+      "auth+sucursal",
+      "ensureConsumerFinal",
+      "numero",
+      "createFacturaB",
+    ]);
+  });
+
+  it("crea la pendiente con tenant y sucursal, sin caja y marcada diferida", async () => {
+    await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    const a = args(createFacturaB);
+    expect(a[2]).toBe(TENANT_ID);
+    expect(a[10]).toBe(CENTRO);
+    expect(a[11]).toBeUndefined();
+    expect(a[12]).toBe(true);
+  });
+
+  it.each([
+    ["Factura A", T.FACTURA_A, createFacturaA],
+    ["Factura B", T.FACTURA_B, createFacturaB],
+    ["Factura C", T.FACTURA_C, createFacturaC],
+  ])(
+    "%s diferida con formas de pago en el payload: 400 y no escribe nada (ni tx, ni lock, ni número)",
+    async (_n, tipo, creador) => {
+      const alConfirmar = vi.fn(async () => {});
+      const e = await rechazo(
+        parametros({
+          alConfirmar,
+          datos: datosOk({
+            tipoComprobante: tipo,
+            clienteId: CLIENTE_ID,
+            formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 10 }],
+          }),
+        }),
+      );
+
+      expect(e).toBeInstanceOf(AppErrorClass);
+      expect((e as AppErrorClass).statusCode).toBe(400);
+      expectSinEfectos(alConfirmar);
+      expect(resolverSesionCaja).not.toHaveBeenCalled();
+      expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+      expect(creador).not.toHaveBeenCalled();
+      expect(log).toEqual([]);
+    },
+  );
+
+  it("diferida con una forma de cuenta corriente también se rechaza (no lleva formas)", async () => {
+    const e = await rechazo(
+      parametros({
+        datos: datosOk({ formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 200 }] }),
+      }),
+    );
+    expect((e as AppErrorClass).statusCode).toBe(400);
+    expect(createFacturaB).not.toHaveBeenCalled();
+  });
+
+  it("sin acceso a la sucursal: 403 y no crea la pendiente", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue({
+      caja: null,
+      autorizacion: autorizacionVentas({ accesoSucursal: false }),
+    } as never);
+
+    const e = await rechazo(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    expect(e).toMatchObject({ statusCode: 403, code: ErrorCode.FORBIDDEN });
+    expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+    expect(createFacturaB).not.toHaveBeenCalled();
+  });
+
+  it("sin ventas:set (releído de la base): 403, aunque tenga caja:set", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue({
+      caja: null,
+      autorizacion: autorizacionVentas({ permisos: ["caja:set"], operarCaja: true }),
+    } as never);
+
+    const e = await rechazo(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    expect((e as AppErrorClass).statusCode).toBe(403);
+    expect(createFacturaB).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["administrador", { esAdministrador: true, permisos: [] }],
+    ["superadmin", { esSuperAdmin: true, permisos: [] }],
+  ])("%s crea la pendiente sin necesitar la clave suelta ventas:set", async (_n, auth) => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue({
+      caja: null,
+      autorizacion: autorizacionVentas(auth),
+    } as never);
 
     await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
 
-    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(createFacturaB).toHaveBeenCalledTimes(1);
+  });
+
+  it("sucursal inactiva o usuario inactivo: 403", async () => {
+    vi.mocked(resolverSesionCaja).mockResolvedValue({
+      caja: null,
+      autorizacion: autorizacionVentas({ sucursalActiva: false }),
+    } as never);
+    const e = await rechazo(parametros({ datos: datosOk({ formasPago: [] }) }));
+    expect((e as AppErrorClass).statusCode).toBe(403);
+  });
+
+  it("si el lock de la sucursal vence (409), no queda pendiente creada", async () => {
+    vi.mocked(resolverSesionCaja).mockRejectedValue(createError.conflict("lock"));
+    const e = await rechazo(parametros({ datos: datosOk({ formasPago: [] }) }));
+    expect((e as AppErrorClass).statusCode).toBe(409);
+    expect(createFacturaB).not.toHaveBeenCalled();
+    expect(confirmado).toEqual([]);
+  });
+
+  it("la diferida no llama a ARCA y el gancho corre en la misma tx", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    const alConfirmar = vi.fn(async () => {});
+
+    await crearVenta(parametros({ datos: datosOk({ formasPago: [] }), alConfirmar }));
+
+    expect(alConfirmar.mock.calls[0][0]).toBe(tx);
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+  });
+});
+describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
+  const mixto = [
+    { tipoPago: TIPO_PAGO.EFECTIVO, monto: 120 },
+    { tipoPago: TIPO_PAGO.TARJETA, monto: 50 },
+    { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 30 },
+  ];
+
+  it("entrega todas las formas de pago, en su orden, al creador del comprobante", async () => {
+    await crearVenta(parametros({ datos: datosOk({ formasPago: mixto }) }));
+
+    const data = args(createFacturaB)[1] as { formasPago: unknown[] };
+    expect(data.formasPago).toEqual(mixto);
+  });
+
+  it("valida que la suma de las líneas sea el total de la venta", async () => {
+    await crearVenta(parametros({ datos: datosOk({ formasPago: mixto }) }));
+    expect(createFacturaB).toHaveBeenCalledTimes(1);
+  });
+
+  it("una suma distinta del total se rechaza con el mensaje de hoy y sin escribir nada", async () => {
+    const e = await rechazo(
+      parametros({
+        datos: datosOk({
+          formasPago: [
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 50 },
+          ],
+        }),
+      }),
+    );
+
+    expectErrorDeNegocio(
+      e,
+      "El total de formas de pago (150) no coincide con el total de la venta (200)",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+    expectSinEfectos();
+  });
+
+  it("tolera medio centavo de diferencia entre la suma de las líneas y el total", async () => {
+    await crearVenta(
+      parametros({
+        datos: datosOk({
+          formasPago: [
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 99.995 },
+          ],
+        }),
+      }),
+    );
+
+    expect(createFacturaB).toHaveBeenCalledTimes(1);
+  });
+
+  it("el total que se compara es subtotal menos descuento (el descuento no se resta dos veces)", async () => {
+    await crearVenta(
+      parametros({
+        datos: datosOk({
+          descuento: 20,
+          formasPago: [
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 80 },
+          ],
+        }),
+      }),
+    );
+
+    expect(createFacturaB).toHaveBeenCalledTimes(1);
+  });
+
+  it("con descuento, las líneas que suman el subtotal sin descontar se rechazan", async () => {
+    const e = await rechazo(parametros({ datos: datosOk({ descuento: 20 }) }));
+
+    expectErrorDeNegocio(
+      e,
+      "El total de formas de pago (200) no coincide con el total de la venta (180)",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+  });
+
+  it("el mismo medio puede repetirse en varias líneas: crearVenta no las junta ni las deduplica", async () => {
+    const repetidas = [
+      { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+      { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+    ];
+
+    await crearVenta(parametros({ datos: datosOk({ formasPago: repetidas }) }));
+
+    expect((args(createFacturaB)[1] as { formasPago: unknown[] }).formasPago).toEqual(repetidas);
+  });
+
+  // Caracterización CAJA-001 T01, ajustada por SPEC-CTA-001 PQ2: el cliente tiene que tener la cuenta corriente activa
+  it("una línea de cuenta corriente dentro de un pago mixto de una factura pasa igual: crearVenta no la distingue del dinero", async () => {
+    const conCtaCte = [
+      { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+      { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 },
+    ];
+
+    await crearVenta(
+      parametros({ datos: datosOk({ clienteId: CLIENTE_ID, formasPago: conCtaCte }) }),
+    );
+
+    expect((args(createFacturaB)[1] as { formasPago: unknown[] }).formasPago).toEqual(conCtaCte);
+  });
+
+  it("el esquema del body solo admite medios del 1 al 5", () => {
+    expect(
+      createComprobanteBaseSchema.safeParse({
+        tipoComprobante: T.FACTURA_B,
+        detalles: [
+          {
+            articuloId: 50,
+            codigo: "A",
+            descripcion: "x",
+            cantidad: 1,
+            precio: 1,
+            iva: 21,
+            subtotal: 1,
+          },
+        ],
+        formasPago: [{ tipoPago: 6, monto: 1 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  // Caracterización CAJA-001 T01: comportamiento actual
+  it("el total sale de los subtotales que manda el cliente: un renglón con subtotal distinto de cantidad por precio se acepta", async () => {
+    const datos = datosOk({
+      detalles: [
+        {
+          articuloId: 50,
+          codigo: "A-001",
+          descripcion: "Yerba 1kg",
+          cantidad: 2,
+          precio: 100,
+          iva: 21,
+          subtotal: 150,
+        },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 150 }],
+    });
+
+    await crearVenta(parametros({ datos }));
+
+    expect(createFacturaB).toHaveBeenCalledTimes(1);
+  });
+
+  it("en modo diferido las formas de pago del body se rechazan con 400 antes de escribir (CAJA-001 T07)", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
+      configuracion({ PuestoCajaSeparado: true }) as never,
+    );
+    const parcial = [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 10 }];
+
+    const e = await rechazo(parametros({ datos: datosOk({ formasPago: parcial }) }));
+
+    expect((e as AppErrorClass).statusCode).toBe(400);
+    expectSinEfectos();
+    expect(createFacturaB).not.toHaveBeenCalled();
+  });
+});
+
+describe("crearVenta — ARCA fuera de la transacción (CAJA-001 T01)", () => {
+  /** $transaction que marca cuándo está "adentro" y cuándo ya confirmó. */
+  function transaccionConMarca() {
+    const estado = { dentro: false };
+    vi.mocked(prisma.$transaction).mockImplementation((async (cb: (t: Tx) => Promise<unknown>) => {
+      estado.dentro = true;
+      try {
+        const resultado = await cb(tx);
+        confirmado.push(...log);
+        return resultado;
+      } finally {
+        estado.dentro = false;
+      }
+    }) as never);
+    return estado;
+  }
+
+  it("consulta si ARCA está habilitada y autoriza SOLO cuando la transacción ya terminó", async () => {
+    const estado = transaccionConMarca();
+    const adentro: boolean[] = [];
+    vi.mocked(isFacturacionElectronicaHabilitada).mockImplementation(async () => {
+      adentro.push(estado.dentro);
+      return true;
+    });
+    vi.mocked(autorizarComprobante).mockImplementation(async () => {
+      adentro.push(estado.dentro);
+      expect(confirmado).toContain("createFacturaB");
+      return { success: true } as never;
+    });
+
+    await crearVenta(parametros());
+
+    expect(adentro).toEqual([false, false]);
+  });
+
+  it("el orden es: transacción, después la consulta de habilitación, después la autorización", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockResolvedValue({ success: true } as never);
+
+    await crearVenta(parametros());
+
+    const orden = (m: unknown) =>
+      (m as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder[0];
+    expect(orden(prisma.$transaction)).toBeLessThan(orden(isFacturacionElectronicaHabilitada));
+    expect(orden(isFacturacionElectronicaHabilitada)).toBeLessThan(orden(autorizarComprobante));
+  });
+
+  it("la base se confirma antes de ARCA: si ARCA rechaza, la venta (comprobante y caja) queda confirmada y no se revierte", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockResolvedValue({
+      success: false,
+      errores: ["CUIT inválido"],
+      observaciones: [],
+      resultado: "R",
+    } as never);
+
+    const r = await crearVenta(parametros());
+
+    expect(confirmado).toContain("createFacturaB");
+    expect(r.comprobante).toBe(comprobanteDevuelto);
+    // no hay una segunda transacción de compensación ni anulación
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("autoriza con el id del comprobante recién creado, el comercio y la sucursal de la venta", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockResolvedValue({ success: true } as never);
+
+    await crearVenta(parametros({ sucursalId: CENTRO }));
+
+    expect(autorizarComprobante).toHaveBeenCalledWith(COMPROBANTE_ID, TENANT_ID, CENTRO, {
+      procesoOrigen: "VENTA",
+      usuarioId: USUARIO_ID,
+    });
+  });
+
+  it("ARCA con timeout o resultado incierto: la venta y su cobro quedan, se llama una sola vez y no hay otra transacción (CAJA-001 T07)", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockRejectedValue(new Error("timeout ARCA"));
+
+    const r = await crearVenta(parametros());
+
+    expect(r.comprobante).toBe(comprobanteDevuelto);
+    expect(r.arcaResult).toBeNull();
+    expect(confirmado).toContain("createFacturaB");
+    expect(autorizarComprobante).toHaveBeenCalledTimes(1);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(exigirCajaParaEscritura).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("si la transacción falla, ARCA ni se consulta (no se autoriza una venta que no se guardó)", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(createFacturaB).mockRejectedValue(new Error("falla de base"));
+
+    await expect(crearVenta(parametros())).rejects.toThrow("falla de base");
+
+    expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+    expect(confirmado).toEqual([]);
+  });
+
+  it.each([
+    ["Factura A", T.FACTURA_A],
+    ["Factura B", T.FACTURA_B],
+    ["Factura C", T.FACTURA_C],
+  ])("%s: autoriza en ARCA después del commit", async (_n, tipo) => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(autorizarComprobante).mockImplementation(async () => {
+      expect(confirmado.length).toBeGreaterThan(0);
+      return { success: true } as never;
+    });
+
+    await crearVenta(
+      parametros({ datos: datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }) }),
+    );
+
+    expect(autorizarComprobante).toHaveBeenCalledTimes(1);
+  });
+
+  // Caracterización CAJA-001 T01: comportamiento actual
+  it("el cobro y la autorización fiscal van juntos: sin ARCA habilitada la venta igual se cobra y devuelve arcaResult null", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+
+    const r = await crearVenta(parametros());
+
+    expect(confirmado).toContain("createFacturaB");
+    expect(r.arcaResult).toBeNull();
+  });
+
+  // Caracterización CAJA-001 T01: comportamiento actual
+  it("en modo diferido no se autoriza en el alta: la autorización queda para el cobro posterior", async () => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
+      configuracion({ PuestoCajaSeparado: true }) as never,
+    );
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+
+    await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    // FISC-003 T11: se consulta si ARCA está habilitada sólo para informar el estado
+    // (`No`: se autoriza al cobrar); nunca se pide el CAE en el alta
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Matriz transversal de caja (SPEC-CAJA-001 T07): huecos de aceptación que valen
+// para TODOS los tipos de comprobante que escribe crearVenta, no solo la Factura B.
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — matriz transversal de caja por tipo de comprobante (CAJA-001 T07)", () => {
+  // [nombre, tipo, creador, índice de la caja, índice de la sucursal] en la firma de cada creador
+  const TIPOS = [
+    ["Factura A", T.FACTURA_A, createFacturaA, 11, 10, "createFacturaA"],
+    ["Factura B", T.FACTURA_B, createFacturaB, 11, 10, "createFacturaB"],
+    ["Factura C", T.FACTURA_C, createFacturaC, 9, 8, "createFacturaC"],
+    ["Presupuesto", T.PRESUPUESTO, createPresupuesto, 9, 8, "createPresupuesto"],
+    ["Remito", T.REMITO, createRemito, 9, 8, "createRemito"],
+    ["Cobro de cuenta corriente (tipo 7)", T.CUENTA_CORRIENTE_CLIENTE, createCuentaCorrienteCliente, 7, 8, "createCuentaCorrienteCliente"],
+  ] as const;
+
+  it.each(TIPOS)(
+    "%s: el orden es timeout de locks → autorización + caja → contador → creador, todo en el mismo tx",
+    async (_nombre, tipo, _creador, _idxCaja, _idxSucursal, nombreEnLog) => {
+      await crearVenta(parametros({ datos: datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }) }));
+
+      expect(log).toEqual(["timeout", "auth+caja", "numero", nombreEnLog]);
+    },
+  );
+
+  it.each(TIPOS)(
+    "%s: el creador recibe el actor autenticado, el tenant de la sesión y la caja y sucursal resueltas en la tx",
+    async (_nombre, tipo, creador, idxCaja, idxSucursal) => {
+      vi.mocked(exigirCajaParaEscritura).mockResolvedValue({
+        caja: { Id: 777n, UsuarioAperturaId: 99n },
+        modalidad: "COMPARTIDA",
+      } as never);
+
+      await crearVenta(parametros({ datos: datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }) }));
+
+      const a = args(creador);
+      expect(a[0]).toBe(tx);
+      expect(a[2]).toBe(TENANT_ID);
+      expect(a[3]).toBe(USUARIO_ID); // el actor, no el responsable (99)
+      expect(a[4]).toBe(EMPLEADO_ID);
+      expect(a[idxCaja]).toBe(777n);
+      expect(a[idxSucursal]).toBe(CENTRO);
+    },
+  );
+
+  it.each(TIPOS)(
+    "%s: el tenant, el actor, la sucursal y la caja nunca salen del body (datos con ids ajenos se ignoran)",
+    async (_nombre, tipo, creador, idxCaja, idxSucursal) => {
+      const datos = {
+        ...datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }),
+        tenantId: 999,
+        usuarioId: 999,
+        empleadoId: 999,
+        sucursalId: 999,
+        cajaId: 999,
+        responsableId: 999,
+      } as ReturnType<typeof datosOk>;
+
+      await crearVenta(parametros({ datos }));
+
+      expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][1]).toEqual({
+        tenantId: TENANT_ID,
+        usuarioId: USUARIO_ID,
+        sucursalId: CENTRO,
+      });
+      const a = args(creador);
+      expect(a[2]).toBe(TENANT_ID);
+      expect(a[3]).toBe(USUARIO_ID);
+      expect(a[4]).toBe(EMPLEADO_ID);
+      expect(a[idxCaja]).toBe(CAJA_ID);
+      expect(a[idxSucursal]).toBe(CENTRO);
+    },
+  );
+
+  it.each(
+    TIPOS.flatMap(([nombre, tipo, creador]) => [
+      [nombre, tipo, creador, 403, createError.forbidden("No tenés permiso para operar la caja de esta sucursal")],
+      [nombre, tipo, creador, 409, createError.conflict("No hay una caja abierta en esta sucursal")],
+    ] as const),
+  )(
+    "%s con %i del resolver: no numera, no crea nada, no corre el gancho ni llama a ARCA ni al aviso de stock",
+    async (_nombre, tipo, creador, status, error) => {
+      vi.mocked(exigirCajaParaEscritura).mockRejectedValue(error);
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+      const alConfirmar = vi.fn(async () => {});
+
+      const e = await rechazo(
+        parametros({ alConfirmar, datos: datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }) }),
+      );
+
+      expect((e as AppErrorClass).statusCode).toBe(status);
+      expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+      expect(creador).not.toHaveBeenCalled();
+      expect(alConfirmar).not.toHaveBeenCalled();
+      expect(log).toEqual(["timeout"]);
+      expect(confirmado).toEqual([]);
+      expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+      expect(autorizarComprobante).not.toHaveBeenCalled();
+      expect(triggerStockBajoNotifications).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(
+    TIPOS.map(([nombre, tipo, creador]) => [nombre, tipo, creador] as const),
+  )(
+    "%s con TipoPago fuera de 1..5: 400 antes de abrir la transacción (ni lock, ni contador, ni creador)",
+    async (_nombre, tipo, creador) => {
+      const datos = {
+        ...datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID }),
+        formasPago: [{ tipoPago: 0, monto: 200 }],
+      } as ReturnType<typeof datosOk>;
+
+      const e = await rechazo(parametros({ datos }));
+
+      expect((e as AppErrorClass).statusCode).toBe(400);
+      expectSinEfectos();
+      expect(configurarTimeoutLocks).not.toHaveBeenCalled();
+      expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+      expect(creador).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("crearVenta — venta diferida: transacción y actor (CAJA-001 T07)", () => {
+  beforeEach(() => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(
+      configuracion({ PuestoCajaSeparado: true }) as never,
+    );
+  });
+
+  it("la transacción de la pendiente también lleva timeout de 30 s y el timeout de locks va antes que la autorización", async () => {
+    await crearVenta(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    expect(vi.mocked(prisma.$transaction).mock.calls[0][1]).toEqual({ timeout: 30000 });
+    expect(vi.mocked(configurarTimeoutLocks).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(resolverSesionCaja).mock.invocationCallOrder[0],
+    );
+  });
+
+  it.each([
+    ["Factura A", T.FACTURA_A, createFacturaA],
+    ["Factura B", T.FACTURA_B, createFacturaB],
+    ["Factura C", T.FACTURA_C, createFacturaC],
+  ])("%s diferida: tenant, actor y sucursal salen de los parámetros, no del body, y no hay caja", async (_n, tipo, creador) => {
+    const datos = {
+      ...datosOk({ tipoComprobante: tipo, clienteId: CLIENTE_ID, formasPago: [] }),
+      tenantId: 999,
+      usuarioId: 999,
+      sucursalId: 999,
+      cajaId: 999,
+    } as ReturnType<typeof datosOk>;
+
+    await crearVenta(parametros({ datos }));
+
+    const a = args(creador);
+    expect(a[2]).toBe(TENANT_ID);
+    expect(a[3]).toBe(USUARIO_ID);
+    expect(vi.mocked(resolverSesionCaja).mock.calls[0][1]).toEqual({
+      tenantId: TENANT_ID,
+      usuarioId: USUARIO_ID,
+      sucursalId: CENTRO,
+    });
+    // Factura A/B: sucursal en 10 y caja en 11; Factura C: sucursal en 8 y caja en 9
+    const [idxSucursal, idxCaja] = tipo === T.FACTURA_C ? [8, 9] : [10, 11];
+    expect(a[idxSucursal]).toBe(CENTRO);
+    expect(a[idxCaja]).toBeUndefined();
+  });
+
+  it("si el creador falla después del lock de la sucursal no queda pendiente confirmada ni se llama a ARCA", async () => {
+    vi.mocked(createFacturaB).mockRejectedValue(new Error("falla al crear la pendiente"));
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+
+    await rechazo(parametros({ datos: datosOk({ formasPago: [] }) }));
+
+    expect(confirmado).toEqual([]);
+    expect(isFacturacionElectronicaHabilitada).not.toHaveBeenCalled();
+    expect(autorizarComprobante).not.toHaveBeenCalled();
+  });
+});
+
+describe("crearVenta — cuenta corriente no es dinero (CAJA-001 T07, CTA-PAY-02)", () => {
+  // Pendiente documentado en la nota de T09: `POST /api/comprobantes` tipo 7 todavía acepta el
+  // medio 4 vía createBaseComprobante. Un cobro de deuda con deuda no debería llegar a la caja.
+  it("un cobro de cuenta corriente (tipo 7) con una forma de pago CUENTA_CORRIENTE se rechaza con 400 antes de escribir", async () => {
+    const datos = datosOk({
+      tipoComprobante: T.CUENTA_CORRIENTE_CLIENTE,
+      clienteId: CLIENTE_ID,
+      formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 200 }],
+    });
+
+    const e = await rechazo(parametros({ datos }));
+
+    expect((e as AppErrorClass).statusCode).toBe(400);
+    expect(createCuentaCorrienteCliente).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CTA-001 T04: vencimiento de pago (D2, D9, R5, R8) y control de la cuenta
+// corriente activa (PQ2)
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — vencimiento de pago y cuenta corriente activa (SPEC-CTA-001)", () => {
+  const MSG_SIN_CTA_CTE = "El cliente no tiene habilitada la cuenta corriente";
+  /** Factura B posición del vencimiento: (tx, data, tenant, usuario, empleado, numero, cliente, iva21, iva105, stock, sucursal, caja, esDiferido, vencimiento) */
+  const IDX_VENC_FACTURA = 13;
+  /** Presupuesto: (tx, data, tenant, usuario, empleado, numero, cliente, stock, sucursal, caja, vencimiento) */
+  const IDX_VENC_PRESUPUESTO = 10;
+  /** Venta del 10/12/2026 a las 12:00 en Argentina. */
+  const FECHA_VENTA = "2026-12-10T15:00:00.000Z";
+
+  const diaDb = (aaaammdd: string) => new Date(`${aaaammdd}T00:00:00.000Z`);
+
+  /** Venta total a cuenta corriente del cliente 5. */
+  function ventaCtaCte(overrides: Record<string, unknown> = {}) {
+    return datosOk({
+      clienteId: CLIENTE_ID,
+      fecha: FECHA_VENTA,
+      formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 200 }],
+      ...overrides,
+    });
+  }
+
+  function clienteConPlazo(dias: number | null, activarCtaCte = true) {
+    tx.persona_Cliente.findFirst.mockResolvedValue({
+      ActivarCtaCte: activarCtaCte,
+      DiasPlazoPago: dias,
+    });
+  }
+
+  const vencimientoGuardado = () => args(createFacturaB)[IDX_VENC_FACTURA];
+
+  describe("D2: plazo del cliente", () => {
+    it("guarda el día de la venta + el plazo del cliente, como fecha sin hora", async () => {
+      clienteConPlazo(30);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2027-01-09"));
+    });
+
+    it("lee el plazo del cliente del comercio de la sesión", async () => {
+      clienteConPlazo(30);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(tx.persona_Cliente.findFirst).toHaveBeenCalledWith({
+        where: { Id: BigInt(CLIENTE_ID), Persona: { TenantId: TENANT_ID } },
+        select: { ActivarCtaCte: true, DiasPlazoPago: true },
+      });
+    });
+
+    it("plazo 0: vence el mismo día de la venta", async () => {
+      clienteConPlazo(0);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-10"));
+    });
+
+    it("cliente sin plazo: sin vencimiento", async () => {
+      clienteConPlazo(null);
+      await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(vencimientoGuardado()).toBeNull();
+    });
+
+    it("pago mixto (efectivo + cuenta corriente): lleva vencimiento", async () => {
+      clienteConPlazo(15);
+      const datos = ventaCtaCte({
+        formasPago: [
+          { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+          { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 },
+        ],
+      });
+      await crearVenta(parametros({ datos }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-25"));
+    });
+
+    it("R5: toda de contado no guarda vencimiento aunque el cliente tenga plazo, ni lee el cliente", async () => {
+      clienteConPlazo(15);
+      const datos = datosOk({ clienteId: CLIENTE_ID, fecha: FECHA_VENTA });
+      await crearVenta(parametros({ datos }));
+      expect(vencimientoGuardado()).toBeNull();
+      expect(tx.persona_Cliente.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("R5: el Consumidor Final de contado sigue vendiendo sin vencimiento", async () => {
+      await crearVenta(parametros({ datos: datosOk({ clienteId: null }) }));
+      expect(vencimientoGuardado()).toBeNull();
+      expect(tx.persona_Cliente.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("también lo pasa el presupuesto a cuenta corriente", async () => {
+      clienteConPlazo(7);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte({ tipoComprobante: T.PRESUPUESTO }),
+        }),
+      );
+      expect(args(createPresupuesto)[IDX_VENC_PRESUPUESTO]).toEqual(diaDb("2026-12-17"));
+    });
+  });
+
+  describe("R8: el día de la venta es el de Argentina", () => {
+    it("venta a las 22:30 de Argentina (01:30 UTC del día siguiente) con plazo 15: vence el día argentino + 15", async () => {
+      clienteConPlazo(15);
+      // 14/12 22:30 en Argentina = 15/12 01:30 UTC
+      await crearVenta(parametros({ datos: ventaCtaCte({ fecha: "2026-12-15T01:30:00.000Z" }) }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-29"));
+    });
+
+    it("sin fecha en el body usa el momento actual en hora Argentina", async () => {
+      clienteConPlazo(15);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-12-15T01:30:00.000Z"));
+        const datos = ventaCtaCte();
+        delete (datos as { fecha?: string }).fecha;
+        await crearVenta(parametros({ datos }));
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-29"));
+    });
+
+    it("cruza el fin de año", async () => {
+      clienteConPlazo(10);
+      await crearVenta(parametros({ datos: ventaCtaCte({ fecha: "2026-12-28T15:00:00.000Z" }) }));
+      expect(vencimientoGuardado()).toEqual(diaDb("2027-01-07"));
+    });
+  });
+
+  describe("D9: opciones.vencimientoPago", () => {
+    it("PLAZO_CLIENTE explícito: igual que sin la opción", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "PLAZO_CLIENTE" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2027-01-09"));
+    });
+
+    it("SIN_VENCIMIENTO: la parte en cuenta corriente no vence, aunque el cliente tenga plazo", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "SIN_VENCIMIENTO" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toBeNull();
+    });
+
+    it("FECHA: ese día, sin mirar el plazo del cliente", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-20"));
+    });
+
+    it("FECHA con el cliente sin plazo: también se guarda", async () => {
+      clienteConPlazo(null);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-20"));
+    });
+
+    it("FECHA anterior a la venta: se guarda tal cual (pedido entregado antes de facturarse)", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-11-30" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-11-30"));
+    });
+
+    it("R5: con una FECHA pero toda de contado, no guarda nada", async () => {
+      await crearVenta(
+        parametros({
+          datos: datosOk({ clienteId: CLIENTE_ID, fecha: FECHA_VENTA }),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toBeNull();
+    });
+
+    it.each(["20/12/2026", "2026-02-30", "2026-13-01", "", "2026-12-20T10:00:00Z"])(
+      "FECHA inválida %j: 400 antes de leer o escribir nada",
+      async (fecha) => {
+        const alConfirmar = vi.fn(async () => {});
+        const e = await rechazo(
+          parametros({
+            datos: ventaCtaCte(),
+            opciones: { vencimientoPago: { tipo: "FECHA", fecha } },
+            alConfirmar,
+          }),
+        );
+        expect(e).toBeInstanceOf(AppErrorClass);
+        expect(e).toMatchObject({ statusCode: 400, code: ErrorCode.VALIDATION_ERROR });
+        expectSinEfectos(alConfirmar);
+        expect(createFacturaB).not.toHaveBeenCalled();
+      },
+    );
+
+    it("el formato de la FECHA se valida aunque la venta sea de contado", async () => {
+      const e = await rechazo(
+        parametros({
+          datos: datosOk({ clienteId: CLIENTE_ID }),
+          opciones: { vencimientoPago: { tipo: "FECHA", fecha: "mañana" } },
+        }),
+      );
+      expect(e).toMatchObject({ statusCode: 400 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("convive con la opción descuentaStock", async () => {
+      clienteConPlazo(30);
+      await crearVenta(
+        parametros({
+          datos: ventaCtaCte(),
+          opciones: { descuentaStock: false, vencimientoPago: { tipo: "FECHA", fecha: "2026-12-20" } },
+        }),
+      );
+      expect(vencimientoGuardado()).toEqual(diaDb("2026-12-20"));
+    });
+  });
+
+  describe("PQ2: cuenta corriente activa", () => {
+    it("cliente sin la marca de cuenta corriente: 400 y no se escribe nada", async () => {
+      clienteConPlazo(30, false);
+      const alConfirmar = vi.fn(async () => {});
+      const e = await rechazo(parametros({ datos: ventaCtaCte(), alConfirmar }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(createFacturaB).not.toHaveBeenCalled();
+      expect(alConfirmar).not.toHaveBeenCalled();
+      expect(confirmado).toEqual([]);
+      expect(triggerStockBajoNotifications).not.toHaveBeenCalled();
+    });
+
+    it("cliente sin ficha de cliente: 400", async () => {
+      tx.persona_Cliente.findFirst.mockResolvedValue(null);
+      const e = await rechazo(parametros({ datos: ventaCtaCte() }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(createFacturaB).not.toHaveBeenCalled();
+    });
+
+    it("Consumidor Final sin cliente (null): 400 antes de abrir la transacción ni crearlo", async () => {
+      const e = await rechazo(parametros({ datos: ventaCtaCte({ clienteId: null }) }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(ensureConsumerFinal).not.toHaveBeenCalled();
+      expect(createFacturaB).not.toHaveBeenCalled();
+    });
+
+    it("clienteId 0: también es el Consumidor Final", async () => {
+      const e = await rechazo(parametros({ datos: ventaCtaCte({ clienteId: 0 }) }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("Consumidor Final elegido por su id: 400 aunque tuviera la marca", async () => {
+      tx.persona.findFirst.mockResolvedValue({
+        Id: BigInt(CLIENTE_FINAL_ID),
+        TenantId: TENANT_ID,
+        Nombre: "Consumidor",
+        Apellido: "Final",
+      } as never);
+      clienteConPlazo(30, true);
+      const e = await rechazo(
+        parametros({ datos: ventaCtaCte({ clienteId: CLIENTE_FINAL_ID }) }),
+      );
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+      expect(createFacturaB).not.toHaveBeenCalled();
+      expect(confirmado).toEqual([]);
+    });
+
+    it("pago mixto a un cliente sin la marca: 400", async () => {
+      clienteConPlazo(null, false);
+      const datos = ventaCtaCte({
+        formasPago: [
+          { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
+          { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 },
+        ],
+      });
+      const e = await rechazo(parametros({ datos }));
+      expectErrorDeNegocio(e, MSG_SIN_CTA_CTE, 400, ErrorCode.VALIDATION_ERROR);
+    });
+
+    it("cliente con la marca: vende", async () => {
+      clienteConPlazo(null, true);
+      const r = await crearVenta(parametros({ datos: ventaCtaCte() }));
+      expect(r.comprobante).toBe(comprobanteDevuelto);
+      expect(createFacturaB).toHaveBeenCalledTimes(1);
+    });
+
+    it("una venta sin cuenta corriente no mira la marca: el cliente sin cuenta corriente compra de contado", async () => {
+      clienteConPlazo(null, false);
+      await crearVenta(parametros({ datos: datosOk({ clienteId: CLIENTE_ID }) }));
+      expect(createFacturaB).toHaveBeenCalledTimes(1);
+      expect(tx.persona_Cliente.findFirst).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Caracterización del control de stock sin reservas (SPEC-PROV-005, R9 / PD2).
+// Se escribieron contra el código anterior al disponible y tienen que seguir
+// en verde: sin pedidos, el POS se comporta igual que antes.
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — control de stock sin reservas (R9, caracterización)", () => {
+  const comboDe = (
+    componente: Record<string, unknown>,
+    cantidadRequerida = "2",
+    extra: Record<string, unknown> = {},
+  ) =>
+    articuloBase({
+      Descripcion: "Combo Kiosco",
+      EsCombo: true,
+      ArticulosCombo: [{ CantidadRequerida: cantidadRequerida, Componente: componente }],
+      ...extra,
+    });
+
+  it("el stock justo alcanza: vende", async () => {
+    stock.set(CENTRO, 2);
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("una unidad menos que lo pedido rechaza con Requerido y Disponible", async () => {
+    stock.set(CENTRO, 1);
+    const e = await rechazo(parametros());
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Yerba 1kg. Requerido: 2, Disponible: 1",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+    expectSinEfectos();
+  });
+
+  it("el mismo artículo en dos renglones se acumula", async () => {
+    stock.set(CENTRO, 3);
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 }],
+    });
+    const e = await rechazo(parametros({ datos }));
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Yerba 1kg. Requerido: 4, Disponible: 3",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+  });
+
+  it("la cantidad decimal (peso) se controla exacta", async () => {
+    stock.set(CENTRO, 0.5);
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 0.75, precio: 100, iva: 21, subtotal: 75 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 75 }],
+    });
+    const e = await rechazo(parametros({ datos }));
+    expect((e as Error).message).toBe(
+      "Stock insuficiente para Yerba 1kg. Requerido: 0.75, Disponible: 0.5",
+    );
+  });
+
+  it("un artículo que no descuenta stock no se controla", async () => {
+    articulosEnBase = [articuloBase({ DescuentaStock: false })];
+    stock.set(CENTRO, 0);
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("un combo alcanza con el stock justo de su componente", async () => {
+    articulosEnBase = [
+      comboDe({
+        Id: 60n,
+        Descripcion: "Gaseosa",
+        PermiteStockNegativo: false,
+        ArticuloStock: [{ SucursalId: CENTRO, Stock: 4 }],
+      }),
+    ];
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("un combo y un renglón suelto del mismo componente se acumulan", async () => {
+    articulosEnBase = [
+      comboDe({
+        Id: 60n,
+        Descripcion: "Gaseosa",
+        PermiteStockNegativo: false,
+        ArticuloStock: [{ SucursalId: CENTRO, Stock: 5 }],
+      }),
+      articuloBase({
+        Id: 60n,
+        Descripcion: "Gaseosa",
+        ArticuloStock: undefined,
+      }),
+    ];
+    // el artículo suelto 60 trae su propia fila de stock: la arma el mock por sucursal
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "C", descripcion: "Combo Kiosco", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+        { articuloId: 60, codigo: "G", descripcion: "Gaseosa", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 }],
+    });
+    stock.set(CENTRO, 5); // el mock le da Stock 5 al artículo suelto
+    const e = await rechazo(parametros({ datos }));
+    expect((e as Error).message).toBe(
+      "Stock insuficiente para Gaseosa (requerido por: Combo Kiosco). Requerido: 6, Disponible: 5",
+    );
+  });
+
+  it("un artículo con stock negativo permitido se vende sin avisos si no hay reservas", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 0);
+    const r = await crearVenta(parametros());
+    expect(r.comprobante).toBe(comprobanteDevuelto);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Control contra el disponible: Stock - CantidadReservada (SPEC-PROV-005, PD2)
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — control contra el disponible (PROV-005 PD2, R7)", () => {
+  it("no vende lo reservado: con 10 de stock y 9 reservadas, 2 unidades rechazan con el disponible", async () => {
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 9);
+    const e = await rechazo(parametros());
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Yerba 1kg. Requerido: 2, Disponible: 1",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+    expectSinEfectos();
+  });
+
+  it("vende justo lo que queda libre", async () => {
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 8);
+    await expect(crearVenta(parametros())).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+      avisosStock: [],
+    });
+  });
+
+  it("stock todo reservado: el disponible es 0", async () => {
+    stock.set(CENTRO, 5);
+    reservado.set(CENTRO, 5);
+    const e = await rechazo(parametros());
+    expect((e as Error).message).toBe(MSG_STOCK);
+  });
+
+  it("una reserva de otra sucursal no cuenta", async () => {
+    stock.set(CENTRO, 10);
+    reservado.set(NORTE, 10);
+    await expect(crearVenta(parametros({ sucursalId: CENTRO }))).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("un combo controla el disponible de sus componentes", async () => {
+    articulosEnBase = [
+      articuloBase({
+        Descripcion: "Combo Kiosco",
+        EsCombo: true,
+        ArticulosCombo: [
+          {
+            CantidadRequerida: "2",
+            Componente: {
+              Id: 60n,
+              Descripcion: "Gaseosa",
+              PermiteStockNegativo: false,
+              ArticuloStock: [{ SucursalId: CENTRO, Stock: 10, CantidadReservada: 7 }],
+            },
+          },
+        ],
+      }),
+    ];
+    const e = await rechazo(parametros());
+    expectErrorDeNegocio(
+      e,
+      "Stock insuficiente para Gaseosa (requerido por: Combo Kiosco). Requerido: 4, Disponible: 3",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+  });
+
+  it("stock negativo permitido con reservas: vende y devuelve el aviso (D25)", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 9);
+    const r = await crearVenta(parametros());
+    expect(r.comprobante).toBe(comprobanteDevuelto);
+    expect(r.avisosStock).toEqual(["Hay 9 reservadas para pedidos de Yerba 1kg"]);
+  });
+
+  it("stock negativo permitido con reservas pero sin comerse lo reservado: sin aviso", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 10);
+    reservado.set(CENTRO, 8);
+    const datos = createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: [
+        { articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad: 2, precio: 100, iva: 21, subtotal: 200 },
+      ],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 200 }],
+    });
+    const r = await crearVenta(parametros({ datos }));
+    expect(r.avisosStock).toEqual([]);
+  });
+
+  it("stock negativo permitido sin reservas: nunca avisa", async () => {
+    articulosEnBase = [articuloBase({ PermiteStockNegativo: true })];
+    stock.set(CENTRO, 0);
+    const r = await crearVenta(parametros());
+    expect(r.avisosStock).toEqual([]);
+  });
+
+  it("un artículo que no descuenta stock no avisa ni se controla aunque haya reservas", async () => {
+    articulosEnBase = [articuloBase({ DescuentaStock: false, PermiteStockNegativo: true })];
+    stock.set(CENTRO, 0);
+    reservado.set(CENTRO, 5);
+    const r = await crearVenta(parametros());
+    expect(r.avisosStock).toEqual([]);
+  });
+
+  it("combo con componente de stock negativo permitido y reservas: aviso con el componente", async () => {
+    articulosEnBase = [
+      articuloBase({
+        Descripcion: "Combo Kiosco",
+        EsCombo: true,
+        ArticulosCombo: [
+          {
+            CantidadRequerida: "2",
+            Componente: {
+              Id: 60n,
+              Descripcion: "Gaseosa",
+              PermiteStockNegativo: true,
+              ArticuloStock: [{ SucursalId: CENTRO, Stock: 5, CantidadReservada: 4 }],
+            },
+          },
+        ],
+      }),
+    ];
+    const r = await crearVenta(parametros());
+    expect(r.avisosStock).toEqual(["Hay 4 reservadas para pedidos de Gaseosa"]);
   });
 });

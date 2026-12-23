@@ -23,9 +23,28 @@ export const clienteAdapter = (data: any): Cliente => {
     ListaPrecioId: data.Persona_Cliente?.ListaPrecioId
       ? Number(data.Persona_Cliente.ListaPrecioId)
       : null,
+    DiasPlazoPago:
+      data.Persona_Cliente?.DiasPlazoPago != null
+        ? Number(data.Persona_Cliente.DiasPlazoPago)
+        : null,
     SaldoCtaCte:
       data.SaldoCtaCte !== undefined ? Number(data.SaldoCtaCte) : undefined,
+    VencidoCtaCte:
+      data.VencidoCtaCte !== undefined ? Number(data.VencidoCtaCte) : undefined,
+    DiasAtrasoCtaCte:
+      data.DiasAtrasoCtaCte !== undefined
+        ? Number(data.DiasAtrasoCtaCte)
+        : undefined,
     EstaEliminado: Boolean(data.EstaEliminado),
+    // Solo viene para proveedores; si no, no se agrega la clave
+    ...(data.VinculoPuntoX !== undefined && {
+      VinculoPuntoX: data.VinculoPuntoX
+        ? {
+            id: Number(data.VinculoPuntoX.id),
+            estado: String(data.VinculoPuntoX.estado),
+          }
+        : null,
+    }),
   };
 };
 

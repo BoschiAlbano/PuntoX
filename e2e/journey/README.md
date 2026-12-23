@@ -8,22 +8,35 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | ------------------------------- | -------------------------------------- | ----------------------------- | ------- | --------------------- |
 | **0** — Setup SuperAdmin        | [README-fase-00.md](README-fase-00.md) | `global-setup.ts`             | 6 smoke | ✅ Completada         |
 | **1** — Autenticación           | [README-fase-01.md](README-fase-01.md) | `auth/login-completo.spec.ts` | 10      | ✅ Completada (10/10) |
-| **2** — Configuración de tienda | [README-fase-02.md](README-fase-02.md) | `01-onboarding.spec.ts`       | 15      | ✅ Completada (15/15) |
+| **2** — Configuración de tienda | [README-fase-02.md](README-fase-02.md) | `01-onboarding.spec.ts`       | 17      | ✅ Completada (17/17; el 2.16 y el 2.17 son de SPEC-PROV-002) |
 | **3** — Datos maestros          | [README-fase-03.md](README-fase-03.md) | `02-maestros.spec.ts`         | 18      | ✅ Completada (18/18) |
 | **4** — Productos               | [README-fase-04.md](README-fase-04.md) | `03-productos.spec.ts`        | 13      | ✅ Completada (13/13) |
-| **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 14      | ✅ Completada (13 + 1 salteado) |
+| **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 17      | ✅ Completada (16 + 1 salteado; el 5.12, 5.13 y 5.14 son de SPEC-CTA-001) |
 | **6** — Proveedores             | [README-fase-06.md](README-fase-06.md) | `05-proveedores.spec.ts`      | 10      | ✅ Completada (10/10) |
-| **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 11      | ✅ Completada (11/11) |
-| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 6       | ✅ Completada (6/6)   |
+| **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 26      | ✅ Completada (26/26; 11 + 15 de "Caja por usuario": SPEC-CAJA-002 y el 7.24b de SPEC-FISC-003) |
+| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 10      | ✅ Completada (10/10; el 8.21 a 8.23 son de SPEC-CTA-001) |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 2       | ✅ Completada (2/2)   |
-| **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 11      | ✅ Completada (11/11) |
+| **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 13      | ✅ Completada (13/13; el 10.17 es de SPEC-FISC-003 y el 10.18, de SPEC-PROV-002) |
 | **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ✅ Completada (11/11) |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
+| **14** — Portal de proveedores  | [README-fase-14.md](README-fase-14.md) | `13-portal-proveedores.spec.ts` | 55 (con su preparación y limpieza) | ✅ Completada (55/55 en dos corridas el 22/12/2026; SPEC-PROV-003 a SPEC-PROV-009) |
 
-**Total: 154 tests** (fases 1–13 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`).
+**Corrida de cierre de SPEC-PROV-009** (22/12/2026, Chromium, un worker, 1,1 h, con la base de prueba lenta: ~300 ms por consulta): **240 tests; 143 pasaron, 12 fallaron y 85 no corrieron** por la serie. La fase 14 pasó 55/55 y también las fases 1 a 3 y 13; los 12 fallos, en las fases 4 a 12, fueron todos por tiempo (inicios de sesión de más de 25 s, pantallas que no cargaron a tiempo, la caja sin abrir en cadena). Repetidas las fases 4 a 12: 92 pasaron, 5 fallaron y 24 no corrieron, en otros tests y otra vez por tiempo. Albano dio la spec por cerrada con estos resultados. Los conteos por fase de esta tabla, salvo la 14, son de antes de las specs 9 a 12 y de SPEC-COMP-003: el total actual es **240 tests**.
 
-**Última corrida completa** (03/12/2026, Chromium, un worker, fases 0–13 en orden, 33,6 min): **153 pasaron, 1 salteado, 0 fallaron**. El salteado es el 5.10 (paginación de clientes): se saltea solo si el comercio de prueba tiene una sola página de clientes.
+**Total: 205 tests** (fases 1–14 más `e2e/auth/login-completo.spec.ts`; la Fase 0 es el `globalSetup`). La Fase 14 (26 tests: 14 de SPEC-PROV-003, 5 de SPEC-PROV-004 y 7 de SPEC-PROV-005 — pedir con reserva, cancelar, aceptar desde la bandeja, rechazar con motivo y el POS que no vende lo reservado, más su preparación y limpieza) pasó 26/26 dos veces seguidas el 16/12/2026 (las 19 anteriores pasaron 19/19 dos veces el 15/12/2026 y en la corrida completa de cierre de SPEC-PROV-004). La Fase 10 actualiza el 10.18: la tienda ve 17 módulos (los 16 comunes y "Marketplace") y ninguno de proveedor. La Fase 7 pasó de 11 a 26 tests con el bloque "Caja por usuario" (SPEC-CAJA-002, 11/12/2026, y el 7.24b de SPEC-FISC-003, 14/12/2026); la Fase 10 suma el 10.17 (permisos fiscales en roles) y el 10.18 (una tienda no ve módulos de proveedor, SPEC-PROV-002); la Fase 2 suma el 2.16 y el 2.17 (una tienda no ve la sección "Proveedor" ni entra a `/portal-proveedor/perfil`); la Fase 5 suma el 5.12 a 5.14 (plazo de pago en la ficha y tarjetas de cuentas corrientes) y la Fase 8, el 8.21 a 8.23 (venta a cuenta corriente con vencimiento y cobro aplicado a la factura), de SPEC-CTA-001 (14/12/2026). La 8 depende de la 5: el 5.12 deja a "Cliente CtaCte E2E" con cuenta corriente y 15 días de plazo.
+
+**Corrida de cierre de SPEC-PROV-004** (15/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas, 47,2 min): **203 pasaron, 1 salteado (5.10), 1 falló y 8 no corrieron** por la serie. El 4.5 falló en el login del fixture (no redirigió en 25 s, demora de carga); **repetida la fase 4 completa: 13/13**. La fase 14 pasó entera.
+
+**Corrida de cierre de SPEC-PROV-003** (15/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas, 44,5 min): **196 pasaron, 1 salteado (5.10), 2 fallaron y 9 no corrieron** por la serie. El 10.18 esperaba 16 módulos en el editor de roles y la tienda ahora ve "Marketplace" (cambio esperado de la spec); el 12.5c, cuando el navegador descartaba el cuerpo, repetía el GET de `/api/dashboard/arca` sin el header `x-sucursal-id` y recibía 400 (fragilidad del test). Corregidos los dos tests, **las fases 10 y 12 completas pasaron 27/27**. La fase 14 pasó entera.
+
+**Corrida de cierre de SPEC-CTA-001** (14/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas): **173 pasaron, 1 salteado (5.10), 2 fallaron y 18 no corrieron**. Las dos fallas fueron por tiempo de carga y ninguna es una pantalla de la spec: el 7.12 (`/caja`) tardó más de 30 s y el "Corrige a" de la Nota de Débito (fase 8) esperó más de 5 s; los 18 que no corrieron son de la serie de la fase 7. **Repetidas las fases 7 y 8 completas: 36 / 36.** Antes, las fases 5 y 8 focales: 26 pasaron (los 6 tests nuevos incluidos). Anotado como fragilidad en el [ROADMAP](../../docs/ROADMAP.md).
+
+**Corrida de cierre de SPEC-PROV-002** (14/12/2026, Chromium, un worker, `pnpm dev` con las rutas precompiladas): **187 pasaron, 1 salteado (5.10), 0 fallaron** en 41,6 min. Antes se corrieron las fases afectadas (2 y 10): 30 / 30.
+
+**Corrida de cierre de SPEC-FISC-003** (14/12/2026, Chromium, un worker, comando `npx playwright test --project=chromium --workers=1`, `pnpm dev` con las rutas precompiladas): **184 pasaron, 1 salteado (5.10), 0 fallaron** en 40,6 min (185 tests: setup, fases 1–13 y los smoke sueltos de `e2e/`). Antes se corrieron las fases afectadas (7, 8, 10 y 12): 59 / 59 en 17,6 min.
+
+**Corrida completa anterior** (03/12/2026, Chromium, un worker, fases 0–13 en orden, 33,6 min; anterior a SPEC-CAJA-002, cuya corrida de cierre se registra al terminar): **153 pasaron, 1 salteado, 0 fallaron**. El salteado es el 5.10 (paginación de clientes): se saltea solo si el comercio de prueba tiene una sola página de clientes.
 
 Comando de esa corrida:
 
@@ -37,7 +50,7 @@ Corrida anterior (01/12/2026): 147 pasaron, 1 salteado, 1 falló (2.11, supuesto
 
 ---
 
-## Tenant E2E (ya creado ✅)
+## Comercios E2E (ya creados ✅, salvo el proveedor)
 
 | Campo          | Valor                                   |
 | -------------- | --------------------------------------- |
@@ -47,6 +60,10 @@ Corrida anterior (01/12/2026): 147 pasaron, 1 salteado, 1 falló (2.11, supuesto
 | Email          | `admin.e2e@puntox-test.com`             |
 | Plan           | Plan Básico                             |
 | Creado vía     | Panel SuperAdmin → `/admin/tenants/new` |
+
+**Proveedor E2E** (SPEC-PROV-003, Fase 14): comercio de tipo `PROVEEDOR`, `Proveedor E2E PuntoX`, administrador `admin_prov_e2e` (`admin.prov.e2e@puntox-test.com`, la misma contraseña que `admin_e2e`), CUIT `30-71500002-0`. Lo crea el `global-setup` por `/admin/tenants/new` si no existe (con el `SA_PASSWORD` correcto en `.env.e2e`; el actual no sirve, así que el comercio lo creó Albano a mano); la Fase 14 completa su onboarding y sus datos. La tienda E2E pasa a tener el CUIT `30-71500001-2`. Ver [README-fase-14.md](README-fase-14.md).
+
+**Cajero de prueba permanente** (SPEC-CAJA-002, fase 7): usuario `cajero_e2e`, rol "Rol Permanente Cajero E2E" (Ventas, Caja, Productos y Clientes), sucursal Casa Central. No se borra (tiene ventas y movimientos): cada corrida de la fase 7 lo desbloquea con una contraseña generada (no queda en el repo) y lo bloquea al terminar. Ver [README-fase-07.md](README-fase-07.md).
 
 ---
 

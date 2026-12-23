@@ -5,6 +5,8 @@ import { useRouter, usePathname } from "next/navigation";
 import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browserClient";
+import { rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 export default function ProtectRoute({
   children,
@@ -13,7 +15,15 @@ export default function ProtectRoute({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { canAccessRoute, isLoading, isInitialized } = useUserStore();
+  const {
+    canAccessRoute,
+    isLoading,
+    isInitialized,
+    tenant,
+    isSuperAdmin,
+    isAdministrador,
+  } = useUserStore();
+  const tipoComercio = tipoComercioDe(tenant?.Tipo);
   const { seguridad, isLoadingSeguridad } = useConfiguracion({ enableSeguridad: true });
   const [authorized, setAuthorized] = useState(false);
   const [checkingMfa, setCheckingMfa] = useState(true);
@@ -102,7 +112,19 @@ export default function ProtectRoute({
       return;
     }
 
-    const isAllowed = canAccessRoute(pathname);
+    // Aceptar una invitación (SPEC-PROV-003, R4): se llega desde un link, así que
+    // no se redirige en silencio; la pantalla muestra lo que responde la API
+    // ("Esta función es solo para tiendas" o la falta de permiso).
+    if (pathname?.startsWith("/compras/marketplace/vincular/")) {
+      setAuthorized(true);
+      return;
+    }
+
+    // Pantalla de otro tipo de comercio, o de administrador sin serlo (SPEC-PROV-002)
+    const isAllowed =
+      rutaPermitida(tipoComercio, pathname) &&
+      (!rutaSoloAdministrador(pathname) || isSuperAdmin || isAdministrador) &&
+      canAccessRoute(pathname);
 
     if (!isAllowed) {
       console.warn(`Access denied to ${pathname}`);
@@ -110,7 +132,16 @@ export default function ProtectRoute({
     } else {
       setAuthorized(true);
     }
-  }, [pathname, isInitialized, canAccessRoute, router, checkingMfa]);
+  }, [
+    pathname,
+    isInitialized,
+    canAccessRoute,
+    router,
+    checkingMfa,
+    tipoComercio,
+    isSuperAdmin,
+    isAdministrador,
+  ]);
 
   if (isLoading || !isInitialized || checkingMfa) {
     console.log("ProtectRoute: rendering null due to loading state", { isLoading, isInitialized, checkingMfa });

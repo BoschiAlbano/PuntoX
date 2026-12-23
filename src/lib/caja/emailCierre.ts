@@ -4,14 +4,25 @@
  * Notificaciones). Lo dispara PATCH /api/caja?accion=cerrar en segundo plano
  * (after()), así que nunca bloquea ni hace fallar el cierre.
  *
- * Efectivo esperado = monto inicial + entradas en efectivo − salidas en
- * efectivo (misma fórmula que la pantalla Caja Actual).
+ * Presenta el mismo resumen versionado que la pantalla y el reporte impreso
+ * (SPEC-CAJA-001 T17): lee el snapshot `ResumenFinancieroCierre` y el arqueo
+ * guardados en la caja (`presentacionCierre`). No vuelve a sumar FormaPago,
+ * Movimiento ni DetalleCaja, no recalcula el efectivo esperado y no muestra
+ * `Caja.Ganancia` (se escribe en 0 al abrir: no es una ganancia real).
  */
 import prisma from "@/DB/prisma";
+import {
+  type CamposCajaCierre,
+  type LineaMedio,
+  type PresentacionCierre,
+  formatearImporteCierre as dinero,
+  presentarCierre,
+  resumenDesdeCaja,
+  textoDiferenciaCierre,
+} from "@/lib/caja/presentacionCierre";
 import { destinatariosAdministradores } from "@/lib/email/destinatarios";
 import { escapeHtml, renderEmailLayout, type DatoEmail } from "@/lib/email/layout";
 import { sendEmail } from "@/lib/email/send";
-import { formatearMonto } from "@/lib/resumen/diario";
 
 const SITE_URL = "https://www.puntox.com.ar";
 const ZONA = "America/Argentina/Buenos_Aires";
@@ -36,104 +47,142 @@ const nombreDe = (u: UsuarioCaja | null) => {
   return p ? `${p.Nombre} ${p.Apellido}`.trim() : (u?.Nombre ?? "—");
 };
 
-export interface CajaParaEmail {
-  MontoInicial: unknown;
-  MontoCierre: unknown;
+/** Caja cerrada tal como la lee `enviarEmailCierreCaja` (importes Decimal de Prisma). */
+export interface CajaParaEmail extends CamposCajaCierre {
   FechaApertura: Date;
   FechaCierre: Date | null;
-  TotalEntradaEfectivo: unknown;
-  TotalSalidaEfectivo: unknown;
-  TotalEntradaTarjeta: unknown;
-  TotalEntradaTransf: unknown;
-  TotalEntradaCheque: unknown;
-  TotalEntradaCtaCte: unknown;
-  TotalSalidaTarjeta: unknown;
-  TotalSalidaTransf: unknown;
-  TotalSalidaCheque: unknown;
-  TotalSalidaCtaCte: unknown;
-  Ganancia: unknown;
   Sucursal: { Nombre: string } | null;
   Tenant: { Nombre: string };
   Usuario_Caja_UsuarioAperturaIdToUsuario: UsuarioCaja | null;
   Usuario_Caja_UsuarioCierreIdToUsuario: UsuarioCaja | null;
 }
 
-/** Arqueo: efectivo esperado, contado y diferencia (contado − esperado). */
-export function calcularArqueo(caja: CajaParaEmail) {
-  const n = (v: unknown) => Number(v ?? 0);
-  const esperado =
-    n(caja.MontoInicial) + n(caja.TotalEntradaEfectivo) - n(caja.TotalSalidaEfectivo);
-  const contado = n(caja.MontoCierre);
-  const diferencia = Math.round((contado - esperado) * 100) / 100;
-  const entradas = {
-    efectivo: n(caja.TotalEntradaEfectivo),
-    tarjeta: n(caja.TotalEntradaTarjeta),
-    transferencia: n(caja.TotalEntradaTransf),
-    cheque: n(caja.TotalEntradaCheque),
-    ctaCte: n(caja.TotalEntradaCtaCte),
-  };
-  const salidas =
-    n(caja.TotalSalidaEfectivo) +
-    n(caja.TotalSalidaTarjeta) +
-    n(caja.TotalSalidaTransf) +
-    n(caja.TotalSalidaCheque) +
-    n(caja.TotalSalidaCtaCte);
-  const totalEntradas = Object.values(entradas).reduce((a, b) => a + b, 0);
-  return { esperado, contado, diferencia, entradas, totalEntradas, salidas, ganancia: n(caja.Ganancia) };
+/** Filas "Medio · entradas/salidas" sólo con importes distintos de cero. */
+function filasMedios(medios: LineaMedio[]): DatoEmail[] {
+  return medios.flatMap((m) => [
+    ...(Number(m.entradas) !== 0
+      ? [{ label: `${m.medio} · entradas`, valor: dinero(m.entradas) }]
+      : []),
+    ...(Number(m.salidas) !== 0
+      ? [{ label: `${m.medio} · salidas`, valor: dinero(m.salidas) }]
+      : []),
+  ]);
+}
+
+function datosEmail(p: PresentacionCierre): DatoEmail[] {
+  const datos: DatoEmail[] = [];
+  const a = p.arqueo;
+
+  if (a) {
+    datos.push({ label: "Arqueo de efectivo", valor: "", seccion: true });
+    if (a.esperado !== null) {
+      datos.push({ label: "Efectivo esperado", valor: dinero(a.esperado) });
+    }
+    if (a.contado !== null) {
+      datos.push({ label: "Efectivo contado", valor: dinero(a.contado) });
+    }
+    if (a.diferencia !== null) {
+      datos.push({
+        label: "Diferencia",
+        valor: textoDiferenciaCierre(a.diferencia),
+        tono: Number(a.diferencia) === 0 ? "ok" : "alerta",
+      });
+    }
+    if (a.motivoDiferencia) {
+      datos.push({ label: "Motivo de la diferencia", valor: a.motivoDiferencia });
+    }
+    if (a.tipoCierre) {
+      datos.push({
+        label: "Tipo de cierre",
+        valor: a.tipoCierre === "EXCEPCIONAL" ? "Excepcional" : "Ordinario",
+        tono: a.tipoCierre === "EXCEPCIONAL" ? "alerta" : undefined,
+      });
+    }
+    if (a.motivoCierreExcepcional) {
+      datos.push({ label: "Motivo del cierre excepcional", valor: a.motivoCierreExcepcional });
+    }
+  }
+
+  if (p.totales) {
+    datos.push(
+      { label: "Resumen del turno", valor: "", seccion: true },
+      { label: "Fondo inicial", valor: dinero(p.montoInicial) },
+      { label: "Total entradas", valor: dinero(p.totales.entradas) },
+      { label: "Total salidas", valor: dinero(p.totales.salidas) },
+    );
+    if (p.porMedio?.length) {
+      datos.push({ label: "Por medio de pago", valor: "", seccion: true }, ...filasMedios(p.porMedio));
+    }
+    for (const u of p.porUsuario ?? []) {
+      datos.push(
+        { label: u.nombre, valor: "", seccion: true },
+        ...filasMedios(u.medios),
+        { label: "Total entradas", valor: dinero(u.entradas) },
+        { label: "Total salidas", valor: dinero(u.salidas) },
+      );
+    }
+  }
+
+  if (p.cuentaCorriente) {
+    datos.push(
+      { label: "Cuenta corriente (crédito, no es dinero)", valor: "", seccion: true },
+      { label: "Crédito otorgado", valor: dinero(p.cuentaCorriente.creditoOtorgado) },
+      { label: "Crédito recibido", valor: dinero(p.cuentaCorriente.creditoRecibido) },
+    );
+  }
+
+  if (p.legacyDatos) {
+    datos.push(
+      { label: "Importes guardados", valor: "", seccion: true },
+      { label: "Fondo inicial", valor: dinero(p.montoInicial) },
+    );
+    if (p.legacyDatos.montoCierre !== null) {
+      datos.push({ label: "Efectivo contado", valor: dinero(p.legacyDatos.montoCierre) });
+    }
+    for (const acu of p.legacyDatos.acumuladores) {
+      if (acu.entradas !== null) {
+        datos.push({ label: `${acu.medio} · entradas`, valor: dinero(acu.entradas) });
+      }
+      if (acu.salidas !== null) {
+        datos.push({ label: `${acu.medio} · salidas`, valor: dinero(acu.salidas) });
+      }
+    }
+  }
+
+  return datos;
 }
 
 export function emailCierreCaja(caja: CajaParaEmail) {
-  const a = calcularArqueo(caja);
+  const p = presentarCierre(resumenDesdeCaja(caja), caja);
   const sucursal = caja.Sucursal?.Nombre ?? "Sucursal";
   const comercio = caja.Tenant.Nombre;
+  const diferencia = p.arqueo?.diferencia ?? null;
+  const textoDiferencia = diferencia === null ? null : textoDiferenciaCierre(diferencia);
 
-  const textoDiferencia =
-    a.diferencia === 0
-      ? "Sin diferencia"
-      : `${a.diferencia > 0 ? "Sobran" : "Faltan"} ${formatearMonto(Math.abs(a.diferencia))}`;
-
-  const medios: [string, number][] = [
-    ["Efectivo", a.entradas.efectivo],
-    ["Tarjeta", a.entradas.tarjeta],
-    ["Transferencia", a.entradas.transferencia],
-    ["Cheque", a.entradas.cheque],
-    ["Cuenta corriente", a.entradas.ctaCte],
-  ];
-
-  const datos: DatoEmail[] = [
-    { label: "Arqueo de efectivo", valor: "", seccion: true },
-    { label: "Efectivo esperado", valor: formatearMonto(a.esperado) },
-    { label: "Efectivo contado", valor: formatearMonto(a.contado) },
-    {
-      label: "Diferencia",
-      valor: textoDiferencia,
-      tono: a.diferencia === 0 ? "ok" : "alerta",
-    },
-    { label: "Entradas por medio de pago", valor: "", seccion: true },
-    // Solo medios con movimiento, pero siempre el efectivo
-    ...medios
-      .filter(([label, v]) => v !== 0 || label === "Efectivo")
-      .map(([label, v]) => ({ label, valor: formatearMonto(v) })),
-    { label: "Total entradas", valor: formatearMonto(a.totalEntradas) },
-    { label: "Salidas y gastos", valor: formatearMonto(a.salidas) },
-    { label: "Ganancia del turno", valor: formatearMonto(a.ganancia) },
-  ];
+  const datos = datosEmail(p);
 
   const abrio = nombreDe(caja.Usuario_Caja_UsuarioAperturaIdToUsuario);
   const cerro = nombreDe(caja.Usuario_Caja_UsuarioCierreIdToUsuario);
   const turno = `${hora(caja.FechaApertura)} a ${caja.FechaCierre ? hora(caja.FechaCierre) : "—"}`;
 
   const asunto =
-    a.diferencia === 0
-      ? `Caja cerrada · ${sucursal} · ${formatearMonto(a.totalEntradas)}`
-      : `Caja cerrada con diferencia · ${sucursal} · ${textoDiferencia}`;
+    diferencia !== null && Number(diferencia) !== 0
+      ? `Caja cerrada con diferencia · ${sucursal} · ${textoDiferencia}`
+      : p.totales
+        ? `Caja cerrada · ${sucursal} · ${dinero(p.totales.entradas)}`
+        : `Caja cerrada · ${sucursal}`;
+
+  const parrafosHtml = [
+    `<strong style="color:#181c1f;">${escapeHtml(comercio)}</strong> · Turno ${escapeHtml(turno)}.<br>Abrió ${escapeHtml(abrio)} y cerró ${escapeHtml(cerro)}.`,
+  ];
+  if (p.aviso) parrafosHtml.push(escapeHtml(p.aviso));
 
   const html = renderEmailLayout({
-    preheader: `${textoDiferencia}. Entradas ${formatearMonto(a.totalEntradas)}.`,
+    preheader: p.totales
+      ? `${textoDiferencia ? `${textoDiferencia}. ` : ""}Entradas ${dinero(p.totales.entradas)}.`
+      : (textoDiferencia ?? "Caja cerrada."),
     titulo: `Caja cerrada · ${sucursal}`,
-    parrafosHtml: [
-      `<strong style="color:#181c1f;">${escapeHtml(comercio)}</strong> · Turno ${escapeHtml(turno)}.<br>Abrió ${escapeHtml(abrio)} y cerró ${escapeHtml(cerro)}.`,
-    ],
+    parrafosHtml,
     datos,
     cta: { label: "Ver historial de cajas", url: `${SITE_URL}/caja` },
     notas: [
@@ -144,8 +193,9 @@ export function emailCierreCaja(caja: CajaParaEmail) {
   const text = [
     `Caja cerrada · ${sucursal} (${comercio})`,
     `Turno ${turno}. Abrió ${abrio} y cerró ${cerro}.`,
+    ...(p.aviso ? [p.aviso] : []),
     "",
-    ...datos.filter((d) => !d.seccion).map((d) => `${d.label}: ${d.valor}`),
+    ...datos.map((d) => (d.seccion ? `\n${d.label.toUpperCase()}` : `${d.label}: ${d.valor}`)),
     "",
     `Ver historial de cajas: ${SITE_URL}/caja`,
   ].join("\n");
@@ -182,6 +232,14 @@ export async function enviarEmailCierreCaja(
         MontoCierre: true,
         FechaApertura: true,
         FechaCierre: true,
+        EfectivoEsperadoCierre: true,
+        DiferenciaCierre: true,
+        MotivoDiferencia: true,
+        TipoCierre: true,
+        MotivoCierreExcepcional: true,
+        ResumenFinancieroCierre: true,
+        VersionResumenCierre: true,
+        // Acumuladores: sólo para cajas legacy sin snapshot (no se suman a nada).
         TotalEntradaEfectivo: true,
         TotalSalidaEfectivo: true,
         TotalEntradaTarjeta: true,
@@ -192,7 +250,6 @@ export async function enviarEmailCierreCaja(
         TotalSalidaTransf: true,
         TotalSalidaCheque: true,
         TotalSalidaCtaCte: true,
-        Ganancia: true,
         Sucursal: { select: { Nombre: true } },
         Tenant: { select: { Nombre: true } },
         Usuario_Caja_UsuarioAperturaIdToUsuario: SELECT_USUARIO,
@@ -204,7 +261,7 @@ export async function enviarEmailCierreCaja(
     const { emails } = await destinatariosAdministradores(tenantId);
     if (emails.length === 0) return "sin_destinatarios";
 
-    const { asunto, html, text } = emailCierreCaja(caja as CajaParaEmail);
+    const { asunto, html, text } = emailCierreCaja(caja as unknown as CajaParaEmail);
     const res = await sendEmail({ to: emails, subject: asunto, html, text });
     if (res.ok) return "enviado";
     if (!res.skipped) console.error("[cierre-caja] Email:", res.error);

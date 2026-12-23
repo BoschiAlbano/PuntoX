@@ -17,6 +17,8 @@ import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { resolveStockNotifications } from "@/lib/services/notificaciones";
+import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
+import { createError } from "@/lib/errors/types";
 import {
   SET_PERMISSIONS,
   TIPO_COMPROBANTE_COMPRA,
@@ -43,6 +45,13 @@ vi.mock("@/lib/services/contadores", () => ({
 vi.mock("@/lib/services/notificaciones", () => ({
   resolveStockNotifications: vi.fn(),
 }));
+// CAJA-001 T08: la caja (auth + lock + caja abierta, 403/409) se resuelve dentro de
+// la transacción; se mockea y crearCompra.test.ts verifica el orden y los argumentos.
+vi.mock("@/lib/db/lock", () => ({
+  bloquearClave: vi.fn(),
+  configurarTimeoutLocks: vi.fn(),
+}));
+vi.mock("@/lib/caja/sesionCaja", () => ({ exigirCajaParaEscritura: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Datos de prueba (los ids vienen como BigInt, igual que desde Prisma)
@@ -137,7 +146,7 @@ function crearTx() {
     articulo: { update: vi.fn() },
     precioLista: { updateMany: vi.fn(), update: vi.fn() },
     formaPago: { create: vi.fn() },
-    caja: { update: vi.fn() },
+    caja: { updateMany: vi.fn(), count: vi.fn() },
     detalleCaja: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     movimiento: { create: vi.fn() },
     movimiento_CuentaCorrienteProveedor: { create: vi.fn() },
@@ -153,7 +162,7 @@ function prepararCaminoFeliz() {
   vi.mocked(prisma.usuario.findFirst).mockResolvedValue(usuarioOk as any);
   vi.mocked(prisma.proveedor.findFirst).mockResolvedValue(proveedorOk as any);
   vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({} as any);
-  vi.mocked(prisma.caja.findFirst).mockResolvedValue(cajaOk as any);
+  vi.mocked(exigirCajaParaEscritura).mockResolvedValue({ caja: cajaOk } as any);
   vi.mocked(prisma.articulo.findMany).mockResolvedValue([articuloDb()] as any);
   vi.mocked(getNextNumeroComprobante).mockResolvedValue(NUMERO);
   vi.mocked(resolveStockNotifications).mockResolvedValue(undefined as any);
@@ -167,6 +176,8 @@ function prepararCaminoFeliz() {
   });
   tx.movimiento.create.mockResolvedValue({ Id: MOVIMIENTO_ID });
   tx.detalleCaja.findFirst.mockResolvedValue(null);
+  tx.caja.updateMany.mockResolvedValue({ count: 1 });
+  tx.caja.count.mockResolvedValue(1);
 }
 
 function expectSinTransaccion() {
@@ -371,33 +382,53 @@ describe("POST /api/compras — rechazos (no se abre la transacción)", () => {
     expectSinTransaccion();
   });
 
-  it("responde 400 'No tienes una caja abierta' sin caja abierta, buscando la del usuario sin cierre", async () => {
+  it("responde 409 si no hay caja abierta en la sucursal: se resuelve dentro de la transacción (CAJA-001 T08)", async () => {
     prepararCaminoFeliz();
-    vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+      createError.conflict("No hay una caja abierta en esta sucursal"),
+    );
     const res = await POST(pedido(bodyOk()));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "No tienes una caja abierta" });
-    // La busca el helper de la caja (D8): primero en la sucursal, después en otra
-    expect(vi.mocked(prisma.caja.findFirst).mock.calls[0][0]!.where).toEqual({
-      TenantId: TENANT_ID,
-      UsuarioAperturaId: USUARIO_ID,
-      FechaCierre: null,
-      UsuarioCierreId: null,
-      EstaEliminado: false,
-      SucursalId: SUCURSAL_ID,
-    });
-    expect(prisma.articulo.findMany).not.toHaveBeenCalled();
-    expectSinTransaccion();
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "No hay una caja abierta en esta sucursal" });
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(exigirCajaParaEscritura).toHaveBeenCalledWith(
+      tx,
+      { tenantId: TENANT_ID, usuarioId: USUARIO_ID, sucursalId: SUCURSAL_ID },
+      { permisoDominio: "compras:set" },
+    );
+    expect(tx.comprobante.create).not.toHaveBeenCalled();
+    expect(resolveStockNotifications).not.toHaveBeenCalled();
   });
 
-  it("(R8) exige caja abierta aunque todo se pague en cuenta corriente", async () => {
+  it("responde 403 sin caja:set o sin compras:set (lo decide el resolver de caja) y no escribe nada", async () => {
     prepararCaminoFeliz();
-    vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+      createError.forbidden("No tenés permiso para operar la caja de esta sucursal"),
+    );
+    const res = await POST(pedido(bodyOk()));
+    expect(res.status).toBe(403);
+    expect(getNextNumeroComprobante).not.toHaveBeenCalled();
+    expect(tx.comprobante.create).not.toHaveBeenCalled();
+    expect(resolveStockNotifications).not.toHaveBeenCalled();
+  });
+
+  it("(R8) exige caja abierta aunque todo se pague en cuenta corriente: 409", async () => {
+    prepararCaminoFeliz();
+    vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+      createError.conflict("No hay una caja abierta en esta sucursal"),
+    );
     const res = await POST(
       pedido(bodyOk({ formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 1000 }] })),
     );
+    expect(res.status).toBe(409);
+    expect(tx.comprobante.create).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 99])("responde 400 'Datos inválidos' con tipoPago %i y no abre la transacción", async (tipoPago) => {
+    prepararCaminoFeliz();
+    const res = await POST(pedido(bodyOk({ formasPago: [{ tipoPago, monto: 1000 }] })));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "No tienes una caja abierta" });
+    expect((await res.json()).error).toBe("Datos inválidos");
     expectSinTransaccion();
   });
 
@@ -525,19 +556,23 @@ describe("POST /api/compras — rechazos (no se abre la transacción)", () => {
     it("el proveedor inexistente se informa antes que la falta de caja", async () => {
       prepararCaminoFeliz();
       vi.mocked(prisma.proveedor.findFirst).mockResolvedValue(null);
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+      vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+        createError.conflict("No hay una caja abierta en esta sucursal"),
+      );
       const res = await POST(pedido(bodyOk()));
       expect(res.status).toBe(404);
       expect((await res.json()).error).toBe("Proveedor no encontrado");
     });
 
-    it("la falta de caja se informa antes que el artículo inexistente", async () => {
+    it("el artículo inexistente se informa antes que la falta de caja (la caja se resuelve dentro de la transacción)", async () => {
       prepararCaminoFeliz();
-      vi.mocked(prisma.caja.findFirst).mockResolvedValue(null);
+      vi.mocked(exigirCajaParaEscritura).mockRejectedValue(
+        createError.conflict("No hay una caja abierta en esta sucursal"),
+      );
       vi.mocked(prisma.articulo.findMany).mockResolvedValue([]);
       const res = await POST(pedido(bodyOk()));
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe("No tienes una caja abierta");
+      expect(res.status).toBe(404);
+      expect(exigirCajaParaEscritura).not.toHaveBeenCalled();
     });
 
     it("el artículo inexistente se informa antes que el desajuste de formas de pago", async () => {
@@ -789,13 +824,12 @@ describe("POST /api/compras — transacción (camino feliz)", () => {
       [TIPO_PAGO.EFECTIVO, "TotalSalidaEfectivo"],
       [TIPO_PAGO.TARJETA, "TotalSalidaTarjeta"],
       [TIPO_PAGO.CHEQUE, "TotalSalidaCheque"],
-      [TIPO_PAGO.CUENTA_CORRIENTE, "TotalSalidaCtaCte"],
       [TIPO_PAGO.TRANSFERENCIA, "TotalSalidaTransf"],
     ])("el medio de pago %i incrementa el campo %s de la caja", async (tipoPago, campo) => {
       await POST(pedido(bodyOk({ formasPago: [{ tipoPago, monto: 1000 }] })));
-      expect(tx.caja.update).toHaveBeenCalledTimes(1);
-      expect(tx.caja.update).toHaveBeenCalledWith({
-        where: { Id: CAJA_ID },
+      expect(tx.caja.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.caja.updateMany).toHaveBeenCalledWith({
+        where: { Id: CAJA_ID, TenantId: TENANT_ID, FechaCierre: null },
         data: { [campo]: { increment: 1000 } },
       });
     });
@@ -811,26 +845,31 @@ describe("POST /api/compras — transacción (camino feliz)", () => {
           }),
         ),
       );
-      expect(tx.caja.update).toHaveBeenCalledTimes(2);
-      expect(tx.caja.update).toHaveBeenNthCalledWith(1, {
-        where: { Id: CAJA_ID },
+      expect(tx.caja.updateMany).toHaveBeenCalledTimes(2);
+      expect(tx.caja.updateMany).toHaveBeenNthCalledWith(1, {
+        where: { Id: CAJA_ID, TenantId: TENANT_ID, FechaCierre: null },
         data: { TotalSalidaTransf: { increment: 300 } },
       });
-      expect(tx.caja.update).toHaveBeenNthCalledWith(2, {
-        where: { Id: CAJA_ID },
+      expect(tx.caja.updateMany).toHaveBeenNthCalledWith(2, {
+        where: { Id: CAJA_ID, TenantId: TENANT_ID, FechaCierre: null },
         data: { TotalSalidaEfectivo: { increment: 700 } },
       });
     });
 
-    it("un tipo de pago desconocido no toca los totales de la caja pero sí crea FormaPago y DetalleCaja (rareza actual)", async () => {
-      await POST(pedido(bodyOk({ formasPago: [{ tipoPago: 99, monto: 1000 }] })));
-      expect(tx.caja.update).not.toHaveBeenCalled();
-      expect(tx.formaPago.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ TipoPago: 99, Monto: 1000 }),
-      });
-      expect(tx.detalleCaja.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ TipoPago: 99, Monto: -1000 }),
-      });
+    it("la cuenta corriente no suma a la caja ni crea DetalleCaja, pero sí su FormaPago (CAJA-001 T08)", async () => {
+      await POST(
+        pedido(
+          bodyOk({
+            formasPago: [
+              { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
+              { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 400 },
+            ],
+          }),
+        ),
+      );
+      expect(tx.caja.updateMany).toHaveBeenCalledTimes(1);
+      expect(tx.formaPago.create).toHaveBeenCalledTimes(2);
+      expect(tx.detalleCaja.create).toHaveBeenCalledTimes(1);
     });
 
     it("sin DetalleCaja para ese medio, crea uno con el monto en negativo (es una salida)", async () => {
@@ -956,19 +995,14 @@ describe("POST /api/compras — transacción (camino feliz)", () => {
       });
     });
 
-    it("con todo en cuenta corriente igual hay caja, FormaPago, DetalleCaja y movimiento (R8)", async () => {
+    it("con todo en cuenta corriente igual exige caja y registra FormaPago y movimiento, sin tocar acumuladores ni DetalleCaja (R8, CAJA-001 T08)", async () => {
       await POST(
         pedido(bodyOk({ formasPago: [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 1000 }] })),
       );
-      expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+      expect(exigirCajaParaEscritura).toHaveBeenCalledTimes(1);
       expect(tx.formaPago.create).toHaveBeenCalledTimes(1);
-      expect(tx.caja.update).toHaveBeenCalledWith({
-        where: { Id: CAJA_ID },
-        data: { TotalSalidaCtaCte: { increment: 1000 } },
-      });
-      expect(tx.detalleCaja.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ TipoPago: TIPO_PAGO.CUENTA_CORRIENTE, Monto: -1000 }),
-      });
+      expect(tx.caja.updateMany).not.toHaveBeenCalled();
+      expect(tx.detalleCaja.create).not.toHaveBeenCalled();
       expect(tx.movimiento.create).toHaveBeenCalledTimes(1);
       expect(tx.movimiento_CuentaCorrienteProveedor.create).toHaveBeenCalledTimes(1);
       expect(tx.comprobante_CtaCteProveedor.create).toHaveBeenCalledTimes(1);
@@ -1312,51 +1346,115 @@ describe("POST /api/compras — sucursal del header (SPEC-VENT-001, tarea 5)", (
 });
 
 // ---------------------------------------------------------------------------
-// Tarea 6: caja abierta en otra sucursal (SPEC-VENT-001, D8, R10, CAJA-3)
+// CAJA-001 T08: la caja se resuelve para la sucursal de la compra, dentro de la tx
+// (ya no hay búsqueda previa de una caja abierta en otra sucursal).
 // ---------------------------------------------------------------------------
 
-describe("POST /api/compras — caja abierta en otra sucursal (SPEC-VENT-001, tarea 6)", () => {
-  it("sin caja en la sucursal pero con una abierta en Norte: 400 con el mensaje exacto y no abre la transacción", async () => {
+describe("POST /api/compras — caja de la sucursal (CAJA-001 T08)", () => {
+  it("resuelve la caja con la sucursal del header y registra la compra con esa caja", async () => {
     prepararCaminoFeliz();
-    vi.mocked(prisma.caja.findFirst)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ Id: 21n, Sucursal: { Nombre: "Norte" } } as any);
-
-    const res = await POST(pedido(bodyOk()));
-
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({
-      error: "Tu caja está abierta en Norte: cambiá a esa sucursal",
-    });
-    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(2);
-    expect(prisma.articulo.findMany).not.toHaveBeenCalled();
-    expectSinTransaccion();
-  });
-
-  it("la segunda búsqueda mira las otras sucursales del mismo comercio y usuario", async () => {
-    prepararCaminoFeliz();
-    vi.mocked(prisma.caja.findFirst)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ Id: 21n, Sucursal: { Nombre: "Norte" } } as any);
-
-    await POST(pedido(bodyOk()));
-
-    expect(vi.mocked(prisma.caja.findFirst).mock.calls[1][0]!.where).toEqual({
-      TenantId: TENANT_ID,
-      UsuarioAperturaId: USUARIO_ID,
-      FechaCierre: null,
-      UsuarioCierreId: null,
-      EstaEliminado: false,
-      SucursalId: { not: SUCURSAL_ID },
-    });
-  });
-
-  it("con la caja abierta en la sucursal no hace la segunda búsqueda y registra la compra", async () => {
-    prepararCaminoFeliz();
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, sucursalId: 99 } as any);
 
     const res = await POST(pedido(bodyOk()));
 
     expect(res.status).toBe(201);
-    expect(prisma.caja.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.caja.findFirst).not.toHaveBeenCalled();
+    expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][1]).toEqual({
+      tenantId: TENANT_ID,
+      usuarioId: USUARIO_ID,
+      sucursalId: 99n,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Matriz transversal de caja (CAJA-001 T08): actor, body y conflicto de caja cerrada
+// vistos desde la ruta, con el handleError real.
+// ---------------------------------------------------------------------------
+
+describe("POST /api/compras — matriz transversal de caja (CAJA-001 T08)", () => {
+  it("el tenant, el actor, la sucursal y la caja nunca salen del body", async () => {
+    prepararCaminoFeliz();
+    vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, sucursalId: 5 } as any);
+
+    const res = await POST(
+      pedido(
+        bodyOk({
+          tenantId: 999,
+          usuarioId: 999,
+          empleadoId: 999,
+          sucursalId: 999,
+          cajaId: 999,
+        }),
+      ),
+    );
+
+    expect(res.status).toBe(201);
+    expect(vi.mocked(exigirCajaParaEscritura).mock.calls[0][1]).toEqual({
+      tenantId: TENANT_ID,
+      usuarioId: USUARIO_ID,
+      sucursalId: 5n,
+    });
+    expect(tx.comprobante.create.mock.calls[0][0].data).toMatchObject({
+      TenantId: TENANT_ID,
+      UsuarioId: USUARIO_ID,
+      EmpleadoId: EMPLEADO_ID,
+      SucursalId: 5n,
+    });
+    expect(tx.movimiento.create.mock.calls[0][0].data).toMatchObject({
+      CajaId: CAJA_ID,
+      TenantId: TENANT_ID,
+      UsuarioId: USUARIO_ID,
+      SucursalId: 5n,
+    });
+  });
+
+  it("COMPARTIDA: la compra queda a nombre de quien opera, no del responsable de la caja", async () => {
+    prepararCaminoFeliz();
+    vi.mocked(exigirCajaParaEscritura).mockResolvedValue({
+      caja: { Id: CAJA_ID, UsuarioAperturaId: 99n },
+      modalidad: "COMPARTIDA",
+    } as any);
+
+    const res = await POST(pedido(bodyOk()));
+
+    expect(res.status).toBe(201);
+    expect(tx.comprobante.create.mock.calls[0][0].data.UsuarioId).toBe(USUARIO_ID);
+    expect(tx.movimiento.create.mock.calls[0][0].data.UsuarioId).toBe(USUARIO_ID);
+  });
+
+  it("caja cerrada entre la autorización y la escritura (0 filas): 409 con el handleError real y sin Movimiento ni aviso de stock", async () => {
+    prepararCaminoFeliz();
+    tx.caja.updateMany.mockResolvedValue({ count: 0 });
+
+    const res = await POST(pedido(bodyOk()));
+
+    expect(res.status).toBe(409);
+    expect(tx.movimiento.create).not.toHaveBeenCalled();
+    expect(tx.detalleCaja.create).not.toHaveBeenCalled();
+    expect(resolveStockNotifications).not.toHaveBeenCalled();
+  });
+
+  it("varias líneas del mismo medio: una FormaPago por línea y un acumulador por cada una", async () => {
+    prepararCaminoFeliz();
+
+    const res = await POST(
+      pedido(
+        bodyOk({
+          formasPago: [
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
+          ],
+        }),
+      ),
+    );
+
+    expect(res.status).toBe(201);
+    expect(tx.formaPago.create).toHaveBeenCalledTimes(2);
+    expect(tx.caja.updateMany).toHaveBeenCalledTimes(2);
+    expect(tx.caja.updateMany.mock.calls.map((c) => c[0].data)).toEqual([
+      { TotalSalidaEfectivo: { increment: 400 } },
+      { TotalSalidaEfectivo: { increment: 600 } },
+    ]);
   });
 });

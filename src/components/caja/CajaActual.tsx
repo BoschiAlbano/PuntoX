@@ -1,6 +1,11 @@
 import { useCaja } from "@/hooks/useCaja";
 import { ModalAbrirCaja } from "@/components/caja/ModalAbrirCaja";
-import CajaResumenCompartido from "@/components/caja/CajaResumenCompartido";
+import { ModalCerrarCaja, type DatosCierre } from "@/components/caja/ModalCerrarCaja";
+import { EstadoSesionCaja as EstadoSesion } from "@/components/caja/EstadoSesionCaja";
+import CajaResumenCompartido, {
+  AvisoListaTruncada,
+  presentarResumenCaja,
+} from "@/components/caja/CajaResumenCompartido";
 import {
   Button,
   Card,
@@ -29,25 +34,20 @@ import {
 } from "@heroui/react";
 import {
   Eye,
-  FileText,
   Lock,
-  TrendingDown,
+  ShieldAlert,
   TrendingUp,
   Unlock,
-  DollarSign,
-  Coins,
-  CheckCircle2,
   AlertTriangle,
   Printer,
-  FileCheck,
-  FileX,
-  Clock,
   Calendar,
   Send,
+  SearchCheck,
+  DatabaseBackup,
+  X,
 } from "lucide-react";
 import React, { useState, useCallback, useMemo, useEffect } from "react";
 import { LoadingComponent } from "../loading/loading";
-import { handleNumberInput } from "@/lib/input/number";
 import {
   TIPO_MOVIMIENTO,
   TIPO_COMPROBANTE_VENTA,
@@ -56,15 +56,47 @@ import {
 import { parseArcaObservations } from "@/lib/constants/arca-errors";
 import { ReporteCajaImprimible } from "./ReporteCajaImprimible";
 import { useReactToPrint } from "react-to-print";
+import { ETIQUETA_SIN_AUTOR_CIERRE } from "@/lib/caja/presentacionCierre";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { usePlanFeatures } from "@/hooks/usePlanFeatures";
+import { useUserStore } from "@/store/useUserStore";
+import { modalMotionProps } from "@/lib/motionConfig";
+import EstadoFiscalChip from "@/components/comprobantes/EstadoFiscalChip";
+import LoteFiscalProgreso, {
+  type LoteFiscalCreado,
+  type LoteFiscalRespuesta,
+} from "@/components/caja/LoteFiscalProgreso";
+import {
+  accionesFiscalesDe,
+  esSerieAguardandoVerificacion,
+  estadoVisibleDeMovimiento,
+  permisosFiscalesDe,
+  type AccionFiscalCaja,
+} from "@/lib/facturacion/accionesFiscales";
+import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
+
+/** Comprobantes que pasan por ARCA (facturas y notas). El resto es `No aplica`. */
+const TIPOS_AFIP: number[] = [
+  TIPO_COMPROBANTE_VENTA.FACTURA_A,
+  TIPO_COMPROBANTE_VENTA.FACTURA_B,
+  TIPO_COMPROBANTE_VENTA.FACTURA_C,
+  TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+  TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
+];
+
+/** Saca el mensaje de un error de la API (`{ error: "..." }` o `{ error: { message } }`). */
+function mensajeDeErrorApi(body: any, porDefecto: string): string {
+  const e = body?.error;
+  return (typeof e === "string" ? e : e?.message) || porDefecto;
+}
 
 const movimientosColumns: Column[] = [
   { uid: "fecha", name: "Fecha", sortable: false },
   { uid: "descripcion", name: "Descripción", sortable: false },
+  { uid: "usuario", name: "Usuario", sortable: false },
   { uid: "facturaElectronica", name: "FE", sortable: false, align: "center" },
   { uid: "tipo", name: "Tipo", sortable: false, align: "center" },
   {
@@ -92,6 +124,9 @@ export default function CajaActual({
 }) {
   const {
     cajaActual,
+    sesion,
+    resumenFinanciero,
+    listaMovimientos,
     isLoading,
     isFetching,
     isOpening,
@@ -103,7 +138,6 @@ export default function CajaActual({
     fetchDetalleComprobante, // We need to add this to hook
   } = useCaja({
     enableCaja: true,
-    enableResumen: true,
   });
 
   const queryClient = useQueryClient();
@@ -113,6 +147,8 @@ export default function CajaActual({
     enableFiscal: true,
   });
   const { tieneAFIP } = usePlanFeatures();
+  // El comercio emite con ARCA: plan que lo incluye y facturación electrónica habilitada
+  const emiteConArca = tieneAFIP && !!fiscal?.afipHabilitado;
 
   // Condiciones IVA para determinar tipos fiscales disponibles
   const { data: condicionesIva = [] } = useQuery({
@@ -159,7 +195,6 @@ export default function CajaActual({
     useDisclosure();
   const isCerrarOpen = propIsCerrarOpen ?? _isCerrarOpen;
   const onCerrarChange = propOnCerrarChange ?? _onCerrarChange;
-  const [montoCierre, setMontoCierre] = useState("");
 
   // Detalle Comprobante via navigation
   const router = useRouter();
@@ -179,6 +214,17 @@ export default function CajaActual({
   const [filtroPendientes, setFiltroPendientes] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [isReprocesando, setIsReprocesando] = useState(false);
+  // Lote de autorización en curso (el progreso se muestra en la pantalla, no en el modal)
+  const [lote, setLote] = useState<{ id: number; creado: LoteFiscalCreado } | null>(null);
+  // Acción fiscal individual en curso ("<comprobanteId>:<accion>"), para no duplicarla
+  const [accionEnCurso, setAccionEnCurso] = useState<string | null>(null);
+
+  // Permisos de comprobantes: ADMINISTRADOR y SUPERADMIN todo; el resto por permiso
+  const { isAdministrador, isSuperAdmin, permissions } = useUserStore();
+  const permisosFiscales = useMemo(
+    () => permisosFiscalesDe({ isAdministrador, isSuperAdmin, permissions }),
+    [isAdministrador, isSuperAdmin, permissions],
+  );
   const {
     isOpen: isFechaBulkOpen,
     onOpen: onFechaBulkOpen,
@@ -215,17 +261,15 @@ export default function CajaActual({
       result = result.filter((m: any) => {
         if (m._esGasto) return false;
         if (!m.ComprobanteId || !m.Comprobante) return false;
-        const tiposAfip = [
-          TIPO_COMPROBANTE_VENTA.FACTURA_A,
-          TIPO_COMPROBANTE_VENTA.FACTURA_B,
-          TIPO_COMPROBANTE_VENTA.FACTURA_C,
-          TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-          TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-        ];
-        if (!tiposAfip.includes(m.Comprobante.TipoComprobante)) return false;
+        if (!TIPOS_AFIP.includes(m.Comprobante.TipoComprobante)) return false;
 
-        if (!m.Comprobante.FacturaElectronica) return true;
-        return m.Comprobante.FacturaElectronica.Estado !== "AUTORIZADO";
+        // Todo lo que no está autorizado ("Sí") sigue necesitando atención
+        const estado = estadoVisibleDeMovimiento(
+          m.Comprobante.FacturaElectronica,
+          true,
+          emiteConArca,
+        );
+        return estado !== "Sí" && estado !== "No aplica";
       });
     }
 
@@ -237,7 +281,7 @@ export default function CajaActual({
         m._gasto?.ConceptoGastos?.Descripcion?.toLowerCase().includes(q) ||
         m.Comprobante?.Numero?.toString().includes(q),
     );
-  }, [movimientosConGastos, movSearch, filtroPendientes]);
+  }, [movimientosConGastos, movSearch, filtroPendientes, emiteConArca]);
 
   const paginatedMovimientos = useMemo(() => {
     const start = (movPage - 1) * MOV_LIMIT;
@@ -257,44 +301,34 @@ export default function CajaActual({
     [filteredMovimientos.length, movPage],
   );
 
-  // Cálculos para el cierre de caja
-  const totalEntradasDia = useMemo(() => {
-    if (!cajaActual) return 0;
-    return (
-      Number(cajaActual.TotalEntradaEfectivo || 0) +
-      Number(cajaActual.TotalEntradaTarjeta || 0) +
-      Number(cajaActual.TotalEntradaTransf || 0) +
-      Number(cajaActual.TotalEntradaCheque || 0) +
-      Number(cajaActual.TotalEntradaCtaCte || 0)
-    );
-  }, [cajaActual]);
-
-  const totalSalidasDia = useMemo(() => {
-    if (!cajaActual) return 0;
-    return (
-      Number(cajaActual.TotalSalidaEfectivo || 0) +
-      Number(cajaActual.TotalSalidaTarjeta || 0) +
-      Number(cajaActual.TotalSalidaTransf || 0) +
-      Number(cajaActual.TotalSalidaCheque || 0) +
-      Number(cajaActual.TotalSalidaCtaCte || 0)
-    );
-  }, [cajaActual]);
-
-  // Ganancia neta del día = total entradas - total salidas
-  const gananciaDelDia = useMemo(
-    () => totalEntradasDia - totalSalidasDia,
-    [totalEntradasDia, totalSalidasDia],
+  // Resumen que presenta la pantalla, el modal de cierre y el reporte: sale del
+  // `resumenFinanciero` del backend (ledger completo); acá no se suma nada.
+  const cierre = useMemo(
+    () =>
+      cajaActual ? presentarResumenCaja(cajaActual, resumenFinanciero) : null,
+    [cajaActual, resumenFinanciero],
   );
 
-  // Efectivo esperado en el cajón = apertura + entradas efectivo - salidas efectivo
-  const efectivoEsperado = useMemo(() => {
-    if (!cajaActual) return 0;
-    return (
-      Number(cajaActual.MontoInicial || 0) +
-      Number(cajaActual.TotalEntradaEfectivo || 0) -
-      Number(cajaActual.TotalSalidaEfectivo || 0)
-    );
-  }, [cajaActual]);
+  // Capacidades de la sesión: las decide el backend, la UI sólo las lee.
+  const capacidades = sesion?.capacidades;
+  const puedeCerrarOrdinario = !!capacidades?.cerrarOrdinariamente;
+  const puedeCerrarExcepcional =
+    !puedeCerrarOrdinario && !!capacidades?.cerrarExcepcionalmente;
+  const modoCierre = puedeCerrarOrdinario ? "ORDINARIO" : "EXCEPCIONAL";
+  const responsableNombre =
+    sesion?.responsable?.nombre ??
+    cajaActual?.UsuarioApertura?.NombreCompleto ??
+    cajaActual?.UsuarioApertura?.Nombre ??
+    null;
+
+  // Nombres de quienes figuran en el resumen (para rotular el autor de cada gasto).
+  const autoresPorId = useMemo(() => {
+    const mapa = new Map<string, string>();
+    for (const u of cierre?.porUsuario ?? []) {
+      if (u.usuarioId) mapa.set(u.usuarioId, u.nombre);
+    }
+    return mapa;
+  }, [cierre]);
 
   const handleViewTicket = (comprobanteId: number) => {
     router.push(`/comprobantes/${comprobanteId}`);
@@ -308,10 +342,158 @@ export default function CajaActual({
     router.push(`/comprobantes/${comprobanteId}?print=1`);
   };
 
-  const handleEmitirFaSingle = (mov: any) => {
-    setSelectedKeys(new Set([String(mov.Id)]));
-    onFechaBulkOpen();
+  /**
+   * Refresca todo lo que muestra el estado fiscal. Sin esto, /comprobantes/[id] (y su
+   * ticket) siguen mostrando la versión cacheada sin FA/QR si se abrió antes: invalida la
+   * cache de React Query y la Router Cache de Next (payload RSC de la página del
+   * comprobante), que solo se limpia con router.refresh().
+   */
+  const refrescarTrasAccionFiscal = useCallback(() => {
+    refetch();
+    queryClient.invalidateQueries({ queryKey: ["caja"] });
+    queryClient.invalidateQueries({ queryKey: ["comprobante"] });
+    router.refresh();
+  }, [refetch, queryClient, router]);
+
+  /** Toast del resultado de una acción individual, con el mensaje del servidor. */
+  const avisarResultadoAccion = (
+    accion: AccionFiscalCaja,
+    ok: boolean,
+    data: any,
+  ) => {
+    if (accion === "verificar") {
+      if (!ok) {
+        addToast({
+          title: "No se pudo verificar en ARCA",
+          description: mensajeDeErrorApi(data, "Error al verificar en ARCA"),
+          color: "danger",
+        });
+        return;
+      }
+      addToast({
+        title: "Verificación en ARCA",
+        description: data?.mensaje,
+        color:
+          data?.estadoObservado === "AUTORIZADO_EN_ARCA_COINCIDE"
+            ? "success"
+            : "warning",
+        timeout: 10000,
+      });
+      return;
+    }
+
+    if (accion === "recuperar") {
+      if (!ok) {
+        addToast({
+          title: "No se pudo recuperar la autorización",
+          description: mensajeDeErrorApi(data, "Error al recuperar la autorización"),
+          color: esSerieAguardandoVerificacion(mensajeDeErrorApi(data, "")) ? "warning" : "danger",
+        });
+        return;
+      }
+      const aviso = avisoFiscalDe({
+        estadoVisible: data?.estadoVisible,
+        mensaje: data?.mensaje,
+      });
+      addToast({
+        title: data?.success ? "Autorización recuperada" : "Recuperación en ARCA",
+        description: aviso?.mensaje ?? data?.mensaje,
+        color: data?.success ? "success" : (aviso?.tono ?? "warning"),
+        timeout: 10000,
+      });
+      return;
+    }
+
+    // Autorizar (reprocesar)
+    const aviso = avisoFiscalDe(data?.fiscal);
+    if (ok) {
+      addToast({
+        title: "Comprobante autorizado",
+        description: aviso?.mensaje ?? data?.message,
+        color: "success",
+      });
+      return;
+    }
+    const detalle = mensajeDeErrorApi(data, "Error al autorizar el comprobante");
+    const serieBloqueada = [detalle, aviso?.mensaje, data?.details].some((t) =>
+      esSerieAguardandoVerificacion(typeof t === "string" ? t : null),
+    );
+    addToast({
+      title: serieBloqueada
+        ? "Serie aguardando verificación"
+        : (aviso?.titulo ?? "No se pudo autorizar"),
+      description: serieBloqueada
+        ? "Hay un comprobante de esta serie por verificar en ARCA. Verificalo o recuperalo y después reintentá."
+        : (aviso?.mensaje ?? detalle),
+      color: aviso?.tono ?? "danger",
+      timeout: 12000,
+    });
   };
+
+  /** Autorizar, Verificar o Recuperar un comprobante: una llamada a su ruta individual. */
+  const ejecutarAccionFiscal = async (
+    comprobanteId: number,
+    accion: AccionFiscalCaja,
+  ) => {
+    if (accionEnCurso) return;
+    const ruta: Record<AccionFiscalCaja, string> = {
+      autorizar: "reprocesar",
+      verificar: "verificar",
+      recuperar: "recuperar",
+    };
+    setAccionEnCurso(`${comprobanteId}:${accion}`);
+    try {
+      const res = await fetch(
+        `/api/facturacion/electronica/${comprobanteId}/${ruta[accion]}`,
+        { method: "POST" },
+      );
+      const data = await res.json().catch(() => ({}));
+      avisarResultadoAccion(accion, res.ok, data);
+      refrescarTrasAccionFiscal();
+    } catch (err: any) {
+      addToast({
+        title: "Error",
+        description: err?.message ?? "No se pudo completar la acción",
+        color: "danger",
+      });
+    } finally {
+      setAccionEnCurso(null);
+    }
+  };
+
+  /**
+   * "Autorizar" de un comprobante. Con la fecha dentro del rango de ARCA se reprocesa
+   * directo; si está fuera hay que elegir una fecha nueva, así que se abre el modal del
+   * lote (de uno solo).
+   */
+  const handleAutorizar = (mov: any) => {
+    const fecha: string | undefined = mov.Comprobante?.Fecha;
+    if (fecha && !isDateInArcaRange(fecha)) {
+      setSelectedKeys(new Set([String(mov.Id)]));
+      onFechaBulkOpen();
+      return;
+    }
+    void ejecutarAccionFiscal(Number(mov.ComprobanteId), "autorizar");
+  };
+
+  /** El lote cerró (finalizado o cancelado): resumen y refresco de la caja. */
+  const handleLoteCerrado = useCallback(
+    (cerrado: LoteFiscalRespuesta) => {
+      const p = cerrado.progreso;
+      const conObservaciones = p.rechazados + p.porVerificar + p.omitidos > 0;
+      addToast({
+        title:
+          cerrado.lote.estadoGeneral === "CANCELADO"
+            ? "Lote cancelado"
+            : "Lote finalizado",
+        description: `Autorizados: ${p.autorizados} de ${p.elegibles}. Rechazados: ${p.rechazados}. Por verificar: ${p.porVerificar}. Omitidos: ${p.omitidos}.`,
+        color: conObservaciones ? "warning" : "success",
+        timeout: 10000,
+      });
+      refrescarTrasAccionFiscal();
+    },
+    [refrescarTrasAccionFiscal],
+  );
 
   // Validar si una fecha está dentro del rango permitido por ARCA (N±5 días)
   const isDateInArcaRange = (dateToCheck: string): boolean => {
@@ -414,25 +596,25 @@ export default function CajaActual({
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || "Error al procesar en lote");
+        throw new Error(mensajeDeErrorApi(data, "Error al crear el lote"));
       }
 
+      // 202: el lote se procesa en segundo plano; el progreso se ve en la pantalla
+      const creado = data as LoteFiscalCreado;
+      setLote({ id: creado.loteId, creado });
+      const { elegibles, excluidos, noEncontrados } = creado.resumen;
       addToast({
-        title: "Proceso completado",
-        description: `Se emitieron ${data.resumen.exitosos} de ${data.resumen.total}. Fallidos: ${data.resumen.fallidos}`,
-        color: data.resumen.fallidos > 0 ? "warning" : "success",
+        title: elegibles > 0 ? "Lote creado" : "Ningún comprobante es elegible",
+        description:
+          elegibles > 0
+            ? `Se procesan ${elegibles} comprobante(s) en segundo plano.${excluidos + noEncontrados > 0 ? ` Quedaron afuera ${excluidos + noEncontrados}: mirá el detalle.` : ""}`
+            : "Ninguno de los seleccionados se puede autorizar ahora. Mirá los motivos en el detalle del lote.",
+        color: elegibles > 0 && excluidos + noEncontrados === 0 ? "success" : "warning",
+        timeout: 8000,
       });
 
       setSelectedKeys(new Set());
-      refetch();
-      // Sin esto, /comprobantes/[id] (y su ticket) siguen mostrando la
-      // versión cacheada sin FA/QR si se abrió antes de emitir la factura:
-      // invalida la cache de React Query...
-      queryClient.invalidateQueries({ queryKey: ["comprobante"] });
-      // ...y la Router Cache de Next (el payload RSC de la página del
-      // comprobante), que sobrevive a la invalidación de arriba porque es
-      // una capa de cache distinta y solo se limpia con router.refresh().
-      router.refresh();
+      refrescarTrasAccionFiscal();
     } catch (err: any) {
       addToast({ title: "Error", description: err.message, color: "danger" });
     } finally {
@@ -464,7 +646,23 @@ export default function CajaActual({
               ) : null}
             </div>
           );
-        case "facturaElectronica":
+        case "usuario": {
+          // Movimiento: quien lo registró. Gasto: autor si está en el resumen; los
+          // anteriores a la autoría se muestran como histórico, nunca a nombre de otro.
+          const autor = mov._esGasto
+            ? mov._gasto?.UsuarioId != null
+              ? (autoresPorId.get(String(mov._gasto.UsuarioId)) ?? "-")
+              : ETIQUETA_SIN_AUTOR_CIERRE
+            : mov.Usuario?.Nombre || "-";
+          return (
+            <span
+              className={`text-sm ${autor === ETIQUETA_SIN_AUTOR_CIERRE ? "text-slate-400 italic" : "text-slate-700"}`}
+            >
+              {autor}
+            </span>
+          );
+        }
+        case "facturaElectronica": {
           if (mov._esGasto) {
             return (
               <span className="text-[10px] text-gray-400 font-medium">
@@ -474,55 +672,27 @@ export default function CajaActual({
           }
           if (!mov.Comprobante) return <span className="text-gray-300">-</span>;
 
-          const tiposAfip = [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-            TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-          ];
-          const esTipoAfip = tiposAfip.includes(
+          const esTipoAfip = TIPOS_AFIP.includes(
             mov.Comprobante.TipoComprobante,
           );
+          const fe = mov.Comprobante.FacturaElectronica;
+          const estadoFiscal = estadoVisibleDeMovimiento(fe, esTipoAfip, emiteConArca);
+          const chip = <EstadoFiscalChip estado={estadoFiscal} />;
 
-          if (!esTipoAfip) {
-            return (
-              <span className="text-[10px] text-gray-400 font-medium">
-                No aplica
-              </span>
-            );
-          }
-
-          const estado = mov.Comprobante.FacturaElectronica?.Estado;
-          const fechaComprobanteEstaFueraDeRango =
-            mov.Comprobante.Fecha && !isDateInArcaRange(mov.Comprobante.Fecha);
-
-          if (estado === "AUTORIZADO") {
-            return (
-              <div
-                className="flex items-center justify-center gap-1"
-                title="Factura electrónica autorizada por ARCA"
-              >
-                <FileCheck size={14} className="text-green-500" />
-                <span className="text-[10px] font-bold text-green-600">OK</span>
-              </div>
-            );
-          }
-
-          if (estado === "RECHAZADO") {
-            const obs = mov.Comprobante.FacturaElectronica?.Observaciones;
-            const errorFiltrado = obs
-              ? parseArcaObservations(obs)
-              : "Sin detalle de error";
+          // Rechazada / No con detalle de ARCA: tooltip con el error
+          if (
+            (estadoFiscal === "Rechazada" || estadoFiscal === "No") &&
+            fe?.Observaciones
+          ) {
             return (
               <Tooltip
                 content={
                   <div className="max-w-xs p-2">
                     <p className="font-bold text-red-400 text-xs mb-1">
-                      Error ARCA:
+                      Detalle de ARCA:
                     </p>
                     <p className="text-xs text-white leading-relaxed overflow-hidden">
-                      {errorFiltrado}
+                      {parseArcaObservations(fe.Observaciones)}
                     </p>
                   </div>
                 }
@@ -531,32 +701,19 @@ export default function CajaActual({
                   content: "bg-slate-800 text-white border border-slate-600",
                 }}
               >
-                <div className="flex items-center justify-center gap-1 cursor-help">
-                  <FileX size={14} className="text-red-500" />
-                  <span className="text-[10px] font-bold text-red-600">
-                    Error
-                  </span>
+                <div className="flex items-center justify-center cursor-help">
+                  {chip}
                 </div>
               </Tooltip>
             );
           }
 
-          if (estado === "PENDIENTE") {
-            return (
-              <div
-                className="flex items-center justify-center gap-1"
-                title="Factura electrónica pendiente de envío"
-              >
-                <Clock size={14} className="text-yellow-500" />
-                <span className="text-[10px] font-bold text-yellow-600">
-                  Pend.
-                </span>
-              </div>
-            );
-          }
-
-          // Sin FE emitida — mostrar alerta si la fecha está fuera de rango
-          if (fechaComprobanteEstaFueraDeRango) {
+          // Sin autorizar y con la fecha fuera del rango de ARCA: avisar
+          if (
+            estadoFiscal === "No" &&
+            mov.Comprobante.Fecha &&
+            !isDateInArcaRange(mov.Comprobante.Fecha)
+          ) {
             const range = getArcaDateRange();
             return (
               <Tooltip
@@ -568,8 +725,7 @@ export default function CajaActual({
                     <p className="text-xs text-white leading-relaxed">
                       Este comprobante tiene fecha {mov.Comprobante.Fecha}. ARCA
                       solo permite facturas entre {range.min} y {range.max}.
-                      Deberás cambiar la fecha del comprobante antes de poder
-                      facturarlo electrónicamente.
+                      Al autorizarlo vas a poder elegir una fecha nueva.
                     </p>
                   </div>
                 }
@@ -579,25 +735,15 @@ export default function CajaActual({
                 }}
               >
                 <div className="flex items-center justify-center gap-1 cursor-help">
-                  <AlertTriangle size={14} className="text-orange-500" />
-                  <span className="text-[10px] font-bold text-orange-600">
-                    Fuera rango
-                  </span>
+                  {chip}
+                  <AlertTriangle size={14} className="text-[#FF6100]" />
                 </div>
               </Tooltip>
             );
           }
 
-          return (
-            <div
-              className="flex items-center justify-center"
-              title="Sin factura electrónica emitida"
-            >
-              <span className="text-[10px] text-gray-400 font-medium">
-                No emitida
-              </span>
-            </div>
-          );
+          return <div className="flex items-center justify-center">{chip}</div>;
+        }
         case "tipo":
           return (
             <Chip
@@ -640,22 +786,21 @@ export default function CajaActual({
             return <span className="text-gray-300">-</span>;
           }
 
-          const tiposAfipAcciones = [
-            TIPO_COMPROBANTE_VENTA.FACTURA_A,
-            TIPO_COMPROBANTE_VENTA.FACTURA_B,
-            TIPO_COMPROBANTE_VENTA.FACTURA_C,
-            TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
-            TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-          ];
           const esTipoAfipAcciones =
-            mov.Comprobante &&
-            tiposAfipAcciones.includes(mov.Comprobante.TipoComprobante);
-          const estadoFa = mov.Comprobante?.FacturaElectronica?.Estado;
-          const puedeEmitirFa =
-            esTipoAfipAcciones &&
-            tieneAFIP &&
-            estadoFa !== "AUTORIZADO" &&
-            estadoFa !== "PENDIENTE";
+            !!mov.Comprobante &&
+            TIPOS_AFIP.includes(mov.Comprobante.TipoComprobante);
+          const estadoFa = estadoVisibleDeMovimiento(
+            mov.Comprobante?.FacturaElectronica,
+            esTipoAfipAcciones,
+            emiteConArca,
+          );
+          // Autorizar necesita que el comercio emita con ARCA; verificar y recuperar no
+          const accionesFa = accionesFiscalesDe(
+            estadoFa,
+            permisosFiscales,
+          ).filter((a) => a !== "autorizar" || emiteConArca);
+          const comprobanteId = Number(mov.ComprobanteId);
+          const enCurso = accionEnCurso !== null;
 
           return (
             <div className="flex items-center gap-1">
@@ -664,6 +809,7 @@ export default function CajaActual({
                   isIconOnly
                   size="sm"
                   variant="light"
+                  aria-label="Ver detalle"
                   onPress={() => handleViewTicket(mov.ComprobanteId)}
                 >
                   <Eye size={18} className="text-gray-500" />
@@ -674,15 +820,18 @@ export default function CajaActual({
                   isIconOnly
                   size="sm"
                   variant="light"
+                  aria-label="Reimprimir ticket"
                   onPress={() => handleReimprimirTicket(mov.ComprobanteId)}
                 >
                   <Printer size={18} className="text-gray-500" />
                 </Button>
               </Tooltip>
-              {puedeEmitirFa ? (
+              {accionesFa.includes("autorizar") ? (
                 <Tooltip
                   content={
-                    estadoFa === "RECHAZADO" ? "Reintentar FA" : "Emitir FA"
+                    estadoFa === "Rechazada"
+                      ? "Reintentar autorización en ARCA"
+                      : "Autorizar en ARCA"
                   }
                   placement="top"
                 >
@@ -690,9 +839,46 @@ export default function CajaActual({
                     isIconOnly
                     size="sm"
                     variant="light"
-                    onPress={() => handleEmitirFaSingle(mov)}
+                    aria-label="Autorizar"
+                    isLoading={accionEnCurso === `${comprobanteId}:autorizar`}
+                    isDisabled={enCurso}
+                    onPress={() => handleAutorizar(mov)}
                   >
-                    <Send size={18} className="text-blue-500" />
+                    <Send size={18} className="text-[#0066FF]" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {accionesFa.includes("verificar") ? (
+                <Tooltip content="Verificar en ARCA" placement="top">
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    aria-label="Verificar en ARCA"
+                    isLoading={accionEnCurso === `${comprobanteId}:verificar`}
+                    isDisabled={enCurso}
+                    onPress={() =>
+                      void ejecutarAccionFiscal(comprobanteId, "verificar")
+                    }
+                  >
+                    <SearchCheck size={18} className="text-[#6D28D9]" />
+                  </Button>
+                </Tooltip>
+              ) : null}
+              {accionesFa.includes("recuperar") ? (
+                <Tooltip content="Recuperar autorización" placement="top">
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    aria-label="Recuperar"
+                    isLoading={accionEnCurso === `${comprobanteId}:recuperar`}
+                    isDisabled={enCurso}
+                    onPress={() =>
+                      void ejecutarAccionFiscal(comprobanteId, "recuperar")
+                    }
+                  >
+                    <DatabaseBackup size={18} className="text-[#FF6100]" />
                   </Button>
                 </Tooltip>
               ) : null}
@@ -706,8 +892,13 @@ export default function CajaActual({
       handleViewTicket,
       handleViewGasto,
       handleReimprimirTicket,
-      handleEmitirFaSingle,
+      handleAutorizar,
+      ejecutarAccionFiscal,
+      permisosFiscales,
+      accionEnCurso,
       tieneAFIP,
+      emiteConArca,
+      autoresPorId,
     ],
   );
 
@@ -763,38 +954,57 @@ export default function CajaActual({
     );
   }
 
-  const handleCerrarCaja = async () => {
-    // El efectivo contado es obligatorio: si no quedó nada, se escribe 0.
-    // (Antes un campo vacío se tomaba como 0 y cerraba con faltante.)
-    const monto = parseFloat(montoCierre.trim().replace(",", "."));
-
-    if (isNaN(monto) || monto < 0) {
+  const handleConfirmarCierre = async (datos: DatosCierre) => {
+    // Ordinario: el servidor toma la caja de la sesión. Excepcional: se manda la
+    // caja que se cierra y el motivo (se rechaza si ya no es la abierta).
+    const respuesta = await cerrarCaja({
+      montoCierre: datos.montoCierre,
+      motivoDiferencia: datos.motivoDiferencia,
+      ...(modoCierre === "EXCEPCIONAL"
+        ? {
+            cajaId: cajaActual!.Id,
+            motivoCierreExcepcional: datos.motivoCierreExcepcional,
+          }
+        : {}),
+    });
+    onCerrarChange();
+    addToast({
+      title: "Caja cerrada",
+      description:
+        modoCierre === "EXCEPCIONAL"
+          ? "La caja se cerró exitosamente (cierre excepcional)"
+          : "La caja se cerró exitosamente",
+      color: "success",
+    });
+    if ((respuesta.pendientesExceptuados ?? 0) > 0) {
       addToast({
-        title: "Error",
-        description: "Debe ingresar un monto numérico válido mayor o igual a 0",
-        color: "danger",
+        title: "Cobros pendientes sin resolver",
+        description: `El cierre excepcional dejó ${respuesta.pendientesExceptuados} cobro(s) pendiente(s) de esta sucursal. Siguen pendientes: cobralos en la próxima caja.`,
+        color: "warning",
       });
-      return;
     }
-
-    try {
-      await cerrarCaja(monto);
-      onCerrarChange();
-      setMontoCierre("");
+    // POR_USUARIO: cerró con pendientes porque quedan otras cajas operativas.
+    if ((respuesta.pendientesInformados ?? 0) > 0) {
       addToast({
-        title: "Caja cerrada",
-        description: "La caja se cerró exitosamente",
-        color: "success",
+        title: "Cobros pendientes en la sucursal",
+        description: `Quedan ${respuesta.pendientesInformados} cobro(s) pendiente(s) en esta sucursal. No se tocaron: los cobra quien tenga una caja abierta.`,
+        color: "warning",
       });
-    } catch (error) {
-      console.error(error);
+    }
+    if (respuesta.pendientesNoAsignados > 0) {
       addToast({
-        title: "Error",
-        description: "No se pudo cerrar la caja",
-        color: "danger",
+        title: "Cobros pendientes sin sucursal",
+        description: `Hay ${respuesta.pendientesNoAsignados} cobro(s) pendiente(s) históricos sin sucursal asignada. No bloquearon este cierre.`,
+        color: "warning",
       });
     }
   };
+
+  // En POR_USUARIO otros cajeros pueden tener su caja abierta y el usuario no:
+  // se le pide abrir la suya (nunca se le muestra la ajena).
+  const sinCajaPropia =
+    sesion?.modalidadCajasAbiertas === "POR_USUARIO" &&
+    (!isCajaAbierta || !cajaActual);
 
   // Caja Cerrada State
   if (!isCajaAbierta || !cajaActual) {
@@ -805,10 +1015,12 @@ export default function CajaActual({
         </div>
         <div className="text-center max-w-xs">
           <h2 className="text-lg sm:text-xl font-semibold text-gray-700">
-            La caja está cerrada
+            {sinCajaPropia ? "Tu caja está cerrada" : "La caja está cerrada"}
           </h2>
           <p className="text-sm mt-1">
-            Debés abrir la caja para comenzar a registrar operaciones.
+            {sinCajaPropia
+              ? "No tenés una caja abierta en esta sucursal. Abrí tu caja para operar."
+              : "Debés abrir la caja para comenzar a registrar operaciones."}
           </p>
         </div>
         <Button
@@ -816,7 +1028,7 @@ export default function CajaActual({
           className="bg-[#0F2233] text-white font-semibold px-5 h-10 rounded-xl gap-2 hover:bg-[#0F2233]/80 transition-all shadow-sm text-sm"
           startContent={<Unlock size={15} strokeWidth={2.5} />}
         >
-          Abrir Caja
+          {sinCajaPropia ? "Abrir mi caja" : "Abrir Caja"}
         </Button>
 
         <ModalAbrirCaja open={isAbrirOpen} onClose={onAbrirChange} />
@@ -834,9 +1046,9 @@ export default function CajaActual({
               Caja Actual
             </h1>
             <p className="text-slate-500 text-sm">
-              {cajaActual.UsuarioApertura?.NombreCompleto ||
-                cajaActual.UsuarioApertura?.Nombre ||
-                "Usuario"}
+              Abierta por {responsableNombre || "Usuario"}
+              {" · "}
+              {formatDate(cajaActual.FechaApertura)}
             </p>
           </div>
         </div>
@@ -849,17 +1061,38 @@ export default function CajaActual({
           >
             Reporte
           </Button>
-          <Button
-            onPress={() => onCerrarChange()}
-            className="flex-1 sm:flex-none bg-[#0F2233] text-white font-semibold px-4 h-9 rounded-xl gap-2 hover:bg-[#0F2233]/80 transition-all shadow-sm text-sm"
-            startContent={<Lock size={14} strokeWidth={2.5} />}
-          >
-            Cerrar Caja
-          </Button>
+          {puedeCerrarOrdinario && (
+            <Button
+              onPress={() => onCerrarChange()}
+              className="flex-1 sm:flex-none bg-[#0F2233] text-white font-semibold px-4 h-9 rounded-xl gap-2 hover:bg-[#0F2233]/80 transition-all shadow-sm text-sm"
+              startContent={<Lock size={14} strokeWidth={2.5} />}
+            >
+              Cerrar Caja
+            </Button>
+          )}
+          {puedeCerrarExcepcional && (
+            <Button
+              onPress={() => onCerrarChange()}
+              className="flex-1 sm:flex-none bg-amber-600 text-white font-semibold px-4 h-9 rounded-xl gap-2 hover:bg-amber-700 transition-all shadow-sm text-sm"
+              startContent={<ShieldAlert size={14} strokeWidth={2.5} />}
+            >
+              Cierre excepcional
+            </Button>
+          )}
         </div>
       </div>
 
-      <CajaResumenCompartido cajaActual={cajaActual} isLoading={isLoading}>
+      <EstadoSesion
+        sesion={sesion}
+        caja={cajaActual}
+        puedeCerrarExcepcional={puedeCerrarExcepcional}
+      />
+
+      <CajaResumenCompartido
+        caja={cajaActual}
+        resumenFinanciero={resumenFinanciero}
+        isLoading={isLoading}
+      >
         {/* Movements Table Section */}
         <div className="flex flex-col gap-2">
           <h2 className="text-base sm:text-lg font-semibold flex items-center gap-2">
@@ -867,6 +1100,37 @@ export default function CajaActual({
             Movimientos
           </h2>
         </div>
+        <AvisoListaTruncada listaMovimientos={listaMovimientos} />
+        {lote && (
+          <Card
+            className="shadow-sm border border-slate-200 bg-white rounded-2xl"
+            data-testid="lote-fiscal-card"
+          >
+            <CardBody className="gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-800">
+                  Autorización de facturas en ARCA
+                </h3>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  aria-label="Ocultar progreso del lote"
+                  onPress={() => setLote(null)}
+                >
+                  <X size={16} className="text-slate-500" />
+                </Button>
+              </div>
+              <LoteFiscalProgreso
+                key={lote.id}
+                loteId={lote.id}
+                creado={lote.creado}
+                puedeCancelar={permisosFiscales.puedeEscribir}
+                onCerrado={handleLoteCerrado}
+              />
+            </CardBody>
+          </Card>
+        )}
         <Card className="shadow-sm border-none bg-white rounded-2xl">
           <CardBody className="p-0">
             <GenericTable
@@ -902,7 +1166,10 @@ export default function CajaActual({
               selectedCount={selectedKeys.size}
               onClearSelection={() => setSelectedKeys(new Set())}
               bulkActionsDropdown={
-                fiscal?.afipHabilitado && tieneAFIP && !isReprocesando
+                fiscal?.afipHabilitado &&
+                tieneAFIP &&
+                permisosFiscales.puedeEscribir &&
+                !isReprocesando
                   ? [
                       {
                         key: "emitir-arca",
@@ -963,283 +1230,30 @@ export default function CajaActual({
         </Card>
       </CajaResumenCompartido>
 
-      <div style={{ display: "none" }}>
-        <div ref={reporteCajaRef}>
-          {cajaActual && (
-            <ReporteCajaImprimible
-              cajaActual={cajaActual as any}
-              nombreEmpresa={
-                configuracion?.nombreFantasia || configuracion?.razonSocial
-              }
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Modal Cerrar Caja */}
-      <Modal
-        isOpen={isCerrarOpen}
-        onOpenChange={onCerrarChange}
-        backdrop="opaque"
-        placement="center"
-        classNames={{
-          backdrop: "bg-slate-900/50 backdrop-blur-md z-[999]",
-          wrapper: "z-[1000]",
-          base: "font-sans bg-white rounded-[24px] shadow-2xl border border-slate-100 max-w-md",
-          header: "border-b border-slate-100 pb-4 pt-5 px-6",
-          body: "py-5 px-6",
-          footer: "border-t border-slate-100 py-4 px-6",
-          closeButton: "hover:bg-slate-100 text-slate-400 mt-2 mr-2 rounded-xl",
-        }}
-      >
-        <ModalContent>
-          {(onClose) => {
-            const montoIngresado =
-              parseFloat(montoCierre.replace(",", ".")) || 0;
-            const diferencia = montoCierre.trim()
-              ? montoIngresado - efectivoEsperado
-              : null;
-
-            return (
-              <>
-                {/* ─── Header ──────────────────────────────────────────── */}
-                <ModalHeader className="flex items-center gap-3">
-                  <div className="p-2 rounded-xl bg-[#67afc3]/10 border border-[#67afc3]/20 text-[#67afc3] shrink-0">
-                    <Lock size={18} strokeWidth={2.5} />
-                  </div>
-                  <div>
-                    <span className="text-lg font-extrabold text-slate-800 leading-none">
-                      Cierre de Caja
-                    </span>
-                    <p className="text-[11px] text-slate-400 font-medium mt-0.5 capitalize">
-                      {new Date().toLocaleDateString("es-AR", {
-                        weekday: "long",
-                        day: "2-digit",
-                        month: "long",
-                        year: "numeric",
-                      })}
-                    </p>
-                  </div>
-                </ModalHeader>
-
-                {/* ─── Body ────────────────────────────────────────────── */}
-                <ModalBody>
-                  <div className="space-y-4">
-                    {/* Resumen del día — 3 tarjetas */}
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="flex flex-col gap-1 p-3 bg-slate-50 border border-slate-200 rounded-2xl">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <Coins
-                            size={12}
-                            className="text-slate-400"
-                            strokeWidth={2}
-                          />
-                          <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
-                            Apertura
-                          </p>
-                        </div>
-                        <p className="text-sm font-extrabold text-slate-700 truncate">
-                          {formatMoney(cajaActual?.MontoInicial || 0)}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-col gap-1 p-3 bg-emerald-50 border border-emerald-100 rounded-2xl">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <TrendingUp
-                            size={12}
-                            className="text-emerald-500"
-                            strokeWidth={2}
-                          />
-                          <p className="text-[9px] font-bold text-emerald-500 uppercase tracking-widest">
-                            Entradas
-                          </p>
-                        </div>
-                        <p className="text-sm font-extrabold text-emerald-600 truncate">
-                          {formatMoney(totalEntradasDia)}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-col gap-1 p-3 bg-rose-50 border border-rose-100 rounded-2xl">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <TrendingDown
-                            size={12}
-                            className="text-rose-400"
-                            strokeWidth={2}
-                          />
-                          <p className="text-[9px] font-bold text-rose-400 uppercase tracking-widest">
-                            Salidas
-                          </p>
-                        </div>
-                        <p className="text-sm font-extrabold text-rose-500 truncate">
-                          {formatMoney(totalSalidasDia)}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Ganancia del día destacada */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-[#67afc3] to-[#4899b0] shadow-lg shadow-[#67afc3]/25">
-                        <div className="absolute top-0 right-0 w-28 h-28 bg-white/10 rounded-full -translate-y-10 translate-x-10" />
-                        <div className="absolute bottom-0 left-0 w-20 h-20 bg-white/10 rounded-full translate-y-8 -translate-x-8" />
-                        <div className="relative z-10 flex flex-col justify-between h-full">
-                          <div>
-                            <p className="text-[9px] font-bold text-white/70 uppercase tracking-widest">
-                              Balance Neto Total
-                            </p>
-                            <p
-                              className={`text-2xl font-black leading-tight mt-1 ${
-                                gananciaDelDia >= 0
-                                  ? "text-white"
-                                  : "text-rose-200"
-                              }`}
-                            >
-                              {formatMoney(gananciaDelDia)}
-                            </p>
-                          </div>
-                          <p className="text-[10px] text-white/60 mt-2">
-                            Efect. esperado:{" "}
-                            <span className="font-bold text-white/90">
-                              {formatMoney(efectivoEsperado)}
-                            </span>
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-indigo-500 to-indigo-600 shadow-lg shadow-indigo-500/25">
-                        <div className="absolute top-0 right-0 w-28 h-28 bg-white/10 rounded-full -translate-y-10 translate-x-10" />
-                        <div className="absolute bottom-0 left-0 w-20 h-20 bg-white/10 rounded-full translate-y-8 -translate-x-8" />
-                        <div className="relative z-10 flex flex-col justify-between h-full">
-                          <div>
-                            <p className="text-[9px] font-bold text-white/70 uppercase tracking-widest">
-                              Ganancia de Ventas
-                            </p>
-                            <p
-                              className={`text-2xl font-black leading-tight mt-1 ${
-                                (cajaActual?.GananciaVentas || 0) >= 0
-                                  ? "text-white"
-                                  : "text-rose-200"
-                              }`}
-                            >
-                              {formatMoney(cajaActual?.GananciaVentas || 0)}
-                            </p>
-                          </div>
-                          <p className="text-[10px] text-white/60 mt-2 leading-tight">
-                            Precio de venta deducido del costo de compra
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Input dinero físico */}
-                    <div className="space-y-2">
-                      <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                        Conteo de caja
-                      </p>
-                      <Input
-                        autoFocus
-                        aria-label="Efectivo contado en la caja"
-                        description={
-                          montoCierre.trim() === ""
-                            ? "Escribí el efectivo que contaste. Si no quedó efectivo, poné 0."
-                            : undefined
-                        }
-                        isRequired
-                        placeholder="Efectivo contado"
-                        variant="bordered"
-                        size="lg"
-                        value={montoCierre}
-                        onValueChange={(val) =>
-                          handleNumberInput(val, setMontoCierre)
-                        }
-                        classNames={{
-                          label: "text-slate-500 font-semibold text-xs",
-                          inputWrapper:
-                            "h-16 border-2 border-slate-200 bg-white hover:border-[#67afc3]/50 focus-within:!border-[#67afc3] focus-within:ring-2 focus-within:ring-[#67afc3]/15 transition-all rounded-xl",
-                          input: "text-2xl text-slate-800 font-black pl-1",
-                        }}
-                        startContent={
-                          <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-[#67afc3]/10 border border-[#67afc3]/20 text-[#67afc3] mr-1 shrink-0">
-                            <DollarSign size={17} strokeWidth={2.5} />
-                          </div>
-                        }
-                      />
-
-                      {/* Indicador de diferencia en tiempo real */}
-                      {diferencia !== null && (
-                        <div
-                          className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                            diferencia === 0
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : diferencia > 0
-                                ? "bg-sky-50 text-sky-700 border border-sky-200"
-                                : "bg-rose-50 text-rose-700 border border-rose-200"
-                          }`}
-                        >
-                          {diferencia === 0 ? (
-                            <CheckCircle2 size={15} strokeWidth={2.5} />
-                          ) : (
-                            <AlertTriangle size={15} strokeWidth={2.5} />
-                          )}
-                          <span>
-                            Diferencia:{" "}
-                            <span className="font-black">
-                              {diferencia >= 0 ? "+" : ""}
-                              {formatMoney(diferencia)}
-                            </span>
-                            {diferencia < 0 && " — falta dinero en el cajón"}
-                            {diferencia > 0 && " — hay dinero de más"}
-                            {diferencia === 0 && " — cuadra perfecto"}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Advertencia */}
-                  </div>
-                </ModalBody>
-
-                {/* ─── Footer ──────────────────────────────────────────── */}
-                <ModalFooter className="gap-2 flex-wrap">
-                  <div className="flex w-full gap-2 mb-2">
-                    <Button
-                      onPress={() => handlePrintReporteCaja()}
-                      className="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-bold px-6 rounded-xl shadow-md transition-all"
-                      startContent={<FileText size={15} strokeWidth={2.5} />}
-                    >
-                      Imprimir Reporte
-                    </Button>
-                  </div>
-                  <Button
-                    variant="flat"
-                    className="font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                    onPress={onClose}
-                  >
-                    Cancelar
-                  </Button>
-                  <Button
-                    onPress={handleCerrarCaja}
-                    isLoading={isClosing}
-                    isDisabled={montoCierre.trim() === ""}
-                    className="modal-primary-action flex-1 font-bold px-6 rounded-xl transition-all"
-                    startContent={
-                      !isClosing && <Lock size={15} strokeWidth={2.5} />
-                    }
-                  >
-                    Confirmar Cierre
-                  </Button>
-                </ModalFooter>
-              </>
-            );
-          }}
-        </ModalContent>
-      </Modal>
+      {/* Modal de cierre: ordinario (responsable) o excepcional (supervisión) */}
+      {cierre && (
+        <ModalCerrarCaja
+          isOpen={isCerrarOpen}
+          onOpenChange={onCerrarChange}
+          modo={modoCierre}
+          cierre={cierre}
+          responsableNombre={responsableNombre}
+          gananciaVentas={cajaActual.GananciaVentas}
+          inconsistente={resumenFinanciero?.integro === false}
+          isClosing={isClosing}
+          onConfirmar={handleConfirmarCierre}
+          onImprimir={() => handlePrintReporteCaja()}
+        />
+      )}
 
       {/* Hidden Ticket Component for Printing */}
       <div style={{ display: "none" }}>
         <div ref={reporteCajaRef}>
           {cajaActual && (
             <ReporteCajaImprimible
-              cajaActual={cajaActual as any}
+              cajaActual={cajaActual}
+              resumenFinanciero={resumenFinanciero}
+              listaMovimientos={listaMovimientos}
               nombreEmpresa={
                 configuracion?.nombreFantasia || configuracion?.razonSocial
               }
@@ -1254,6 +1268,7 @@ export default function CajaActual({
         onOpenChange={onFechaBulkOpenChange}
         placement="center"
         backdrop="opaque"
+        motionProps={modalMotionProps}
       >
         <ModalContent>
           <ModalHeader className="flex items-center gap-2">
@@ -1270,11 +1285,11 @@ export default function CajaActual({
                 />
                 <div className="text-center">
                   <p className="text-sm font-semibold text-slate-700">
-                    Procesando comprobantes...
+                    Creando el lote...
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Enviando {selectedKeys.size} comprobante(s) a ARCA con fecha{" "}
-                    {fechaBulk}. Esto puede tomar unos segundos.
+                    Preparando {selectedKeys.size} comprobante(s) para ARCA con
+                    fecha {fechaBulk}. El envío sigue en segundo plano.
                   </p>
                 </div>
               </div>
@@ -1283,7 +1298,9 @@ export default function CajaActual({
                 <p className="text-sm text-slate-600">
                   Se aplicará esta fecha a los{" "}
                   <strong>{selectedKeys.size}</strong> comprobante(s)
-                  seleccionado(s) antes de enviarlos a ARCA.
+                  seleccionado(s) antes de enviarlos a ARCA. Se procesan en un
+                  lote, en segundo plano: podés seguir el progreso en esta
+                  pantalla.
                 </p>
 
                 {/* Rango permitido por ARCA */}
@@ -1419,7 +1436,7 @@ export default function CajaActual({
               className="modal-primary-action font-semibold disabled:opacity-50"
             >
               {isReprocesando
-                ? "Procesando..."
+                ? "Creando lote..."
                 : `Emitir ${selectedKeys.size} comprobante(s)`}
             </Button>
           </ModalFooter>

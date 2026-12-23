@@ -103,3 +103,43 @@ describe("VentaGrid", () => {
     }
   });
 });
+
+// SPEC-PROV-005 D2: el POS controla contra el disponible (stock - reservado)
+describe("VentaGrid: disponible y reservas", () => {
+  const itemBase = {
+    Id: 1,
+    Codigo: "1",
+    Descripcion: "Yerba",
+    cantidad: 8,
+    precio: 10,
+    subtotal: 80,
+    TipoVenta: "UNIDAD",
+    DescuentaStock: true,
+    PermiteStockNegativo: false,
+  };
+
+  it("con reservas avisa que no alcanza el disponible, no el stock físico", () => {
+    renderWithProviders(
+      <VentaGrid
+        items={[{ ...itemBase, Stock: 10, CantidadReservada: 5, Disponible: 5 }] as any}
+        onUpdateQuantity={vi.fn()}
+        onRemoveItem={vi.fn()}
+      />,
+    );
+    const tabla = within(screen.getByLabelText("Detalle de venta"));
+    expect(tabla.getAllByTitle("Sin stock suficiente (disponible: 5)").length).toBeGreaterThan(0);
+  });
+
+  it("sin reservas (sin Disponible) usa el stock como siempre (R9)", () => {
+    renderWithProviders(
+      <VentaGrid
+        items={[{ ...itemBase, Stock: 10 }] as any}
+        onUpdateQuantity={vi.fn()}
+        onRemoveItem={vi.fn()}
+      />,
+    );
+    const tabla = within(screen.getByLabelText("Detalle de venta"));
+    expect(tabla.queryByTitle(/Sin stock suficiente/)).toBeNull();
+    expect(tabla.getByText("Stock: 10")).toBeInTheDocument();
+  });
+});

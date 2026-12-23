@@ -2,7 +2,7 @@
  * Ventas netas de un período: la única definición que usan Analíticas, el
  * Dashboard y el resumen diario, para que muestren los mismos números.
  *
- *   ingresos = ventas + Notas de Débito − Notas de Crédito
+ *   ingresos = ventas + Notas de Débito − (Notas de Crédito + Devoluciones)
  *
  * - Ventas: Facturas A/B/C, Presupuestos y Remitos.
  * - `Comprobante.Total` ya trae el descuento aplicado: no se vuelve a restar.
@@ -11,7 +11,10 @@
  */
 import prisma from "@/DB/prisma";
 import type { Prisma } from "../../../prisma/generated/prisma";
-import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import {
+  TIPO_COMPROBANTE_VENTA,
+  TIPOS_CREDITO_VENTA,
+} from "@/lib/constants/comprobantes";
 
 export const TIPOS_VENTA: number[] = [
   TIPO_COMPROBANTE_VENTA.FACTURA_A,
@@ -21,29 +24,31 @@ export const TIPOS_VENTA: number[] = [
   TIPO_COMPROBANTE_VENTA.REMITO,
 ];
 
-/** Ventas más las notas que las corrigen. */
+/** Ventas más las notas y devoluciones que las corrigen. */
 export const TIPOS_VENTA_NETA: number[] = [
   ...TIPOS_VENTA,
   TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
-  TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
+  ...TIPOS_CREDITO_VENTA,
 ];
 
-/** +1 suma (ventas y Notas de Débito), −1 resta (Notas de Crédito). */
+/** +1 suma (ventas y Notas de Débito), −1 resta (Notas de Crédito y Devoluciones). */
 export const signoVenta = (tipoComprobante: number): 1 | -1 =>
-  tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO ? -1 : 1;
+  TIPOS_CREDITO_VENTA.includes(tipoComprobante) ? -1 : 1;
 
 export interface ResumenVentas {
-  /** Ventas + ND − NC (con IVA y con el descuento ya aplicado). */
+  /** Ventas + ND − NC − devoluciones (con IVA y con el descuento ya aplicado). */
   ingresos: number;
   /** Descuentos de las ventas. */
   descuentos: number;
-  /** IVA de ventas + ND − NC. */
+  /** IVA de ventas + ND − NC − devoluciones. */
   iva: number;
   /** Cantidad de ventas (sin notas). */
   tickets: number;
   notasCredito: number;
+  /** Devoluciones no fiscales (aparte de las Notas de Crédito). */
+  devoluciones: number;
   notasDebito: number;
-  /** Ingresos − (costo de lo vendido − costo de lo devuelto con NC). */
+  /** Ingresos − (costo de lo vendido − costo de lo devuelto con NC o devolución). */
   margen: number;
 }
 
@@ -72,6 +77,7 @@ export function combinarResumen(
   let iva = 0;
   let tickets = 0;
   let notasCredito = 0;
+  let devoluciones = 0;
   let notasDebito = 0;
 
   for (const g of grupos) {
@@ -82,6 +88,8 @@ export function combinarResumen(
     iva += signo * (n(g._sum.Iva21) + n(g._sum.Iva105));
     if (tipo === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
       notasCredito += g._count.Id;
+    } else if (tipo === TIPO_COMPROBANTE_VENTA.DEVOLUCION) {
+      devoluciones += g._count.Id;
     } else if (tipo === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO) {
       notasDebito += g._count.Id;
     } else {
@@ -96,6 +104,7 @@ export function combinarResumen(
     iva: centavos(iva),
     tickets,
     notasCredito,
+    devoluciones,
     notasDebito,
     margen: centavos(ingresos - (costoVendido - costoDevuelto)),
   };
@@ -131,7 +140,7 @@ export async function resumenVentas(params: {
       _count: { Id: true },
     }),
     costoDe(TIPOS_VENTA),
-    costoDe([TIPO_COMPROBANTE_VENTA.NOTA_CREDITO]),
+    costoDe([...TIPOS_CREDITO_VENTA]),
   ]);
 
   return combinarResumen(

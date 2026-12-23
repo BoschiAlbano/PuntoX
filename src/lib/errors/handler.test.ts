@@ -4,11 +4,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   isDatabaseConnectionError,
+  isConcurrencyError,
   handlePrismaError,
   handleError,
 } from "./handler";
 import { AppErrorClass, createError, ErrorCode } from "./types";
-import { PrismaClientKnownRequestError, PrismaClientValidationError } from "@prisma/client/runtime/library";
+import {
+  PrismaClientKnownRequestError,
+  PrismaClientUnknownRequestError,
+  PrismaClientValidationError,
+} from "@prisma/client/runtime/library";
 
 describe("isDatabaseConnectionError", () => {
   it("retorna true para P1001", () => {
@@ -140,5 +145,97 @@ describe("handleError - límite de pedidos", () => {
     const res = handleError(createError.forbidden("No"));
     expect(res.status).toBe(403);
     expect(res.headers.get("Retry-After")).toBeNull();
+  });
+});
+
+describe("handleError - concurrencia de caja (CAJA-001 T06)", () => {
+  const MENSAJE = "Otra operación está en curso sobre estos datos; recargá y probá de nuevo";
+
+  const prismaError = (code: string, meta?: Record<string, unknown>) =>
+    new PrismaClientKnownRequestError("falló", { code, clientVersion: "x", meta });
+
+  const casos: Array<[string, unknown]> = [
+    ["Prisma P2034 (conflicto de escritura o deadlock)", prismaError("P2034")],
+    ["P2010 con meta.code 55P03 (lock_timeout)", prismaError("P2010", { code: "55P03" })],
+    ["P2010 con meta.code 40P01 (deadlock)", prismaError("P2010", { code: "40P01" })],
+    ["P2010 con meta.code 40001 (serialización)", prismaError("P2010", { code: "40001" })],
+    ["error con code 55P03 directo", Object.assign(new Error("lock timeout"), { code: "55P03" })],
+    ["error con code 40P01 directo", Object.assign(new Error("deadlock"), { code: "40P01" })],
+    ["error con code 40001 directo", Object.assign(new Error("serialization"), { code: "40001" })],
+    ["PrismaClientKnownRequestError con code 55P03 directo", prismaError("55P03")],
+  ];
+
+  it.each(casos)("%s responde 409 con mensaje claro y código CONFLICT", async (_nombre, error) => {
+    const res = handleError(error);
+    expect(res.status).toBe(409);
+    const data = await res.json();
+    expect(data.error.code).toBe(ErrorCode.CONFLICT);
+    expect(data.error.message).toBe(MENSAJE);
+    expect(data.error.details).toEqual({ motivo: "CONCURRENCIA" });
+  });
+
+  it.each(casos)("%s: handlePrismaError devuelve el mismo conflicto", (_nombre, error) => {
+    const appError = handlePrismaError(error);
+    expect(appError.statusCode).toBe(409);
+    expect(appError.code).toBe(ErrorCode.CONFLICT);
+  });
+
+  it("no reintenta ni consume el error: una sola respuesta y sin log de error inesperado", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    handleError(prismaError("P2034"));
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it("un P2010 con otro código de Postgres sigue siendo error de base de datos (500)", async () => {
+    const res = handleError(prismaError("P2010", { code: "23505" }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe(ErrorCode.DATABASE_ERROR);
+  });
+
+  it("P2010 sin meta no es concurrencia", () => {
+    expect(isConcurrencyError(prismaError("P2010"))).toBe(false);
+  });
+
+  it("no rompe los mapeos existentes: P2002 → 409 único, P2025 → 404, P2003 → 400, P1001 → 503", async () => {
+    expect(handleError(prismaError("P2002")).status).toBe(409);
+    expect(handleError(prismaError("P2025")).status).toBe(404);
+    expect(handleError(prismaError("P2003")).status).toBe(400);
+    expect(handleError({ code: "P1001" }).status).toBe(503);
+    expect((await handleError(prismaError("P2002")).json()).error.message).toContain("existe");
+  });
+
+  it("lock_timeout de una consulta del ORM (UnknownRequestError sin code, 55P03 en el mensaje) → 409 CONCURRENCIA", async () => {
+    const err = new PrismaClientUnknownRequestError(
+      'Error occurred during query execution: ConnectorError(ConnectorError { kind: QueryError(PostgresError { code: "55P03", message: "canceling statement due to lock timeout" }) })',
+      { clientVersion: "6.19.3" },
+    );
+    expect(isConcurrencyError(err)).toBe(true);
+    const res = handleError(err);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.details).toEqual({ motivo: "CONCURRENCIA" });
+  });
+
+  it("deadlock en una consulta del ORM (40P01 en el mensaje) → concurrencia", () => {
+    const err = new PrismaClientUnknownRequestError("deadlock detected (40P01)", { clientVersion: "6.19.3" });
+    expect(isConcurrencyError(err)).toBe(true);
+  });
+
+  it("un UnknownRequestError sin código de concurrencia sigue siendo 500", () => {
+    const err = new PrismaClientUnknownRequestError("syntax error at or near", { clientVersion: "6.19.3" });
+    expect(isConcurrencyError(err)).toBe(false);
+    expect(handleError(err).status).toBe(500);
+  });
+
+  it("isConcurrencyError ignora valores que no son errores con código de concurrencia", () => {
+    for (const valor of [null, undefined, "55P03", 40001, {}, { code: "P2002" }, { code: 55 }]) {
+      expect(isConcurrencyError(valor)).toBe(false);
+    }
+  });
+
+  it("los AppError (ej. un 409 propio) siguen saliendo tal cual", async () => {
+    const res = handleError(createError.conflict("La caja ya fue cerrada"));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toBe("La caja ya fue cerrada");
   });
 });

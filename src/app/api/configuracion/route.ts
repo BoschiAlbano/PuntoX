@@ -8,6 +8,10 @@ import {
   GET_PERMISSIONS,
   SET_PERMISSIONS,
 } from "@/lib/constants/comprobantes";
+import {
+  cambiarModalidadPredeterminada,
+  modalidadCajaSchema,
+} from "@/lib/caja/configuracionModalidad";
 
 const payloadSchema = z.object({
   razonSocial: z.string().min(1, "Razon social requerida"),
@@ -59,6 +63,8 @@ const payloadSchema = z.object({
   tipoFormaPagoPorDefectoCompra: z.number().int().min(0).max(10).optional(),
   ingresoManualCajaInicial: z.boolean().optional(),
   puestoCajaSeparado: z.boolean().optional(),
+  // Modalidad de caja predeterminada del comercio (TURNO_UNICO | COMPARTIDA | POR_USUARIO)
+  modalidadCajaPredeterminada: modalidadCajaSchema.optional(),
   activarRetiroDeCaja: z.boolean().optional(),
   montoMaximoRetiroCaja: z
     .number()
@@ -87,10 +93,18 @@ const payloadSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: GET_PERMISSIONS.CONFIGURACION,
-  });
+  // Dentro de try: un PermisoError (403) o la falta de sesión responden con
+  // handleError en lugar de propagarse como 500.
+  let auth: Awaited<ReturnType<typeof getAuthContext>>;
+  try {
+    auth = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.CONFIGURACION,
+    });
+  } catch (error: unknown) {
+    return handleError(error);
+  }
+  const { tenantId } = auth;
 
   if (!tenantId) {
     return NextResponse.json(
@@ -154,6 +168,7 @@ export async function GET(req: NextRequest) {
         TipoFormaPagoPorDefectoCompra: true,
         IngresoManualCajaInicial: true,
         PuestoCajaSeparado: true,
+        ModalidadCajaPredeterminada: true,
         ActivarRetiroDeCaja: true,
         MontoMaximoRetiroCaja: true,
         UnificarRenglonesIngresarMismoProducto: true,
@@ -213,6 +228,8 @@ export async function GET(req: NextRequest) {
             config.TipoFormaPagoPorDefectoCompra ?? 0,
           ingresoManualCajaInicial: config.IngresoManualCajaInicial ?? false,
           puestoCajaSeparado: config.PuestoCajaSeparado ?? false,
+          modalidadCajaPredeterminada:
+            config.ModalidadCajaPredeterminada ?? "TURNO_UNICO",
           activarRetiroDeCaja: config.ActivarRetiroDeCaja ?? false,
           montoMaximoRetiroCaja: Number(config.MontoMaximoRetiroCaja) ?? 0,
           unificarRenglonesIngresarMismoProducto:
@@ -232,10 +249,18 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: SET_PERMISSIONS.CONFIGURACION,
-  });
+  // Dentro de try: un PermisoError (403) o la falta de sesión responden con
+  // handleError en lugar de propagarse como 500.
+  let auth: Awaited<ReturnType<typeof getAuthContext>>;
+  try {
+    auth = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.CONFIGURACION,
+    });
+  } catch (error: unknown) {
+    return handleError(error);
+  }
+  const { tenantId } = auth;
 
   if (!tenantId) {
     return NextResponse.json(
@@ -296,6 +321,14 @@ export async function PUT(req: NextRequest) {
 
     // Usar transacción para asegurar atomicidad
     const result = await prisma.$transaction(async (tx) => {
+      // Modalidad de caja: va primero porque toma los locks de caja (caja-config,
+      // luego sucursales) antes que cualquier fila; rechaza con 409 si hay caja abierta.
+      if (data.modalidadCajaPredeterminada !== undefined) {
+        await cambiarModalidadPredeterminada(tx, {
+          tenantId,
+          modalidad: data.modalidadCajaPredeterminada,
+        });
+      }
       if (data.tenant) {
         await tx.tenant.update({
           where: { Id: BigInt(tenantId) },
@@ -337,6 +370,8 @@ export async function PUT(req: NextRequest) {
               data.unificarRenglonesIngresarMismoProducto ?? true,
             IngresoManualCajaInicial: data.ingresoManualCajaInicial ?? false,
             PuestoCajaSeparado: data.puestoCajaSeparado ?? false,
+            ModalidadCajaPredeterminada:
+              data.modalidadCajaPredeterminada ?? undefined,
             ActivarRetiroDeCaja: data.activarRetiroDeCaja ?? false,
             MontoMaximoRetiroCaja: data.montoMaximoRetiroCaja ?? 0,
             ActivarBascula: data.activarBascula ?? false,
@@ -373,6 +408,7 @@ export async function PUT(req: NextRequest) {
             TipoFormaPagoPorDefectoCompra: true,
             IngresoManualCajaInicial: true,
             PuestoCajaSeparado: true,
+            ModalidadCajaPredeterminada: true,
             ActivarRetiroDeCaja: true,
             MontoMaximoRetiroCaja: true,
             UnificarRenglonesIngresarMismoProducto: true,
@@ -459,6 +495,7 @@ export async function PUT(req: NextRequest) {
           TipoFormaPagoPorDefectoCompra: true,
           IngresoManualCajaInicial: true,
           PuestoCajaSeparado: true,
+          ModalidadCajaPredeterminada: true,
           ActivarRetiroDeCaja: true,
           MontoMaximoRetiroCaja: true,
           UnificarRenglonesIngresarMismoProducto: true,
@@ -509,6 +546,8 @@ export async function PUT(req: NextRequest) {
           ingresoManualCajaInicial:
             configResult.IngresoManualCajaInicial ?? false,
           puestoCajaSeparado: configResult.PuestoCajaSeparado ?? false,
+          modalidadCajaPredeterminada:
+            configResult.ModalidadCajaPredeterminada ?? "TURNO_UNICO",
           activarRetiroDeCaja: configResult.ActivarRetiroDeCaja ?? false,
           montoMaximoRetiroCaja:
             Number(configResult.MontoMaximoRetiroCaja) ?? 0,

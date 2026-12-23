@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { parsePlanFeatures, serializarPlanFeatures } from "@/lib/planes/features";
-import { createPlanSchema, updatePlanSchema } from "@/lib/validations/planSaas.schema";
+import {
+  createPlanSchema,
+  tipoComercioPlanSchema,
+  updatePlanSchema,
+} from "@/lib/validations/planSaas.schema";
 
 /** Forma en que la API devuelve un plan: los límites ya parseados. */
 function aRespuesta(p: {
@@ -12,6 +17,7 @@ function aRespuesta(p: {
   Descripcion: string | null;
   CostoMensual: unknown;
   Caracteristicas: string | null;
+  TipoComercio?: string | null;
   _count?: { Tenants: number };
 }) {
   return {
@@ -20,6 +26,8 @@ function aRespuesta(p: {
     Descripcion: p.Descripcion || "",
     CostoMensual: Number(p.CostoMensual),
     Limites: parsePlanFeatures(p.Caracteristicas),
+    /** Para qué tipo de comercio es; null = para los dos. */
+    TipoComercio: p.TipoComercio ?? null,
     CantidadTenants: p._count?.Tenants ?? 0,
   };
 }
@@ -30,7 +38,9 @@ const errorValidacion = (issues: { message: string }[]) =>
 
 /**
  * GET /api/admin/planes
- * Lists all SaaS plans with tenant counts (paginated for GenericCrud)
+ * Lists all SaaS plans with tenant counts (paginated for GenericCrud).
+ * `?tipo=TIENDA|PROVEEDOR` devuelve solo los planes de ese tipo o sin tipo
+ * (los usan el alta y la ficha del comercio); un valor inválido da 400.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -45,13 +55,26 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "10")));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
-    if (q) {
-      where.OR = [
-        { Nombre: { contains: q, mode: "insensitive" } },
-        { Descripcion: { contains: q, mode: "insensitive" } },
-      ];
+    const tipoParam = searchParams.get("tipo");
+    const tipo = tipoParam ? tipoComercioPlanSchema.safeParse(tipoParam) : null;
+    if (tipo && !tipo.success) {
+      return NextResponse.json({ error: "Tipo de comercio inválido" }, { status: 400 });
     }
+
+    const filtros: any[] = [];
+    if (q) {
+      filtros.push({
+        OR: [
+          { Nombre: { contains: q, mode: "insensitive" } },
+          { Descripcion: { contains: q, mode: "insensitive" } },
+        ],
+      });
+    }
+    if (tipo?.success) {
+      // Del tipo pedido o sin tipo (sirve para los dos)
+      filtros.push({ OR: [{ TipoComercio: tipo.data }, { TipoComercio: null }] });
+    }
+    const where: any = filtros.length > 0 ? { AND: filtros } : {};
 
     const [data, total] = await Promise.all([
       prisma.planSaaS.findMany({
@@ -66,6 +89,7 @@ export async function GET(req: NextRequest) {
           Descripcion: true,
           CostoMensual: true,
           Caracteristicas: true,
+          TipoComercio: true,
           _count: { select: { Tenants: true } },
         },
       }),
@@ -90,7 +114,8 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/admin/planes
- * Crea un plan. Body: { Nombre, Descripcion?, CostoMensual, Limites }.
+ * Crea un plan. Body: { Nombre, Descripcion?, CostoMensual, Limites, TipoComercio? }
+ * (TipoComercio vacío = el plan sirve para tiendas y proveedores).
  * Los límites se validan con Zod (antes eran texto libre: un JSON mal
  * escrito dejaba el plan sin ningún límite).
  */
@@ -103,7 +128,7 @@ export async function POST(req: NextRequest) {
 
     const parsed = createPlanSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return errorValidacion(parsed.error.issues);
-    const { Nombre, Descripcion, CostoMensual, Limites } = parsed.data;
+    const { Nombre, Descripcion, CostoMensual, Limites, TipoComercio } = parsed.data;
 
     // Check unique name
     const existing = await prisma.planSaaS.findUnique({
@@ -122,6 +147,7 @@ export async function POST(req: NextRequest) {
         Descripcion: Descripcion || null,
         CostoMensual,
         Caracteristicas: serializarPlanFeatures(Limites),
+        TipoComercio: TipoComercio ?? null,
       },
     });
 
@@ -144,7 +170,7 @@ export async function PATCH(req: NextRequest) {
 
     const parsed = updatePlanSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return errorValidacion(parsed.error.issues);
-    const { Id, Nombre, Descripcion, CostoMensual, Limites } = parsed.data;
+    const { Id, Nombre, Descripcion, CostoMensual, Limites, TipoComercio } = parsed.data;
 
     // Check unique name if changed
     if (Nombre) {
@@ -162,6 +188,18 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    // Un plan que usan comercios de un tipo no puede quedar solo para el otro:
+    // esos comercios quedarían con un plan que no corresponde a su tipo.
+    if (TipoComercio) {
+      const otroTipo = TipoComercio === "PROVEEDOR" ? "TIENDA" : "PROVEEDOR";
+      const enUso = await prisma.tenant.count({
+        where: { PlanId: BigInt(Id), Tipo: otroTipo },
+      });
+      if (enUso > 0) {
+        throw createError.conflict(mensajeCambioTipoPlanEnUso(TipoComercio));
+      }
+    }
+
     const plan = await prisma.planSaaS.update({
       where: { Id: BigInt(Id) },
       data: {
@@ -171,6 +209,8 @@ export async function PATCH(req: NextRequest) {
         ...(Limites !== undefined && {
           Caracteristicas: serializarPlanFeatures(Limites),
         }),
+        // null = para los dos tipos; undefined = no se toca
+        ...(TipoComercio !== undefined && { TipoComercio }),
       },
       include: {
         _count: { select: { Tenants: true } },
@@ -181,6 +221,13 @@ export async function PATCH(req: NextRequest) {
   } catch (error) {
     return handleError(error);
   }
+}
+
+/** Mensaje del 409 al marcar un plan solo para un tipo mientras lo usa el otro. */
+export function mensajeCambioTipoPlanEnUso(tipoNuevo: "TIENDA" | "PROVEEDOR"): string {
+  return tipoNuevo === "PROVEEDOR"
+    ? "Este plan lo usan tiendas: no se puede marcar solo para proveedores"
+    : "Este plan lo usan proveedores: no se puede marcar solo para tiendas";
 }
 
 /**

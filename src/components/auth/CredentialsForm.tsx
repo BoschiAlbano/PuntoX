@@ -8,6 +8,7 @@ import { useUserStore } from "@/store/useUserStore";
 import Link from "next/link";
 import { CheckCircle2, Eye, EyeOff, MessageCircle, Shield } from "lucide-react";
 import { urlRenovacionWhatsapp } from "@/lib/suscripcion/vencimiento";
+import { destinoSeguro } from "@/lib/auth/destinoSeguro";
 import { useAuthTransition } from "./AuthTransitionContext";
 
 /** Error de /api/auth/login: su mensaje ya está listo para mostrar. */
@@ -156,7 +157,7 @@ export default function CredentialsForm() {
   };
 
   // Obtener callbackUrl de los parámetros de búsqueda
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const callbackUrl = searchParams.get("callbackUrl");
 
   // Validación de username en tiempo real
   const handleUsernameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -395,12 +396,7 @@ export default function CredentialsForm() {
     }
 
     // Redirigir mediante Next.js router SPA para mantener montado el layout y overlay continuo
-    const safeCallbackUrl =
-      callbackUrl.startsWith("/") && !callbackUrl.startsWith("//")
-        ? callbackUrl
-        : "/dashboard";
-
-    router.replace(safeCallbackUrl);
+    router.replace(destinoSeguro(callbackUrl));
   };
 
   const handleMfaSubmit = async (e: React.FormEvent) => {

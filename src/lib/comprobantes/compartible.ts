@@ -9,7 +9,7 @@ import {
   TIPOS_COMPROBANTE_FISCAL,
 } from "@/lib/constants/afip";
 
-/** Tipos que se pueden compartir (R4): facturas, notas, presupuestos y remitos. */
+/** Tipos que se pueden compartir (R4): facturas, notas, presupuestos, remitos y devoluciones. */
 const TIPOS_COMPARTIBLES: readonly number[] = [
   TIPO_COMPROBANTE_VENTA.FACTURA_A,
   TIPO_COMPROBANTE_VENTA.FACTURA_B,
@@ -18,6 +18,8 @@ const TIPOS_COMPARTIBLES: readonly number[] = [
   TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
   TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
   TIPO_COMPROBANTE_VENTA.REMITO,
+  // No fiscal, como el presupuesto (SPEC-COMP-003 PD8)
+  TIPO_COMPROBANTE_VENTA.DEVOLUCION,
 ];
 
 /** Registro de ARCA del comprobante, tal como lo trae el detalle. */
@@ -44,7 +46,7 @@ export interface ResultadoCompartible {
 
 /**
  * Regla R4: qué comprobantes se pueden compartir.
- * Facturas A/B/C, NC, ND, presupuestos y remitos. Si la factura o nota pasó
+ * Facturas A/B/C, NC, ND, presupuestos, remitos y devoluciones. Si la factura o nota pasó
  * por ARCA (tiene registro de `FacturaElectronica`), solo con CAE autorizado;
  * si no pasó por ARCA, se comparte igual.
  * Función pura: también la usa el botón "Compartir".

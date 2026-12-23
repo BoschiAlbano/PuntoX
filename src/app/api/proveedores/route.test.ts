@@ -42,3 +42,39 @@ describe("GET /api/proveedores?Id= (pantalla de edición)", () => {
     expect(where).not.toHaveProperty("Id");
   });
 });
+
+describe("GET /api/proveedores: SaldoCtaCte con NC de proveedor (SPEC-PROV-009 T04)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, user: {} } as any);
+    vi.mocked(prisma.proveedor.count).mockResolvedValue(1);
+    vi.mocked(prisma.proveedor.findMany).mockResolvedValue([
+      { Id: 55n, RazonSocial: "Norte", LocalidadId: 1n, CondicionIvaId: 1n, EstaEliminado: false },
+    ] as any);
+  });
+
+  it("la NC resta del saldo (compras 900 - pagos 400 - NC 150,50) y se consulta por comercio, tipo 13 y proveedor", async () => {
+    vi.mocked(prisma.comprobante.findMany)
+      .mockResolvedValueOnce([
+        { Comprobante_Compra: { ProveedorId: 55n }, FormaPago: [{ Monto: "900.00" }] },
+      ] as any)
+      .mockResolvedValueOnce([
+        { Comprobante_CtaCteProveedor: { ProveedorId: 55n }, Total: "400.00" },
+      ] as any)
+      .mockResolvedValueOnce([
+        { Comprobante_Compra: { ProveedorId: 55n }, Total: "150.50" },
+      ] as any);
+
+    const res = await GET(new NextRequest("http://localhost:3000/api/proveedores"));
+    const data = await res.json();
+
+    expect(data.data[0].SaldoCtaCte).toBe(349.5);
+    const ncWhere = (vi.mocked(prisma.comprobante.findMany).mock.calls[2][0] as any).where;
+    expect(ncWhere).toEqual({
+      TenantId: 1n,
+      EstaEliminado: false,
+      TipoComprobante: 13,
+      Comprobante_Compra: { ProveedorId: { in: [55n] } },
+    });
+  });
+});

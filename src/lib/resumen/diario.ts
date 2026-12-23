@@ -10,6 +10,7 @@
 import { resumenVentas } from "@/lib/analiticas/ventas";
 import prisma from "@/DB/prisma";
 import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { estadoDeClientes, hoyArgentina } from "@/lib/cuentaCorriente";
 import { parseFechaDesde } from "@/lib/utils/rangoFechas";
 import { fechaArgentina } from "@/lib/suscripcion/vencimiento";
 import { destinatariosAdministradores } from "@/lib/email/destinatarios";
@@ -50,6 +51,14 @@ export interface ClienteSobreLimite {
   limite: number;
 }
 
+export interface ClienteDeudaVencida {
+  nombre: string;
+  /** Parte del saldo con el vencimiento ya pasado. */
+  vencido: number;
+  /** Días desde el vencimiento más viejo sin pagar. */
+  diasAtraso: number;
+}
+
 export interface CajaConDiferencia {
   sucursal: string | null;
   /** Contado − esperado: negativo = falta plata, positivo = sobra. */
@@ -66,6 +75,9 @@ export interface DatosResumen {
   clientesSobreLimiteCount?: number;
   /** Detalle (hasta MAX_FILAS) de clientes con saldo mayor a su límite. */
   clientesSobreLimite?: ClienteSobreLimite[];
+  clientesVencidosCount?: number;
+  /** Detalle (hasta MAX_FILAS) de clientes con deuda vencida, los más atrasados primero. */
+  clientesVencidos?: ClienteDeudaVencida[];
   /** Cajas cerradas ese día con diferencia en el arqueo de efectivo. */
   cajasConDiferencia?: CajaConDiferencia[];
 }
@@ -141,6 +153,11 @@ export function emailResumen(comercio: string, fecha: string, d: DatosResumen) {
       valor: `${formatearMonto(c.saldo)} / límite ${formatearMonto(c.limite)}`,
       tono: "alerta",
     })),
+    ...seccion("Clientes con deuda vencida", d.clientesVencidosCount ?? 0, d.clientesVencidos ?? [], (c) => ({
+      label: c.nombre,
+      valor: `${formatearMonto(c.vencido)} · ${plural(c.diasAtraso, "día", "días")} de atraso`,
+      tono: "alerta",
+    })),
     ...seccion("Stock bajo", d.stockBajoCount, d.stockBajo ?? [], (s) => ({
       label: s.sucursal ? `${s.nombre} · ${s.sucursal}` : s.nombre,
       valor: `${s.stock} (mín. ${s.minimo})`,
@@ -167,10 +184,92 @@ export function emailResumen(comercio: string, fecha: string, d: DatosResumen) {
   return { asunto, html, text };
 }
 
+/**
+ * Clientes del comercio con movimientos de cuenta corriente (ventas a cuenta
+ * corriente o cobros), con su saldo y su deuda vencida del cálculo único.
+ * No mira `ActivarCtaCte` (R14). Devuelve las listas completas y ordenadas.
+ */
+async function clientesConDeuda(tenantId: bigint, hoy: string) {
+  // Consulta liviana: solo quienes tienen alguna parte en cuenta corriente o un cobro
+  const clientes = await prisma.persona.findMany({
+    where: {
+      TenantId: tenantId,
+      EstaEliminado: false,
+      Persona_Cliente: {
+        is: {
+          OR: [
+            {
+              FormaPago_CtaCte: {
+                some: {
+                  FormaPago: {
+                    TenantId: tenantId,
+                    TipoPago: TIPO_PAGO.CUENTA_CORRIENTE,
+                    EstaEliminado: false,
+                    Comprobante: { EstaEliminado: false },
+                  },
+                },
+              },
+            },
+            {
+              Comprobante_CuentaCorriente: {
+                some: {
+                  Comprobante: {
+                    TenantId: tenantId,
+                    EstaEliminado: false,
+                    TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+    select: {
+      Id: true,
+      Nombre: true,
+      Apellido: true,
+      Persona_Cliente: { select: { TieneLimiteCompra: true, MontoMaximoCtaCte: true } },
+    },
+  });
+  if (clientes.length === 0) return { sobreLimite: [], vencidos: [] };
+
+  const estados = await estadoDeClientes(
+    prisma,
+    tenantId,
+    clientes.map((c) => c.Id),
+    hoy,
+  );
+
+  const sobreLimite: Array<ClienteSobreLimite & { exceso: number }> = [];
+  const vencidos: ClienteDeudaVencida[] = [];
+  for (const c of clientes) {
+    const estado = estados.get(c.Id.toString());
+    if (!estado) continue;
+    const nombre = `${c.Nombre} ${c.Apellido}`.trim();
+    const limite = Number(c.Persona_Cliente?.MontoMaximoCtaCte ?? 0);
+    if (c.Persona_Cliente?.TieneLimiteCompra && limite > 0 && estado.saldo > limite) {
+      sobreLimite.push({ nombre, saldo: estado.saldo, limite, exceso: estado.saldo - limite });
+    }
+    if (estado.vencido > 0) {
+      vencidos.push({ nombre, vencido: estado.vencido, diasAtraso: estado.diasAtraso });
+    }
+  }
+  sobreLimite.sort((a, b) => b.exceso - a.exceso);
+  vencidos.sort((a, b) => b.diasAtraso - a.diasAtraso || b.vencido - a.vencido);
+
+  return {
+    sobreLimite: sobreLimite.map(({ nombre, saldo, limite }) => ({ nombre, saldo, limite })),
+    vencidos,
+  };
+}
+
 export async function calcularDatos(
   tenantId: bigint,
   desde: Date,
   hasta: Date,
+  /** "AAAA-MM-DD" en hora Argentina; define qué cuenta como vencido. */
+  hoy: string = hoyArgentina(),
 ): Promise<DatosResumen> {
   // Ventas netas (ventas + ND − NC), igual que Analíticas y el Dashboard.
   // Antes contaba los cobros de cuenta corriente como ventas (una venta a
@@ -197,44 +296,9 @@ export async function calcularDatos(
     LIMIT ${MAX_FILAS}
   `) as Array<ItemStockBajo & { total: number }>;
 
-  // Clientes con límite de compra cuyo saldo de cuenta corriente lo supera.
-  // Saldo = ventas a cuenta corriente − pagos (misma regla que /api/clientes).
-  const sobreLimite = (await prisma.$queryRaw`
-    WITH ventas AS (
-      SELECT fcc."ClienteId" AS id, SUM(fp."Monto") AS total
-      FROM "FormaPago" fp
-      JOIN "FormaPago_CtaCte" fcc ON fcc."Id" = fp."Id"
-      JOIN "Comprobante" c ON c."Id" = fp."ComprobanteId"
-      WHERE fp."TenantId" = ${tenantId}
-        AND fp."TipoPago" = ${TIPO_PAGO.CUENTA_CORRIENTE}
-        AND fp."EstaEliminado" = false
-        AND c."EstaEliminado" = false
-      GROUP BY fcc."ClienteId"
-    ), pagos AS (
-      SELECT cc."ClienteId" AS id, SUM(c."Total") AS total
-      FROM "Comprobante" c
-      JOIN "Comprobante_CuentaCorriente" cc ON cc."Id" = c."Id"
-      WHERE c."TenantId" = ${tenantId}
-        AND c."EstaEliminado" = false
-        AND c."TipoComprobante" = ${TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE}
-      GROUP BY cc."ClienteId"
-    )
-    SELECT trim(p."Nombre" || ' ' || p."Apellido") AS nombre,
-           (COALESCE(v.total, 0) - COALESCE(pg.total, 0))::float AS saldo,
-           pc."MontoMaximoCtaCte"::float AS limite,
-           COUNT(*) OVER ()::int AS total
-    FROM "Persona_Cliente" pc
-    JOIN "Persona" p ON p."Id" = pc."Id"
-    LEFT JOIN ventas v ON v.id = pc."Id"
-    LEFT JOIN pagos pg ON pg.id = pc."Id"
-    WHERE p."TenantId" = ${tenantId}
-      AND p."EstaEliminado" = false
-      AND pc."TieneLimiteCompra" = true
-      AND pc."MontoMaximoCtaCte" > 0
-      AND COALESCE(v.total, 0) - COALESCE(pg.total, 0) > pc."MontoMaximoCtaCte"
-    ORDER BY (COALESCE(v.total, 0) - COALESCE(pg.total, 0)) - pc."MontoMaximoCtaCte" DESC
-    LIMIT ${MAX_FILAS}
-  `) as Array<ClienteSobreLimite & { total: number }>;
+  // Saldo, vencido y días de atraso de los clientes con movimientos de cuenta
+  // corriente, con el cálculo único (SPEC-CTA-001, R1): sin SQL propio de saldo.
+  const { sobreLimite, vencidos } = await clientesConDeuda(tenantId, hoy);
 
   // Cajas cerradas ese día con diferencia en el arqueo de efectivo
   // (esperado = inicial + entradas − salidas en efectivo, como en Caja Actual).
@@ -273,8 +337,10 @@ export async function calcularDatos(
     ventasTotal: ventas.ingresos,
     stockBajoCount: stockBajo[0]?.total ?? 0,
     stockBajo: stockBajo.map(({ nombre, sucursal, stock, minimo }) => ({ nombre, sucursal, stock, minimo })),
-    clientesSobreLimiteCount: sobreLimite[0]?.total ?? 0,
-    clientesSobreLimite: sobreLimite.map(({ nombre, saldo, limite }) => ({ nombre, saldo, limite })),
+    clientesSobreLimiteCount: sobreLimite.length,
+    clientesSobreLimite: sobreLimite.slice(0, MAX_FILAS),
+    clientesVencidosCount: vencidos.length,
+    clientesVencidos: vencidos.slice(0, MAX_FILAS),
     cajasConDiferencia,
     cajasAbiertas,
   };
@@ -318,7 +384,7 @@ export async function procesarResumenDiario(
       });
       if (existente) continue;
 
-      const datos = await calcularDatos(tenantId, desde, hasta);
+      const datos = await calcularDatos(tenantId, desde, hasta, hoyArgentina(ahora));
 
       await prisma.notificacion.create({
         data: {

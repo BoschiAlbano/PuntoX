@@ -2,12 +2,22 @@ import { z } from "zod";
 import { Prisma } from "../../../prisma/generated/prisma";
 import {
   TIPO_COMPROBANTE_VENTA,
+  TIPOS_CREDITO_VENTA,
   TIPO_PAGO,
   ESTADO_FACTURA,
 } from "@/lib/constants/comprobantes";
 import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
 import { assertReferenciasFinancieras } from "@/lib/tenant/pertenencia";
 import { createError } from "@/lib/errors/types";
+import {
+  CONSUMIDOR_FINAL_APELLIDO,
+  CONSUMIDOR_FINAL_NOMBRE,
+} from "@/lib/clientes/consumidorFinal";
+import {
+  fechaArgentina,
+  fechaStringADb,
+  sumarDias,
+} from "@/lib/utils/rangoFechas";
 
 // Types
 export type TransactionClient = Omit<
@@ -76,6 +86,68 @@ type DatosComprobanteBase = Omit<CreateComprobanteData, "detalles"> & {
   detalles: DetalleBase[];
 };
 
+/**
+ * Vencimiento que elige quien llama a `crearVenta()` (SPEC-CTA-001 D9).
+ * - `PLAZO_CLIENTE` (por defecto): día del comprobante + plazo del cliente.
+ * - `SIN_VENCIMIENTO`: la parte en cuenta corriente no vence hasta que se fije.
+ * - `FECHA`: ese día "AAAA-MM-DD", que puede ser anterior al de la venta.
+ */
+export type VencimientoPagoOpcion =
+  | { tipo: "PLAZO_CLIENTE" }
+  | { tipo: "SIN_VENCIMIENTO" }
+  | { tipo: "FECHA"; fecha: string };
+
+/** Verdadero si alguna forma de pago es cuenta corriente. */
+export function tieneParteCuentaCorriente(
+  formasPago: ReadonlyArray<{ tipoPago: number }>,
+): boolean {
+  return formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE);
+}
+
+/**
+ * Valida la opción de vencimiento antes de escribir nada: una `FECHA` tiene que
+ * ser un "AAAA-MM-DD" real. Lanza 400 si no.
+ */
+export function assertVencimientoPagoValido(opcion?: VencimientoPagoOpcion): void {
+  if (!opcion || opcion.tipo === "PLAZO_CLIENTE" || opcion.tipo === "SIN_VENCIMIENTO") {
+    return;
+  }
+  if (opcion.tipo !== "FECHA") {
+    throw createError.validation("El tipo de vencimiento de pago no es válido");
+  }
+  try {
+    fechaStringADb(opcion.fecha);
+  } catch {
+    throw createError.validation(
+      "La fecha de vencimiento de pago no es válida: usá el formato AAAA-MM-DD",
+    );
+  }
+}
+
+/**
+ * Vencimiento de pago para guardar en `Comprobante.FechaVencimientoPago`
+ * (SPEC-CTA-001 D2 y D9). `null` si el comprobante no tiene parte en cuenta
+ * corriente (R5), si se pidió `SIN_VENCIMIENTO` o si el cliente no tiene plazo.
+ * El día del comprobante se cuenta en hora Argentina (R8); plazo 0 = el mismo día.
+ */
+export function calcularVencimientoPago(args: {
+  formasPago: ReadonlyArray<{ tipoPago: number }>;
+  /** Momento del comprobante: de ahí sale el día en hora Argentina. */
+  fechaComprobante: Date;
+  diasPlazoPago: number | null | undefined;
+  opcion?: VencimientoPagoOpcion;
+}): Date | null {
+  if (!tieneParteCuentaCorriente(args.formasPago)) return null;
+  const opcion = args.opcion ?? { tipo: "PLAZO_CLIENTE" as const };
+  assertVencimientoPagoValido(opcion);
+  if (opcion.tipo === "SIN_VENCIMIENTO") return null;
+  if (opcion.tipo === "FECHA") return fechaStringADb(opcion.fecha);
+  if (args.diasPlazoPago === null || args.diasPlazoPago === undefined) return null;
+  return fechaStringADb(
+    sumarDias(fechaArgentina(args.fechaComprobante), args.diasPlazoPago),
+  );
+}
+
 export async function ensureConsumerFinal(
   tx: TransactionClient,
   tenantId: bigint,
@@ -103,8 +175,8 @@ export async function ensureConsumerFinal(
     where: {
       Persona: {
         TenantId: tenantId,
-        Nombre: "Consumidor",
-        Apellido: "Final",
+        Nombre: CONSUMIDOR_FINAL_NOMBRE,
+        Apellido: CONSUMIDOR_FINAL_APELLIDO,
         EstaEliminado: false,
       },
     },
@@ -127,8 +199,8 @@ export async function ensureConsumerFinal(
     const persona = await tx.persona.create({
       data: {
         TenantId: tenantId,
-        Nombre: "Consumidor",
-        Apellido: "Final",
+        Nombre: CONSUMIDOR_FINAL_NOMBRE,
+        Apellido: CONSUMIDOR_FINAL_APELLIDO,
         Direccion: "Sin dirección",
         Mail: "consumidorfinal@example.com",
         LocalidadId: BigInt(LOCALIDAD_DUMMY_ID),
@@ -150,6 +222,90 @@ export async function ensureConsumerFinal(
   }
 }
 
+/** Medios de pago soportados (`TIPO_PAGO`, 1..5). */
+const TIPOS_PAGO_VALIDOS: readonly number[] = Object.values(TIPO_PAGO);
+
+/**
+ * Exige que cada línea de pago tenga un medio soportado (1..5). Sin coerción:
+ * 0, 99, decimales o desconocidos se rechazan con 400 antes de escribir, para no
+ * crear FormaPago que después no suman a ningún acumulador de caja.
+ */
+export function assertTiposPagoValidos(
+  formasPago: ReadonlyArray<{ tipoPago: number }>,
+): void {
+  for (const fp of formasPago) {
+    if (!TIPOS_PAGO_VALIDOS.includes(fp.tipoPago)) {
+      throw createError.validation(
+        `Medio de pago no válido: ${fp.tipoPago}. Usá uno del 1 al 5`,
+      );
+    }
+  }
+}
+
+/** Campo acumulador de `Caja` según el medio y la dirección del movimiento. */
+function campoAcumuladorCaja(
+  tipoPago: number,
+  esSalida: boolean,
+): string | undefined {
+  switch (tipoPago) {
+    case TIPO_PAGO.EFECTIVO:
+      return esSalida ? "TotalSalidaEfectivo" : "TotalEntradaEfectivo";
+    case TIPO_PAGO.TARJETA:
+      return esSalida ? "TotalSalidaTarjeta" : "TotalEntradaTarjeta";
+    case TIPO_PAGO.CHEQUE:
+      return esSalida ? "TotalSalidaCheque" : "TotalEntradaCheque";
+    case TIPO_PAGO.CUENTA_CORRIENTE:
+      return esSalida ? "TotalSalidaCtaCte" : "TotalEntradaCtaCte";
+    case TIPO_PAGO.TRANSFERENCIA:
+      return esSalida ? "TotalSalidaTransf" : "TotalEntradaTransf";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Reclama la caja de la operación: condiciona por tenant, sucursal y
+ * `FechaCierre: null` y, si hay importes, suma los acumuladores en la misma
+ * sentencia. Sin filas afectadas, la caja se cerró (o no es la de esta
+ * sucursal): 409 y rollback, sin escribir nada en una caja cerrada.
+ *
+ * Los acumuladores son proyecciones; la fuente de los importes son las FormaPago.
+ */
+async function reclamarCajaAbierta(
+  tx: TransactionClient,
+  params: {
+    cajaId: bigint;
+    tenantId: bigint;
+    sucursalId: bigint;
+    incrementos: Record<string, number>;
+  },
+): Promise<void> {
+  const where = {
+    Id: params.cajaId,
+    TenantId: params.tenantId,
+    SucursalId: params.sucursalId,
+    FechaCierre: null,
+  };
+  const campos = Object.entries(params.incrementos);
+  const afectadas =
+    campos.length > 0
+      ? (
+          await tx.caja.updateMany({
+            where,
+            data: Object.fromEntries(
+              campos.map(([campo, monto]) => [campo, { increment: monto }]),
+            ),
+          })
+        ).count
+      : await tx.caja.count({ where });
+
+  if (afectadas === 0) {
+    throw createError.conflict(
+      "La caja se cerró mientras se registraba la operación: recargá y volvé a intentar",
+    );
+  }
+}
+
 // Helpers
 async function createBaseComprobante(
   tx: TransactionClient,
@@ -162,8 +318,11 @@ async function createBaseComprobante(
   sucursalId: bigint,
   clienteId: number, // Added param
   cajaId?: bigint,
+  /** Vencimiento ya calculado (D2/D9). Solo se guarda con parte en cuenta corriente (R5). */
+  fechaVencimientoPago?: Date | null,
 ) {
   // Validaciones previas a cualquier escritura (R1, R2)
+  assertTiposPagoValidos(data.formasPago);
   for (const fp of data.formasPago) {
     // D3: la deuda va siempre al cliente del comprobante
     if (
@@ -185,6 +344,54 @@ async function createBaseComprobante(
     tx,
   );
 
+  // Dirección y acumuladores de caja (Presupuesto y Remito no representan un
+  // cobro real: figuran como Movimiento, pero no suman a los totales de caja
+  // ni a DetalleCaja, a diferencia de una Factura, Nota de Crédito o cobro).
+  // La Devolución sigue a su origen (SPEC-COMP-003 D13): deja su Movimiento de
+  // salida como registro, pero tampoco resta de los totales ni del arqueo.
+  // Un crédito (Nota de Crédito o Devolución) es una salida y devuelve stock.
+  const esCredito = TIPOS_CREDITO_VENTA.includes(data.tipoComprobante);
+  const esSalida = esCredito; // Facturas son entradas, los créditos son salidas
+  const afectaTotalesCaja = !(
+    [
+      TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+      TIPO_COMPROBANTE_VENTA.REMITO,
+      TIPO_COMPROBANTE_VENTA.DEVOLUCION,
+    ] as number[]
+  ).includes(data.tipoComprobante);
+
+  // Si el comprobante descontó stock al emitirse (SPEC-COMP-003 D9): lo usan
+  // la Nota de Crédito y la Devolución para devolver stock solo si lo descontó.
+  const guardaDescontoStock = (
+    [
+      TIPO_COMPROBANTE_VENTA.FACTURA_A,
+      TIPO_COMPROBANTE_VENTA.FACTURA_B,
+      TIPO_COMPROBANTE_VENTA.FACTURA_C,
+      TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
+      TIPO_COMPROBANTE_VENTA.REMITO,
+    ] as number[]
+  ).includes(data.tipoComprobante);
+
+  // Se suma por campo: varias líneas del mismo medio son filas FormaPago
+  // distintas, pero el acumulador sube una sola vez por sentencia.
+  const incrementosCaja: Record<string, number> = {};
+  for (const fp of afectaTotalesCaja ? data.formasPago : []) {
+    if (!fp.monto) continue;
+    const campo = campoAcumuladorCaja(fp.tipoPago, esSalida);
+    if (campo) incrementosCaja[campo] = (incrementosCaja[campo] ?? 0) + fp.monto;
+  }
+
+  // La caja se reclama antes que el comprobante (orden de escritura: Caja,
+  // Comprobante, FormaPago, Movimiento). Si se cerró, 409 sin escribir nada.
+  if (cajaId) {
+    await reclamarCajaAbierta(tx, {
+      cajaId,
+      tenantId,
+      sucursalId,
+      incrementos: incrementosCaja,
+    });
+  }
+
   // Totals
   const subtotal = data.detalles.reduce((sum, d) => sum + d.subtotal, 0);
   const descuento = data.descuento || 0;
@@ -194,9 +401,14 @@ async function createBaseComprobante(
 
   const total = subtotalConDescuento;
   const fecha = data.fecha ? new Date(data.fecha) : new Date();
+  const vencimientoPago =
+    fechaVencimientoPago && tieneParteCuentaCorriente(data.formasPago)
+      ? fechaVencimientoPago
+      : null;
 
   const comprobante = await tx.comprobante.create({
     data: {
+      ...(vencimientoPago ? { FechaVencimientoPago: vencimientoPago } : {}),
       TenantId: tenantId,
       EmpleadoId: empleadoId,
       UsuarioId: usuarioId,
@@ -209,6 +421,7 @@ async function createBaseComprobante(
       Iva21: 0,
       Iva105: 0,
       TipoComprobante: data.tipoComprobante,
+      ...(guardaDescontoStock ? { DescontoStock: descuentaStock } : {}),
       EstaEliminado: false,
     },
   });
@@ -239,8 +452,11 @@ async function createBaseComprobante(
 
   /**
    * Descuenta stock de forma atómica. Si el artículo no permite stock negativo,
-   * el `updateMany` con `Stock >= cantidad` evita que dos ventas simultáneas
-   * dejen el stock en negativo; sin filas afectadas se revierte la transacción (INV-01).
+   * el `UPDATE` condicional exige que alcance el **disponible** (`Stock -
+   * CantidadReservada >= cantidad`, SPEC-PROV-005 PD2): dos ventas simultáneas no
+   * dejan el stock en negativo ni se llevan lo reservado por un pedido. Sin
+   * reservas es lo mismo que `Stock >= cantidad`. Sin filas afectadas se revierte
+   * la transacción (INV-01).
    */
   const descontarStock = async (
     articuloId: bigint,
@@ -249,15 +465,14 @@ async function createBaseComprobante(
     descripcion: string,
   ) => {
     if (!permiteNegativo) {
-      const r = await tx.articuloStock.updateMany({
-        where: {
-          ArticuloId: articuloId,
-          SucursalId: sucursalId,
-          Stock: { gte: cantidad },
-        },
-        data: { Stock: { decrement: cantidad } },
-      });
-      if (r.count === 0) {
+      const filas = await tx.$executeRaw`
+        UPDATE "ArticuloStock"
+        SET "Stock" = "Stock" - ${cantidad}::numeric, "FechaActualizacion" = now()
+        WHERE "TenantId" = ${tenantId}
+          AND "ArticuloId" = ${articuloId}
+          AND "SucursalId" = ${sucursalId}
+          AND "Stock" - "CantidadReservada" >= ${cantidad}::numeric`;
+      if (filas === 0) {
         throw createError.validation(`Stock insuficiente para ${descripcion}`);
       }
       return;
@@ -298,14 +513,11 @@ async function createBaseComprobante(
       const articuloId = BigInt(detalle.articuloId);
       const art = articulos.find((a) => a.Id === articuloId);
       if (art && art.DescuentaStock) {
-        const isNotaCredito =
-          data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
-
         if (art.EsCombo && art.ArticulosCombo && art.ArticulosCombo.length > 0) {
           // Si es combo, descontar stock a sus componentes
           for (const componente of art.ArticulosCombo) {
             const cantidadDescontar = detalle.cantidad * Number(componente.CantidadRequerida);
-            if (!isNotaCredito) {
+            if (!esCredito) {
               await descontarStock(
                 componente.ComponenteId,
                 cantidadDescontar,
@@ -336,7 +548,7 @@ async function createBaseComprobante(
           }
         } else {
           // Si no es combo, descontar normalmente
-          if (!isNotaCredito) {
+          if (!esCredito) {
             await descontarStock(
               art.Id,
               detalle.cantidad,
@@ -408,34 +620,21 @@ async function createBaseComprobante(
     }
   }
 
-  // Create Movimiento and Update Caja if cajaId provided
+  // Create Movimiento and DetalleCaja if cajaId provided
   let movimiento;
 
   if (cajaId) {
-    const isNotaCredito =
-      data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
-    const esSalida = isNotaCredito; // Facturas son entradas, NC son salidas (generalmente)
     const tipoMovimiento = esSalida ? 2 : 1;
-
-    // Presupuestos y Remitos no representan un cobro real (no hay plata que
-    // haya cambiado de mano): se registran como Movimiento para que se vean
-    // en la grilla de Caja Actual, pero no deben sumar a los totales de caja
-    // (TotalEntradaEfectivo, etc.) ni a DetalleCaja, a diferencia de una
-    // Factura, Nota de Crédito o cobro en Cuenta Corriente.
-    const afectaTotalesCaja = !(
-      [
-        TIPO_COMPROBANTE_VENTA.PRESUPUESTO,
-        TIPO_COMPROBANTE_VENTA.REMITO,
-      ] as number[]
-    ).includes(data.tipoComprobante);
 
     let descripcionMov = `Venta - Comp #${numero}`;
     if (
       data.tipoComprobante === TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE
     ) {
       descripcionMov = `Pago Cta Cte - Comp #${numero}`;
-    } else if (isNotaCredito) {
+    } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO) {
       descripcionMov = `Nota Crédito - Comp #${numero}`;
+    } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.DEVOLUCION) {
+      descripcionMov = `Devolución - Comp #${numero}`;
     } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO) {
       descripcionMov = `Nota Débito - Comp #${numero}`;
     } else if (data.tipoComprobante === TIPO_COMPROBANTE_VENTA.PRESUPUESTO) {
@@ -448,7 +647,8 @@ async function createBaseComprobante(
       data: {
         CajaId: cajaId,
         TenantId: tenantId,
-        UsuarioId: usuarioId,
+        SucursalId: sucursalId,
+        UsuarioId: usuarioId, // el actor autenticado, no el responsable de la caja
         ComprobanteId: comprobante.Id,
         Monto: comprobante.Total, // El movimiento refleja el total del comprobante
         Fecha: new Date(),
@@ -458,45 +658,10 @@ async function createBaseComprobante(
       },
     });
 
-    // Update Caja & DetalleCaja (solo si el comprobante representa plata real)
+    // DetalleCaja (solo si el comprobante representa plata real). Los
+    // acumuladores de Caja ya se sumaron al reclamar la caja.
     for (const formaPago of afectaTotalesCaja ? data.formasPago : []) {
       if (!formaPago.monto || formaPago.monto === 0) continue;
-
-      let fieldToUpdate: string | undefined;
-
-      // Determine field based on TipoPago
-      switch (formaPago.tipoPago) {
-        case TIPO_PAGO.EFECTIVO:
-          fieldToUpdate = esSalida
-            ? "TotalSalidaEfectivo"
-            : "TotalEntradaEfectivo";
-          break;
-        case TIPO_PAGO.TARJETA:
-          fieldToUpdate = esSalida
-            ? "TotalSalidaTarjeta"
-            : "TotalEntradaTarjeta";
-          break;
-        case TIPO_PAGO.CHEQUE:
-          fieldToUpdate = esSalida ? "TotalSalidaCheque" : "TotalEntradaCheque";
-          break;
-        case TIPO_PAGO.CUENTA_CORRIENTE:
-          fieldToUpdate = esSalida ? "TotalSalidaCtaCte" : "TotalEntradaCtaCte";
-          break;
-        case TIPO_PAGO.TRANSFERENCIA:
-          fieldToUpdate = esSalida ? "TotalSalidaTransf" : "TotalEntradaTransf";
-          break;
-      }
-
-      if (fieldToUpdate) {
-        await tx.caja.update({
-          where: { Id: cajaId },
-          data: {
-            [fieldToUpdate]: {
-              increment: formaPago.monto,
-            },
-          },
-        });
-      }
 
       // Update or Create DetalleCaja
       // Check if exists
@@ -559,6 +724,8 @@ export async function createFacturaA(
   sucursalId: bigint,
   cajaId?: bigint,
   esDiferido?: boolean,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -571,6 +738,7 @@ export async function createFacturaA(
     sucursalId,
     clienteId, // passed
     esDiferido ? undefined : cajaId,
+    fechaVencimientoPago,
   );
   // Update IVA
   await tx.comprobante.update({
@@ -604,6 +772,8 @@ export async function createFacturaB(
   sucursalId: bigint,
   cajaId?: bigint,
   esDiferido?: boolean,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -616,6 +786,7 @@ export async function createFacturaB(
     sucursalId,
     clienteId, // passed
     esDiferido ? undefined : cajaId,
+    fechaVencimientoPago,
   );
   await tx.comprobante.update({
     where: { Id: comprobante.Id },
@@ -646,6 +817,8 @@ export async function createFacturaC(
   sucursalId: bigint,
   cajaId?: bigint,
   esDiferido?: boolean,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   // Factura C has NO IVA discriminator usually, but the table has fields.
   const { comprobante } = await createBaseComprobante(
@@ -659,6 +832,7 @@ export async function createFacturaC(
     sucursalId,
     clienteId, // passed
     esDiferido ? undefined : cajaId,
+    fechaVencimientoPago,
   );
 
   await tx.comprobante_Factura.create({
@@ -684,6 +858,8 @@ export async function createPresupuesto(
   descuentaStock: boolean,
   sucursalId: bigint,
   cajaId?: bigint,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -696,6 +872,7 @@ export async function createPresupuesto(
     sucursalId,
     clienteId, // passed
     cajaId,
+    fechaVencimientoPago,
   );
   await tx.comprobante_Presupuesto.create({
     data: {
@@ -718,6 +895,8 @@ export async function createRemito(
   descuentaStock: boolean,
   sucursalId: bigint,
   cajaId?: bigint,
+  /** Vencimiento de pago ya calculado (SPEC-CTA-001). */
+  fechaVencimientoPago?: Date | null,
 ) {
   const { comprobante } = await createBaseComprobante(
     tx,
@@ -730,6 +909,7 @@ export async function createRemito(
     sucursalId,
     clienteId, // passed
     cajaId,
+    fechaVencimientoPago,
   );
   await tx.comprobante_Remito.create({
     data: {
@@ -778,6 +958,48 @@ export async function createNotaCredito(
     data: {
       Id: comprobante.Id,
       ComprobanteId: facturaAsociadaId,
+    },
+  });
+  await tomarFotoComprobante(tx, comprobante.Id, tenantId);
+  return comprobante;
+}
+
+/**
+ * Devolución no fiscal de un presupuesto o remito de venta (SPEC-COMP-003).
+ * Como la Nota de Crédito, suma stock (solo si `descuentaStock`) y es una salida,
+ * pero no lleva IVA discriminado ni va a ARCA (R5).
+ */
+export async function createDevolucion(
+  tx: TransactionClient,
+  data: CreateComprobanteData,
+  tenantId: bigint,
+  usuarioId: bigint,
+  empleadoId: bigint,
+  numero: number,
+  clienteId: number,
+  descuentaStock: boolean,
+  sucursalId: bigint,
+  cajaId: bigint | undefined,
+  /** Presupuesto o remito que acredita. */
+  origenId: bigint,
+) {
+  const { comprobante } = await createBaseComprobante(
+    tx,
+    data,
+    tenantId,
+    usuarioId,
+    empleadoId,
+    numero,
+    descuentaStock,
+    sucursalId,
+    clienteId,
+    cajaId,
+  );
+
+  await tx.comprobante_Devolucion.create({
+    data: {
+      Id: comprobante.Id,
+      ComprobanteId: origenId,
     },
   });
   await tomarFotoComprobante(tx, comprobante.Id, tenantId);
@@ -835,6 +1057,21 @@ export async function createNotaDebito(
     ],
   };
 
+  // D2: la ND a cuenta corriente vence el día de la nota + el plazo del cliente.
+  // Sin parte en cuenta corriente no se lee nada (R5).
+  let fechaVencimientoPago: Date | null = null;
+  if (tieneParteCuentaCorriente(data.formasPago)) {
+    const cliente = await tx.persona_Cliente.findFirst({
+      where: { Id: BigInt(clienteId), Persona: { TenantId: params.tenantId } },
+      select: { DiasPlazoPago: true },
+    });
+    fechaVencimientoPago = calcularVencimientoPago({
+      formasPago: data.formasPago,
+      fechaComprobante: new Date(),
+      diasPlazoPago: cliente?.DiasPlazoPago,
+    });
+  }
+
   const { comprobante } = await createBaseComprobante(
     tx,
     data,
@@ -846,6 +1083,7 @@ export async function createNotaDebito(
     params.sucursalId,
     clienteId,
     params.cajaId,
+    fechaVencimientoPago,
   );
 
   const ivaContenido = (importe * alicuotaIva) / (100 + alicuotaIva);
@@ -916,6 +1154,19 @@ export async function createCuentaCorrienteCliente(
   return comprobante;
 }
 
+/**
+ * Recibo de cobro de cuenta corriente de un cliente (comprobante tipo 7).
+ *
+ * Corre dentro de la transacción de la ruta, con la sesión de caja ya resuelta
+ * (lock `caja:{tenant}:{sucursal}` tomado). La cuenta corriente es deuda, no plata:
+ * cobrar deuda con medio 4 se rechaza (400) antes de escribir. Cada línea de pago es
+ * una FormaPago y suma una sola vez al acumulador de su medio, aunque haya varias
+ * del mismo medio. Si la caja se cerró, 409 sin cambios parciales.
+ *
+ * `opciones` (SPEC-CTA-001): `facturaImputadaId` aplica el cobro a esa factura (D8, la
+ * ruta ya la validó) y `esperaFactura` marca un cobro que espera la factura de un pedido
+ * (D10, solo flujos del portal). Las dos juntas se rechazan (400).
+ */
 export async function registrarPagoCuentaCorriente(
   tx: TransactionClient,
   tenantId: bigint,
@@ -927,8 +1178,21 @@ export async function registrarPagoCuentaCorriente(
   monto: number,
   formasPago: z.infer<typeof formaPagoSchema>[],
   numero: number,
+  opciones?: { facturaImputadaId?: bigint; esperaFactura?: boolean },
 ) {
-  // 0. Tarjetas y cheques del comercio, antes de escribir nada (R1, R2)
+  // 0. Validaciones previas a cualquier escritura (R1, R2, CTA-PAY-02)
+  // Un cobro se aplica a una factura (D8) o espera la factura de un pedido (D10), no las dos
+  if (opciones?.facturaImputadaId !== undefined && opciones.esperaFactura) {
+    throw createError.validation(
+      "Un cobro no puede aplicarse a una factura y esperar la factura de un pedido a la vez",
+    );
+  }
+  assertTiposPagoValidos(formasPago);
+  if (formasPago.some((fp) => fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE)) {
+    throw createError.validation(
+      "No se puede cobrar una deuda con cuenta corriente: usá efectivo, tarjeta, cheque o transferencia",
+    );
+  }
   await assertReferenciasFinancieras(
     tenantId,
     {
@@ -937,6 +1201,17 @@ export async function registrarPagoCuentaCorriente(
     },
     tx,
   );
+
+  // Entradas por medio: se suma por campo, cada línea una sola vez.
+  const incrementosCaja: Record<string, number> = {};
+  for (const fp of formasPago) {
+    if (!fp.monto) continue;
+    const campo = campoAcumuladorCaja(fp.tipoPago, false);
+    if (campo) incrementosCaja[campo] = (incrementosCaja[campo] ?? 0) + fp.monto;
+  }
+
+  // La caja se reclama antes que el comprobante: si se cerró, 409 sin escribir nada.
+  await reclamarCajaAbierta(tx, { cajaId, tenantId, sucursalId, incrementos: incrementosCaja });
 
   // 1. Crear Comprobante
   const fecha = new Date();
@@ -990,63 +1265,26 @@ export async function registrarPagoCuentaCorriente(
     }
   }
 
-  // 3. Crear Movimiento y Actualizar Caja
-  const descripcionMov = `Pago Cta Cte - Comp #${numero}`;
-
-  // Entrada de dinero (Tipo 1)
+  // 3. Movimiento de entrada (con sucursal y el actor autenticado)
   const movimiento = await tx.movimiento.create({
     data: {
       CajaId: cajaId,
       TenantId: tenantId,
+      SucursalId: sucursalId,
       UsuarioId: usuarioId,
       ComprobanteId: comprobante.Id,
       Monto: monto, // Total del pago
       Fecha: fecha,
-      Descripcion: descripcionMov,
+      Descripcion: `Pago Cta Cte - Comp #${numero}`,
       TipoMovimiento: 1, // Entrada
       EstaEliminado: false,
     },
   });
 
-  // Update Caja Totals & DetalleCaja
-  // Logic copied/adapted from createBaseComprobante for Payment Input
+  // DetalleCaja: proyección por medio, una línea de pago a la vez
   for (const fp of formasPago) {
-    if (!fp.monto || fp.monto === 0) continue;
+    if (!fp.monto) continue;
 
-    let fieldToUpdate: string | undefined;
-
-    switch (fp.tipoPago) {
-      case TIPO_PAGO.EFECTIVO:
-        fieldToUpdate = "TotalEntradaEfectivo";
-        break;
-      case TIPO_PAGO.TARJETA:
-        fieldToUpdate = "TotalEntradaTarjeta";
-        break;
-      case TIPO_PAGO.CHEQUE:
-        fieldToUpdate = "TotalEntradaCheque";
-        break;
-      case TIPO_PAGO.CUENTA_CORRIENTE:
-        fieldToUpdate = "TotalEntradaCtaCte";
-        // Note: Accepting "CtaCte" as payment for "CtaCte Debt" is weird (paying debt with debt?),
-        // but if allowed, it increases EntradaCtaCte.
-        break;
-      case TIPO_PAGO.TRANSFERENCIA:
-        fieldToUpdate = "TotalEntradaTransf";
-        break;
-    }
-
-    if (fieldToUpdate) {
-      await tx.caja.update({
-        where: { Id: cajaId },
-        data: {
-          [fieldToUpdate]: {
-            increment: fp.monto,
-          },
-        },
-      });
-    }
-
-    // Upsert DetalleCaja
     const detalleCajaParams = {
       CajaId: cajaId,
       TipoPago: fp.tipoPago,
@@ -1089,6 +1327,11 @@ export async function registrarPagoCuentaCorriente(
       Id: comprobante.Id,
       ClienteId: BigInt(clienteId),
       MovimientoCuentaCorrienteId: movCtaCte.Id,
+      // Solo si vienen: la columna tiene su default (sin factura, sin espera)
+      ...(opciones?.facturaImputadaId !== undefined && {
+        FacturaImputadaId: opciones.facturaImputadaId,
+      }),
+      ...(opciones?.esperaFactura && { EsperaFactura: true }),
     },
   });
 

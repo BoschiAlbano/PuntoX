@@ -239,6 +239,10 @@ export interface Producto {
   VencimientoDias: number;
   TipoVenta: TiposVenta;
   Stock: number;
+  /** Reservado por pedidos B2B en la sucursal (SPEC-PROV-005); ausente = sin dato */
+  CantidadReservada?: number;
+  /** Lo que el POS puede vender: Stock - CantidadReservada (SPEC-PROV-005 D2); ausente = usar Stock */
+  Disponible?: number;
   /** Solo al editar: stock con el que se abrió el formulario (el servidor aplica la diferencia) */
   StockAnterior?: number;
   EstaEliminado: boolean;
