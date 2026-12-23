@@ -352,6 +352,7 @@ export default function VentaGrid({
             </p>
             {[
               { key: "F2", label: "Buscar producto" },
+              { key: "Enter", label: "Confirmar cantidad" },
               { key: "F6", label: "Buscar cliente" },
               { key: "F10", label: "Confirmar venta" },
               { key: "Esc", label: "Cancelar venta" },
@@ -443,8 +444,9 @@ export default function VentaGrid({
                     </div>
                     <span className="text-[11px] font-bold text-slate-800 min-w-[55px] text-right">
                       $
-                      {(item.precio * item.cantidad).toLocaleString("es-AR", {
+                      {item.subtotal.toLocaleString("es-AR", {
                         minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
                       })}
                     </span>
                   </div>
@@ -639,8 +641,9 @@ export default function VentaGrid({
                     <TableCell>
                       <span className="font-bold text-slate-800 text-xs">
                         $
-                        {(item.precio * item.cantidad).toLocaleString("es-AR", {
+                        {item.subtotal.toLocaleString("es-AR", {
                           minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
                         })}
                       </span>
                     </TableCell>

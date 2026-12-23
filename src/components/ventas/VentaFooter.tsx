@@ -119,6 +119,8 @@ interface VentaFooterProps {
   handleLimpiar: () => void;
   /** Modo pedido: cancelar la venta es salir del pedido y volver a `/ventas`. */
   onSalirPedido?: () => void;
+  /** Con un artículo sin confirmar no se cobra (SPEC-VENT-002, PD7). */
+  hayArticuloEnEspera?: boolean;
 }
 
 export default function VentaFooter({
@@ -131,6 +133,7 @@ export default function VentaFooter({
   tipoComprobante,
   handleLimpiar,
   onSalirPedido,
+  hayArticuloEnEspera = false,
 }: VentaFooterProps) {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -547,6 +550,15 @@ export default function VentaFooter({
   };
 
   const handleFinalizeSale = () => {
+    if (hayArticuloEnEspera) {
+      addToast({
+        title: "Atención",
+        description: "Confirmá o descartá el artículo en espera antes de cobrar.",
+        color: "warning",
+      });
+      return;
+    }
+
     if (items.length === 0) {
       addToast({ title: "Error", description: "No hay items en la venta" });
       return;

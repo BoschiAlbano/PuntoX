@@ -13,8 +13,9 @@ vi.mock("@heroui/react", async () => {
   const actual = await vi.importActual<typeof import("@heroui/react")>("@heroui/react");
   return { ...actual, addToast: mocks.addToast };
 });
-vi.mock("@/store/ventaStore", () => ({
-  useVentaStore: vi.fn(() => ({
+vi.mock("@/store/ventaStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/store/ventaStore")>()),
+  useVentaStore: Object.assign(vi.fn(() => ({
     items: [],
     cliente: { Id: 0, Nombre: "Consumidor Final" },
     tipoComprobante: 2,
@@ -28,11 +29,13 @@ vi.mock("@/store/ventaStore", () => ({
     setListaPrecios: vi.fn(),
     setDescuentoPorcentaje: vi.fn(),
     clearVenta: vi.fn(),
-  })),
+  })), { getState: () => ({ items: [] }) }),
 }));
 vi.mock("./ProductSearch", () => ({
   default: ({ onProductSelect }: any) => (
-    <button type="button" onClick={() => onProductSelect(mocks.producto)}>
+    <button type="button" onClick={() =>
+        onProductSelect(mocks.producto, 1, undefined, undefined, undefined, "busqueda")
+      }>
       elegir-producto
     </button>
   ),
@@ -61,6 +64,8 @@ function montar() {
     </QueryClientProvider>,
   );
   fireEvent.click(screen.getByText("elegir-producto"));
+  // El artículo queda en espera: se agrega al confirmar la cantidad
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Cantidad" }), { key: "Enter" });
 }
 
 describe("VentasScreen: control contra el disponible", () => {

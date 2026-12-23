@@ -45,7 +45,9 @@ vi.mock("./TicketImpresion", () => ({
 }));
 vi.mock("./ProductSearch", () => ({
   default: ({ onProductSelect }: any) => (
-    <button type="button" onClick={() => onProductSelect(mocks.producto)}>
+    <button type="button" onClick={() =>
+        onProductSelect(mocks.producto, 1, undefined, undefined, undefined, "busqueda")
+      }>
       elegir-producto
     </button>
   ),
@@ -151,6 +153,12 @@ function montar(props: { pedidoId?: number | null; desde?: "caja" | "pedido" } =
   );
 }
 
+/** Elige el artículo y confirma la cantidad en el campo (SPEC-VENT-002, R1). */
+function agregarProducto() {
+  fireEvent.click(screen.getByText("elegir-producto"));
+  fireEvent.keyDown(document.getElementById("product-quantity-input")!, { key: "Enter" });
+}
+
 const sucursal = (id: string) =>
   useUserStore.setState({
     currentBranch: { Id: id, Nombre: "Sucursal", EsPrincipal: true, esDefault: true },
@@ -215,7 +223,7 @@ describe("VentasScreen en modo pedido", () => {
     await screen.findByTestId("franja-pedido");
 
     mocks.producto = { ...cocaApi, Id: 13, Codigo: 103, Descripcion: "Fanta 2,25L", DescuentaStock: false, Disponible: 20, Stock: 20, CantidadReservada: 0 };
-    fireEvent.click(screen.getByText("elegir-producto"));
+    agregarProducto();
 
     await waitFor(() => expect(screen.getAllByText("Agregado").length).toBeGreaterThan(0));
     expect(useVentaStore.getState().items).toHaveLength(3);
@@ -226,7 +234,7 @@ describe("VentasScreen en modo pedido", () => {
     await screen.findByTestId("franja-pedido");
 
     mocks.producto = cocaApi;
-    fireEvent.click(screen.getByText("elegir-producto"));
+    agregarProducto();
 
     // 5 pedidas + 1 = 6, entra porque el disponible es 5 + 5 reservadas
     await waitFor(() => expect(useVentaStore.getState().items[0].cantidad).toBe(6));

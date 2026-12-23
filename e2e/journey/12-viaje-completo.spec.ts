@@ -121,6 +121,22 @@ const selectorMetodo = (p: Page) =>
     .filter({ visible: true })
     .first();
 
+/**
+ * SPEC-VENT-002: el artículo encontrado queda en espera con el foco en
+ * Cantidad / Peso; con Enter entra a la venta y el foco vuelve al buscador.
+ * Sin `cantidad` se confirma el valor inicial.
+ */
+async function confirmarEnEspera(p: Page, nombre: string, cantidad?: string) {
+  const espera = p.getByTestId("articulo-en-espera");
+  await expect(espera.getByText(nombre, { exact: true })).toBeVisible({ timeout: 20000 });
+  const campo = p.locator("#product-quantity-input");
+  await expect(campo).toBeFocused();
+  if (cantidad !== undefined) await campo.fill(cantidad);
+  await campo.press("Enter");
+  await expect(espera).toHaveCount(0);
+  await expect(p.locator("#product-search-input")).toBeFocused();
+}
+
 /** Carrito con el producto, listo para cobrar (pantalla de venta abierta). */
 async function cargarCarrito(p: Page) {
   await p.goto("/ventas");
@@ -472,6 +488,7 @@ test.describe.serial("Fase 13 — Viaje completo", () => {
 
     // 13.11 al carrito, cantidad 2
     await tarjeta.click();
+    await confirmarEnEspera(page, PRODUCTO.nombre);
     await expect(
       page
         .getByRole("button", { name: `Eliminar ${PRODUCTO.nombre}`, exact: true })
@@ -705,6 +722,7 @@ test.describe("Fase 13 — pago quitado", () => {
       const buscador = await cargarCarrito(p);
       await buscador.fill(PRODUCTO.barras);
       await buscador.press("Enter");
+      await confirmarEnEspera(p, PRODUCTO.nombre);
       await expect(importe(p, "1.500,00")).toBeVisible({ timeout: 20000 });
       await expect(selectorMetodo(p)).toContainText("Efectivo");
       await p.getByLabel("Monto", { exact: true }).first().fill("5000");
