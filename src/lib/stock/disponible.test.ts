@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   comprometido,
+  descontarDisponible,
   disponible,
   disponibleParaVenta,
   liberar,
@@ -355,5 +356,58 @@ describe("comprometido", () => {
     });
     expect(r.size).toBe(0);
     expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("descontarDisponible (SPEC-STOCK-001 R2, R3 y PD3)", () => {
+  const armar = (filas: { ArticuloId: bigint; Stock: string; CantidadReservada: string }[], actualizadas?: number) => {
+    const $queryRaw = vi.fn().mockResolvedValue(filas);
+    const $executeRaw = vi.fn().mockResolvedValue(actualizadas ?? filas.length);
+    return { tx: { $queryRaw, $executeRaw } as never, $queryRaw, $executeRaw };
+  };
+  const fila = (id: number, Stock: string, CantidadReservada = "0") => ({ ArticuloId: BigInt(id), Stock, CantidadReservada });
+  const params = (renglones: { articuloId: number; cantidad: number }[]) => ({ tenantId: 7, sucursalId: 3, renglones });
+
+  it("si alcanza, descuenta todo en una sola actualización, en orden de artículo y del comercio", async () => {
+    const { tx, $queryRaw, $executeRaw } = armar([fila(1, "10"), fila(2, "5")]);
+    const r = await descontarDisponible(tx, params([{ articuloId: 2, cantidad: 5 }, { articuloId: 1, cantidad: 0.355 }]));
+    expect(r).toEqual([]);
+    expect(sql($queryRaw.mock.calls[0])).toMatch(/ORDER BY "ArticuloId" FOR UPDATE$/);
+    expect($executeRaw).toHaveBeenCalledTimes(1);
+    expect(valores($executeRaw.mock.calls[0])).toEqual([[1n, 2n], ["0.355", "5"], 7n, 3n]);
+    expect(sql($executeRaw.mock.calls[0])).toContain('s."Stock" - s."CantidadReservada" >= r."Cantidad"');
+  });
+
+  it("lo reservado no se mueve: 40 con 30 reservadas no alcanza para 15 e informa 10", async () => {
+    const { tx, $executeRaw } = armar([fila(1, "40", "30")]);
+    expect(await descontarDisponible(tx, params([{ articuloId: 1, cantidad: 15 }]))).toEqual([
+      { articuloId: 1, pedido: 15, disponible: 10 },
+    ]);
+    expect($executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("si falla uno no escribe ninguno, y devuelve todos los que faltan (sin fila o en negativo, 0)", async () => {
+    const { tx, $executeRaw } = armar([fila(1, "10"), fila(3, "-4")]);
+    const r = await descontarDisponible(
+      tx,
+      params([{ articuloId: 1, cantidad: 1 }, { articuloId: 2, cantidad: 1 }, { articuloId: 3, cantidad: 1 }]),
+    );
+    expect(r).toEqual([
+      { articuloId: 2, pedido: 1, disponible: 0 },
+      { articuloId: 3, pedido: 1, disponible: 0 },
+    ]);
+    expect($executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("con el stock justo a 3 decimales alcanza; con un gramo menos, no", async () => {
+    expect(await descontarDisponible(armar([fila(1, "0.355")]).tx, params([{ articuloId: 1, cantidad: 0.355 }]))).toEqual([]);
+    expect(await descontarDisponible(armar([fila(1, "0.354")]).tx, params([{ articuloId: 1, cantidad: 0.355 }]))).toHaveLength(1);
+  });
+
+  it("si la actualización no toca todas las filas, corta con 409 para revertir", async () => {
+    const { tx } = armar([fila(1, "10"), fila(2, "10")], 1);
+    await expect(
+      descontarDisponible(tx, params([{ articuloId: 1, cantidad: 1 }, { articuloId: 2, cantidad: 1 }])),
+    ).rejects.toMatchObject({ statusCode: 409 });
   });
 });

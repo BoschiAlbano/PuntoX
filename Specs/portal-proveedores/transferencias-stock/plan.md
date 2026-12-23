@@ -1,6 +1,6 @@
 # SPEC-STOCK-001 — Plan de implementación
 
-> **Estado (23/12/2026):** ✅ **aprobado por Albano**, con PQ1 y los cambios C1 a C5. Cubre la [spec](spec.md) v1.3.0. Parte del código de `6f45865`.
+> **Estado (23/12/2026):** ✅ **aprobado por Albano**, con PQ1 y los cambios C1 a C5. Cubre la [spec](spec.md) v1.3.0. Parte del código de `6f45865`. **Implementado y cerrado el 23/12/2026.**
 
 **Objetivo:** que la sucursal de origen envíe mercadería y la de destino la reciba, con el stock de las dos siempre correcto y lo que faltó registrado.
 
@@ -56,6 +56,7 @@ Aparecieron al revisar el código. Aprobados y pasados a la spec v1.3.0 el 23/12
 | `/api/sucursales/transferencias/articulos` *(C3)* | GET `?q=&sucursalDestinoId=`: disponible en el origen y stock en el destino | `get` |
 | `/api/sucursales/transferencias/[id]/imprimir` *(C3)* | GET: PDF A4 | `get` |
 | `/api/sucursales/[id]` (cambia) | PATCH · DELETE | `sucursales:set` |
+| `/api/sucursales?Id=` (cambia; *agregada en T07*: es el otro camino para dar de baja) | DELETE | `sucursales:set` |
 
 ## Orden
 

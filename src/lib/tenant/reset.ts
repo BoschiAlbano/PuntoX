@@ -148,6 +148,11 @@ export async function resetearTienda(
       await tx.$executeRaw`DELETE FROM "DetalleCaja" WHERE "TenantId" = ${t}`;
       r.cajas = await tx.$executeRaw`DELETE FROM "Caja" WHERE "TenantId" = ${t}`;
 
+      // Transferencias de stock (los renglones se borran en cascada). Una en camino sumaría
+      // stock después de ponerlo en cero.
+      r.transferenciasStock = await tx.$executeRaw`DELETE FROM "TransferenciaStock" WHERE "TenantId" = ${t}`;
+      await tx.$executeRaw`UPDATE "Tenant" SET "UltimoNumeroTransferencia" = 0 WHERE "Id" = ${t}`;
+
       // Bajas de artículos, stock y numeración local
       r.bajasArticulo = await tx.$executeRaw`DELETE FROM "BajaArticulo" WHERE "TenantId" = ${t}`;
       r.articulosStockEnCero = await tx.$executeRaw`

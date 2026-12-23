@@ -8,6 +8,26 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Transferencias de stock entre sucursales (23/12/2026)
+Spec [SPEC-STOCK-001](../Specs/portal-proveedores/transferencias-stock/spec.md) (v1.3.0; plan y tareas aprobados el 23/12/2026), implementada y cerrada el 23/12/2026. Es la spec 21 del [Portal de Proveedores](../Specs/portal-proveedores/README.md). Módulo: [sucursales.md](modules/sucursales.md#5-transferencias-de-stock-sucursalestransferencias).
+- **Qué cambia para el usuario:**
+  - **Sucursales › Transferencias:** el origen envía y su stock baja; el destino recibe lo que llegó y su stock sube. En el medio, la mercadería está en camino y no se vende en ninguna de las dos.
+  - **Diferencias:** si llegó menos, queda registrado por artículo. Lo que falta no vuelve a ningún stock.
+  - **Anular** una enviada devuelve todo al origen.
+  - **"Completar con lo que le falta al destino"** propone lo que está en el mínimo o por debajo, descontando lo que ya está en camino.
+  - El buscador funciona con lector de códigos. Hay hoja A4 para quien lleva la mercadería y avisos al destino y a quien envió.
+  - No se puede desactivar ni dar de baja una sucursal con transferencias en camino.
+  - **Permiso propio** `transferencias`: el administrador ya lo tiene; a los demás roles hay que habilitarlos.
+- **Qué cambia por dentro:**
+  - Migración `20261223120000_transferencias_stock`, aditiva: dos tablas y `Tenant.UltimoNumeroTransferencia`. Aplicada **solo en la base de prueba**, con autorización de Albano.
+  - Núcleo en `src/lib/stock/transferencias.ts`; `descontarDisponible()` en `disponible.ts`, única fórmula del disponible. Siete operaciones nuevas en seis rutas ([API.md](API.md)).
+  - Reiniciar un comercio borra sus transferencias.
+- **Pruebas:**
+  - Unitarios: 10238 pasaron, 150 salteados y 1 falló por el límite de 5 s con la máquina cargada (`BuscarProveedorModal`, de otra pantalla); repetido solo, pasó 3 de 3.
+  - Concurrencia contra PostgreSQL, con autorización: 9 de 9.
+  - E2E: 244 pasaron y 1 salteado (5.10), en dos corridas porque la primera se cortó en la fase 14. El 10.18 falló en la primera por contar 17 módulos; se actualizó a 18 y las fases 10 y 14 se repitieron enteras (68/68). La fase 11 suma el 11.13.
+  - Se corrigió un test intermitente de la edición de artículos (el aviso de stock reservado), ajeno a la spec.
+
 ### Tres arreglos chicos (23/12/2026)
 Pendientes del ROADMAP vistos al cerrar SPEC-VENT-002 y SPEC-STOCK-002. Sin migraciones ni rutas nuevas.
 - **Recepción en la tienda:** "Monto del medio de pago", "Costo por unidad", "Ganancia en tus listas" y los porcentajes de ganancia por lista muestran los valores con coma ("1000,5"); antes se veían vacíos. Pasan a texto con teclado decimal, como "Recibido" y "Factor".

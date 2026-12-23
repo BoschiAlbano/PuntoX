@@ -49,6 +49,12 @@ describe("resetearTienda", () => {
     }
   });
 
+  it("borra las transferencias de stock y vuelve su número a 0 (SPEC-STOCK-001 C5)", async () => {
+    await resetearTienda(4n);
+    expect(posicion("TransferenciaStock")).toBeGreaterThanOrEqual(0);
+    expect(sentencias).toContain('UPDATE "Tenant" SET "UltimoNumeroTransferencia" = 0 WHERE "Id" = ?');
+  });
+
   it("deja el stock en cero y borra la numeración, sin tocar productos ni clientes", async () => {
     await resetearTienda(4n);
     const tablas = sentencias.map(tabla);

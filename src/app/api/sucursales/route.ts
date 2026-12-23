@@ -20,6 +20,7 @@ import { PERMISSIONS, GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/c
 import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
 import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/features";
 import { handleError } from "@/lib/errors/handler";
+import { assertSinTransferenciasEnCamino } from "@/lib/stock/transferencias";
 import { createError } from "@/lib/errors/types";
 import { bloquearClave } from "@/lib/db/lock";
 import { MENSAJE_DEPOSITO_NO_SE_DESACTIVA } from "@/lib/proveedor/depositoEnUso";
@@ -328,6 +329,7 @@ export async function DELETE(req: NextRequest) {
           "No se puede eliminar una sucursal con la caja abierta. Cerrala y volvé a intentar.",
         );
       }
+      await assertSinTransferenciasEnCamino(tx, BigInt(tenantId), sucursalId);
 
       await tx.sucursal.update({
         where: { Id: sucursalId, TenantId: BigInt(tenantId) },

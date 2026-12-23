@@ -2,7 +2,7 @@
 
 Spec: [spec.md](spec.md) v1.3.0 · Plan: [plan.md](plan.md)
 
-**Estado:** ✅ plan y tareas aprobados por Albano el 23/12/2026; en curso.
+**Estado:** ✅ plan y tareas aprobados por Albano el 23/12/2026. **Cerrada el 23/12/2026** (resultados en el [CHANGELOG](../../../docs/CHANGELOG.md)).
 **Fases E2E afectadas:** 11 Sucursales (`10-sucursales.spec.ts`). Productos, Ventas y Empleados y roles tienen que seguir en verde.
 **Suite completa:** sí, al cierre.
 **Migración:** una (T01), aplicarla en la base de prueba está autorizado por Albano (23/12/2026).
@@ -18,18 +18,18 @@ Spec: [spec.md](spec.md) v1.3.0 · Plan: [plan.md](plan.md)
 | ID | Tarea | Depende de | Estado |
 |---|---|---|---|
 | T01 | Esquema y migración | — | ✅ |
-| T02 | Permiso, ruta y menú | — | ⚪ |
-| T03 | Descontar el disponible | — | ⚪ |
-| T04 | Crear, editar, enviar, recibir y anular | T01, T03 | ⚪ |
-| T05 | Sugerencia, artículos y listado | T01 | ⚪ |
-| T06 | Rutas y avisos | T02, T04, T05 | ⚪ |
-| T07 | Sucursales, reinicio y borrado de artículos | T01 | ⚪ |
-| T08 | Hoja para imprimir | T01, T02 | ⚪ |
-| T09 | Listado, armado y envío | T06 | ⚪ |
-| T10 | Detalle, recepción y anulación | T08, T09 | ⚪ |
-| T11 | Concurrencia | T06, T07 | ⚪ |
-| T12 | E2E | T10, T11 | ⚪ |
-| T13 | Documentación y cierre | T12 | ⚪ |
+| T02 | Permiso, ruta y menú | — | ✅ |
+| T03 | Descontar el disponible | — | ✅ |
+| T04 | Crear, editar, enviar, recibir y anular | T01, T03 | ✅ |
+| T05 | Sugerencia, artículos y listado | T01 | ✅ |
+| T06 | Rutas y avisos | T02, T04, T05 | ✅ |
+| T07 | Sucursales, reinicio y borrado de artículos | T01 | ✅ |
+| T08 | Hoja para imprimir | T01, T02 | ✅ |
+| T09 | Listado, armado y envío | T06 | ✅ |
+| T10 | Detalle, recepción y anulación | T08, T09 | ✅ |
+| T11 | Concurrencia | T06, T07 | ✅ |
+| T12 | E2E | T10, T11 | ✅ |
+| T13 | Documentación y cierre | T12 | ✅ |
 
 ---
 

@@ -17,7 +17,7 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 20      | ✅ Completada (20/20; el 8.21 a 8.23 son de SPEC-CTA-001 y el 8.30 a 8.32, de SPEC-VENT-002) |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 2       | ✅ Completada (2/2)   |
 | **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 13      | ✅ Completada (13/13; el 10.17 es de SPEC-FISC-003 y el 10.18, de SPEC-PROV-002) |
-| **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ✅ Completada (11/11) |
+| **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 12      | ✅ Completada (12/12; el 11.13 es de SPEC-STOCK-001) |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 | **14** — Portal de proveedores  | [README-fase-14.md](README-fase-14.md) | `13-portal-proveedores.spec.ts` | 55 (con su preparación y limpieza) | ✅ Completada (55/55 en dos corridas el 22/12/2026; SPEC-PROV-003 a SPEC-PROV-009) |

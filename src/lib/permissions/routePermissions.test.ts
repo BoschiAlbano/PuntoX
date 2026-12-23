@@ -180,4 +180,11 @@ describe("vínculos comerciales (PROV-003 T03)", () => {
     expect(tienePermisoParaRuta(["compras:page"], "/compras/marketplace/pedidos")).toBe(false);
     expect(tienePermisoParaRuta(["marketplace:page"], "/compras/marketplace/carrito")).toBe(true);
   });
+
+  it("STOCK-001: las transferencias piden transferencias:page y no dan acceso a Sucursales", () => {
+    expect(getPermisosForRoute("/sucursales/transferencias")).toEqual(["transferencias:page"]);
+    expect(getPermisosForRoute("/sucursales/transferencias/12")).toEqual(["transferencias:page"]);
+    expect(tienePermisoParaRuta(["transferencias:page"], "/sucursales")).toBe(false);
+    expect(tienePermisoParaRuta(["sucursales:page"], "/sucursales/transferencias")).toBe(false);
+  });
 });

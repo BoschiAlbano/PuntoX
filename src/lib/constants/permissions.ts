@@ -139,6 +139,17 @@ export const PERMISSION_DEFINITIONS = {
     get: "sucursales:get",
     set: "sucursales:set",
   },
+  /**
+   * Transferencias de stock entre sucursales (SPEC-STOCK-001, D11). Permiso propio: quien
+   * recibe mercadería en un local no tiene que poder crear ni editar sucursales.
+   */
+  TRANSFERENCIAS: {
+    module: "transferencias",
+    label: "Transferencias de stock",
+    page: "transferencias:page",
+    get: "transferencias:get",
+    set: "transferencias:set",
+  },
   AUDITORIA: {
     module: "auditoria",
     label: "Auditoria",

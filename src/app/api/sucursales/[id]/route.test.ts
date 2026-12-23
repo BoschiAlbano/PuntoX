@@ -20,6 +20,8 @@ vi.mock("@/lib/db/lock", () => ({
 }));
 // Transacción: las lecturas y escrituras del PATCH/DELETE pasan por acá
 const tx = vi.hoisted(() => ({
+  // SPEC-STOCK-001 D13: transferencias en camino de la sucursal
+  transferenciaStock: { count: vi.fn(async (_: unknown) => 0) },
   sucursal: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   configuracion: { findFirst: vi.fn() },
   caja: {
@@ -383,7 +385,7 @@ describe("PATCH /api/sucursales/[id] — activar y desactivar", () => {
     vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(norte() as any);
     tx.sucursal.findFirst.mockResolvedValue(norte());
     await pedido({ estaActiva: false });
-    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2"]);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "transferencias:1:2"]);
   });
 
   it("desactiva una sucursal secundaria sin caja abierta", async () => {
@@ -852,7 +854,19 @@ describe("PATCH /api/sucursales/[id] — modalidad: cuándo cambia la efectiva (
   it("desactivar: lock config, lock sucursal, control de cajas y recién después escribe", async () => {
     dejarActual(null);
     await pedido({ estaActiva: false });
-    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "update"]);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "transferencias:1:2", "update"]);
+  });
+
+  it("STOCK-001 D13: con transferencias en camino no se desactiva", async () => {
+    dejarActual(null);
+    tx.transferenciaStock.count.mockResolvedValueOnce(1);
+    const res = await pedido({ estaActiva: false });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe("Tiene transferencias en camino: recibilas o anulalas antes");
+    expect(tx.transferenciaStock.count).toHaveBeenLastCalledWith({
+      where: { TenantId: 1n, Estado: "ENVIADA", OR: [{ SucursalOrigenId: 2n }, { SucursalDestinoId: 2n }] },
+    });
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
   });
 
   it("desactivar una sucursal que ya estaba inactiva no controla cajas (no hay cambio de estado)", async () => {
@@ -993,7 +1007,7 @@ describe("DELETE /api/sucursales/[id]", () => {
 
   it("toma caja-config y después la caja de la sucursal", async () => {
     await baja();
-    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2"]);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "transferencias:1:2"]);
   });
 
   it("sin caja abierta da de baja lógica filtrando por comercio", async () => {
@@ -1048,7 +1062,18 @@ describe("DELETE /api/sucursales/[id] — orden y límites (T5B)", () => {
 
   it("orden: locks, control de cajas y recién después la baja", async () => {
     await baja();
-    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "update"]);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "transferencias:1:2", "update"]);
+  });
+
+  it("STOCK-001 D13: con transferencias en camino no se da de baja", async () => {
+    tx.transferenciaStock.count.mockResolvedValueOnce(1);
+    const res = await baja();
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe("Tiene transferencias en camino: recibilas o anulalas antes");
+    expect(tx.transferenciaStock.count).toHaveBeenLastCalledWith({
+      where: { TenantId: 1n, Estado: "ENVIADA", OR: [{ SucursalOrigenId: 2n }, { SucursalDestinoId: 2n }] },
+    });
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
   });
 
   it("con 409 los locks ya estaban tomados y no se escribe", async () => {

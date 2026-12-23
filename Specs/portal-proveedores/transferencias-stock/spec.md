@@ -4,7 +4,7 @@
 |---|---|
 | **Identificador** | `SPEC-STOCK-001` *(núcleo)* |
 | **Versión** | `1.3.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados por Albano el 23/12/2026, con los cambios de la 1.3.0 |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados por Albano el 23/12/2026, con los cambios de la 1.3.0. **Implementada y cerrada el 23/12/2026** |
 | **Fecha de actualización** | 2026-12-23 |
 | **Módulos relacionados** | Sucursales, Productos (stock por sucursal), Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md): spec 21, etapa 4 (núcleo compartido) |

@@ -160,7 +160,7 @@ test.describe.serial("Fase 10 — Empleados y Roles", () => {
     await expect(page.getByPlaceholder("Ej: Supervisor de turno")).toBeVisible({
       timeout: 30000,
     });
-    // Los 16 módulos comunes más "Marketplace", que es solo de tiendas (SPEC-PROV-003)
+    // Los 17 módulos comunes (con Transferencias, SPEC-STOCK-001) más "Marketplace", que es solo de tiendas (SPEC-PROV-003)
     const modulos = [
       "Ventas",
       "Caja",
@@ -176,6 +176,7 @@ test.describe.serial("Fase 10 — Empleados y Roles", () => {
       "Reportes",
       "Configuracion",
       "Sucursales",
+      "Transferencias de stock",
       "Auditoria",
       "Analiticas",
       "Marketplace",

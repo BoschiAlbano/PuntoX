@@ -64,6 +64,12 @@ import * as recepcionTienda from "./marketplace/pedidos/[id]/recepcion/route";
 import * as pagoTienda from "./marketplace/pedidos/[id]/pago/route";
 import * as notaCreditoTienda from "./marketplace/pedidos/[id]/nota-credito/route";
 import * as asociacionesTienda from "./marketplace/asociaciones/route";
+import * as transferencias from "./sucursales/transferencias/route";
+import * as transferencia from "./sucursales/transferencias/[id]/route";
+import * as imprimirTransferencia from "./sucursales/transferencias/[id]/imprimir/route";
+import * as destinosTransferencia from "./sucursales/transferencias/destinos/route";
+import * as articulosTransferencia from "./sucursales/transferencias/articulos/route";
+import * as sugerenciaTransferencia from "./sucursales/transferencias/sugerencia/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -201,6 +207,14 @@ const casos: [string, Handler, string, string][] = [
   ["GET invitación (tienda)", conToken(invitacionTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],
   ["POST aceptar invitación", conToken(invitacionTienda.POST), "POST", SET_PERMISSIONS.MARKETPLACE],
   ["GET sucursales de entrega", sucursalesTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  // Transferencias de stock (SPEC-STOCK-001 D11): permiso propio, no `sucursales:*`
+  ["GET transferencias", transferencias.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["POST transferencia", transferencias.POST, "POST", SET_PERMISSIONS.TRANSFERENCIAS],
+  ["PATCH transferencia", conId(transferencia.PATCH), "PATCH", SET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET hoja de transferencia", conId(imprimirTransferencia.GET), "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET destinos de transferencia", destinosTransferencia.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET artículos para transferir", articulosTransferencia.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET sugerencia de transferencia", sugerenciaTransferencia.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
   // PROV-004 T06: catálogo de la tienda y página del proveedor
   ["GET catálogo de la tienda", catalogoTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET página del proveedor", conId(proveedorTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],

@@ -166,13 +166,13 @@ describe("pasosOnboarding", () => {
 });
 
 describe("módulos de permisos por tipo", () => {
-  it("R8: la tienda obtiene los 16 módulos de siempre más marketplace (48 claves, sin vinculos, publicaciones, pedidos_b2b, entregas ni reparto)", () => {
+  it("R8: la tienda obtiene los 17 módulos de siempre más marketplace (51 claves, sin vinculos, publicaciones, pedidos_b2b, entregas ni reparto)", () => {
     const soloProveedor = ["vinculos", "publicaciones", "pedidos_b2b", "entregas", "reparto"];
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
     expect(modulos).toEqual([
       ...PERMISSION_MODULES.filter((m) => !soloProveedor.includes(m)),
     ]);
-    expect(modulos).toHaveLength(17);
+    expect(modulos).toHaveLength(18);
     expect(modulos).toContain("marketplace");
     expect(modulos).not.toContain("vinculos");
     expect(modulos).not.toContain("publicaciones");
@@ -189,12 +189,12 @@ describe("módulos de permisos por tipo", () => {
           !c.startsWith("reparto:"),
       ),
     );
-    expect(clavesDeTipo("TIENDA")).toHaveLength(48);
+    expect(clavesDeTipo("TIENDA")).toHaveLength(51);
   });
 
-  it("D10/D11/D12/PD10: el proveedor ve vinculos, publicaciones, pedidos_b2b, entregas y reparto, y no marketplace (60 claves)", () => {
+  it("D10/D11/D12/PD10: el proveedor ve vinculos, publicaciones, pedidos_b2b, entregas y reparto, y no marketplace (63 claves)", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
-    expect(modulos).toHaveLength(21);
+    expect(modulos).toHaveLength(22);
     expect(modulos).toContain("entregas");
     expect(modulos).toContain("reparto");
     expect(modulos).toContain("vinculos");
@@ -204,7 +204,7 @@ describe("módulos de permisos por tipo", () => {
     expect(clavesDeTipo("PROVEEDOR")).toEqual(
       ALL_PERMISSIONS.filter((c) => !c.startsWith("marketplace:")),
     );
-    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(60);
+    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(63);
   });
 
   it("un tipo inválido obtiene lo de la tienda", () => {

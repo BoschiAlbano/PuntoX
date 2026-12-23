@@ -15,6 +15,7 @@ import {
   FileText,
   UserCircle,
   Tag,
+  ArrowLeftRight,
   Building2,
   Box,
   History,
@@ -239,6 +240,14 @@ const STATIC_PAGES: SearchItem[] = [
     subtitle: "Gestión de locales y sucursales",
     icon: Building2,
     href: "/sucursales",
+  },
+  {
+    id: "p-transferencias",
+    type: "page",
+    title: "Transferencias",
+    subtitle: "Mover stock entre sucursales",
+    icon: ArrowLeftRight,
+    href: "/sucursales/transferencias",
   },
   {
     id: "p-config",

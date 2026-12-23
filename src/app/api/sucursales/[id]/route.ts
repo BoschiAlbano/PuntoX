@@ -25,6 +25,7 @@ import {
   type ModalidadCaja,
 } from "@/lib/caja/configuracionModalidad";
 import { assertDentroDeLimite } from "@/lib/planes/features";
+import { assertSinTransferenciasEnCamino } from "@/lib/stock/transferencias";
 import { avisoNombreDuplicado } from "@/lib/sucursal/nombreDuplicado";
 import { MENSAJE_DEPOSITO_NO_SE_DESACTIVA } from "@/lib/proveedor/depositoEnUso";
 import {
@@ -286,6 +287,10 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
             );
           }
         }
+
+        if (desactivandoAhora) {
+          await assertSinTransferenciasEnCamino(tx, BigInt(tenantId), sucursalId);
+        }
       }
 
       // Si se marca como principal, quitar el flag de las demás
@@ -415,6 +420,7 @@ export async function DELETE(req: NextRequest, { params }: RouteParams) {
           "No se puede eliminar una sucursal con la caja abierta. Cerrala y volvé a intentar.",
         );
       }
+      await assertSinTransferenciasEnCamino(tx, BigInt(tenantId), sucursalId);
 
       await tx.sucursal.update({
         where: { Id: sucursalId, TenantId: BigInt(tenantId) },

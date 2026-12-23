@@ -17,6 +17,8 @@ vi.mock("@/lib/db/lock", () => ({
   }),
 }));
 const tx = vi.hoisted(() => ({
+  // SPEC-STOCK-001 D13: transferencias en camino de la sucursal
+  transferenciaStock: { count: vi.fn(async (_: unknown) => 0) },
   sucursal: { update: vi.fn() },
   caja: {
     count: vi.fn(),
@@ -468,7 +470,7 @@ describe("DELETE /api/sucursales?Id=", () => {
 
   it("toma caja-config y después la caja de la sucursal, antes de controlar", async () => {
     await baja();
-    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2"]);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "transferencias:1:2"]);
   });
 
   it("sin caja abierta da de baja lógica filtrando por comercio", async () => {
@@ -678,7 +680,18 @@ describe("DELETE /api/sucursales?Id= — orden y límites (T5B)", () => {
 
   it("orden: locks, control de cajas y recién después la baja", async () => {
     await baja();
-    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "update"]);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "transferencias:1:2", "update"]);
+  });
+
+  it("STOCK-001 D13: con transferencias en camino no se da de baja", async () => {
+    tx.transferenciaStock.count.mockResolvedValueOnce(1);
+    const res = await baja();
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe("Tiene transferencias en camino: recibilas o anulalas antes");
+    expect(tx.transferenciaStock.count).toHaveBeenLastCalledWith({
+      where: { TenantId: 1n, Estado: "ENVIADA", OR: [{ SucursalOrigenId: 2n }, { SucursalDestinoId: 2n }] },
+    });
+    expect(tx.sucursal.update).not.toHaveBeenCalled();
   });
 
   it("con 409 el código es CONFLICT, los locks ya estaban tomados y no se escribe", async () => {
@@ -711,7 +724,7 @@ describe("DELETE /api/sucursales?Id= — orden y límites (T5B)", () => {
   it("acepta el parámetro en minúscula (?id=)", async () => {
     const res = await baja("?id=2");
     expect(res.status).toBe(200);
-    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "update"]);
+    expect(ordenLocks).toEqual(["caja-config:1", "caja:1:2", "count", "transferencias:1:2", "update"]);
   });
 
   it("sin Id responde 400 y no consulta nada", async () => {

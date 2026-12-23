@@ -134,7 +134,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | 22 | 22 · [autoventa](autoventa/spec.md) | Vender desde la carga y alta rápida de clientes. | Paso 21 | ⚪ |
 | 23 | 24 · [calle-sin-conexion](calle-sin-conexion/spec.md) | Trabajo sin señal. **Hito:** el día completo del ejemplo 7. | Paso 22 | ⚪ |
 | **Cuando haga falta** | | | | |
-| — | 21 · [transferencias-stock](transferencias-stock/spec.md) | Transferencias entre sucursales. No depende de nadie: entra cuando un comercio la necesite. | — | ⚪ [plan](transferencias-stock/plan.md) y [tareas](transferencias-stock/task.md) aprobados el 23/12/2026 |
+| — | 21 · [transferencias-stock](transferencias-stock/spec.md) | Transferencias entre sucursales. No depende de nadie: entra cuando un comercio la necesite. | — | ✅ Cerrada el 23/12/2026 ([plan](transferencias-stock/plan.md) y [tareas](transferencias-stock/task.md)) |
 | — | 4 · [percepciones-venta](percepciones-venta/spec.md) y 5 · [percepciones-compras-reporte](percepciones-compras-reporte/spec.md) | **Pospuestas** (decisión del usuario, 06/12/2026; `FISC-3`). Se retoman con el contador (V1 a V10 y V1 a V4) y después se suman a las specs 9 y 12. | El usuario | ⏸️ |
 
 En la última columna: ⚪ sin escribir · 🟡 plan o tareas para aprobar · 🔵 en implementación · 🟢 implementada.

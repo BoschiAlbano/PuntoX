@@ -23,7 +23,7 @@ Gestionar roles con permisos, crear empleados/usuarios, asignarles roles y verif
 - [x] **10.5** Editar el rol → agregar permiso adicional → guardar → verificar
 - [x] **10.6** Intentar crear rol sin nombre → validación visible
 - [x] **10.17** (SPEC-FISC-003 T02) El formulario de rol ofrece los módulos **Comprobantes**, **Facturación** y **Supervisión fiscal**, cada uno con su ayuda y los niveles Página / Leer / Escribir; marcar la fila "Comprobantes" activa sus tres niveles sin tocar "Supervisión fiscal". No guarda el rol
-- [x] **10.18** (SPEC-PROV-002 T08) El editor de roles de la tienda E2E ofrece exactamente los 16 módulos de siempre y ninguno de proveedor (sin checkbox "Proveedor" ni texto "Perfil comercial"). No guarda el rol
+- [x] **10.18** (SPEC-PROV-002 T08) El editor de roles de la tienda E2E ofrece exactamente sus 18 módulos (17 comunes, con "Transferencias de stock" de SPEC-STOCK-001, y "Marketplace") y ninguno de proveedor (sin checkbox "Proveedor" ni texto "Perfil comercial"). No guarda el rol
 
 ### Usuarios/Empleados (`/empleados` → tab "Usuarios")
 

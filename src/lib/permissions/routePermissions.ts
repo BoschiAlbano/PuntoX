@@ -36,6 +36,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/configuracion": "configuracion:page",
   "/empleados": "empleados:page",
   "/sucursales": "sucursales:page",
+  // Transferencias de stock (SPEC-STOCK-001 D11): gana a `/sucursales` por ser más específica.
+  "/sucursales/transferencias": "transferencias:page",
   "/reportes": "reportes:page",
   "/auditoria": "auditoria:page",
 };
@@ -59,6 +61,7 @@ export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "configuracion:page": "Configuración",
   "empleados:page": "Empleados",
   "sucursales:page": "Sucursales",
+  "transferencias:page": "Transferencias",
   "reportes:page": "Reportes",
   "auditoria:page": "Auditoría",
 };

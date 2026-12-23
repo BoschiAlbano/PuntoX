@@ -41,8 +41,8 @@ describe("permisos por tipo de comercio", () => {
       d.module !== "marketplace",
   ) as DefinicionPermiso[];
 
-  it("los 16 módulos de siempre no declaran `tipos` (sirven a los dos)", () => {
-    expect(COMUNES).toHaveLength(16);
+  it("los 17 módulos de siempre no declaran `tipos` (sirven a los dos)", () => {
+    expect(COMUNES).toHaveLength(17);
     for (const definicion of COMUNES) {
       expect(definicion.tipos).toBeUndefined();
     }
@@ -144,11 +144,11 @@ describe("permisos por tipo de comercio", () => {
     );
   });
 
-  it("R8: la tienda obtiene los 16 módulos de siempre, en el mismo orden, más marketplace", () => {
+  it("R8: la tienda obtiene los 17 módulos de siempre, en el mismo orden, más marketplace", () => {
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
     expect(modulos).toEqual([...COMUNES.map((m) => m.module), "marketplace"]);
     const claves = clavesDeTipo("TIENDA");
-    expect(claves).toHaveLength(48);
+    expect(claves).toHaveLength(51);
     expect(claves).not.toContain("vinculos:page");
     expect(claves).not.toContain("vinculos:get");
     expect(claves).not.toContain("vinculos:set");
@@ -167,7 +167,7 @@ describe("permisos por tipo de comercio", () => {
     expect(claves).toEqual(expect.arrayContaining(["marketplace:page", "marketplace:get", "marketplace:set"]));
   });
 
-  it("el proveedor obtiene los 16 módulos de siempre más vinculos, publicaciones, pedidos_b2b, entregas y reparto, y nada de marketplace", () => {
+  it("el proveedor obtiene los 17 módulos de siempre más vinculos, publicaciones, pedidos_b2b, entregas y reparto, y nada de marketplace", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
     expect(modulos).toEqual([
       ...COMUNES.map((m) => m.module),
@@ -177,9 +177,9 @@ describe("permisos por tipo de comercio", () => {
       "entregas",
       "reparto",
     ]);
-    expect(modulos).toHaveLength(21);
+    expect(modulos).toHaveLength(22);
     const claves = clavesDeTipo("PROVEEDOR");
-    expect(claves).toHaveLength(60);
+    expect(claves).toHaveLength(63);
     expect(claves).toEqual(
       expect.arrayContaining([
         "entregas:page",

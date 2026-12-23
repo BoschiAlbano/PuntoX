@@ -33,6 +33,10 @@ Gestionar sucursales del tenant: crear, editar, buscar y eliminar. Verificar la 
 - [x] **11.9** Selector de sucursal del sidebar → cambiar a `"Sucursal E2E Editada <marca>"` → la página se recarga con la nueva sucursal activa
 - [x] **11.10** Volver a `"Casa Central"` como sucursal activa
 
+### Transferencia de stock (SPEC-STOCK-001)
+
+- [x] **11.13** Desde Casa Central, enviar 3 unidades de "Producto E2E Dos" a la sucursal de prueba → no deja desactivar el destino → cambiar de sucursal, recibir 2 ("Con diferencias") y volver → el stock de las dos queda como corresponde. Corre antes de 11.11 y al final repone el stock de Casa Central. Necesita la Fase 8 (crea el artículo)
+
 ### Cleanup
 
 - [x] **11.11** Desactivar (botón de la columna Acciones; no hay "Eliminar") la sucursal de prueba → desaparece de la lista
@@ -61,8 +65,8 @@ npx playwright test e2e/journey/10-sucursales.spec.ts --project=chromium --worke
 ## Estado
 
 - **Implementación:** ✅ Completada (30/11/2026)
-- **Tests escritos:** 11, más una limpieza al principio
-- **Tests pasando:** 11 / 11 (Chromium, 01/12/2026)
+- **Tests escritos:** 11, más una limpieza al principio (el 11.13, de SPEC-STOCK-001, se sumó el 23/12/2026)
+- **Tests pasando:** 12 / 12 (Chromium, 23/12/2026)
 
 ## Notas
 

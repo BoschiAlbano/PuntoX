@@ -992,7 +992,7 @@ export async function DELETE(req: NextRequest) {
             where: { Id: Number(Id), TenantId: BigInt(tenantId) },
           });
         });
-      }, "No se puede eliminar definitivamente: el producto tiene ventas, bajas de stock o integra un combo.");
+      }, "No se puede eliminar definitivamente: el producto tiene ventas, bajas de stock, transferencias o integra un combo.");
 
       return NextResponse.json(
         { success: true, Id: Number(Id) },
