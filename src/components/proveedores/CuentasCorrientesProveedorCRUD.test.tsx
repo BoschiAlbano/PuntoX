@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import CuentasCorrientesProveedorCRUD from "./CuentasCorrientesProveedorCRUD";
+import { mediosDePrueba } from "@/test/mediosPago";
 import type { MovimientoCtaCteProveedor } from "@/hooks/useCtaCteProveedor";
 
 const { movimientos } = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () =>
     new URLSearchParams("proveedorId=31&nombre=Distribuidora%20Norte%20S.R.L.&cuit=30712345678"),
 }));
+vi.mock("@/hooks/useMediosPago", () => ({ useMediosPago: () => mediosDePrueba() }));
 vi.mock("@/hooks/useCtaCteProveedor", () => ({
   useCtaCteProveedor: () => ({
     useBuscarProveedores: () => ({ data: [], refetch: vi.fn(), isLoading: false }),

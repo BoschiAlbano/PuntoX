@@ -102,6 +102,8 @@ pnpm test:e2e -- e2e/journey/06-caja.spec.ts --project=chromium
 - **Tests escritos:** 26 (11 de la fase original + 15 del bloque "Caja por usuario", con el 7.24b de SPEC-FISC-003; varias tareas van juntas)
 - **Tests pasando:** 26 / 26 (Chromium, un worker, ~9,8 min, 14/12/2026, con SPEC-FISC-003 integrada). Después la Fase 8 pasa 7 / 7: la vuelta de modalidad deja la caja abierta.
 
+Medios de pago (SPEC-PAGO-001, 23/12/2026): el **7.10b** carga un gasto con tarjeta de crédito en 3 cuotas, comprueba que pida crédito o débito y que editarlo conserve el detalle.
+
 Notas: si "Ingreso manual de caja inicial" está desactivado, la apertura es
 con $0 (7.3/7.5 se adaptan). En el cierre, el efectivo contado es obligatorio
 (0 es válido): "Confirmar Cierre" queda deshabilitado con el campo vacío.

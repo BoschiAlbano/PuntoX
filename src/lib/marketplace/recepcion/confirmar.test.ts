@@ -105,6 +105,7 @@ function crearTx() {
     detalleComprobante: { create: escribe("detalleComprobante.create", {}) },
     articuloStock: { upsert: escribe("stock.upsert", {}) },
     precioLista: { updateMany: escribe("precioLista.updateMany", {}), update: escribe("precioLista.update", {}) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: escribe("formaPago.create", {}) },
     caja: { updateMany: escribe("caja.updateMany", { count: 1 }), count: vi.fn(async () => 1) },
     detalleCaja: {

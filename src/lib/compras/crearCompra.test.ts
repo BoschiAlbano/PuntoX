@@ -141,6 +141,7 @@ function crearTx() {
       updateMany: escritura("precioLista.updateMany"),
       update: escritura("precioLista.update"),
     },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: escritura("formaPago.create") },
     caja: { updateMany: escritura("caja.updateMany", { count: 1 }), count: vi.fn(async () => 1) },
     detalleCaja: {
@@ -869,7 +870,7 @@ describe("crearCompra — la caja se resuelve y se bloquea DENTRO de la transacc
 describe("crearCompra — totales de caja y DetalleCaja por pago (CAJA-001 T01)", () => {
   const mixto = [
     { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
-    { tipoPago: TIPO_PAGO.TARJETA, monto: 250 },
+    { tipoPago: TIPO_PAGO.TARJETA, monto: 250, tipoTarjeta: "CREDITO" },
     { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 350 },
   ];
 
@@ -890,7 +891,7 @@ describe("crearCompra — totales de caja y DetalleCaja por pago (CAJA-001 T01)"
     ["transferencia", TIPO_PAGO.TRANSFERENCIA, "TotalSalidaTransf"],
   ])("el pago en %s suma al acumulador %s", async (_n, tipoPago, campo) => {
     await crearCompra(
-      parametros({ datos: datosOk({ formasPago: [{ tipoPago, monto: 1000 }] }) }),
+      parametros({ datos: datosOk({ formasPago: [{ tipoPago, monto: 1000, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }] }) }),
     );
 
     expect(llamadas(tx.caja.updateMany as never)).toEqual([
@@ -915,6 +916,7 @@ describe("crearCompra — totales de caja y DetalleCaja por pago (CAJA-001 T01)"
       mixto.map((p) => ({
         ComprobanteId: COMPROBANTE_ID,
         TipoPago: p.tipoPago,
+        ...(p.tipoTarjeta ? { TipoTarjeta: p.tipoTarjeta } : {}),
         Monto: p.monto,
         EstaEliminado: false,
         TenantId: TENANT_ID,
@@ -958,7 +960,7 @@ describe("crearCompra — totales de caja y DetalleCaja por pago (CAJA-001 T01)"
         datos: datosOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 400 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 400, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),
@@ -1086,7 +1088,7 @@ describe("crearCompra — totales de caja y DetalleCaja por pago (CAJA-001 T01)"
   it.each([0, 99, 6, -1])(
     "un tipoPago %i se rechaza con 400 antes de abrir la transacción y sin escribir nada",
     async (tipoPago) => {
-      const datos = { ...datosOk(), formasPago: [{ tipoPago, monto: 1000 }] } as CompraInput;
+      const datos = { ...datosOk(), formasPago: [{ tipoPago, monto: 1000, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }] } as CompraInput;
 
       const e = await rechazo(parametros({ datos }));
 
@@ -1123,7 +1125,7 @@ describe("crearCompra — totales de caja y DetalleCaja por pago (CAJA-001 T01)"
         detalles: [
           { articuloId: 50, codigo: "A", descripcion: "x", cantidad: 1, costoUnitario: 1, subtotal: 1 },
         ],
-        formasPago: [{ tipoPago, monto: 1 }],
+        formasPago: [{ tipoPago, monto: 1, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }],
         fecha: FECHA,
       });
       expect(r.success, String(tipoPago)).toBe(true);
@@ -1198,7 +1200,7 @@ describe("crearCompra — un error dentro de la transacción no deja caja a medi
           datos: datosOk({
             formasPago: [
               { tipoPago: TIPO_PAGO.EFECTIVO, monto: 500 },
-              { tipoPago: TIPO_PAGO.TARJETA, monto: 500 },
+              { tipoPago: TIPO_PAGO.TARJETA, monto: 500, tipoTarjeta: "CREDITO" },
             ],
           }),
         }),
@@ -1223,7 +1225,7 @@ describe("crearCompra — rollback total ante error (CAJA-001 T08)", () => {
         datos: datosOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 500 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 500 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 500, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),
@@ -1312,7 +1314,7 @@ describe("crearCompra — matriz transversal de caja (CAJA-001 T08)", () => {
         datos: datosOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 400 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 400, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),

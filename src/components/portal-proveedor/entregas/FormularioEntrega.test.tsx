@@ -353,3 +353,15 @@ describe("FormularioEntregaModal", () => {
     });
   });
 });
+
+describe("medios deshabilitados (SPEC-PAGO-001)", () => {
+  it("no los ofrece ni cuenta su importe", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respuesta({ habilitados: [5], porDefecto: { venta: 5, compra: 5 }, tarjetas: [], plataformas: [] })));
+    renderForm();
+    await waitFor(() => expect(screen.queryByLabelText("Efectivo")).not.toBeInTheDocument());
+    expect(screen.queryByLabelText("Cheque")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Transferencia")).toHaveValue("");
+    expect(screen.getByText(/Total cobrado/)).toHaveTextContent("$0");
+    vi.unstubAllGlobals();
+  });
+});

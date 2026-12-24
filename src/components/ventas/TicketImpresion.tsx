@@ -1,6 +1,6 @@
 "use client";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
-import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { textoMedio, textoMedioDeLinea } from "@/lib/pagos/medios";
 import React, { forwardRef, useMemo } from "react";
 import { QRCodeSVG } from "qrcode.react";
 // Solo el tipo: el módulo usa Prisma y no puede entrar en el bundle del cliente
@@ -50,6 +50,24 @@ export const normalizeFormaPago = (formaPago: any = {}) => ({
   ),
   monto: Number(formaPago.monto ?? formaPago.Monto ?? 0),
 });
+
+/** "Tarjeta de crédito"; en los pagos anteriores, "Tarjeta" a secas. */
+const medioDelTicket = (p: { tipoPago: number; tipoTarjeta?: string | null }) =>
+  p.tipoTarjeta ? textoMedioDeLinea(p) : textoMedio(p.tipoPago);
+
+/** "Visa · 3 cuotas · Payway", o vacío. */
+const detalleDelTicket = (p: {
+  tarjeta?: string | null;
+  cantidadCuotas?: number | null;
+  plataforma?: string | null;
+}) =>
+  [
+    p.tarjeta,
+    p.cantidadCuotas ? `${p.cantidadCuotas} ${p.cantidadCuotas === 1 ? "cuota" : "cuotas"}` : null,
+    p.plataforma,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 // ════════════════════════════════════════════════════════════════════════
 //  Helpers de texto — réplica del TicketPrinter de C#
@@ -122,13 +140,6 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
     const { configuracion } = useConfiguracion({
       enableConfiguracion: true,
     });
-
-    const getNombrePago = (tipo: number) => {
-      const entry = Object.entries(TIPO_PAGO).find(
-        ([, value]) => value === tipo,
-      );
-      return entry ? entry[0] : "OTRO";
-    };
 
     const calculatedData = useMemo(() => {
       if (!datosVenta) return null;
@@ -312,16 +323,9 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
       push(addLine("Pagos"));
       datosVenta.formasPago.forEach((p: any) => {
         const normalizedPayment = normalizeFormaPago(p);
-        push(
-          addCenter(
-            (() => {
-              const s = getNombrePago(normalizedPayment.tipoPago).toLowerCase();
-              return s.charAt(0).toUpperCase() + s.slice(1);
-            })() +
-              ": " +
-              fmt(normalizedPayment.monto),
-          ),
-        );
+        push(addCenter(`${medioDelTicket(normalizedPayment)}: ${fmt(normalizedPayment.monto)}`));
+        const detalle = detalleDelTicket(normalizedPayment);
+        if (detalle) push(addCenter(truncate(detalle)));
       });
 
       push(addSeparator());

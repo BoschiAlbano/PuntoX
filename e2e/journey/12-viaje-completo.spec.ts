@@ -584,8 +584,8 @@ test.describe.serial("Fase 13 — Viaje completo", () => {
     await expect(renglon).toContainText("3.000,00");
     // Cobrada en efectivo
     await expect(page.getByText("Formas de pago recibidas")).toBeVisible();
-    await expect(page.getByText("EFECTIVO", { exact: true })).toBeVisible();
-    await expect(page.getByText("TARJETA", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Efectivo", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/^Tarjeta (de|\()/)).toHaveCount(0);
   });
 
   test("después de la venta: aparece en los movimientos de la caja", async () => {

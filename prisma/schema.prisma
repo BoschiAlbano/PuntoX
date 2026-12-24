@@ -207,6 +207,7 @@ model Tenant {
   SesionesActivas           SesionActiva[]
   Sucursales                Sucursal[]
   Tarjetas                  Tarjeta[]
+  PlataformaPago            PlataformaPago[]
   Plan                      PlanSaaS                    @relation(fields: [PlanId], references: [Id])
   TokensCsrf                TokenCsrf[]
   Unidades                  UnidadMedida[]
@@ -953,6 +954,8 @@ model Configuracion {
   RecordarSesion30Dias                   Boolean       @default(true)
   /// Modalidad de caja predeterminada del comercio (cada sucursal puede tener la propia)
   ModalidadCajaPredeterminada            ModalidadCaja @default(TURNO_UNICO)
+  /// Medios de pago que acepta el comercio en operaciones nuevas (TIPO_PAGO 1 a 5)
+  MediosPagoHabilitados                  Int[]         @default([1, 2, 3, 4, 5])
   CondicionIva                           CondicionIva? @relation(fields: [CondicionIvaId], references: [Id], onUpdate: NoAction)
   Localidad                              Localidad?    @relation(fields: [LocalidadId], references: [Id], onUpdate: NoAction)
   Tenant                                 Tenant        @relation(fields: [TenantId], references: [Id])
@@ -1125,9 +1128,16 @@ model FormaPago {
   EstaEliminado     Boolean
   /// Tenant dueÃ±o de esta forma de pago
   TenantId          BigInt
+  /// Crédito o débito, solo con tarjeta. Vacío en los pagos anteriores (SPEC-PAGO-001)
+  TipoTarjeta       TipoTarjeta?
+  /// Plataforma con la que se procesó, solo con tarjeta o transferencia
+  PlataformaPagoId  BigInt?
+  /// Nombre de la plataforma al registrar el pago: no cambia si después se renombra
+  PlataformaNombre  String?            @db.VarChar(80)
   Comprobante       Comprobante?       @relation(fields: [ComprobanteId], references: [Id], onUpdate: NoAction)
   Gasto             Gasto?             @relation(fields: [GastoId], references: [Id], onUpdate: NoAction)
   Tenant            Tenant             @relation(fields: [TenantId], references: [Id])
+  PlataformaPago    PlataformaPago?    @relation(fields: [PlataformaPagoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   FormaPago_Cheque  FormaPago_Cheque?
   FormaPago_CtaCte  FormaPago_CtaCte?
   FormaPago_Tarjeta FormaPago_Tarjeta?
@@ -1135,6 +1145,7 @@ model FormaPago {
   @@index([TenantId])
   @@index([ComprobanteId])
   @@index([GastoId])
+  @@index([PlataformaPagoId])
 }
 
 /// AsociaciÃ³n de forma de pago con un cheque concreto.
@@ -1165,12 +1176,13 @@ model FormaPago_CtaCte {
 model FormaPago_Tarjeta {
   Id             BigInt    @id
   /// Hereda TenantId desde FormaPago (Id es PK y FK)
-  TarjetaId      BigInt
-  NumeroTarjeta  String    @db.VarChar(100)
-  CuponPago      String    @db.VarChar(100)
-  CantidadCuotas Int
+  TarjetaId      BigInt?
+  /// No se escribe más: nunca guardar números de tarjeta (SEC-TARJETA-01)
+  NumeroTarjeta  String?   @db.VarChar(100)
+  CuponPago      String?   @db.VarChar(100)
+  CantidadCuotas Int?
   FormaPago      FormaPago @relation(fields: [Id], references: [Id], onUpdate: NoAction)
-  Tarjeta        Tarjeta   @relation(fields: [TarjetaId], references: [Id], onUpdate: NoAction)
+  Tarjeta        Tarjeta?  @relation(fields: [TarjetaId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([Id])
   @@index([TarjetaId])
@@ -1482,6 +1494,27 @@ model Tarjeta {
   TenantId          BigInt
   FormaPago_Tarjeta FormaPago_Tarjeta[]
   Tenant            Tenant              @relation(fields: [TenantId], references: [Id])
+
+  @@index([TenantId])
+}
+
+/// Crédito o débito de un pago con tarjeta.
+enum TipoTarjeta {
+  CREDITO
+  DEBITO
+}
+
+/// Plataforma de cobro que carga cada comercio (Mercado Pago, Payway). Es una
+/// anotación manual: no implica integración ni acreditación (SPEC-PAGO-001).
+/// La migración suma un índice único parcial: el nombre no se repite entre las activas.
+model PlataformaPago {
+  Id            BigInt      @id @default(autoincrement())
+  TenantId      BigInt
+  Nombre        String      @db.VarChar(80)
+  Descripcion   String?     @db.VarChar(250)
+  EstaEliminado Boolean     @default(false)
+  Tenant        Tenant      @relation(fields: [TenantId], references: [Id])
+  FormaPago     FormaPago[]
 
   @@index([TenantId])
 }

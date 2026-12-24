@@ -1634,7 +1634,7 @@ describe("crearVenta — venta diferida con lock de sucursal (CAJA-001 T07)", ()
 describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
   const mixto = [
     { tipoPago: TIPO_PAGO.EFECTIVO, monto: 120 },
-    { tipoPago: TIPO_PAGO.TARJETA, monto: 50 },
+    { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" },
     { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 30 },
   ];
 
@@ -1656,7 +1656,7 @@ describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
         datos: datosOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 50 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),
@@ -1677,7 +1677,7 @@ describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
         datos: datosOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 99.995 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 99.995, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),
@@ -1693,7 +1693,7 @@ describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
           descuento: 20,
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 80 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 80, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),

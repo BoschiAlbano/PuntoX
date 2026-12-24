@@ -27,6 +27,7 @@ const tx = vi.hoisted(() => ({
   caja: { updateMany: vi.fn(), count: vi.fn() },
   articulo: { findMany: vi.fn() },
   detalleComprobante: { create: vi.fn() },
+  configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
   formaPago: { create: vi.fn() },
   formaPago_CtaCte: { create: vi.fn() },
   persona_Cliente: { findFirst: vi.fn() },

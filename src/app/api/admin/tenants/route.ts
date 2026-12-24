@@ -681,6 +681,11 @@ export async function DELETE(req: NextRequest) {
         where: { TenantId: tenantId },
       });
 
+      // 35b. Eliminar plataformas de pago (los pagos que las usan ya se borraron)
+      await tx.plataformaPago.deleteMany({
+        where: { TenantId: tenantId },
+      });
+
       // 36. Eliminar unidades de medida
       await tx.unidadMedida.deleteMany({
         where: { TenantId: tenantId },

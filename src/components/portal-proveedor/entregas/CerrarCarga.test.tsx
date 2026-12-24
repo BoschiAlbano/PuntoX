@@ -260,3 +260,18 @@ describe("CerrarCarga", () => {
     expect(screen.getByRole("button", { name: "Confirmar la parada 1" })).toBeDisabled();
   });
 });
+
+describe("medios deshabilitados (SPEC-PAGO-001)", () => {
+  it("sin Efectivo, la fila arranca en 'No cobrado' y ofrece solo los habilitados", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respuesta({ habilitados: [5], porDefecto: { venta: 5, compra: 5 }, tarjetas: [], plataformas: [] })));
+    renderCierre([parada(1)]);
+    const cobro = () => screen.getByRole("button", { name: /cobro de la parada 1/i });
+    await waitFor(() => expect(cobro()).toHaveTextContent("No cobrado"));
+    await userEvent.setup().click(cobro());
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "No cobrado",
+      expect.stringContaining("Transferencia"),
+    ]);
+    vi.unstubAllGlobals();
+  });
+});

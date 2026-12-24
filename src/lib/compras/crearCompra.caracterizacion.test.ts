@@ -52,6 +52,7 @@ function crearTx() {
     articuloStock: { upsert: vi.fn(async () => ({})) },
     articulo: { update: vi.fn(async () => ({})) },
     precioLista: { updateMany: vi.fn(async () => ({})), update: vi.fn(async () => ({})) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn(async () => ({})) },
     caja: { updateMany: vi.fn(async () => ({ count: 1 })), count: vi.fn(async () => 1) },
     detalleCaja: {

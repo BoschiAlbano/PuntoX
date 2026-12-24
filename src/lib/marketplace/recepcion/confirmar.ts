@@ -27,6 +27,7 @@ import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { crearCompra, type DatosCompraParams } from "@/lib/compras/crearCompra";
 import { crearNotaCreditoProveedor } from "@/lib/compras/notaCreditoProveedor";
 import { createError } from "@/lib/errors/types";
+import type { LineaPago } from "@/lib/pagos/medios";
 import { resolverProveedorLocal } from "@/lib/vinculos/proveedorLocal";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 import { repartirTotal, unidadesQueEntran, type MotivoRecepcion } from "./calculos";
@@ -48,7 +49,7 @@ import {
   type RenglonEntrada,
 } from "./comun";
 import { leerFacturaDelPedido } from "./lectura";
-import { observacionNcProveedor } from "./pendientes";
+import { mediosDeLosCobros, observacionNcProveedor } from "./pendientes";
 
 type Db = Prisma.TransactionClient;
 
@@ -63,7 +64,7 @@ export interface ConfirmarRecepcionParams {
   /** Un renglón por cada renglón facturado. Con `soloMarcarRecibido` es opcional. */
   renglones: readonly RenglonEntrada[];
   /** Cómo se paga la compra (D8): tienen que sumar el total de la factura. */
-  formasPago: readonly { tipoPago: number; monto: number }[];
+  formasPago: readonly Pick<LineaPago, "tipoPago" | "monto" | "tipoTarjeta">[];
   /** D19: marca el pedido como recibido sin crear la compra ni mover stock ni caja. */
   soloMarcarRecibido?: boolean;
 }
@@ -183,7 +184,11 @@ function armarDatosCompra(
   return {
     proveedorId,
     fecha: new Date().toISOString(),
-    formasPago: formasPago.map((f) => ({ tipoPago: f.tipoPago, monto: f.monto })),
+    formasPago: formasPago.map((f) => ({
+      tipoPago: f.tipoPago,
+      monto: f.monto,
+      ...(f.tipoTarjeta ? { tipoTarjeta: f.tipoTarjeta } : {}),
+    })),
     detalles: prep.items.map((item, i) => {
       const articulo = prep.articulos.get(item.articuloId as number) as ArticuloTiendaValidado;
       const factor = item.factor as number;
@@ -414,6 +419,9 @@ export async function confirmarRecepcion(params: ConfirmarRecepcionParams): Prom
     empleadoId: BigInt(params.empleadoId),
     sucursalId: BigInt(params.sucursalId),
     datos,
+    operacionPago: "RECEPCION",
+    // El proveedor ya cobró con estos medios: valen aunque la tienda los tenga deshabilitados
+    mediosPermitidos: mediosDeLosCobros(prep.lectura.cobros),
     pedidoB2BId: params.pedidoId,
     observacion: observacionDeLaCompra(prep.factura, proveedor.nombre),
     alConfirmar: async (tx, comprobante) => {

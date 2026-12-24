@@ -13,6 +13,8 @@ const h = vi.hoisted(() => {
     sucursal: { findFirst: vi.fn() },
     reparto: { findFirst: vi.fn() },
     pendienteCaja: { create: vi.fn(), count: vi.fn() },
+    configuracion: { findFirst: vi.fn() },
+    cheque: { count: vi.fn() },
   };
   return {
     tx,
@@ -229,7 +231,7 @@ describe("marcarParada — entregado", () => {
       124630,
       [{ tipoPago: 1, monto: 124630 }],
       77,
-      { facturaImputadaId: 500n },
+      { operacion: "ENTREGA", facturaImputadaId: 500n },
     );
     // El estado del pedido y el aviso a la tienda (D22)
     expect(h.tx.pedidoB2B.updateMany).toHaveBeenCalledWith(
@@ -282,10 +284,10 @@ describe("marcarParada — entregado", () => {
     const [primero, segundo] = h.registrarPago.mock.calls;
     expect(primero[7]).toBe(124630);
     expect(primero[8]).toEqual([{ tipoPago: 1, monto: 124630 }]);
-    expect(primero[10]).toEqual({ facturaImputadaId: 500n });
+    expect(primero[10]).toEqual({ operacion: "ENTREGA", facturaImputadaId: 500n });
     expect(segundo[7]).toBe(5370);
     expect(segundo[8]).toEqual([{ tipoPago: 1, monto: 5370 }]);
-    expect(segundo[10]).toBeUndefined();
+    expect(segundo[10]).toEqual({ operacion: "ENTREGA" });
     expect(r.cobro).toMatchObject({ aplicadoId: 801, aplicado: 124630, excedenteId: 802, excedente: 5370 });
     // CobroId de la parada es el recibo aplicado
     expect(h.tx.paradaReparto.updateMany).toHaveBeenLastCalledWith(
@@ -294,6 +296,7 @@ describe("marcarParada — entregado", () => {
   });
 
   it("un cheque no se divide entre el recibo de la factura y el excedente", async () => {
+    h.tx.cheque.count.mockResolvedValue(1);
     await expect(
       marcarParada({
         ...base,
@@ -302,6 +305,22 @@ describe("marcarParada — entregado", () => {
       }),
     ).rejects.toMatchObject({ statusCode: 400 });
     expect(h.registrarPago).not.toHaveBeenCalled();
+  });
+
+  it("un medio deshabilitado se rechaza sin registrar el cobro ni dejarlo pendiente (SPEC-PAGO-001)", async () => {
+    h.tx.configuracion.findFirst.mockResolvedValue({ MediosPagoHabilitados: [1, 2] });
+    await expect(
+      marcarParada({
+        ...base,
+        resultado: "ENTREGADO",
+        cobro: { monto: 124630, formasPago: [{ tipoPago: 5, monto: 124630 }] },
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: "Transferencia no está habilitado en este comercio",
+    });
+    expect(h.registrarPago).not.toHaveBeenCalled();
+    expect(h.tx.pendienteCaja.create).not.toHaveBeenCalled();
   });
 
   it("contra entrega no cobrado: vence el día de la entrega (R10)", async () => {
@@ -1168,7 +1187,7 @@ describe("entregarEnLocal", () => {
       124630,
       [{ tipoPago: 1, monto: 124630 }],
       77,
-      { facturaImputadaId: 500n },
+      { operacion: "ENTREGA", facturaImputadaId: 500n },
     );
     expect(h.fijarVencimiento).toHaveBeenCalledWith(h.tx, expect.objectContaining({ fecha: "2026-12-03" }));
     // No hay parada ni carga

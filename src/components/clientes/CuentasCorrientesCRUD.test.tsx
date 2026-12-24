@@ -31,6 +31,11 @@ vi.mock("@heroui/react", async () => {
   return { ...actual, addToast: mocks.addToast };
 });
 
+vi.mock("@/hooks/useMediosPago", async () => {
+  const { mediosDePrueba } = await import("@/test/mediosPago");
+  return { useMediosPago: () => mediosDePrueba() };
+});
+
 vi.mock("@/hooks/useCtaCte", () => ({
   useCtaCte: () => ({
     useBuscarClientes: () => ({ data: [], refetch: vi.fn(), isLoading: false }),

@@ -7,8 +7,8 @@ import { describe, it, expect } from "vitest";
 import {
   createComprobanteBaseSchema,
   detalleComprobanteSchema,
-  formaPagoSchema,
 } from "@/lib/services/comprobantes";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 
 const detalleValido = {
   articuloId: 1,
@@ -84,9 +84,9 @@ describe("Comprobantes - createComprobanteBaseSchema", () => {
   });
 });
 
-describe("Comprobantes - formaPagoSchema", () => {
+describe("Comprobantes - línea de pago", () => {
   it("debe rechazar monto negativo", () => {
-    const r = formaPagoSchema.safeParse({ tipoPago: 1, monto: -1 });
+    const r = lineaPagoSchema("VENTA").safeParse({ tipoPago: 1, monto: -1 });
     expect(r.success).toBe(false);
   });
 });

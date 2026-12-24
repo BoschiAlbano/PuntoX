@@ -113,6 +113,16 @@ export type Gasto = {
     Id: number;
     Monto: number;
     TipoPago: number;
+    /** Detalle del pago (SPEC-PAGO-001): se lee con `lineaDeFormaPago`. */
+    TipoTarjeta?: string | null;
+    PlataformaPagoId?: number | null;
+    PlataformaNombre?: string | null;
+    FormaPago_Tarjeta?: {
+      TarjetaId: number | null;
+      CuponPago: string | null;
+      CantidadCuotas: number | null;
+      Tarjeta: { Descripcion: string } | null;
+    } | null;
   }[];
 };
 

@@ -43,6 +43,7 @@ function crearTx() {
       create: vi.fn(async () => ({ Id: COMPROBANTE_ID, Numero: 12 })),
     },
     comprobante_CtaCteProveedor: { create: vi.fn(async () => ({})) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn(async () => ({})) },
     caja: { updateMany: vi.fn(async () => ({ count: 1 })) },
     detalleCaja: {
@@ -271,5 +272,60 @@ describe("registrarPagoProveedor — validaciones", () => {
         params({ monto: 1000.01, formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 1000 }] }),
       ),
     ).resolves.toMatchObject({ Id: COMPROBANTE_ID });
+  });
+});
+
+describe("registrarPagoProveedor — detalle del pago (SPEC-PAGO-001)", () => {
+  it("guarda crédito o débito, la plataforma y el detalle de la tarjeta", async () => {
+    const formaPago_Tarjeta = { create: vi.fn() };
+    Object.assign(tx, {
+      formaPago_Tarjeta,
+      tarjeta: { count: vi.fn(async () => 1) },
+      plataformaPago: { findMany: vi.fn(async () => [{ Id: 4n, Nombre: "Payway" }]) },
+    });
+    tx.formaPago.create.mockResolvedValue({ Id: 300n });
+    const linea = {
+      tipoPago: TIPO_PAGO.TARJETA,
+      monto: 1000,
+      tipoTarjeta: "CREDITO",
+      tarjetaId: 9,
+      cantidadCuotas: 3,
+      cuponPago: "A-12",
+      plataformaPagoId: 4,
+    };
+    await registrarPagoProveedor(params({ formasPago: [linea] }));
+    expect((tx.formaPago.create.mock.calls as any)[0][0].data).toMatchObject({
+      TipoTarjeta: "CREDITO",
+      PlataformaPagoId: 4n,
+      PlataformaNombre: "Payway",
+    });
+    expect(formaPago_Tarjeta.create).toHaveBeenCalledWith({
+      data: { Id: 300n, TarjetaId: 9n, CuponPago: "A-12", CantidadCuotas: 3 },
+    });
+  });
+
+  it("rechaza un cheque elegido y un medio deshabilitado, sin escribir nada", async () => {
+    const cheque = { tipoPago: TIPO_PAGO.CHEQUE, monto: 1000 };
+    await expect(
+      registrarPagoProveedor(params({ formasPago: [{ ...cheque, chequeId: 3 }] })),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    tx.configuracion.findFirst.mockResolvedValue({ MediosPagoHabilitados: [1] });
+    await expect(registrarPagoProveedor(params({ formasPago: [cheque] }))).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    expect(tx.comprobante.create).not.toHaveBeenCalled();
+    expect(tx.caja.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("acepta el medio deshabilitado que ya registró el proveedor", async () => {
+    tx.configuracion.findFirst.mockResolvedValue({ MediosPagoHabilitados: [1] });
+    await registrarPagoProveedor(
+      params({
+        formasPago: [{ tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 1000 }],
+        operacionPago: "PAGO_RECEPCION",
+        mediosPermitidos: [TIPO_PAGO.TRANSFERENCIA],
+      }),
+    );
+    expect(tx.formaPago.create).toHaveBeenCalledTimes(1);
   });
 });

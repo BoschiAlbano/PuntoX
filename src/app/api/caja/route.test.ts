@@ -969,7 +969,9 @@ describe("GET /api/caja?id= - caja con resumen financiero y acceso por sucursal 
     const inc = (vi.mocked(prisma.caja.findFirst).mock.calls[0][0] as any).include;
     expect(inc.DetalleCaja).toEqual({ where: { EstaEliminado: false } });
     expect(inc.Gasto.where).toEqual({ EstaEliminado: false });
-    expect(inc.Gasto.include.FormaPago).toEqual({ where: { EstaEliminado: false } });
+    expect(inc.Gasto.include.FormaPago.where).toEqual({ EstaEliminado: false });
+    // El detalle para editar el gasto, sin el número de tarjeta (SPEC-PAGO-001)
+    expect(JSON.stringify(inc.Gasto.include.FormaPago)).not.toContain("NumeroTarjeta");
     expect(inc.Gasto.orderBy).toEqual({ Fecha: "desc" });
   });
 

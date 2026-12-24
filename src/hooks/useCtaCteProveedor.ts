@@ -1,3 +1,4 @@
+import type { LineaPago } from "@/lib/pagos/medios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 
@@ -24,10 +25,7 @@ export interface MovimientoCtaCteProveedor {
 export interface PagoCtaCteProveedorInput {
   proveedorId: number;
   monto: number;
-  formasPago: {
-    tipoPago: number;
-    monto: number;
-  }[];
+  formasPago: LineaPago[];
 }
 
 export function useCtaCteProveedor() {

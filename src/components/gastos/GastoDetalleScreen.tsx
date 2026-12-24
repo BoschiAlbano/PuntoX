@@ -24,7 +24,7 @@ import {
   TrendingDown,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { TIPO_PAGO_LABELS } from "@/lib/constants/comprobantes";
+import { lineaDeFormaPago, textoLineaPago } from "@/lib/pagos/medios";
 import { useUserStore } from "@/store/useUserStore";
 
 function formatMoney(val: number) {
@@ -243,8 +243,8 @@ export default function GastoDetalleScreen({ id }: { id: number }) {
                   {(gasto.FormaPago || []).map((p: any) => (
                     <TableRow key={p.Id}>
                       <TableCell>
-                        <Chip size="sm" variant="flat" className="text-xs">
-                          {TIPO_PAGO_LABELS[p.TipoPago] || "Desconocido"}
+                        <Chip size="sm" variant="flat" className="h-auto min-h-6 max-w-full whitespace-normal text-xs">
+                          {textoLineaPago(lineaDeFormaPago(p))}
                         </Chip>
                       </TableCell>
                       <TableCell className="text-right font-semibold">

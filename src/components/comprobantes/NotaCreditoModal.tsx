@@ -15,6 +15,7 @@ import {
   RadioGroup,
   addToast,
 } from "@heroui/react";
+import { BotonesSubtipo } from "@/components/pagos/DetallePago";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
@@ -24,6 +25,7 @@ import {
   TIPO_PAGO,
   TIPO_COMPROBANTE_VENTA_LABELS,
 } from "@/lib/constants/comprobantes";
+import type { TipoTarjetaPago } from "@/lib/pagos/medios";
 import {
   calcularNotaCredito,
   type LineaFactura,
@@ -93,6 +95,8 @@ export default function NotaCreditoModal({
   // Sin tocar un renglón, se acredita todo lo disponible
   const [editadas, setEditadas] = useState<Record<number, string>>({});
   const [tipoPago, setTipoPago] = useState<number>(formaInicial);
+  const [tipoTarjeta, setTipoTarjeta] = useState<TipoTarjetaPago | null>(null);
+  const conTarjeta = tipoPago === TIPO_PAGO.TARJETA;
 
   const textoDe = (id: number) => editadas[id] ?? String(disponibles[id] ?? 0);
   const items = lineas
@@ -116,10 +120,12 @@ export default function NotaCreditoModal({
   const limpiar = () => {
     setEditadas({});
     setTipoPago(formaInicial);
+    setTipoTarjeta(null);
   };
 
   const emitir = useMutation({
     mutationFn: async () => {
+      const tarjeta = conTarjeta ? { tipoTarjeta } : {};
       const res = await fetch(
         esDevolucion
           ? "/api/comprobantes/devolucion"
@@ -129,8 +135,8 @@ export default function NotaCreditoModal({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
             esDevolucion
-              ? { comprobanteId: factura.id, items, tipoPago }
-              : { facturaId: factura.id, items, tipoPago },
+              ? { comprobanteId: factura.id, items, tipoPago, ...tarjeta }
+              : { facturaId: factura.id, items, tipoPago, ...tarjeta },
           ),
         },
       );
@@ -293,6 +299,9 @@ export default function NotaCreditoModal({
             <Radio value={String(TIPO_PAGO.TRANSFERENCIA)}>Transferencia</Radio>
             <Radio value={String(TIPO_PAGO.TARJETA)}>Tarjeta</Radio>
           </RadioGroup>
+          {conTarjeta && (
+            <BotonesSubtipo valor={tipoTarjeta} onCambio={setTipoTarjeta} isDisabled={emitir.isPending} />
+          )}
         </ModalBody>
         <ModalFooter>
           <Button variant="flat" onPress={cerrar} isDisabled={emitir.isPending}>
@@ -302,7 +311,7 @@ export default function NotaCreditoModal({
             color="primary"
             className="font-semibold"
             onPress={() => emitir.mutate()}
-            isDisabled={total === null}
+            isDisabled={total === null || (conTarjeta && !tipoTarjeta)}
             isLoading={emitir.isPending}
           >
             Emitir {total !== null ? formatCurrency(total) : ""}

@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
       comprobanteOrigenId: BigInt(datos.facturaId),
       renglones: datos.items,
       formaDevolucion: datos.tipoPago,
+      tipoTarjeta: datos.tipoTarjeta,
     });
 
     // ARCA va después del commit y sin locks: si falla, la nota queda registrada y el

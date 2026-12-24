@@ -17,6 +17,8 @@ import {
   addToast,
 } from "@heroui/react";
 import { RefreshCcw, CreditCard, Banknote, Wallet } from "lucide-react";
+import { AvisoSinMedios, DetallePago } from "@/components/pagos/DetallePago";
+import { usePagoNuevo } from "@/components/pagos/usePagoNuevo";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import {
   useCtaCte,
@@ -183,6 +185,13 @@ function TarjetasResumen({ resumen }: { resumen: ResumenCtaCte }) {
   );
 }
 
+const ICONO_MEDIO: Record<number, React.ReactNode> = {
+  [TIPO_PAGO.EFECTIVO]: <Banknote size={18} />,
+  [TIPO_PAGO.TARJETA]: <CreditCard size={18} />,
+  [TIPO_PAGO.CHEQUE]: <Wallet size={18} />,
+  [TIPO_PAGO.TRANSFERENCIA]: <RefreshCcw size={18} />,
+};
+
 export default function CuentasCorrientesCRUD() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -256,9 +265,7 @@ export default function CuentasCorrientesCRUD() {
     onOpenChange: onPaymentOpenChange,
   } = useDisclosure();
   const [amount, setAmount] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<string>(
-    String(TIPO_PAGO.EFECTIVO),
-  );
+  const nuevo = usePagoNuevo({ operacion: "COBRO_CTA_CTE" });
   // Factura a la que se aplica el cobro (D8); SIN_FACTURA = a lo más viejo
   const [facturaElegida, setFacturaElegida] = useState<string>(SIN_FACTURA);
 
@@ -299,7 +306,7 @@ export default function CuentasCorrientesCRUD() {
 
   const handleNewPago = () => {
     setAmount("");
-    setPaymentMethod(String(TIPO_PAGO.EFECTIVO));
+    nuevo.elegir(null);
     setFacturaElegida(SIN_FACTURA);
     onPaymentOpen();
   };
@@ -317,16 +324,17 @@ export default function CuentasCorrientesCRUD() {
       return;
     }
 
+    const { linea, error: falta } = nuevo.armar(montoNumber);
+    if (!linea) {
+      addToast({ title: "Atención", description: falta, color: "warning" });
+      return;
+    }
+
     try {
       await registrarPago({
         clienteId: selectedClient.Id,
         monto: montoNumber,
-        formasPago: [
-          {
-            tipoPago: Number(paymentMethod),
-            monto: montoNumber,
-          },
-        ],
+        formasPago: [linea],
         // Solo se manda si se eligió una factura; sin ella, a lo más viejo
         ...(facturaSeleccionada
           ? { facturaImputadaId: facturaSeleccionada.id }
@@ -346,6 +354,7 @@ export default function CuentasCorrientesCRUD() {
         description: error.message || "Error al registrar el pago",
         color: "danger",
       });
+      nuevo.refrescar();
     }
   };
 
@@ -592,36 +601,29 @@ export default function CuentasCorrientesCRUD() {
                       Forma de Pago
                     </label>
                     <Select
-                      selectedKeys={[paymentMethod]}
-                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      aria-label="Forma de pago"
+                      selectedKeys={nuevo.tipo === null ? [] : [String(nuevo.tipo)]}
+                      onChange={(e) => {
+                        if (e.target.value) nuevo.elegir(Number(e.target.value));
+                      }}
                       disallowEmptySelection
                       placeholder="Seleccione forma de pago"
                     >
-                      <SelectItem
-                        key={String(TIPO_PAGO.EFECTIVO)}
-                        startContent={<Banknote size={18} />}
-                      >
-                        Efectivo
-                      </SelectItem>
-                      <SelectItem
-                        key={String(TIPO_PAGO.TARJETA)}
-                        startContent={<CreditCard size={18} />}
-                      >
-                        Tarjeta
-                      </SelectItem>
-                      <SelectItem
-                        key={String(TIPO_PAGO.CHEQUE)}
-                        startContent={<Wallet size={18} />}
-                      >
-                        Cheque
-                      </SelectItem>
-                      <SelectItem
-                        key={String(TIPO_PAGO.TRANSFERENCIA)}
-                        startContent={<RefreshCcw size={18} />}
-                      >
-                        Transferencia
-                      </SelectItem>
+                      {nuevo.opciones.map(({ key, label }) => (
+                        <SelectItem key={key} startContent={ICONO_MEDIO[key]}>
+                          {label}
+                        </SelectItem>
+                      ))}
                     </Select>
+                    {nuevo.opciones.length === 0 && <AvisoSinMedios />}
+                    <DetallePago
+                      key={nuevo.tipo}
+                      tipoPago={nuevo.tipo}
+                      detalle={nuevo.detalle}
+                      onCambio={nuevo.setDetalle}
+                      tarjetas={nuevo.tarjetas}
+                      plataformas={nuevo.plataformas}
+                    />
                   </div>
 
                   {facturasPendientes.length > 0 && (

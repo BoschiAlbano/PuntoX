@@ -18,6 +18,13 @@ vi.mock("@/hooks/useConfiguracion", async () => {
   return { ...actual, useConfiguracion: vi.fn() };
 });
 
+// Los catálogos piden sus datos solos: se prueban en CatalogoPagos.test.tsx
+vi.mock("./CatalogoPagos", () => ({
+  CatalogoPagos: ({ titulo, puedeEditar }: any) => (
+    <div data-testid="catalogo">{`${titulo}: ${puedeEditar ? "edita" : "solo mira"}`}</div>
+  ),
+}));
+
 const estadoUsuario = vi.hoisted(() => ({
   isAdministrador: true,
   isSuperAdmin: false,
@@ -198,5 +205,50 @@ describe("ConfiguracionCaja", () => {
     expect(screen.getByRole("radio", { name: /Caja compartida/ })).toBeDisabled();
     expect(screen.getByRole("radio", { name: /Caja por usuario/ })).toBeDisabled();
     expect(screen.getByText(/solo quien administra la/)).toBeInTheDocument();
+  });
+
+  describe("medios de pago (SPEC-PAGO-001)", () => {
+    const medio = (name: string) => screen.getByRole("switch", { name });
+
+    it("muestra los cinco habilitados y guarda los que quedan", async () => {
+      const { saveConfiguracion } = montar();
+      expect(medio("Cheque")).toBeChecked();
+      expect(screen.queryByRole("button", { name: /Guardar caja/ })).toBeNull();
+      fireEvent.click(medio("Cheque"));
+      fireEvent.click(screen.getByRole("button", { name: /Guardar caja/ }));
+      await waitFor(() => expect(saveConfiguracion).toHaveBeenCalledTimes(1));
+      expect(saveConfiguracion.mock.calls[0][0].mediosPagoHabilitados).toEqual([1, 2, 5, 4]);
+    });
+
+    it("no deja apagar el último", () => {
+      montar({ ...configBase, mediosPagoHabilitados: [1] });
+      expect(medio("Efectivo")).toBeDisabled();
+      expect(medio("Tarjeta")).toBeEnabled();
+      expect(screen.getByText(/al menos un medio habilitado/)).toBeInTheDocument();
+    });
+
+    it("avisa si el medio por defecto queda deshabilitado, y no lo cambia", async () => {
+      const { saveConfiguracion } = montar({ ...configBase, tipoFormaPagoPorDefectoVenta: 2 });
+      fireEvent.click(medio("Tarjeta"));
+      expect(screen.getByText(/Tarjeta es la forma de pago por defecto en ventas/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Guardar caja/ }));
+      await waitFor(() => expect(saveConfiguracion).toHaveBeenCalledTimes(1));
+      expect(saveConfiguracion.mock.calls[0][0].tipoFormaPagoPorDefectoVenta).toBe(2);
+    });
+
+    it("avisa qué implica quedarse sin cuenta corriente", () => {
+      montar();
+      fireEvent.click(medio("Cuenta Corriente"));
+      expect(screen.getByText(/no se puede vender, comprar ni facturar pedidos a cuenta/)).toBeInTheDocument();
+    });
+
+    it("sin permiso para administrar se ve y no se edita", () => {
+      estadoUsuario.isAdministrador = false;
+      estadoUsuario.permissions = ["configuracion:get"];
+      montar();
+      expect(medio("Efectivo")).toBeDisabled();
+      expect(screen.getByText("Tarjetas: solo mira")).toBeInTheDocument();
+      expect(screen.getByText("Plataformas de pago: solo mira")).toBeInTheDocument();
+    });
   });
 });

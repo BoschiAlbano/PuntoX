@@ -428,7 +428,9 @@ describe("NC: cuenta corriente (CTA-2)", () => {
       }) as never,
     );
     for (const tipoPago of [TIPO_PAGO.EFECTIVO, TIPO_PAGO.TRANSFERENCIA, TIPO_PAGO.TARJETA]) {
-      const res = await POST(pedido({ tipoPago }));
+      const res = await POST(
+        pedido({ tipoPago, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }),
+      );
       expect(res.status, String(tipoPago)).toBe(201);
     }
     // sin cuenta corriente, la forma de pago no lleva clienteId

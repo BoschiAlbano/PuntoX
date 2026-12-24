@@ -7,7 +7,9 @@ import {
   ESTADO_FACTURA,
 } from "@/lib/constants/comprobantes";
 import { tomarFotoComprobante } from "@/lib/comprobantes/datosImpresion";
-import { assertReferenciasFinancieras } from "@/lib/tenant/pertenencia";
+import { guardarLineaDePago, validarLineasDePago } from "@/lib/pagos/lineas";
+import type { LineaPago, OperacionPago } from "@/lib/pagos/medios";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 import { createError } from "@/lib/errors/types";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 import {
@@ -39,17 +41,6 @@ export const detalleComprobanteSchema = z.object({
   costo: z.number().nonnegative().optional().default(0),
 });
 
-export const formaPagoSchema = z.object({
-  tipoPago: z.number().int().min(1).max(5),
-  monto: z.number().positive(),
-  tarjetaId: z.number().int().positive().optional(),
-  numeroTarjeta: z.string().optional(),
-  cuponPago: z.string().optional(),
-  cantidadCuotas: z.number().int().positive().optional(),
-  chequeId: z.number().int().positive().optional(),
-  clienteId: z.number().int().positive().optional(),
-});
-
 export const createComprobanteBaseSchema = z
   .object({
     tipoComprobante: z.number().int().min(1).max(7), // Updated range
@@ -57,7 +48,7 @@ export const createComprobanteBaseSchema = z
     fecha: z.string().optional(),
     descuento: z.number().nonnegative().optional().default(0),
     detalles: z.array(detalleComprobanteSchema).min(1),
-    formasPago: z.array(formaPagoSchema).min(0).default([]),
+    formasPago: z.array(lineaPagoSchema("VENTA")).min(0).default([]),
   })
   .refine(
     (data) => {
@@ -244,6 +235,21 @@ export function assertTiposPagoValidos(
   }
 }
 
+/** Reglas de pago que corresponden a cada comprobante (SPEC-PAGO-001). */
+function operacionDePago(tipoComprobante: number): OperacionPago {
+  switch (tipoComprobante) {
+    case TIPO_COMPROBANTE_VENTA.NOTA_CREDITO:
+    case TIPO_COMPROBANTE_VENTA.DEVOLUCION:
+      return "NOTA_CREDITO";
+    case TIPO_COMPROBANTE_VENTA.NOTA_DEBITO:
+      return "NOTA_DEBITO";
+    case TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE:
+      return "COBRO_CTA_CTE";
+    default:
+      return "VENTA";
+  }
+}
+
 /** Campo acumulador de `Caja` según el medio y la dirección del movimiento. */
 function campoAcumuladorCaja(
   tipoPago: number,
@@ -337,14 +343,10 @@ async function createBaseComprobante(
       );
     }
   }
-  await assertReferenciasFinancieras(
+  const formasPago = await validarLineasDePago(tx, data.formasPago, {
     tenantId,
-    {
-      tarjetaIds: data.formasPago.map((fp) => fp.tarjetaId),
-      chequeIds: data.formasPago.map((fp) => fp.chequeId),
-    },
-    tx,
-  );
+    operacion: operacionDePago(data.tipoComprobante),
+  });
 
   // Dirección y acumuladores de caja (Presupuesto y Remito no representan un
   // cobro real: figuran como Movimiento, pero no suman a los totales de caja
@@ -587,28 +589,13 @@ async function createBaseComprobante(
   }
 
   // Create FormasPago
-  for (const formaPago of data.formasPago) {
-    const fp = await tx.formaPago.create({
-      data: {
-        TenantId: tenantId,
-        ComprobanteId: comprobante.Id,
-        TipoPago: formaPago.tipoPago,
-        Monto: formaPago.monto,
-        EstaEliminado: false,
-      },
+  for (const formaPago of formasPago) {
+    const fp = await guardarLineaDePago(tx, formaPago, {
+      tenantId,
+      comprobanteId: comprobante.Id,
     });
 
-    if (formaPago.tipoPago === TIPO_PAGO.TARJETA && formaPago.tarjetaId) {
-      await tx.formaPago_Tarjeta.create({
-        data: {
-          Id: fp.Id,
-          TarjetaId: BigInt(formaPago.tarjetaId),
-          NumeroTarjeta: formaPago.numeroTarjeta || "",
-          CuponPago: formaPago.cuponPago || "",
-          CantidadCuotas: formaPago.cantidadCuotas || 1,
-        },
-      });
-    } else if (formaPago.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
+    if (formaPago.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
       await tx.formaPago_CtaCte.create({
         data: {
           Id: fp.Id,
@@ -1181,9 +1168,16 @@ export async function registrarPagoCuentaCorriente(
   cajaId: bigint,
   clienteId: number,
   monto: number,
-  formasPago: z.infer<typeof formaPagoSchema>[],
+  formasPago: LineaPago[],
   numero: number,
-  opciones?: { facturaImputadaId?: bigint; esperaFactura?: boolean },
+  opciones?: {
+    facturaImputadaId?: bigint;
+    esperaFactura?: boolean;
+    /** Reglas de pago que se aplican; por defecto, las del cobro de cuenta corriente. */
+    operacion?: Extract<OperacionPago, "COBRO_CTA_CTE" | "ENTREGA">;
+    /** Medios que valen aunque estén deshabilitados: el dinero ya se cobró (SPEC-PAGO-001 PD9). */
+    mediosPermitidos?: readonly number[];
+  },
 ) {
   // 0. Validaciones previas a cualquier escritura (R1, R2, CTA-PAY-02)
   // Un cobro se aplica a una factura (D8) o espera la factura de un pedido (D10), no las dos
@@ -1198,14 +1192,11 @@ export async function registrarPagoCuentaCorriente(
       "No se puede cobrar una deuda con cuenta corriente: usá efectivo, tarjeta, cheque o transferencia",
     );
   }
-  await assertReferenciasFinancieras(
+  const lineas = await validarLineasDePago(tx, formasPago, {
     tenantId,
-    {
-      tarjetaIds: formasPago.map((fp) => fp.tarjetaId),
-      chequeIds: formasPago.map((fp) => fp.chequeId),
-    },
-    tx,
-  );
+    operacion: opciones?.operacion ?? "COBRO_CTA_CTE",
+    mediosPermitidos: opciones?.mediosPermitidos,
+  });
 
   // Entradas por medio: se suma por campo, cada línea una sola vez.
   const incrementosCaja: Record<string, number> = {};
@@ -1239,28 +1230,13 @@ export async function registrarPagoCuentaCorriente(
   });
 
   // 2. Crear Formas de Pago
-  for (const fp of formasPago) {
-    const formaPago = await tx.formaPago.create({
-      data: {
-        TenantId: tenantId,
-        ComprobanteId: comprobante.Id,
-        TipoPago: fp.tipoPago,
-        Monto: fp.monto,
-        EstaEliminado: false,
-      },
+  for (const fp of lineas) {
+    const formaPago = await guardarLineaDePago(tx, fp, {
+      tenantId,
+      comprobanteId: comprobante.Id,
     });
 
-    if (fp.tipoPago === TIPO_PAGO.TARJETA && fp.tarjetaId) {
-      await tx.formaPago_Tarjeta.create({
-        data: {
-          Id: formaPago.Id,
-          TarjetaId: BigInt(fp.tarjetaId),
-          NumeroTarjeta: fp.numeroTarjeta || "",
-          CuponPago: fp.cuponPago || "",
-          CantidadCuotas: fp.cantidadCuotas || 1,
-        },
-      });
-    } else if (fp.tipoPago === TIPO_PAGO.CHEQUE && fp.chequeId) {
+    if (fp.tipoPago === TIPO_PAGO.CHEQUE && fp.chequeId) {
       await tx.formaPago_Cheque.create({
         data: {
           Id: formaPago.Id,

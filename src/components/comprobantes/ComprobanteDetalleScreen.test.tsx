@@ -631,3 +631,33 @@ describe("ComprobanteDetalleScreen: Enviar a entregas (SPEC-PROV-008, D13)", () 
     );
   });
 });
+
+describe("detalle del pago (SPEC-PAGO-001, T9)", () => {
+  it("muestra la plataforma con el nombre guardado, y los anteriores sin especificar", async () => {
+    vi.mocked(useConfiguracion).mockReturnValue({ configuracion: {} } as any);
+    vi.mocked(useUserStore).mockReturnValue({
+      isAdministrador: false,
+      isSuperAdmin: false,
+      hasPermission: () => false,
+    } as any);
+    renderPantalla(
+      detalle({
+        FormaPago: [
+          {
+            Id: 1,
+            TipoPago: 2,
+            Monto: "60",
+            TipoTarjeta: "CREDITO",
+            PlataformaPagoId: 4,
+            PlataformaNombre: "Nombre original",
+            FormaPago_Tarjeta: { TarjetaId: null, CuponPago: null, CantidadCuotas: 3, Tarjeta: null },
+          },
+          { Id: 2, TipoPago: 2, Monto: "40" },
+        ],
+      }),
+    );
+    expect(await screen.findByText("Tarjeta de crédito · 3 cuotas · Nombre original")).toBeInTheDocument();
+    expect(screen.getByText("Tarjeta (sin especificar)")).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+});

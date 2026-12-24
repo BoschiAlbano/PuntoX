@@ -53,6 +53,7 @@ function crearTx() {
   return {
     comprobante: { create: vi.fn().mockResolvedValue({ Id: 100n, Numero: 12 }) },
     comprobante_CtaCteProveedor: { create: vi.fn().mockResolvedValue({}) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn().mockResolvedValue({}) },
     caja: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     detalleCaja: {
@@ -916,7 +917,7 @@ describe("POST /api/proveedores/cta-cte — matriz transversal de caja (CAJA-001
       monto: 1000,
       formasPago: [
         { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 400 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 400, tipoTarjeta: "CREDITO" },
       ],
     });
 

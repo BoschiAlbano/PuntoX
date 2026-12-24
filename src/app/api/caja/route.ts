@@ -1,3 +1,4 @@
+import { DETALLE_TARJETA } from "@/lib/pagos/lineas";
 import { NextRequest, NextResponse, after } from "next/server";
 import { enviarEmailCierreCaja } from "@/lib/caja/emailCierre";
 import { z } from "zod";
@@ -301,6 +302,7 @@ export async function GET(req: NextRequest) {
               },
               FormaPago: {
                 where: { EstaEliminado: false },
+                include: { FormaPago_Tarjeta: DETALLE_TARJETA },
               },
             },
             orderBy: { Fecha: "desc" },
@@ -556,6 +558,7 @@ export async function GET(req: NextRequest) {
                   },
                   FormaPago: {
                     where: { EstaEliminado: false },
+                    include: { FormaPago_Tarjeta: DETALLE_TARJETA },
                   },
                 },
                 orderBy: { Fecha: "desc" },

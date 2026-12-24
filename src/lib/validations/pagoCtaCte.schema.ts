@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formaPagoSchema } from "@/lib/services/comprobantes";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 
 /**
  * Body de `POST /api/CtaCteCliente` (cobro de cuenta corriente de un cliente).
@@ -15,7 +15,7 @@ export const pagoCtaCteSchema = z
       .number()
       .positive()
       .max(999_999_999_999, "El monto no puede exceder el límite permitido"),
-    formasPago: z.array(formaPagoSchema).min(1),
+    formasPago: z.array(lineaPagoSchema("COBRO_CTA_CTE", { controlarMedio: false })).min(1),
     facturaImputadaId: z.number().int().positive().optional(),
   })
   .strict();

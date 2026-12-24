@@ -1,3 +1,4 @@
+import { DETALLE_TARJETA } from "@/lib/pagos/lineas";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma"; // Assuming this is the correct path for prisma client
 import { getAuthContext } from "@/lib/auth/getAuthUser";
@@ -307,7 +308,7 @@ export async function GET(req: NextRequest) {
         // Include common relations if detalle is true
         ...(detalle && {
           DetalleComprobante: true,
-          FormaPago: true,
+          FormaPago: { include: { FormaPago_Tarjeta: DETALLE_TARJETA } },
           FacturaElectronica: true,
           Comprobante_Factura: {
             include: {

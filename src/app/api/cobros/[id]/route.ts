@@ -20,19 +20,16 @@ import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
 import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
 import { fechaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
 import { fijarVencimientoPago } from "@/lib/cuentaCorriente";
+import { guardarLineaDePago, validarLineasDePago } from "@/lib/pagos/lineas";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 import {
   respuestaFiscalSinEnvio,
   type CompatArca,
   type RespuestaFiscal,
 } from "@/lib/facturacion/respuestaFiscal";
 
-const formaPagoSchema = z.object({
-  tipoPago: z.number().int().min(1).max(5),
-  monto: z.number().positive(),
-});
-
 const cobrarSchema = z.object({
-  formasPago: z.array(formaPagoSchema).min(1, "Debe ingresar al menos una forma de pago"),
+  formasPago: z.array(lineaPagoSchema("COBRO_DIFERIDO")).min(1, "Debe ingresar al menos una forma de pago"),
   clienteId: z.number().int().positive().optional(), // Solo si se cambia Consumidor Final
   tipoComprobante: z
     .number()
@@ -268,6 +265,12 @@ export async function POST(
       );
       const caja = sesion.caja;
 
+      // 0b. Medios habilitados, tarjetas y plataformas del comercio (SPEC-PAGO-001).
+      const lineas = await validarLineasDePago(tx, formasPago, {
+        tenantId: tenant,
+        operacion: "COBRO_DIFERIDO",
+      });
+
       // 1. Reclamo del cobro. Si dos pedidos llegan a la vez, solo uno pasa la
       // factura de PENDIENTE a CONFIRMADO; el otro no encuentra filas y se corta
       // antes de crear pagos o movimientos. Filtra por comercio y por la
@@ -327,16 +330,8 @@ export async function POST(
       }
 
       // 4. Crear FormaPago records (la fuente de los importes por medio)
-      for (const fp of formasPago) {
-        const formaPago = await tx.formaPago.create({
-          data: {
-            TenantId: tenant,
-            ComprobanteId: comprobanteId,
-            TipoPago: fp.tipoPago,
-            Monto: fp.monto,
-            EstaEliminado: false,
-          },
-        });
+      for (const fp of lineas) {
+        const formaPago = await guardarLineaDePago(tx, fp, { tenantId: tenant, comprobanteId });
 
         if (fp.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE) {
           await tx.formaPago_CtaCte.create({

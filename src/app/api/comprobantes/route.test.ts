@@ -2565,7 +2565,8 @@ describe("GET y PATCH /api/comprobantes: estado comercial vs fiscal, sucursal y 
       const data = await res.json();
 
       const include = (vi.mocked(prisma.comprobante.findUnique).mock.calls[0][0] as any).include;
-      expect(include.FormaPago).toBe(true);
+      expect(include.FormaPago).toBeTruthy();
+    expect(JSON.stringify(include.FormaPago)).not.toContain("NumeroTarjeta");
       expect(include.FacturaElectronica).toBe(true);
       expect(include.Comprobante_Factura).toBeDefined();
       expect(include.DetalleComprobante).toBe(true);

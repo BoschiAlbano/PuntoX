@@ -41,6 +41,7 @@ function crearTx(articulos: unknown[] = []) {
     },
     articulo: { findMany: vi.fn().mockResolvedValue(articulos) },
     detalleComprobante: { create: vi.fn().mockResolvedValue({}) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
     formaPago_CtaCte: { create: vi.fn().mockResolvedValue({}) },
     movimiento: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
@@ -291,7 +292,7 @@ describe("Devolución: caja (D13, sigue a su origen)", () => {
   it("no toca DetalleCaja (ni en efectivo ni en tarjeta)", async () => {
     for (const tipoPago of [TIPO_PAGO.EFECTIVO, TIPO_PAGO.TARJETA, TIPO_PAGO.TRANSFERENCIA]) {
       const tx = crearTx();
-      await devolver(tx, datos(TIPO_COMPROBANTE_VENTA.DEVOLUCION, { formasPago: [{ tipoPago, monto: 2850 }] }));
+      await devolver(tx, datos(TIPO_COMPROBANTE_VENTA.DEVOLUCION, { formasPago: [{ tipoPago, monto: 2850, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }] }));
 
       expect(tx.detalleCaja.findFirst, String(tipoPago)).not.toHaveBeenCalled();
       expect(tx.detalleCaja.create, String(tipoPago)).not.toHaveBeenCalled();

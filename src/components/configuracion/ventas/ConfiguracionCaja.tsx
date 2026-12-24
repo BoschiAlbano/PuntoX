@@ -22,6 +22,8 @@ import {
   Save,
   Wallet,
   AlertTriangle,
+  CreditCard,
+  Smartphone,
 } from "lucide-react";
 import {
   ConfiguracionApiError,
@@ -29,9 +31,11 @@ import {
   type ModalidadCajaConfig,
   type SucursalBloqueante,
 } from "@/hooks/useConfiguracion";
-import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { MEDIOS_PAGO, textoMedio } from "@/lib/pagos/medios";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { useUserStore } from "@/store/useUserStore";
+import { CatalogoPagos } from "./CatalogoPagos";
+import { MediosHabilitados } from "./MediosHabilitados";
 import { VentasSection, ToggleRow } from "./VentasPrimitives";
 import { useReportDirty } from "../OnboardingDirtyContext";
 
@@ -79,13 +83,12 @@ const selectCls = {
     "h-9 border-slate-200 bg-white hover:border-[#0066ff]/60 data-[focus=true]:border-[#0066ff] rounded-xl text-sm",
 };
 
-const paymentOptions = [
-  { key: TIPO_PAGO.EFECTIVO, label: "Efectivo" },
-  { key: TIPO_PAGO.TARJETA, label: "Tarjeta" },
-  { key: TIPO_PAGO.TRANSFERENCIA, label: "Transferencia" },
-  { key: TIPO_PAGO.CHEQUE, label: "Cheque" },
-  { key: TIPO_PAGO.CUENTA_CORRIENTE, label: "Cta. Corriente" },
-];
+/** Los habilitados, más el elegido aunque esté deshabilitado: no se cambia solo (SPEC-PAGO-001 PD13). */
+const opcionesPorDefecto = (habilitados: readonly number[], elegido: number | null) =>
+  MEDIOS_PAGO.filter((m) => habilitados.includes(m) || m === elegido).map((m) => ({
+    key: m,
+    label: `${textoMedio(m)}${habilitados.includes(m) ? "" : " (deshabilitado)"}`,
+  }));
 
 export function ConfiguracionCaja() {
   const {
@@ -95,15 +98,16 @@ export function ConfiguracionCaja() {
   } = useConfiguracion({ enableConfiguracion: true });
 
   const { isAdministrador, isSuperAdmin, permissions } = useUserStore();
-  // Ver la modalidad alcanza con consultar; cambiarla pide administrar la configuración.
-  const puedeCambiarModalidad =
+  // Ver alcanza con consultar; cambiar la modalidad o los medios pide administrar la configuración.
+  const puedeAdministrar =
     !!isAdministrador ||
     !!isSuperAdmin ||
     !!permissions?.includes("configuracion:set");
 
   const [configCaja, setConfigCaja] = useState({
-    tipoFormaPagoPorDefectoVenta: 0,
-    tipoFormaPagoPorDefectoCompra: 0,
+    tipoFormaPagoPorDefectoVenta: null as number | null,
+    tipoFormaPagoPorDefectoCompra: null as number | null,
+    mediosPagoHabilitados: [...MEDIOS_PAGO],
     ingresoManualCajaInicial: false,
     puestoCajaSeparado: false,
     activarRetiroDeCaja: false,
@@ -116,8 +120,9 @@ export function ConfiguracionCaja() {
   useEffect(() => {
     if (configuracionData) {
       setConfigCaja({
-        tipoFormaPagoPorDefectoVenta: configuracionData.tipoFormaPagoPorDefectoVenta ?? 1,
-        tipoFormaPagoPorDefectoCompra: configuracionData.tipoFormaPagoPorDefectoCompra ?? 1,
+        tipoFormaPagoPorDefectoVenta: configuracionData.tipoFormaPagoPorDefectoVenta ?? null,
+        tipoFormaPagoPorDefectoCompra: configuracionData.tipoFormaPagoPorDefectoCompra ?? null,
+        mediosPagoHabilitados: configuracionData.mediosPagoHabilitados ?? [...MEDIOS_PAGO],
         ingresoManualCajaInicial: configuracionData.ingresoManualCajaInicial ?? false,
         puestoCajaSeparado: configuracionData.puestoCajaSeparado ?? false,
         activarRetiroDeCaja: configuracionData.activarRetiroDeCaja ?? false,
@@ -174,8 +179,13 @@ export function ConfiguracionCaja() {
 
   const hasChanges = configuracionData
     ? modalidadCambio ||
-      configCaja.tipoFormaPagoPorDefectoVenta !== (configuracionData.tipoFormaPagoPorDefectoVenta ?? 1) ||
-      configCaja.tipoFormaPagoPorDefectoCompra !== (configuracionData.tipoFormaPagoPorDefectoCompra ?? 1) ||
+      configCaja.tipoFormaPagoPorDefectoVenta !== (configuracionData.tipoFormaPagoPorDefectoVenta ?? null) ||
+      configCaja.tipoFormaPagoPorDefectoCompra !== (configuracionData.tipoFormaPagoPorDefectoCompra ?? null) ||
+      MEDIOS_PAGO.some(
+        (m) =>
+          configCaja.mediosPagoHabilitados.includes(m) !==
+          (configuracionData.mediosPagoHabilitados ?? MEDIOS_PAGO).includes(m),
+      ) ||
       configCaja.ingresoManualCajaInicial !== (configuracionData.ingresoManualCajaInicial ?? false) ||
       configCaja.puestoCajaSeparado !== (configuracionData.puestoCajaSeparado ?? false) ||
       configCaja.activarRetiroDeCaja !== (configuracionData.activarRetiroDeCaja ?? false) ||
@@ -203,7 +213,7 @@ export function ConfiguracionCaja() {
               modalidadCajaPredeterminada: v as ModalidadCajaConfig,
             }));
           }}
-          isDisabled={disabled || !puedeCambiarModalidad}
+          isDisabled={disabled || !puedeAdministrar}
           classNames={{ wrapper: "gap-3" }}
         >
           {MODALIDADES.map((m) => (
@@ -222,7 +232,7 @@ export function ConfiguracionCaja() {
           ))}
         </RadioGroup>
 
-        {!puedeCambiarModalidad && (
+        {!puedeAdministrar && (
           <p className="mt-2 text-xs text-slate-500">
             Podés consultar la modalidad, pero solo quien administra la
             configuración del comercio puede cambiarla.
@@ -265,6 +275,16 @@ export function ConfiguracionCaja() {
         )}
       </ToggleRow>
 
+      <MediosHabilitados
+        habilitados={configCaja.mediosPagoHabilitados}
+        porDefecto={{
+          ventas: configCaja.tipoFormaPagoPorDefectoVenta,
+          compras: configCaja.tipoFormaPagoPorDefectoCompra,
+        }}
+        onCambio={(medios) => setConfigCaja((p) => ({ ...p, mediosPagoHabilitados: medios }))}
+        isDisabled={disabled || !puedeAdministrar}
+      />
+
       <ToggleRow
         icon={ShoppingCart}
         title="Forma de pago por defecto — Ventas"
@@ -274,16 +294,25 @@ export function ConfiguracionCaja() {
           size="sm"
           variant="bordered"
           classNames={selectCls}
-          selectedKeys={[configCaja.tipoFormaPagoPorDefectoVenta.toString()]}
+          aria-label="Forma de pago por defecto en ventas"
+          placeholder="Elegí el medio"
+          selectedKeys={
+            configCaja.tipoFormaPagoPorDefectoVenta === null
+              ? []
+              : [String(configCaja.tipoFormaPagoPorDefectoVenta)]
+          }
           onChange={(e) => {
             if (!e.target.value) return;
             setConfigCaja((p) => ({ ...p, tipoFormaPagoPorDefectoVenta: Number(e.target.value) }));
           }}
-          isDisabled={disabled}
+          isDisabled={disabled || !puedeAdministrar}
           disallowEmptySelection
-          className="max-w-[220px]"
+          className="max-w-[260px]"
         >
-          {paymentOptions.map((o) => (
+          {opcionesPorDefecto(
+            configCaja.mediosPagoHabilitados,
+            configCaja.tipoFormaPagoPorDefectoVenta,
+          ).map((o) => (
             <SelectItem key={o.key} textValue={o.label}>{o.label}</SelectItem>
           ))}
         </Select>
@@ -298,20 +327,53 @@ export function ConfiguracionCaja() {
           size="sm"
           variant="bordered"
           classNames={selectCls}
-          selectedKeys={[configCaja.tipoFormaPagoPorDefectoCompra.toString()]}
+          aria-label="Forma de pago por defecto en compras"
+          placeholder="Elegí el medio"
+          selectedKeys={
+            configCaja.tipoFormaPagoPorDefectoCompra === null
+              ? []
+              : [String(configCaja.tipoFormaPagoPorDefectoCompra)]
+          }
           onChange={(e) => {
             if (!e.target.value) return;
             setConfigCaja((p) => ({ ...p, tipoFormaPagoPorDefectoCompra: Number(e.target.value) }));
           }}
-          isDisabled={disabled}
+          isDisabled={disabled || !puedeAdministrar}
           disallowEmptySelection
-          className="max-w-[220px]"
+          className="max-w-[260px]"
         >
-          {paymentOptions.map((o) => (
+          {opcionesPorDefecto(
+            configCaja.mediosPagoHabilitados,
+            configCaja.tipoFormaPagoPorDefectoCompra,
+          ).map((o) => (
             <SelectItem key={o.key} textValue={o.label}>{o.label}</SelectItem>
           ))}
         </Select>
       </ToggleRow>
+
+      <CatalogoPagos
+        icon={CreditCard}
+        titulo="Tarjetas"
+        descripcion="Nombres para distinguir las tarjetas al cobrar. No cargues números de tarjeta."
+        singular="tarjeta"
+        ejemplo="Visa, Mastercard…"
+        ruta="/api/tarjetas"
+        campo="Descripcion"
+        maximo={250}
+        puedeEditar={puedeAdministrar}
+      />
+
+      <CatalogoPagos
+        icon={Smartphone}
+        titulo="Plataformas de pago"
+        descripcion="Por dónde entró una tarjeta o una transferencia. Es una anotación: no se conecta con la plataforma."
+        singular="plataforma"
+        ejemplo="Mercado Pago, Payway…"
+        ruta="/api/plataformas-pago"
+        campo="Nombre"
+        maximo={80}
+        puedeEditar={puedeAdministrar}
+      />
 
       <ToggleRow
         icon={KeyRound}

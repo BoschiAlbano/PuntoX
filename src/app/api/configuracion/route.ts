@@ -12,6 +12,21 @@ import {
   cambiarModalidadPredeterminada,
   modalidadCajaSchema,
 } from "@/lib/caja/configuracionModalidad";
+import {
+  esMedioValido,
+  leerMedioPorDefecto,
+  mediosHabilitados,
+} from "@/lib/pagos/medios";
+
+/**
+ * Medio por defecto (SPEC-PAGO-001 PD5): 1 a 5. El 0 de las pantallas anteriores
+ * se guarda como Efectivo; `null` (valor guardado que no se reconoce) no lo cambia.
+ */
+const medioPorDefectoSchema = z
+  .number()
+  .refine((v) => v === 0 || esMedioValido(v), "Medio de pago inválido")
+  .nullish()
+  .transform((v) => (v === null || v === undefined ? undefined : leerMedioPorDefecto(v)!));
 
 const payloadSchema = z.object({
   razonSocial: z.string().min(1, "Razon social requerida"),
@@ -59,8 +74,14 @@ const payloadSchema = z.object({
   actualizaCostoDesdeCompra: z.boolean().optional(),
   modificaPrecioVentaDesdeCompra: z.boolean().optional(),
   // Caja y pagos
-  tipoFormaPagoPorDefectoVenta: z.number().int().min(0).max(10).optional(),
-  tipoFormaPagoPorDefectoCompra: z.number().int().min(0).max(10).optional(),
+  tipoFormaPagoPorDefectoVenta: medioPorDefectoSchema,
+  tipoFormaPagoPorDefectoCompra: medioPorDefectoSchema,
+  // Medios que acepta el comercio (SPEC-PAGO-001): uno al menos, sin repetir
+  mediosPagoHabilitados: z
+    .array(z.number().refine(esMedioValido, "Medio de pago inválido"))
+    .min(1, "Tiene que quedar al menos un medio de pago habilitado")
+    .transform((medios) => mediosHabilitados(medios))
+    .optional(),
   ingresoManualCajaInicial: z.boolean().optional(),
   puestoCajaSeparado: z.boolean().optional(),
   // Modalidad de caja predeterminada del comercio (TURNO_UNICO | COMPARTIDA | POR_USUARIO)
@@ -166,6 +187,7 @@ export async function GET(req: NextRequest) {
         ModificaPrecioVentaDesdeCompra: true,
         TipoFormaPagoPorDefectoVenta: true,
         TipoFormaPagoPorDefectoCompra: true,
+        MediosPagoHabilitados: true,
         IngresoManualCajaInicial: true,
         PuestoCajaSeparado: true,
         ModalidadCajaPredeterminada: true,
@@ -223,9 +245,12 @@ export async function GET(req: NextRequest) {
           actualizaCostoDesdeCompra: config.ActualizaCostoDesdeCompra,
           modificaPrecioVentaDesdeCompra: config.ModificaPrecioVentaDesdeCompra,
           tipoFormaPagoPorDefectoVenta:
-            config.TipoFormaPagoPorDefectoVenta ?? 0,
+            leerMedioPorDefecto(config.TipoFormaPagoPorDefectoVenta),
           tipoFormaPagoPorDefectoCompra:
-            config.TipoFormaPagoPorDefectoCompra ?? 0,
+            leerMedioPorDefecto(config.TipoFormaPagoPorDefectoCompra),
+          mediosPagoHabilitados: mediosHabilitados(
+            config.MediosPagoHabilitados,
+          ),
           ingresoManualCajaInicial: config.IngresoManualCajaInicial ?? false,
           puestoCajaSeparado: config.PuestoCajaSeparado ?? false,
           modalidadCajaPredeterminada:
@@ -363,9 +388,10 @@ export async function PUT(req: NextRequest) {
             Imprimir: data.imprimir ?? false,
             Instalada: 1,
             TipoFormaPagoPorDefectoVenta:
-              data.tipoFormaPagoPorDefectoVenta ?? 0,
+              data.tipoFormaPagoPorDefectoVenta ?? 1,
             TipoFormaPagoPorDefectoCompra:
-              data.tipoFormaPagoPorDefectoCompra ?? 0,
+              data.tipoFormaPagoPorDefectoCompra ?? 1,
+            MediosPagoHabilitados: data.mediosPagoHabilitados,
             UnificarRenglonesIngresarMismoProducto:
               data.unificarRenglonesIngresarMismoProducto ?? true,
             IngresoManualCajaInicial: data.ingresoManualCajaInicial ?? false,
@@ -406,6 +432,7 @@ export async function PUT(req: NextRequest) {
             ModificaPrecioVentaDesdeCompra: true,
             TipoFormaPagoPorDefectoVenta: true,
             TipoFormaPagoPorDefectoCompra: true,
+            MediosPagoHabilitados: true,
             IngresoManualCajaInicial: true,
             PuestoCajaSeparado: true,
             ModalidadCajaPredeterminada: true,
@@ -456,6 +483,7 @@ export async function PUT(req: NextRequest) {
             data.tipoFormaPagoPorDefectoCompra !== undefined
               ? data.tipoFormaPagoPorDefectoCompra
               : undefined,
+          MediosPagoHabilitados: data.mediosPagoHabilitados,
           IngresoManualCajaInicial: data.ingresoManualCajaInicial ?? undefined,
           PuestoCajaSeparado: data.puestoCajaSeparado ?? undefined,
           ActivarRetiroDeCaja: data.activarRetiroDeCaja ?? undefined,
@@ -493,6 +521,7 @@ export async function PUT(req: NextRequest) {
           ModificaPrecioVentaDesdeCompra: true,
           TipoFormaPagoPorDefectoVenta: true,
           TipoFormaPagoPorDefectoCompra: true,
+          MediosPagoHabilitados: true,
           IngresoManualCajaInicial: true,
           PuestoCajaSeparado: true,
           ModalidadCajaPredeterminada: true,
@@ -542,9 +571,12 @@ export async function PUT(req: NextRequest) {
           modificaPrecioVentaDesdeCompra:
             configResult.ModificaPrecioVentaDesdeCompra ?? false,
           tipoFormaPagoPorDefectoVenta:
-            configResult.TipoFormaPagoPorDefectoVenta ?? 0,
+            leerMedioPorDefecto(configResult.TipoFormaPagoPorDefectoVenta),
           tipoFormaPagoPorDefectoCompra:
-            configResult.TipoFormaPagoPorDefectoCompra ?? 0,
+            leerMedioPorDefecto(configResult.TipoFormaPagoPorDefectoCompra),
+          mediosPagoHabilitados: mediosHabilitados(
+            configResult.MediosPagoHabilitados,
+          ),
           ingresoManualCajaInicial:
             configResult.IngresoManualCajaInicial ?? false,
           puestoCajaSeparado: configResult.PuestoCajaSeparado ?? false,

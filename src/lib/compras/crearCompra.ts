@@ -9,6 +9,8 @@ import {
   TIPO_MOVIMIENTO,
   TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
+import { guardarLineaDePago, validarLineasDePago } from "@/lib/pagos/lineas";
+import type { OperacionPago } from "@/lib/pagos/medios";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import { resolveStockNotifications } from "@/lib/services/notificaciones";
 import type { CompraInput } from "@/lib/validations/compra.schema";
@@ -43,6 +45,10 @@ export interface CrearCompraParams {
   datos: DatosCompraParams;
   /** Pedido B2B que originó la compra (se guarda en `Comprobante_Compra.PedidoB2BId`). */
   pedidoB2BId?: bigint | number;
+  /** Reglas de pago que se aplican (SPEC-PAGO-001). Por defecto, las de la compra. */
+  operacionPago?: Extract<OperacionPago, "COMPRA" | "RECEPCION">;
+  /** Medios que valen aunque estén deshabilitados: el proveedor ya cobró con ellos (PD9). */
+  mediosPermitidos?: readonly number[];
   /**
    * Observación de la compra (ej. "Factura A 0003-00004567 de Distribuidora Norte").
    * Se guarda en `Comprobante_Compra.Observacion` (hasta 300 caracteres) y también
@@ -92,6 +98,8 @@ export async function crearCompra({
   pedidoB2BId,
   observacion,
   alConfirmar,
+  operacionPago = "COMPRA",
+  mediosPermitidos,
 }: CrearCompraParams) {
   const tenantIdBigInt = BigInt(tenantId);
 
@@ -175,6 +183,13 @@ export async function crearCompra({
         { tenantId: tenantIdBigInt, usuarioId, sucursalId },
         { permisoDominio: SET_PERMISSIONS.COMPRAS },
       );
+
+      // 0b. Medios habilitados, tarjetas y plataformas del comercio (SPEC-PAGO-001)
+      const lineas = await validarLineasDePago(tx, data.formasPago, {
+        tenantId: tenantIdBigInt,
+        operacion: operacionPago,
+        mediosPermitidos,
+      });
 
       // 1. Número de comprobante
       const numero = await getNextNumeroComprobante(
@@ -313,15 +328,10 @@ export async function crearCompra({
       }
 
       // 5. Una FormaPago por línea (varias del mismo medio) + salidas de caja por medio
-      for (const pago of data.formasPago) {
-        await tx.formaPago.create({
-          data: {
-            ComprobanteId: comprobante.Id,
-            TipoPago: pago.tipoPago,
-            Monto: pago.monto,
-            EstaEliminado: false,
-            TenantId: tenantIdBigInt,
-          },
+      for (const pago of lineas) {
+        await guardarLineaDePago(tx, pago, {
+          tenantId: tenantIdBigInt,
+          comprobanteId: comprobante.Id,
         });
 
         // La cuenta corriente es crédito del proveedor, no plata que sale de la caja

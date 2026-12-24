@@ -51,7 +51,9 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | `/api/facturacion/lotes/[id]` | GET | `comprobantes:get` | Progreso del lote (`progreso`: totales por estado, `porcentaje`) y detalle por ítem (`estado`: `PENDIENTE`, `PROCESANDO`, `AUTORIZADO`, `RECHAZADO`, `POR_VERIFICAR`, `OMITIDO`, `CANCELADO`; `motivo`, `intentoId`). Sólo lotes del comercio y, del detalle, ítems de sucursales accesibles (sin acceso a ninguna, 404). Si el lote quedó frenado (lease vencido y pendientes) lo retoma con `after()` y responde `retomado: true` |
 | `/api/facturacion/lotes/[id]` | PATCH | `comprobantes:set` | Body `{ "accion": "cancelar" }`: cancela sólo los ítems todavía `PENDIENTE` de las sucursales que el usuario gestiona; lo que ya se está procesando o tiene resultado no se toca. Responde el lote actualizado con `canceladas` |
 | `/api/facturacion/lotes/[id]/continuar` | POST | Interna: `Authorization: Bearer CRON_SECRET` | La disparan el tramo anterior de un lote (al agotar su presupuesto de tiempo) y el cron de red de seguridad. 401 sin firma válida (sin `CRON_SECRET`, sólo desde localhost); 202 y el tramo corre con `after()`; 200 si el lote ya está cerrado; 404 si no existe |
-| `/api/tarjetas` | GET | `caja:get` | Tarjetas configuradas |
+| `/api/medios-pago` | GET | Sesión | Lo que necesita una pantalla para registrar un pago: `habilitados`, `porDefecto: { venta, compra }` (`null` si no hay uno válido), `tarjetas` y `plataformas` activas (`{ id, nombre }`) ([SPEC-PAGO-001](../Specs/gestion-medios-pago/spec.md)) |
+| `/api/tarjetas` | GET · POST · PATCH · DELETE | `configuracion:get` / `configuracion:set` | Tarjetas del comercio (solo la etiqueta: "Visa", "Posnet mostrador"). Nunca devuelve ni acepta un número de tarjeta |
+| `/api/plataformas-pago` | GET · POST · PATCH · DELETE | `configuracion:get` / `configuracion:set` | Plataformas de cobro (`Nombre` de hasta 80, `Descripcion`). GET paginado; `?incluirInactivos=true`. Dos activas no pueden llamarse igual (409). DELETE activa o desactiva; con `&permanente=true`, 409 si tiene pagos |
 
 ## Caja, gastos y cobros
 
@@ -63,6 +65,8 @@ Convenciones de los CRUD (paginación `?q=&page=&limit=&sortBy=&sortOrder=`, baj
 | 409 | "No hay una caja abierta en esta sucursal" (en `POR_USUARIO`: "No tenés una caja abierta en esta sucursal"); la caja se cerró durante la operación; conflicto de concurrencia (`details.motivo = CONCURRENCIA`: lock vencido tras 5 s —de un lock advisory o de una consulta del ORM esperando una fila—, deadlock o conflicto de serialización; no quedan cambios parciales, se reintenta a mano) |
 
 La cuenta corriente es deuda, no plata: `TipoPago` 4 se rechaza en gastos, en pagos a proveedores y al cobrar deuda de clientes (400). Los medios de pago válidos son `TipoPago` 1 a 5.
+
+**Línea de pago** (SPEC-PAGO-001; ventas, cobros, compras, pagos a proveedores y gastos): `{ tipoPago, monto, tipoTarjeta?, tarjetaId?, cuponPago?, cantidadCuotas?, plataformaPagoId? }`. Un campo que la operación no usa se rechaza (400). Con Tarjeta, `tipoTarjeta` (`CREDITO` o `DEBITO`) es obligatorio; las cuotas (1 a 99), solo en crédito; la plataforma, solo en Tarjeta y Transferencia. El cupón (hasta 50) no puede contener un número de tarjeta. Un medio deshabilitado se rechaza con 400. Qué admite cada operación: [plan, §5](../Specs/gestion-medios-pago/plan.md).
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
@@ -228,7 +232,7 @@ Sólo `GET`, de lectura: no toman locks, no escriben y no operan (la supervisió
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/configuracion` | GET · PUT | `configuracion:get` / `configuracion:set` | Perfil del negocio y preferencias (guardado atómico con el nombre del comercio). Incluye la modalidad de caja del comercio: `modalidadCajaPredeterminada` (`TURNO_UNICO` por defecto, `COMPARTIDA` o `POR_USUARIO`); `modalidadCajaPredeterminadaDisponible` se retiró (las tres están disponibles). Cambiar la modalidad con alguna sucursal que **hereda** y tiene la caja abierta da 409 (`details.sucursales` lista cuáles). Sin permiso responde 403. El interruptor `puestoCajaSeparado` ("Separar venta y cobro") es independiente de la modalidad |
+| `/api/configuracion` | GET · PUT | `configuracion:get` / `configuracion:set` | Perfil del negocio y preferencias (guardado atómico con el nombre del comercio). Incluye la modalidad de caja del comercio: `modalidadCajaPredeterminada` (`TURNO_UNICO` por defecto, `COMPARTIDA` o `POR_USUARIO`); `modalidadCajaPredeterminadaDisponible` se retiró (las tres están disponibles). Cambiar la modalidad con alguna sucursal que **hereda** y tiene la caja abierta da 409 (`details.sucursales` lista cuáles). Sin permiso responde 403. El interruptor `puestoCajaSeparado` ("Separar venta y cobro") es independiente de la modalidad. `mediosPagoHabilitados`: lista de `TipoPago` 1 a 5, al menos uno (SPEC-PAGO-001) |
 | `/api/configuracion/preferencias` | GET · PUT | `configuracion:get` / `configuracion:set` | Preferencias de venta |
 | `/api/configuracion/notificaciones` | GET · PUT | `configuracion:get` / `configuracion:set` | Interruptores de notificaciones y emails |
 | `/api/configuracion/branding` | GET · PUT | `configuracion:get` / `configuracion:set` | Logo y colores |

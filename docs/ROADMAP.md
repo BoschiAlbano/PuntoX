@@ -29,7 +29,7 @@ Menores:
 
 - [ ] Decidir qué hacer con los modelos sin uso `TokenCsrf` y `Codigo2FA`: borrarlos en una migración o implementar CSRF y códigos de respaldo del 2FA.
 - [ ] Reemplazar `X-XSS-Protection` (ignorado por los navegadores) por una `Content-Security-Policy`.
-- [ ] **SEC-TARJETA-01 (P0; owner: responsable SDD de Seguridad):** inventariar writers, schemas, respuestas, serialización, logs, tickets, emails e informes; impedir capturar/almacenar/exponer PAN completo, CVV, PIN, track data y credenciales; definir campos permitidos y criterio de cierre con evidencia. Evaluar `NumeroTarjeta` en una tarea coordinada. No asumir datos sensibles históricos ni inspeccionarlos/borrarlos sin autorización separada. Independiente de SPEC-PAGO-001.
+- [ ] **SEC-TARJETA-01 (P0; Seguridad):** la parte preventiva se resolvió en SPEC-PAGO-001 (23/12/2026): nada escribe, lee ni devuelve números de tarjeta ([SECURITY.md](SECURITY.md)). **Falta**, con autorización de Albano: revisar si hay datos guardados en `FormaPago_Tarjeta.NumeroTarjeta` y eliminar la columna en una migración.
 
 ## 🟠 2b. Pendientes de la auditoría correctiva
 
@@ -118,7 +118,7 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Permisos nuevos en la base:** las claves `vinculos:*` y `marketplace:*` entran en la tabla `Permiso` al guardar un rol o con `scripts/sync-permisos.ts` (el Administrador no las necesita).
   - **Listado "Mis proveedores":** lee el perfil de cada proveedor por fila (N+1 acotado por la página) y filtra en el navegador (hasta 100 vínculos); si una tienda tiene muchos, pasar el filtro a la API.
   - **Sin E2E de "Crear cliente nuevo" al aprobar ni de los datos faltantes** (D8, D13): los cubren los tests de componente y de ruta.
-- [ ] **SPEC-PAGO-001 — Gestión de medios, plataformas y canales:** núcleo transversal; aprobada por Albano el 10/12/2026 (D01–D09/P01–P07, v0.4.x), sin plan/task ni implementación. Falta preparar el diseño técnico/plan antes de implementar. SEC-TARJETA-01 P0 es backlog separado de Seguridad.
+- [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)). Queda correr, con autorización, la concurrencia de caja (`caja.concurrent.test.ts`): sus datos se adaptaron al crédito o débito obligatorio.
 - [ ] **SPEC-FISC-004/005 — núcleo fiscal transversal:** aprobadas por Albano el 10/12/2026, sin planes/tareas/código; no bloquean Caja. Dependen de FISC-003, ya implementada (14/12/2026). `V1..V4` de FISC-005 siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
 - [ ] **Lo que SPEC-FISC-003 dejó para SPEC-FISC-004** ([spec](../Specs/gestion-general-comprobantes/spec.md)):
   - listado general `/comprobantes` con filtros y la vista "Actividad fiscal" (hoy el estado se ve en Caja actual y en el detalle);

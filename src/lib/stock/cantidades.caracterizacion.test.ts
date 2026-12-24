@@ -212,6 +212,7 @@ function armarVenta(articulo: Record<string, unknown>) {
     comprobante_Factura: { create: vi.fn().mockResolvedValue({}) },
     articulo: { findMany: vi.fn() },
     detalleComprobante: { create: vi.fn().mockResolvedValue({}) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
     movimiento: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
     caja: { updateMany: vi.fn().mockResolvedValue({ count: 1 }), count: vi.fn() },

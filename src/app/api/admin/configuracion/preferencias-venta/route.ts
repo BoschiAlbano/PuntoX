@@ -3,15 +3,16 @@ import { z } from "zod";
 import prisma from "@/DB/prisma";
 import { requireSuperAdmin } from "@/lib/auth/requireSuperAdmin";
 import { handleError } from "@/lib/errors/handler";
+import { esMedioValido, leerMedioPorDefecto } from "@/lib/pagos/medios";
 
 const savePreferenciasSchema = z.object({
   imprimir: z.boolean(),
   unificarRenglonesProducto: z.boolean(),
-  tipoFormaPagoDefault: z
-    .number()
-    .int()
-    .min(0, "Forma de pago inválida")
-    .max(3, "Forma de pago inválida"), // 0: Efectivo, 1: Débito, 2: Crédito, 3: QR
+  // TIPO_PAGO 1 a 5, igual que el resto del sistema. El campo anterior
+  // (tipoFormaPagoDefault, 0 a 3) cambió de nombre para que nunca se interprete mal.
+  tipoFormaPagoPorDefectoVenta: z
+    .number({ message: "Forma de pago inválida" })
+    .refine(esMedioValido, "Forma de pago inválida"),
   facturaDescuentaStock: z.boolean(),
   presupuestoDescuentaStock: z.boolean(),
   remitoDescuentaStock: z.boolean(),
@@ -83,7 +84,7 @@ export async function GET() {
         existsConfiguracion: true,
         imprimir: configuracion.Imprimir,
         unificarRenglonesProducto: configuracion.UnificarRenglonesIngresarMismoProducto,
-        tipoFormaPagoDefault: Number(configuracion.TipoFormaPagoPorDefectoVenta),
+        tipoFormaPagoPorDefectoVenta: leerMedioPorDefecto(configuracion.TipoFormaPagoPorDefectoVenta),
         facturaDescuentaStock: configuracion.FacturaDescuentaStock,
         presupuestoDescuentaStock: configuracion.PresupuestoDescuentaStock,
         remitoDescuentaStock: configuracion.RemitoDescuentaStock,
@@ -150,7 +151,7 @@ export async function PUT(req: NextRequest) {
       data: {
         Imprimir: data.imprimir,
         UnificarRenglonesIngresarMismoProducto: data.unificarRenglonesProducto,
-        TipoFormaPagoPorDefectoVenta: data.tipoFormaPagoDefault,
+        TipoFormaPagoPorDefectoVenta: data.tipoFormaPagoPorDefectoVenta,
         FacturaDescuentaStock: data.facturaDescuentaStock,
         PresupuestoDescuentaStock: data.presupuestoDescuentaStock,
         RemitoDescuentaStock: data.remitoDescuentaStock,
@@ -201,7 +202,7 @@ export async function PUT(req: NextRequest) {
         existsConfiguracion: true,
         imprimir: configuracion!.Imprimir,
         unificarRenglonesProducto: configuracion!.UnificarRenglonesIngresarMismoProducto,
-        tipoFormaPagoDefault: Number(configuracion!.TipoFormaPagoPorDefectoVenta),
+        tipoFormaPagoPorDefectoVenta: leerMedioPorDefecto(configuracion!.TipoFormaPagoPorDefectoVenta),
         facturaDescuentaStock: configuracion!.FacturaDescuentaStock,
         presupuestoDescuentaStock: configuracion!.PresupuestoDescuentaStock,
         remitoDescuentaStock: configuracion!.RemitoDescuentaStock,

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useUserStore } from "@/store/useUserStore";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
+import type { LineaPago } from "@/lib/pagos/medios";
 import { staticDataQueryOptions } from "@/lib/react-query/queryDefaults";
 
 export type ConceptoGasto = {
@@ -8,10 +9,7 @@ export type ConceptoGasto = {
   Descripcion: string;
 };
 
-export type GastoPayment = {
-  tipoPago: number;
-  monto: number;
-};
+export type GastoPayment = LineaPago;
 
 export type CreateGastoInput = {
   conceptoId: number;

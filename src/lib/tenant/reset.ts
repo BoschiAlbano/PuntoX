@@ -10,7 +10,8 @@
  * El stock de todos los artículos queda en cero.
  *
  * Se conserva: artículos y precios, clientes, proveedores, empleados y roles,
- * sucursales, configuración, auditoría, notificaciones y sesiones.
+ * sucursales, configuración, tarjetas y plataformas de pago, auditoría,
+ * notificaciones y sesiones.
  *
  * La numeración de ARCA no se toca: la lleva AFIP (getLastVoucher).
  */

@@ -30,6 +30,8 @@ import * as intentosFiscal from "./facturacion/electronica/[id]/intentos/route";
 import * as bulkReprocesar from "./facturacion/electronica/bulk-reprocesar/route";
 import * as lotesFiscales from "./facturacion/lotes/[id]/route";
 import * as onboarding from "./onboarding/complete/route";
+import * as plataformasPago from "./plataformas-pago/route";
+import * as tarjetas from "./tarjetas/route";
 import * as tenant from "./tenant/route";
 import * as roles from "./roles/route";
 import * as empleados from "./empleados/route";
@@ -99,6 +101,14 @@ const casos: [string, Handler, string, string][] = [
   ["DELETE certificados ARCA", certificados.DELETE, "DELETE", SET_PERMISSIONS.CONFIGURACION],
   ["GET puntos de venta", puntosVenta.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   ["PUT puntos de venta", puntosVenta.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
+  ["GET plataformas de pago", plataformasPago.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
+  ["POST plataformas de pago", plataformasPago.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
+  ["PATCH plataformas de pago", plataformasPago.PATCH, "PATCH", SET_PERMISSIONS.CONFIGURACION],
+  ["DELETE plataformas de pago", plataformasPago.DELETE, "DELETE", SET_PERMISSIONS.CONFIGURACION],
+  ["GET tarjetas", tarjetas.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
+  ["POST tarjetas", tarjetas.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
+  ["PATCH tarjetas", tarjetas.PATCH, "PATCH", SET_PERMISSIONS.CONFIGURACION],
+  ["DELETE tarjetas", tarjetas.DELETE, "DELETE", SET_PERMISSIONS.CONFIGURACION],
   ["GET verificar ARCA", arcaVerificar.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   // FISC-003 T10: corregir fecha/tipo pasa de ventas:set a comprobantes:set (además se valida la sucursal del comprobante)
   ["PATCH comprobante rechazado", comprobantes.PATCH, "PATCH", SET_PERMISSIONS.COMPROBANTES],

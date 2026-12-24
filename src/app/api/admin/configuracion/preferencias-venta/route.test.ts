@@ -91,7 +91,7 @@ describe("PUT /api/admin/configuracion/preferencias-venta", () => {
       body: JSON.stringify({
         imprimir: true,
         unificarRenglonesProducto: false,
-        tipoFormaPagoDefault: 0,
+        tipoFormaPagoPorDefectoVenta: 5,
         facturaDescuentaStock: true,
         presupuestoDescuentaStock: false,
         remitoDescuentaStock: true,
@@ -152,31 +152,42 @@ describe("PUT /api/admin/configuracion/preferencias-venta", () => {
       .mockResolvedValueOnce({ Id: BigInt(1), ...configMock } as any)
       .mockResolvedValueOnce(configMock as any);
     vi.mocked(prisma.configuracion.update).mockResolvedValue(configMock as any);
-    const req = new NextRequest("http://localhost:3000/api/admin/configuracion/preferencias-venta", {
-      method: "PUT",
-      body: JSON.stringify({
-        imprimir: true,
-        unificarRenglonesProducto: false,
-        tipoFormaPagoDefault: 0,
-        facturaDescuentaStock: true,
-        presupuestoDescuentaStock: false,
-        remitoDescuentaStock: true,
-        ingresoManualCajaInicial: false,
-        puestoCajaSeparado: false,
-        activarRetiroDeCaja: false,
-        montoMaximoRetiroCaja: 0,
-        activarBascula: false,
-        etiquetaPorPeso: false,
-        codigoBascula: null,
-        mostrarPreciosConIva: true,
-        abrirCajonEfectivo: true,
-        numerarPedidosPantalla: true,
-      }),
-    });
-    const res = await PUT(req);
+    const cuerpo = {
+    imprimir: true,
+    unificarRenglonesProducto: false,
+    tipoFormaPagoPorDefectoVenta: 5,
+    facturaDescuentaStock: true,
+    presupuestoDescuentaStock: false,
+    remitoDescuentaStock: true,
+    ingresoManualCajaInicial: false,
+    puestoCajaSeparado: false,
+    activarRetiroDeCaja: false,
+    montoMaximoRetiroCaja: 0,
+    activarBascula: false,
+    etiquetaPorPeso: false,
+    codigoBascula: null,
+    mostrarPreciosConIva: true,
+    abrirCajonEfectivo: true,
+    numerarPedidosPantalla: true,
+  };
+    const pedido = (body: unknown) =>
+      new NextRequest("http://localhost:3000/api/admin/configuracion/preferencias-venta", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
+    const res = await PUT(pedido(cuerpo));
     const data = await res.json();
     expect(res.status).toBe(200);
     expect(data.existsConfiguracion).toBe(true);
     expect(data.imprimir).toBe(true);
+    const [arg] = vi.mocked(prisma.configuracion.update).mock.calls[0];
+    expect(arg.data.TipoFormaPagoPorDefectoVenta).toBe(5);
+    expect(data.tipoFormaPagoPorDefectoVenta).toBe(1); // guardado 0 → Efectivo
+
+    // El campo anterior (0 a 3) se rechaza: nunca se interpreta con la otra numeración
+    const { tipoFormaPagoPorDefectoVenta: _nuevo, ...resto } = cuerpo;
+    void _nuevo;
+    const viejo = await PUT(pedido({ ...resto, tipoFormaPagoDefault: 3 }));
+    expect(viejo.status).toBe(400);
   });
 });

@@ -18,7 +18,7 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas y devolucion
 - **Precio especial**: `código*precio` (ej. `2*350`) busca el artículo 2 y lo deja en espera a $350.
 - **Renglones** (`VentaGrid`, `VentaProductosPanel`): cantidades, descuento por renglón y acciones masivas (eliminar, cambiar lista, descuento). Con "Unificar renglones" activado, el mismo artículo suma cantidad; desactivado (o con precio especial), va en otro renglón.
 - **Límite de venta** por artículo (`Articulo.LimiteVenta`) con aviso al superarlo.
-- **Totales y pagos** (`VentaFooter`, `PaymentModal`): descuento global en % o $, IVA y varias formas de pago en la misma venta. Si la venta falla, el toast muestra el texto real del error (`extractErrorMessage`; antes, un error con forma `{ message }` se veía como "[object Object]", corregido el 16/12/2026).
+- **Totales y pagos** (`VentaFooter`): descuento global en % o $, IVA y varias formas de pago en la misma venta. Si la venta falla, el toast muestra el texto real del error (`extractErrorMessage`; antes, un error con forma `{ message }` se veía como "[object Object]", corregido el 16/12/2026).
 - **Ticket** (`TicketImpresion`): con letra, número de ARCA, CAE y QR cuando corresponde, y la leyenda de la Ley 27.618 en los comprobantes A a monotributistas (al final del ticket, en letra chica). Los datos del comercio, del cliente, la leyenda y el pie salen de la **foto tomada al emitir** (`datosImpresion`, ver §3), así que la reimpresión desde el detalle y el ticket del cobro muestran lo mismo que el de la venta aunque después cambien el comercio o el cliente.
 - **Barra de última venta** (`VentaFooter`): después de cobrar muestra el comprobante con **"Reimprimir"** y **"Compartir"**. Se va al cargar el primer artículo de la venta siguiente o con la cruz; no aparece en modo diferido (la venta queda pendiente de cobro en Caja).
 - **Compartir el comprobante** ([SPEC-COMP-002](../../Specs/link-compartir-comprobante/spec.md)): el botón "Compartir" (`CompartirComprobante`), en el detalle junto a "Reimprimir" y en la barra de última venta, tiene **WhatsApp**, **Copiar link** y **Anular link** (solo si ya hay uno, con confirmación).
@@ -72,13 +72,18 @@ La pantalla de venta (POS), la emisión de comprobantes y las notas y devolucion
 | Código | Forma | Notas |
 |---|---|---|
 | 1 | Efectivo | Suma al efectivo de la caja |
-| 2 | Tarjeta | Tarjeta, cuotas y cupón |
+| 2 | Tarjeta | Crédito o débito (obligatorio); opcionales: tarjeta, cuotas (solo crédito), cupón y plataforma |
 | 3 | Cheque | |
 | 4 | Cuenta corriente | Solo clientes con cuenta corriente activada (`ActivarCtaCte`); nunca Consumidor Final. Lo controla también el servidor: `crearVenta()` responde 400 "El cliente no tiene habilitada la cuenta corriente" sin escribir nada. Guarda el vencimiento si el cliente tiene plazo |
 | 5 | Transferencia | |
 
 - La suma de los pagos tiene que coincidir con el total (salvo en el modo "puesto de caja separado").
 - Al quitar el único pago, el selector vuelve al método de ese pago (antes saltaba a Tarjeta).
+- **Medios habilitados** ([SPEC-PAGO-001](../../Specs/gestion-medios-pago/spec.md)): se ofrecen solo los que el comercio habilitó en Configuración › Ventas (`useMediosPago`) y el servidor rechaza el resto. Si el medio por defecto está deshabilitado, el selector arranca vacío.
+- **Un medio se puede repetir** en la misma venta (dos transferencias, por ejemplo). Después de un pago se propone el primero sin usar.
+- **Detalle** (`DetallePago`): Crédito y Débito a la vista; lo opcional se carga en una ventana. Con Efectivo no hay pasos nuevos.
+- Los pagos anteriores con tarjeta, sin crédito o débito, se ven como "Tarjeta (sin especificar)"; en el ticket, "Tarjeta". La plataforma se ve con el nombre que tenía al cobrar.
+- **Reglas en un solo lugar:** `src/lib/pagos/medios.ts` (puras), `src/lib/pagos/lineas.ts` (`validarLineasDePago`, contra la base) y `src/lib/validations/lineaPago.schema.ts`.
 - El límite de crédito del cliente (`MontoMaximoCtaCte`) **no bloquea** la venta: el resumen diario lista a los clientes que lo superan.
 - **Plazo y deuda vencida** ([SPEC-CTA-001](../../Specs/portal-proveedores/plazo-pago-deuda-vencida/spec.md), detalle en [clientes.md](clientes.md#2-plazo-de-pago-y-deuda-vencida-spec-cta-001)): si la venta tiene una parte en cuenta corriente y el cliente tiene plazo, el comprobante guarda su vencimiento (día de la venta en hora Argentina + plazo; una venta toda de contado no guarda nada). Al elegir un cliente con saldo, el pie del POS muestra "Saldo en cuenta corriente: $X" y, si tiene deuda vencida, "Tiene $X vencidos hace N días". **Solo avisa: no bloquea la venta.** El cobro de una venta diferida a cuenta corriente (`POST /api/cobros/[id]`) guarda el vencimiento contado desde el día del cobro, y la Nota de Débito a cuenta corriente, desde el día de la nota.
 
@@ -173,7 +178,7 @@ ESTADO_FACTURA = { PENDIENTE: 1, CONFIRMADO: 2, ANULADO: 3 }
 | `/api/ventas/productos` | GET | `ventas:get` | Búsqueda del POS; cada producto trae `Stock`, `CantidadReservada` y `Disponible` de la sucursal (en un combo, calculados desde sus componentes; SPEC-PROV-005) |
 | `/api/ventas/clientes` | GET | `clientes:get` | Búsqueda de clientes del POS; `?Id=` trae uno puntual (modo pedido, SPEC-PROV-006) |
 | `/api/contadores` | GET | Según el tipo | Próximo número |
-| `/api/tarjetas` | GET | `caja:get` | Tarjetas |
+| `/api/medios-pago` | GET | Sesión | Medios habilitados, tarjetas y plataformas para registrar un pago (SPEC-PAGO-001) |
 
 ## 8. Tests
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { modalMotionProps } from "@/lib/motionConfig";
 import {
   Button,
@@ -28,7 +28,8 @@ import {
 } from "lucide-react";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import ProveedorSearchModal from "./ProveedorSearchModal";
-import { useConfiguracion } from "@/hooks/useConfiguracion";
+import { AvisoSinMedios, BotonesSubtipo, DetallePago } from "@/components/pagos/DetallePago";
+import { faltaSubtipo, lineaParaEnviar, usePagoNuevo } from "@/components/pagos/usePagoNuevo";
 import { useCaja } from "@/hooks/useCaja";
 import { useCompraStore } from "@/store/useCompraStore";
 import { useRealizarCompra } from "@/hooks/useRealizarCompra";
@@ -48,15 +49,17 @@ export default function CompraFooter({
 }: CompraFooterProps) {
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
 
-  const { configuracion } = useConfiguracion({ enableConfiguracion: true });
   const { cajaActual, abrirCaja, isLoading } = useCaja({ enableCaja: true });
 
   const { pagos, addPago, removePago, setPagos, proveedor, setProveedor } =
     useCompraStore();
 
-  const [currentTipo, setCurrentTipo] = useState<number>(
-    configuracion?.tipoFormaPagoPorDefectoCompra || TIPO_PAGO.EFECTIVO,
-  );
+  const nuevo = usePagoNuevo({
+    operacion: "COMPRA",
+    uso: "compra",
+    pagos,
+    excluir: proveedor ? [] : [TIPO_PAGO.CUENTA_CORRIENTE],
+  });
   const [currentMonto, setCurrentMonto] = useState<string>("");
   const [openModalAbrirCaja, setOpenModalAbrirCaja] = useState(false);
   const [isOpening, setIsOpening] = useState(false);
@@ -110,12 +113,11 @@ export default function CompraFooter({
   useEffect(() => {
     if (items.length === 0) {
       setPagos([]);
-      setCurrentTipo(
-        configuracion?.tipoFormaPagoPorDefectoCompra || TIPO_PAGO.EFECTIVO,
-      );
+      nuevo.elegir(null);
       setCurrentMonto("");
     }
-  }, [items, configuracion, setPagos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, setPagos]);
 
   useEffect(() => {
     if (restante > 0.001) {
@@ -125,48 +127,23 @@ export default function CompraFooter({
     }
   }, [totalPagado, total, restante]);
 
-  const paymentOptions = useMemo(
-    () =>
-      [
-        { key: TIPO_PAGO.EFECTIVO, label: "Efectivo" },
-        { key: TIPO_PAGO.TARJETA, label: "Tarjeta" },
-        { key: TIPO_PAGO.TRANSFERENCIA, label: "Transferencia" },
-        { key: TIPO_PAGO.CHEQUE, label: "Cheque" },
-        ...(proveedor
-          ? [{ key: TIPO_PAGO.CUENTA_CORRIENTE, label: "Cta. Corriente" }]
-          : []),
-      ].filter((option) => !pagos.some((p) => p.tipoPago === option.key)),
-    [pagos, proveedor],
-  );
-
-  useEffect(() => {
-    if (
-      paymentOptions.length > 0 &&
-      !paymentOptions.find((op) => op.key === currentTipo)
-    ) {
-      setCurrentTipo(paymentOptions[0].key);
-    }
-  }, [paymentOptions, currentTipo]);
-
   const handleAddPayment = () => {
     const montoVal = parseFloat(currentMonto);
     if (isNaN(montoVal) || montoVal <= 0) return;
-    if (pagos.some((p) => p.tipoPago === currentTipo)) {
-      addToast({
-        title: "Error",
-        description: "Este método ya fue agregado",
-        color: "warning",
-      });
+    const { linea, error } = nuevo.armar(montoVal);
+    if (!linea) {
+      addToast({ title: "Atención", description: error, color: "warning" });
       return;
     }
-    addPago({ tipoPago: currentTipo, monto: montoVal });
+    addPago(linea);
+    nuevo.elegir(null);
   };
 
   const handleRemovePayment = (index: number) => {
     const quitado = pagos[index];
     removePago(index);
     // Volver al método del pago quitado (ver VentaFooter)
-    if (quitado) setCurrentTipo(quitado.tipoPago);
+    if (quitado) nuevo.elegir(quitado.tipoPago);
   };
 
   const realizarCompra = useRealizarCompra(() => {
@@ -199,7 +176,16 @@ export default function CompraFooter({
       return;
     }
 
-    realizarCompra.mutate({
+    if (pagos.some(faltaSubtipo)) {
+      addToast({
+        title: "Atención",
+        description: "Indicá si la tarjeta es de crédito o de débito",
+        color: "warning",
+      });
+      return;
+    }
+
+    const compra = {
       proveedorId: proveedor.Id,
       detalles: items.map((i) => ({
         articuloId: i.ArticuloId ?? i.Id,
@@ -210,26 +196,11 @@ export default function CompraFooter({
         subtotal: i.subtotal,
         preciosListaActualizados: i.preciosListaActualizados ?? [],
       })),
-      formasPago: pagos.map((p) => ({ tipoPago: p.tipoPago, monto: p.monto })),
+      formasPago: pagos.map(lineaParaEnviar),
       fecha: new Date().toISOString(),
-    });
-  };
-
-  const getTipoLabel = (tipo: number) => {
-    switch (tipo) {
-      case TIPO_PAGO.EFECTIVO:
-        return "Efectivo";
-      case TIPO_PAGO.TARJETA:
-        return "Tarjeta";
-      case TIPO_PAGO.CHEQUE:
-        return "Cheque";
-      case TIPO_PAGO.TRANSFERENCIA:
-        return "Transf.";
-      case TIPO_PAGO.CUENTA_CORRIENTE:
-        return "Cta. Corriente";
-      default:
-        return "Otro";
-    }
+    };
+    // Si cambió la lista de medios mientras se cargaba, se vuelve a pedir
+    realizarCompra.mutate(compra, { onError: () => nuevo.refrescar() });
   };
 
   const getTipoIcon = (tipo: number, size: number = 16) => {
@@ -334,14 +305,12 @@ export default function CompraFooter({
           <div className="flex gap-2 items-end shrink-0">
             <Select
               label="Método"
-              selectedKeys={
-                  // Mientras el método elegido ya no está en la lista (se usó
-                  // en un pago), no se marca nada hasta que el efecto elija otro
-                  paymentOptions.some((op) => op.key === currentTipo)
-                    ? [currentTipo.toString()]
-                    : []
-                }
-              onChange={(e) => setCurrentTipo(Number(e.target.value))}
+              placeholder="Elegí el medio"
+              disallowEmptySelection
+              selectedKeys={nuevo.tipo === null ? [] : [String(nuevo.tipo)]}
+              onChange={(e) => {
+                if (e.target.value) nuevo.elegir(Number(e.target.value));
+              }}
               className="flex-[1.2]"
               size="sm"
               variant="flat"
@@ -351,7 +320,7 @@ export default function CompraFooter({
                 label: "text-xs",
               }}
             >
-              {paymentOptions.map((option) => (
+              {nuevo.opciones.map((option) => (
                 <SelectItem
                   key={option.key}
                   textValue={option.label}
@@ -389,6 +358,19 @@ export default function CompraFooter({
             </button>
           </div>
 
+          {nuevo.opciones.length === 0 && <AvisoSinMedios />}
+          {restante > 0.001 && (
+            <DetallePago
+              key={nuevo.tipo}
+              tipoPago={nuevo.tipo}
+              detalle={nuevo.detalle}
+              onCambio={nuevo.setDetalle}
+              tarjetas={nuevo.tarjetas}
+              plataformas={nuevo.plataformas}
+              enVentana
+            />
+          )}
+
           <div className="flex-1 overflow-y-auto min-h-0 space-y-1 scrollbar-hide">
             {pagos.length === 0 ? (
               <div className="flex flex-col items-center justify-center text-slate-300 gap-1.5 py-4 min-h-[56px]">
@@ -403,14 +385,14 @@ export default function CompraFooter({
               pagos.map((p, idx) => (
                 <div
                   key={idx}
-                  className="flex justify-between items-center px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-100 hover:border-slate-200 transition-all"
+                  className="flex flex-wrap justify-between items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-100 hover:border-slate-200 transition-all"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
                       {getTipoIcon(p.tipoPago, 13)}
                     </div>
-                    <span className="text-xs font-semibold text-slate-700">
-                      {getTipoLabel(p.tipoPago)}
+                    <span className="min-w-0 text-xs font-semibold text-slate-700">
+                      {nuevo.texto(p)}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -422,12 +404,20 @@ export default function CompraFooter({
                     </span>
                     <button
                       onClick={() => handleRemovePayment(idx)}
-                      aria-label={`Eliminar pago ${getTipoLabel(p.tipoPago)}`}
+                      aria-label={`Eliminar pago ${nuevo.texto(p)}`}
                       className="min-w-[28px] h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
                     >
                       <X size={13} />
                     </button>
                   </div>
+                  {faltaSubtipo(p) && (
+                    <BotonesSubtipo
+                      valor={null}
+                      onCambio={(tipoTarjeta) =>
+                        setPagos(pagos.map((x, i) => (i === idx ? { ...x, tipoTarjeta } : x)))
+                      }
+                    />
+                  )}
                 </div>
               ))
             )}

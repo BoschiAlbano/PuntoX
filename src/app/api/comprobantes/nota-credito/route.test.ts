@@ -834,7 +834,7 @@ describe("POST /api/comprobantes/nota-credito: matriz transversal de caja (CAJA-
   it("devolución con tarjeta: una sola FormaPago y una salida de tarjeta (no de efectivo)", async () => {
     await conServicioReal();
 
-    const res = await POST(pedido({ tipoPago: TIPO_PAGO.TARJETA }));
+    const res = await POST(pedido({ tipoPago: TIPO_PAGO.TARJETA, tipoTarjeta: "DEBITO" }));
 
     expect(res.status).toBe(201);
     expect(tx.formaPago.create).toHaveBeenCalledTimes(1);

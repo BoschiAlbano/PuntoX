@@ -80,6 +80,13 @@ Dos grupos en `07-ventas.spec.ts`, con "Producto E2E Peso" (venta por peso, $800
 
 Para el 8.32 el test activa la báscula del comercio (prefijo `20`, etiqueta por peso) con `PUT /api/configuracion` y un `afterEach` restaura los tres valores originales, aunque el test falle (quedan anotados en el reporte como `bascula-original`).
 
+## Medios de pago (SPEC-PAGO-001)
+
+- **8.35** venta mixta: dos transferencias (una con "Plataforma E2E") y débito; la caja suma por medio.
+- **8.36** crédito en tres cuotas.
+- **8.37** Cheque deshabilitado desde Configuración › Ventas no se ofrece, y al habilitarlo vuelve. Un `afterEach` deja los medios como estaban, aunque el test falle.
+- La plataforma de prueba queda **desactivada** al terminar: tiene pagos, así que no se puede borrar.
+
 ## Datos de prueba
 
 - Producto: `"Producto Test E2E"` a $1500 (creado en Fase 4)

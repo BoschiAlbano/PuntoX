@@ -45,6 +45,7 @@ function crearTx(articulos: unknown[] = []) {
     },
     articulo: { findMany: vi.fn().mockResolvedValue(articulos) },
     detalleComprobante: { create: vi.fn().mockResolvedValue({}) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
     formaPago_CtaCte: { create: vi.fn().mockResolvedValue({}) },
     formaPago_Tarjeta: { create: vi.fn().mockResolvedValue({}) },
@@ -305,7 +306,7 @@ describe("createNotaCredito: salida de caja (Movimiento, acumuladores y DetalleC
     ["cuenta corriente", TIPO_PAGO.CUENTA_CORRIENTE, "TotalSalidaCtaCte"],
   ])("devolución por %s: suma solo a %s y es salida, nunca entrada", async (_n, tipoPago, campo) => {
     const tx = crearTx();
-    await emitir(tx, datos({ formasPago: [{ tipoPago, monto: 1350 }] }));
+    await emitir(tx, datos({ formasPago: [{ tipoPago, monto: 1350, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }] }));
 
     expect(tx.caja.updateMany.mock.calls[0][0].data).toEqual({ [campo]: { increment: 1350 } });
     expect(tx.detalleCaja.create.mock.calls[0][0].data).toMatchObject({ TipoPago: tipoPago, Monto: -1350 });

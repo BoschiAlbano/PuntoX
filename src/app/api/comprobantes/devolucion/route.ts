@@ -55,6 +55,7 @@ export async function POST(req: NextRequest) {
       comprobanteOrigenId: BigInt(datos.comprobanteId),
       renglones: datos.items,
       formaDevolucion: datos.tipoPago,
+      tipoTarjeta: datos.tipoTarjeta,
     });
 
     return NextResponse.json(

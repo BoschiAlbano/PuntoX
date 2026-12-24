@@ -42,6 +42,7 @@ import {
 } from "@/lib/cuentaCorriente";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { AppErrorClass, createError } from "@/lib/errors/types";
+import { validarLineasDePago } from "@/lib/pagos/lineas";
 import {
   buscarTransicion,
   registrarEventoPedido,
@@ -862,6 +863,8 @@ async function aplicarEntrega(
       throw createError.conflict("El pedido no tiene comprobante de venta: no hay a qué aplicar el cobro");
     }
     const montoCentavos = aCentavos(c.cobro.monto);
+    // También si queda pendiente para la caja: después ese medio ya no se rechaza (SPEC-PAGO-001 PD9)
+    await validarLineasDePago(tx, c.cobro.formasPago, { tenantId, operacion: "ENTREGA" });
 
     if (!caja) {
       await crearPendiente("COBRO_POR_REGISTRAR", {
@@ -908,7 +911,7 @@ async function aplicarEntrega(
           centavos / 100,
           formas,
           numero,
-          factura !== undefined ? { facturaImputadaId: factura } : undefined,
+          { operacion: "ENTREGA", ...(factura !== undefined ? { facturaImputadaId: factura } : {}) },
         );
       };
 

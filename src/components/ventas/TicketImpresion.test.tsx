@@ -786,3 +786,26 @@ describe("TicketImpresion: Factura A discrimina el IVA", () => {
     expect(l).toContain("TOTAL: $217.80");
   });
 });
+
+describe("detalle del pago (SPEC-PAGO-001, T9)", () => {
+  it("con tarjeta y plataforma suma un renglón; el cupón no se imprime", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        formasPago: [
+          { tipoPago: 2, monto: 60, tipoTarjeta: "CREDITO", tarjeta: "Visa", cantidadCuotas: 3, plataforma: "Payway", cuponPago: "A-12" },
+          { tipoPago: 5, monto: 40 },
+        ],
+      } as never),
+    );
+    expect(texto).toMatch(/Tarjeta de crédito: .*60/);
+    expect(texto).toContain("Visa · 3 cuotas · Payway");
+    expect(texto).toMatch(/Transferencia: .*40/);
+    expect(texto).not.toContain("A-12");
+  });
+
+  it("un pago anterior con tarjeta dice Tarjeta a secas", () => {
+    const { texto } = renderTicket(datosVenta({ formasPago: [{ tipoPago: 2, monto: 100 }] }));
+    expect(texto).toMatch(/Tarjeta: .*100/);
+    expect(texto).not.toMatch(/sin especificar/);
+  });
+});

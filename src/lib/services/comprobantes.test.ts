@@ -3,7 +3,6 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  formaPagoSchema,
   detalleComprobanteSchema,
   createComprobanteBaseSchema,
   createPresupuesto,
@@ -31,32 +30,6 @@ vi.mock("@/lib/comprobantes/datosImpresion", () => ({
 
 beforeEach(() => {
   vi.mocked(tomarFotoComprobante).mockClear();
-});
-
-describe("formaPagoSchema", () => {
-  it("acepta forma de pago efectivo válida", () => {
-    const r = formaPagoSchema.safeParse({
-      tipoPago: 1,
-      monto: 100,
-    });
-    expect(r.success).toBe(true);
-  });
-
-  it("rechaza monto cero o negativo", () => {
-    const r = formaPagoSchema.safeParse({
-      tipoPago: 1,
-      monto: 0,
-    });
-    expect(r.success).toBe(false);
-  });
-
-  it("rechaza tipoPago fuera de rango", () => {
-    const r = formaPagoSchema.safeParse({
-      tipoPago: 10,
-      monto: 100,
-    });
-    expect(r.success).toBe(false);
-  });
 });
 
 describe("detalleComprobanteSchema", () => {
@@ -192,6 +165,7 @@ function createMockTx() {
     },
     articulo: { findMany: vi.fn().mockResolvedValue([]) },
     detalleComprobante: { create: vi.fn().mockResolvedValue({}) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
     movimiento: { create: vi.fn().mockResolvedValue({ Id: 1n }) },
     // `update` lo usa registrarPagoCuentaCorriente (T09); la venta reclama la caja
@@ -365,7 +339,7 @@ describe("Caja de la venta (CAJA-001 T07)", () => {
     const tx = createMockTx();
     await facturaB(tx, [
       { tipoPago: TIPO_PAGO.EFECTIVO, monto: 60 },
-      { tipoPago: TIPO_PAGO.TARJETA, monto: 30 },
+      { tipoPago: TIPO_PAGO.TARJETA, monto: 30, tipoTarjeta: "CREDITO" },
       { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 10 },
     ]);
     const m = tx as any;
@@ -925,6 +899,10 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
   type Creador = {
     nombre: string;
     ejecutar: (tx: any, formasPago: CreateComprobanteData["formasPago"]) => Promise<unknown>;
+    /** La Nota de Crédito no lleva cheque ni etiqueta, cupón o cuotas (SPEC-PAGO-001). */
+    sinDetalle?: boolean;
+    /** Un cobro de cuenta corriente no se paga con cuenta corriente (SPEC-PAGO-001). */
+    sinCtaCte?: boolean;
   };
 
   // Todos los creadores pasan por createBaseComprobante.
@@ -956,11 +934,13 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
     },
     {
       nombre: "createNotaCredito",
+      sinDetalle: true,
       ejecutar: (tx, fp) =>
         createNotaCredito(tx, dataCon(TIPO_COMPROBANTE_VENTA.NOTA_CREDITO, fp), TENANT, 1n, 1n, 1, CLIENTE_VENTA, 0, 0, false, 1n, 10n, 99n),
     },
     {
       nombre: "createCuentaCorrienteCliente",
+      sinCtaCte: true,
       ejecutar: (tx, fp) =>
         createCuentaCorrienteCliente(
           tx, dataCon(TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE, fp), TENANT, 1n, 1n, 1, CLIENTE_VENTA, 10n, 1n,
@@ -968,12 +948,12 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
     },
   ];
 
-  describe.each(creadores)("$nombre", ({ ejecutar }) => {
+  describe.each(creadores)("$nombre", ({ ejecutar, sinDetalle, sinCtaCte }) => {
     // --- A9, R1, R2: tarjeta y cheque ---
-    it("A9: tarjeta de otro comercio: rechaza con 400 y no escribe nada", async () => {
+    it.skipIf(sinDetalle)("A9: tarjeta de otro comercio: rechaza con 400 y no escribe nada", async () => {
       const tx = crearTx({ tarjetas: 0 });
       const error = await ejecutar(tx, [
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 100, tarjetaId: 900 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 100, tipoTarjeta: "CREDITO", tarjetaId: 900 },
       ]).catch((e) => e);
       expect(error).toBeInstanceOf(AppErrorClass);
       expect(error.statusCode).toBe(400);
@@ -984,7 +964,7 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
       expect(tomarFotoComprobante).not.toHaveBeenCalled();
     });
 
-    it("A9: cheque de otro comercio: rechaza con 400 y no escribe nada", async () => {
+    it.skipIf(sinDetalle)("A9: cheque de otro comercio: rechaza con 400 y no escribe nada", async () => {
       const tx = crearTx({ cheques: 0 });
       const error = await ejecutar(tx, [
         { tipoPago: TIPO_PAGO.CHEQUE, monto: 100, chequeId: 800 },
@@ -997,37 +977,37 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
       expect(escrituras(tx)).toEqual([]);
     });
 
-    it("R2: con una tarjeta propia y un cheque ajeno rechaza sin dejar escrituras parciales", async () => {
+    it.skipIf(sinDetalle)("R2: con una tarjeta propia y un cheque ajeno rechaza sin dejar escrituras parciales", async () => {
       const tx = crearTx({ tarjetas: 1, cheques: 0 });
       await expect(
         ejecutar(tx, [
-          { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tarjetaId: 10 },
+          { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO", tarjetaId: 10 },
           { tipoPago: TIPO_PAGO.CHEQUE, monto: 50, chequeId: 800 },
         ]),
       ).rejects.toThrow("Cheque no válido para este comercio");
       expect(escrituras(tx)).toEqual([]);
     });
 
-    it("R1: la tarjeta y el cheque se validan contra el tenantId del comercio, por el tx", async () => {
+    it.skipIf(sinDetalle)("R1: la tarjeta y el cheque se validan contra el tenantId del comercio, por el tx", async () => {
       const tx = crearTx({ tarjetas: 1, cheques: 1 });
       await ejecutar(tx, [
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tarjetaId: 10 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO", tarjetaId: 10 },
         { tipoPago: TIPO_PAGO.CHEQUE, monto: 50, chequeId: 20 },
       ]);
-      expect(tx.tarjeta.count).toHaveBeenCalledWith({ where: { Id: { in: [10n] }, TenantId: TENANT } });
+      expect(tx.tarjeta.count).toHaveBeenCalledWith({ where: { Id: { in: [10n] }, TenantId: TENANT, EstaEliminado: false } });
       expect(tx.cheque.count).toHaveBeenCalledWith({ where: { Id: { in: [20n] }, TenantId: TENANT } });
     });
 
-    it("tarjeta y cheque propios: crea el comprobante y vincula la tarjeta y el cheque como hoy", async () => {
+    it.skipIf(sinDetalle)("tarjeta y cheque propios: crea el comprobante y vincula la tarjeta y el cheque como hoy", async () => {
       const tx = crearTx({ tarjetas: 1, cheques: 1 });
       await ejecutar(tx, [
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tarjetaId: 10, numeroTarjeta: "1234", cuponPago: "C1", cantidadCuotas: 3 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO", tarjetaId: 10, cuponPago: "C1", cantidadCuotas: 3 },
         { tipoPago: TIPO_PAGO.CHEQUE, monto: 50, chequeId: 20 },
       ]);
       expect(tx.comprobante.create).toHaveBeenCalledTimes(1);
       expect(tx.formaPago.create).toHaveBeenCalledTimes(2);
       expect(tx.formaPago_Tarjeta.create).toHaveBeenCalledWith({
-        data: { Id: 1n, TarjetaId: 10n, NumeroTarjeta: "1234", CuponPago: "C1", CantidadCuotas: 3 },
+        data: { Id: 1n, TarjetaId: 10n, CuponPago: "C1", CantidadCuotas: 3 },
       });
       expect(tx.formaPago_Cheque.create).toHaveBeenCalledWith({ data: { Id: 1n, ChequeId: 20n } });
     });
@@ -1038,6 +1018,36 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
       expect(tx.tarjeta.count).not.toHaveBeenCalled();
       expect(tx.cheque.count).not.toHaveBeenCalled();
       expect(tx.comprobante.create).toHaveBeenCalledTimes(1);
+    });
+
+    it.runIf(sinDetalle)("rechaza cheque y detalle de tarjeta con 400, sin escribir nada", async () => {
+      for (const linea of [
+        { tipoPago: TIPO_PAGO.CHEQUE, monto: 100, chequeId: 20 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 100, tipoTarjeta: "CREDITO" as const, tarjetaId: 10 },
+      ]) {
+        const tx = crearTx({ tarjetas: 1, cheques: 1 });
+        await expect(ejecutar(tx, [linea])).rejects.toMatchObject({ statusCode: 400 });
+        expect(escrituras(tx)).toEqual([]);
+      }
+    });
+
+    it.runIf(sinCtaCte)("rechaza cuenta corriente con 400, sin escribir nada", async () => {
+      const tx = crearTx();
+      await expect(
+        ejecutar(tx, [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100, clienteId: CLIENTE_VENTA }]),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      expect(escrituras(tx)).toEqual([]);
+    });
+
+    it("guarda crédito o débito en la línea y rechaza una tarjeta sin ese dato", async () => {
+      const tx = crearTx();
+      await ejecutar(tx, [{ tipoPago: TIPO_PAGO.TARJETA, monto: 100, tipoTarjeta: "DEBITO" }]);
+      expect(tx.formaPago.create.mock.calls[0][0].data).toMatchObject({ TipoPago: 2, TipoTarjeta: "DEBITO" });
+      expect(tx.formaPago_Tarjeta.create).not.toHaveBeenCalled();
+
+      const otro = crearTx();
+      await expect(ejecutar(otro, [{ tipoPago: TIPO_PAGO.TARJETA, monto: 100 }])).rejects.toMatchObject({ statusCode: 400 });
+      expect(escrituras(otro)).toEqual([]);
     });
 
     // --- A8, D3: cuenta corriente ---
@@ -1066,7 +1076,7 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
       expect(escrituras(tx)).toEqual([]);
     });
 
-    it("A8/D3: cuenta corriente con el mismo clienteId que la venta: pasa y la deuda va a ese cliente", async () => {
+    it.skipIf(sinCtaCte)("A8/D3: cuenta corriente con el mismo clienteId que la venta: pasa y la deuda va a ese cliente", async () => {
       const tx = crearTx();
       await ejecutar(tx, [
         { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100, clienteId: CLIENTE_VENTA },
@@ -1076,7 +1086,7 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
       });
     });
 
-    it("A8/D3: cuenta corriente sin clienteId: pasa y la deuda va al cliente de la venta", async () => {
+    it.skipIf(sinCtaCte)("A8/D3: cuenta corriente sin clienteId: pasa y la deuda va al cliente de la venta", async () => {
       const tx = crearTx();
       await ejecutar(tx, [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 }]);
       expect(tx.formaPago_CtaCte.create).toHaveBeenCalledWith({
@@ -1105,7 +1115,7 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
     const error = await createFacturaB(
       tx,
       dataCon(TIPO_COMPROBANTE_VENTA.FACTURA_B, [
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 100, tarjetaId: 900 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 100, tipoTarjeta: "CREDITO", tarjetaId: 900 },
       ]),
       TENANT, 1n, 1n, 1, CLIENTE_VENTA, 0, 0, false, 1n, 10n,
     ).catch((e) => e);
@@ -1139,7 +1149,7 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
     it("A9: tarjeta de otro comercio: rechaza con 400 antes de crear el comprobante", async () => {
       const tx = crearTx({ tarjetas: 0 });
       const error = await pagar(tx, [
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 100, tarjetaId: 900 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 100, tipoTarjeta: "CREDITO", tarjetaId: 900 },
       ]).catch((e) => e);
       expect(error).toBeInstanceOf(AppErrorClass);
       expect(error.statusCode).toBe(400);
@@ -1165,7 +1175,7 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
       const tx = crearTx({ tarjetas: 1, cheques: 0 });
       await expect(
         pagar(tx, [
-          { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tarjetaId: 10 },
+          { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO", tarjetaId: 10 },
           { tipoPago: TIPO_PAGO.CHEQUE, monto: 50, chequeId: 800 },
         ]),
       ).rejects.toThrow("Cheque no válido para este comercio");
@@ -1175,22 +1185,22 @@ describe("formas de pago de otro comercio o de otro cliente (SPEC-COR-001)", () 
     it("R1: valida contra el tenantId del comercio y por el tx", async () => {
       const tx = crearTx({ tarjetas: 1, cheques: 1 });
       await pagar(tx, [
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tarjetaId: 10 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO", tarjetaId: 10 },
         { tipoPago: TIPO_PAGO.CHEQUE, monto: 50, chequeId: 20 },
       ]);
-      expect(tx.tarjeta.count).toHaveBeenCalledWith({ where: { Id: { in: [10n] }, TenantId: TENANT } });
+      expect(tx.tarjeta.count).toHaveBeenCalledWith({ where: { Id: { in: [10n] }, TenantId: TENANT, EstaEliminado: false } });
       expect(tx.cheque.count).toHaveBeenCalledWith({ where: { Id: { in: [20n] }, TenantId: TENANT } });
     });
 
     it("tarjeta y cheque propios: registra el pago como hoy", async () => {
       const tx = crearTx({ tarjetas: 1, cheques: 1 });
       await pagar(tx, [
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tarjetaId: 10 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO", tarjetaId: 10 },
         { tipoPago: TIPO_PAGO.CHEQUE, monto: 50, chequeId: 20 },
       ]);
       expect(tx.comprobante.create).toHaveBeenCalledTimes(1);
       expect(tx.formaPago_Tarjeta.create).toHaveBeenCalledWith({
-        data: { Id: 1n, TarjetaId: 10n, NumeroTarjeta: "", CuponPago: "", CantidadCuotas: 1 },
+        data: { Id: 1n, TarjetaId: 10n, CuponPago: null, CantidadCuotas: null },
       });
       expect(tx.formaPago_Cheque.create).toHaveBeenCalledWith({ data: { Id: 1n, ChequeId: 20n } });
       expect(tx.movimiento.create).toHaveBeenCalledTimes(1);

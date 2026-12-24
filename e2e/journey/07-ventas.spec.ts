@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { test } from "../fixtures/auth";
 import { E2E_TENANT } from "../fixtures/e2e-tenant";
+import { agregarPago, cajaAbierta, elegirMedio, elegirOpcion, selectorMedio } from "../fixtures/pagos";
 import { fillProductForm } from "../fixtures/productos";
 
 const P1 = { nombre: "Producto E2E", barras: "7790001110003" }; // $1500
@@ -1344,5 +1345,169 @@ test.describe.serial("Fase 8 — Devolución no fiscal (SPEC-COMP-003)", () => {
       expect(deFactura.status(), textoFactura).toBe(400);
       expect(textoFactura).toContain("Las facturas se corrigen con una Nota de Crédito");
     }
+  });
+});
+
+test.describe.serial("Fase 8 — Medios de pago (SPEC-PAGO-001)", () => {
+  const PLATAFORMA = "Plataforma E2E";
+  let plataformaId: number | null = null;
+  /** Medios del comercio antes del test, para dejarlos como estaban aunque falle. */
+  let mediosOriginales: number[] | null = null;
+
+  const mediosGuardados = async (page: Page): Promise<number[]> =>
+    (await leerConfiguracion(page) as unknown as { mediosPagoHabilitados: number[] })
+      .mediosPagoHabilitados;
+
+  /** Prende o apaga un medio desde Configuración › Ventas. */
+  async function cambiarMedio(page: Page, medio: string, activo: boolean) {
+    await page.goto("/configuracion/ventas");
+    const interruptor = page.getByRole("switch", { name: medio, exact: true });
+    await expect(interruptor).toBeEnabled({ timeout: 30000 });
+    if ((await interruptor.isChecked()) !== activo) {
+      await page.locator("label").filter({ has: interruptor }).click();
+    }
+    await expect(interruptor).toBeChecked({ checked: activo });
+    const guardado = page.waitForResponse(
+      (r) => r.url().includes("/api/configuracion") && r.request().method() === "PUT",
+      { timeout: 30000 },
+    );
+    await page.getByRole("button", { name: "Guardar caja" }).click();
+    const respuesta = await guardado;
+    expect(respuesta.ok(), await respuesta.text()).toBe(true);
+  }
+
+  async function confirmar(page: Page) {
+    const respuesta = page.waitForResponse(
+      (r) => r.url().endsWith("/api/comprobantes") && r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await page.getByRole("button", { name: "Confirmar venta" }).click();
+    const creada = await respuesta;
+    expect(creada.status(), await creada.text()).toBe(201);
+    return {
+      id: (await creada.json()).comprobante.id as number,
+      formasPago: creada.request().postDataJSON().formasPago,
+    };
+  }
+
+  test.afterEach(async ({ e2ePage: page }) => {
+    if (!mediosOriginales) return;
+    test.setTimeout(150_000);
+    const cheque = mediosOriginales.includes(3);
+    if ((await mediosGuardados(page)).includes(3) !== cheque) await cambiarMedio(page, "Cheque", cheque);
+    expect(await mediosGuardados(page)).toEqual(mediosOriginales);
+    mediosOriginales = null;
+  });
+
+  test("8.35 venta mixta: dos transferencias, una con plataforma, y débito", async ({ e2ePage: page }) => {
+    test.setTimeout(150_000);
+    const lista = await page.request.get(
+      `/api/plataformas-pago?incluirInactivos=true&limit=100&q=${encodeURIComponent(PLATAFORMA)}`,
+    );
+    expect(lista.status(), await lista.text()).toBe(200);
+    const existente = (await lista.json()).data.find(
+      (p: { Nombre: string }) => p.Nombre === PLATAFORMA,
+    );
+    if (!existente) {
+      const alta = await page.request.post("/api/plataformas-pago", { data: { Nombre: PLATAFORMA } });
+      expect(alta.status(), await alta.text()).toBe(201);
+      plataformaId = (await alta.json()).Id;
+    } else {
+      plataformaId = existente.Id;
+      if (existente.EstaEliminado) {
+        expect((await page.request.delete(`/api/plataformas-pago?Id=${plataformaId}`)).ok()).toBe(true);
+      }
+    }
+
+    await sumarStock(page, P1.nombre, 3);
+    const antes = await cajaAbierta(page, () => irAVentas(page));
+    await agregarProducto(page, P1, "2");
+    await expect(total(page, "3.000,00")).toBeVisible();
+
+    await elegirMedio(page, "Transferencia");
+    await agregarPago(page, "1000");
+    // El medio ya usado se puede repetir
+    await elegirMedio(page, "Transferencia");
+    await page.getByRole("button", { name: "Agregar plataforma" }).click();
+    await elegirOpcion(
+      page,
+      page.locator("[aria-haspopup='listbox']").filter({ hasText: "Plataforma" }).filter({ visible: true }).first(),
+      PLATAFORMA,
+    );
+    await page.getByRole("button", { name: "Listo" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await agregarPago(page, "800");
+    await elegirMedio(page, "Tarjeta");
+    await agregarPago(page, "1200");
+    await expect(
+      page.getByText("Indicá si la tarjeta es de crédito o de débito").first(),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Débito", exact: true }).click();
+    await agregarPago(page, "1200");
+
+    const venta = await confirmar(page);
+    expect(venta.formasPago).toEqual([
+      { tipoPago: 5, monto: 1000 },
+      { tipoPago: 5, monto: 800, plataformaPagoId: plataformaId },
+      { tipoPago: 2, monto: 1200, tipoTarjeta: "DEBITO" },
+    ]);
+
+    // La caja suma por medio, igual que antes
+    const despues = await cajaAbierta(page, () => irAVentas(page));
+    expect(despues.Id).toBe(antes.Id);
+    expect(Number(despues.TotalEntradaTransf) - Number(antes.TotalEntradaTransf)).toBeCloseTo(1800, 2);
+    expect(Number(despues.TotalEntradaTarjeta) - Number(antes.TotalEntradaTarjeta)).toBeCloseTo(1200, 2);
+
+    await page.goto(`/comprobantes/${venta.id}`);
+    await expect(page.getByText(`Transferencia · ${PLATAFORMA}`).first()).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText("Tarjeta de débito", { exact: true }).first()).toBeVisible();
+  });
+
+  test("8.36 crédito en tres cuotas", async ({ e2ePage: page }) => {
+    test.setTimeout(120_000);
+    await irAVentas(page);
+    await agregarProducto(page, P1);
+    await elegirMedio(page, "Tarjeta");
+    await page.getByRole("button", { name: "Crédito", exact: true }).click();
+    await page.getByRole("button", { name: "Agregar detalle" }).click();
+    await page.getByLabel("Cuotas").filter({ visible: true }).fill("3");
+    await page.getByRole("button", { name: "Listo" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await agregarPago(page, "1500");
+    const venta = await confirmar(page);
+    expect(venta.formasPago).toEqual([
+      { tipoPago: 2, monto: 1500, tipoTarjeta: "CREDITO", cantidadCuotas: 3 },
+    ]);
+    await page.goto(`/comprobantes/${venta.id}`);
+    await expect(page.getByText("Tarjeta de crédito · 3 cuotas").first()).toBeVisible({ timeout: 30000 });
+  });
+
+  test("8.37 Cheque deshabilitado no se ofrece, y al habilitarlo vuelve", async ({ e2ePage: page }) => {
+    test.setTimeout(180_000);
+    mediosOriginales = await mediosGuardados(page);
+    const opciones = async () => {
+      const cargados = page.waitForResponse((r) => r.url().includes("/api/medios-pago"), { timeout: 30000 });
+      await irAVentas(page);
+      await cargados;
+      await agregarProducto(page, P1);
+      await selectorMedio(page).click();
+      const visibles = page.locator('[role="option"]').filter({ visible: true });
+      await expect(visibles.first()).toBeVisible();
+      return visibles.allTextContents();
+    };
+    await cambiarMedio(page, "Cheque", false);
+    const sinCheque = await opciones();
+    expect(sinCheque).toContain("Transferencia");
+    expect(sinCheque).not.toContain("Cheque");
+    await cambiarMedio(page, "Cheque", true);
+    expect(await opciones()).toContain("Cheque");
+  });
+
+  test("limpieza: la plataforma de prueba queda desactivada", async ({ e2ePage: page }) => {
+    test.skip(!plataformaId, "No se llegó a crear");
+    const baja = await page.request.delete(`/api/plataformas-pago?Id=${plataformaId}`);
+    expect(baja.status(), await baja.text()).toBe(200);
+    const medios = await (await page.request.get("/api/medios-pago")).json();
+    expect(medios.plataformas.map((p: { nombre: string }) => p.nombre)).not.toContain(PLATAFORMA);
   });
 });

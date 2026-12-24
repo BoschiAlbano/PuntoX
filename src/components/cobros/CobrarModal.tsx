@@ -1,7 +1,7 @@
 "use client";
 
 import { modalMotionProps } from "@/lib/motionConfig";
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
   Button,
   Input,
@@ -32,7 +32,10 @@ import {
   TIPO_COMPROBANTE_VENTA,
   TIPO_COMPROBANTE_VENTA_LABELS,
 } from "@/lib/constants/comprobantes";
+import { AvisoSinMedios, DetallePago } from "@/components/pagos/DetallePago";
+import { usePagoNuevo } from "@/components/pagos/usePagoNuevo";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
+import type { LineaPago } from "@/lib/pagos/medios";
 import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
 import { useReactToPrint } from "react-to-print";
 import { TicketImpresion } from "@/components/ventas/TicketImpresion";
@@ -57,11 +60,6 @@ interface CobrarModalProps {
     activarCtaCte: boolean;
     detalles: any[];
   };
-}
-
-interface Pago {
-  tipoPago: number;
-  monto: number;
 }
 
 interface ClienteResult {
@@ -91,8 +89,7 @@ export function CobrarModal({
   });
 
   // Formas de pago
-  const [pagos, setPagos] = useState<Pago[]>([]);
-  const [currentTipo, setCurrentTipo] = useState<number>(TIPO_PAGO.EFECTIVO);
+  const [pagos, setPagos] = useState<LineaPago[]>([]);
   const [currentMonto, setCurrentMonto] = useState<string>(
     comprobante.total.toFixed(2),
   );
@@ -148,33 +145,25 @@ export function CobrarModal({
     comprobante.cliente?.nombre === "Consumidor" &&
     comprobante.cliente?.apellido === "Final";
 
-  const paymentOptions = useMemo(
-    () =>
-      [
-        { key: TIPO_PAGO.EFECTIVO, label: "Efectivo" },
-        { key: TIPO_PAGO.TARJETA, label: "Tarjeta" },
-        { key: TIPO_PAGO.TRANSFERENCIA, label: "Transferencia" },
-        { key: TIPO_PAGO.CHEQUE, label: "Cheque" },
-        ...(comprobante.activarCtaCte || nuevoCliente?.activarCtaCte
-          ? [{ key: TIPO_PAGO.CUENTA_CORRIENTE, label: "Cta. Corriente" }]
-          : []),
-      ].filter((opt) => !pagos.some((p) => p.tipoPago === opt.key)),
-    [comprobante.activarCtaCte, nuevoCliente, pagos],
-  );
+  const nuevo = usePagoNuevo({
+    operacion: "COBRO_DIFERIDO",
+    pagos,
+    excluir:
+      comprobante.activarCtaCte || nuevoCliente?.activarCtaCte ? [] : [TIPO_PAGO.CUENTA_CORRIENTE],
+  });
 
   const handleAddPayment = () => {
     const montoVal = parseFloat(currentMonto);
     if (isNaN(montoVal) || montoVal <= 0) return;
-    if (pagos.some((p) => p.tipoPago === currentTipo)) {
-      addToast({
-        title: "Error",
-        description: "Ese método de pago ya fue agregado.",
-        color: "warning",
-      });
+    const { linea, error } = nuevo.armar(montoVal);
+    if (!linea) {
+      addToast({ title: "Atención", description: error, color: "warning" });
       return;
     }
-    setPagos((prev) => [...prev, { tipoPago: currentTipo, monto: montoVal }]);
-    setCurrentMonto("");
+    setPagos((prev) => [...prev, linea]);
+    nuevo.elegir(null);
+    const falta = restante - montoVal;
+    setCurrentMonto(falta > 0.001 ? falta.toFixed(2) : "");
   };
 
   const handleRemove = (idx: number) => {
@@ -193,23 +182,6 @@ export function CobrarModal({
     setNuevoTipo(comprobante.tipoComprobante);
   };
 
-  const getTipoLabel = (tipo: number) => {
-    switch (tipo) {
-      case TIPO_PAGO.EFECTIVO:
-        return "Efectivo";
-      case TIPO_PAGO.TARJETA:
-        return "Tarjeta";
-      case TIPO_PAGO.CHEQUE:
-        return "Cheque";
-      case TIPO_PAGO.CUENTA_CORRIENTE:
-        return "Cta. Cte.";
-      case TIPO_PAGO.TRANSFERENCIA:
-        return "Transf.";
-      default:
-        return "Otro";
-    }
-  };
-
   const getTipoIcon = (tipo: number) => {
     switch (tipo) {
       case TIPO_PAGO.EFECTIVO:
@@ -225,7 +197,7 @@ export function CobrarModal({
 
   const cobrarMutation = useMutation({
     mutationFn: async (payload: {
-      formasPago: Pago[];
+      formasPago: LineaPago[];
       clienteId?: number;
       tipoComprobante?: number;
     }) => {
@@ -262,7 +234,7 @@ export function CobrarModal({
         fecha: cobro.fecha,
         numeroComprobante: cobro.numero.toString(),
         tipoComprobante: tipoLabel,
-        formasPago: cobro.formasPago,
+        formasPago: pagos.map(nuevo.conNombres),
         pie: configuracion?.observacionPieFactura ?? "",
         // ARCA (la factura se autoriza al cobrarla): con CAE el ticket lleva
         // el número que autorizó ARCA y el QR fiscal.
@@ -316,11 +288,14 @@ export function CobrarModal({
     },
     onError: (err: any) => {
       addToast({ title: "Error", description: err.message, color: "danger" });
+      // Si cambió la lista de medios mientras se cobraba, se vuelve a pedir
+      nuevo.refrescar();
     },
   });
 
   const resetState = () => {
     setPagos([]);
+    nuevo.elegir(null);
     setCurrentMonto(comprobante.total.toFixed(2));
     setNuevoCliente(null);
     setNuevoTipo(comprobante.tipoComprobante);
@@ -339,7 +314,7 @@ export function CobrarModal({
       return;
     }
     const payload: {
-      formasPago: Pago[];
+      formasPago: LineaPago[];
       clienteId?: number;
       tipoComprobante?: number;
     } = {
@@ -568,9 +543,12 @@ export function CobrarModal({
                   <div className="flex gap-2 items-end">
                     <Select
                       label="Método"
-                      selectedKeys={[currentTipo.toString()]}
+                      placeholder="Elegí el medio"
+                      disallowEmptySelection
+                      selectedKeys={nuevo.tipo === null ? [] : [String(nuevo.tipo)]}
                       onChange={(e) => {
-                        setCurrentTipo(Number(e.target.value));
+                        if (!e.target.value) return;
+                        nuevo.elegir(Number(e.target.value));
                         const remaining =
                           comprobante.total -
                           pagos.reduce((acc, p) => acc + p.monto, 0);
@@ -585,7 +563,7 @@ export function CobrarModal({
                         label: "text-xs",
                       }}
                     >
-                      {paymentOptions.map((opt) => (
+                      {nuevo.opciones.map((opt) => (
                         <SelectItem
                           key={opt.key}
                           textValue={opt.label}
@@ -625,6 +603,18 @@ export function CobrarModal({
                     </button>
                   </div>
 
+                  {nuevo.opciones.length === 0 && <AvisoSinMedios />}
+                  {restante > 0.001 && (
+                    <DetallePago
+                      key={nuevo.tipo}
+                      tipoPago={nuevo.tipo}
+                      detalle={nuevo.detalle}
+                      onCambio={nuevo.setDetalle}
+                      tarjetas={nuevo.tarjetas}
+                      plataformas={nuevo.plataformas}
+                    />
+                  )}
+
                   {/* Lista de pagos */}
                   <div className="space-y-1 min-h-[40px]">
                     {pagos.length === 0 ? (
@@ -642,7 +632,7 @@ export function CobrarModal({
                               {getTipoIcon(p.tipoPago)}
                             </div>
                             <span className="text-xs font-semibold text-slate-700">
-                              {getTipoLabel(p.tipoPago)}
+                              {nuevo.texto(p)}
                             </span>
                           </div>
                           <div className="flex items-center gap-2">
@@ -654,6 +644,7 @@ export function CobrarModal({
                             </span>
                             <button
                               onClick={() => handleRemove(idx)}
+                              aria-label={`Eliminar pago ${nuevo.texto(p)}`}
                               className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
                             >
                               <X size={12} />

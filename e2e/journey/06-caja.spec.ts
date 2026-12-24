@@ -11,6 +11,7 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import { test, loginAsE2ETenant } from "../fixtures/auth";
 import { E2E_TENANT } from "../fixtures/e2e-tenant";
+import { elegirOpcion } from "../fixtures/pagos";
 
 const CONCEPTO = "Concepto E2E";
 const GASTO = `Gasto Test E2E ${Date.now()}`;
@@ -604,6 +605,47 @@ test.describe.serial("Fase 7 — Caja", () => {
     const fila = page.getByRole("row").filter({ hasText: GASTO });
     await expect(fila).toBeVisible({ timeout: 15000 });
     await expect(fila).toContainText("200,00");
+  });
+
+  test("7.10b gasto con tarjeta: pide crédito o débito y el detalle se conserva al editar", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto("/caja/gastos");
+    await page.getByRole("button", { name: "Nuevo Gasto" }).first().click();
+    const modal = page.getByRole("dialog").filter({ hasText: "Registrar Gasto" });
+    await elegirOpcion(page, modal.getByRole("button", { name: /Concepto/ }).first(), CONCEPTO);
+    const descripcion = `${GASTO} tarjeta`;
+    await modal.getByLabel("Descripción").fill(descripcion);
+    await modal.getByRole("button", { name: "Agregar Pago" }).click();
+    const tipo = modal.locator("[aria-haspopup='listbox']").filter({ hasText: "Tipo" }).first();
+    await elegirOpcion(page, tipo, "Tarjeta");
+    await modal.getByLabel("Monto").fill("150");
+    await modal.getByRole("button", { name: "Guardar" }).click();
+    await expect(
+      page.getByText("Indicá si la tarjeta es de crédito o de débito").first(),
+    ).toBeVisible();
+    await modal.getByRole("button", { name: "Crédito", exact: true }).click();
+    await modal.getByRole("button", { name: "Agregar detalle" }).click();
+    await modal.getByLabel("Cuotas").fill("3");
+    const alta = page.waitForResponse(
+      (r) => r.url().includes("/api/gastos") && r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await modal.getByRole("button", { name: "Guardar" }).click();
+    expect((await alta).ok()).toBe(true);
+    const fila = page.getByRole("row").filter({ hasText: descripcion });
+    await expect(fila).toContainText("Tarjeta de crédito · 3 cuotas", { timeout: 15000 });
+
+    // Editar sin tocar el pago no pierde el detalle
+    await fila.getByRole("button").first().click();
+    const edicion = page.getByRole("dialog").filter({ hasText: "Editar Gasto" });
+    await expect(edicion.getByLabel("Cuotas")).toHaveValue("3");
+    await edicion.getByLabel("Descripción").fill(`${descripcion} editado`);
+    await edicion.getByRole("button", { name: "Actualizar" }).click();
+    await expect(
+      page.getByRole("row").filter({ hasText: `${descripcion} editado` }),
+    ).toContainText("Tarjeta de crédito · 3 cuotas", { timeout: 20000 });
   });
 
   test("7.11 /caja/cobros carga", async ({ e2ePage: page }) => {

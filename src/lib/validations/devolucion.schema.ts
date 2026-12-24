@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { FORMAS_DEVOLUCION_NOTA_CREDITO } from "@/lib/validations/notaCredito.schema";
+import {
+  FORMAS_DEVOLUCION_NOTA_CREDITO,
+  controlarTipoTarjetaDevolucion,
+  tipoTarjetaDevolucionSchema,
+} from "@/lib/validations/notaCredito.schema";
 
 /** Pedido de Devolución de un presupuesto o remito (SPEC-COMP-003). Las formas de devolución son las de la Nota de Crédito. */
 export const crearDevolucionSchema = z.object({
@@ -20,7 +24,9 @@ export const crearDevolucionSchema = z.object({
       (v) => (FORMAS_DEVOLUCION_NOTA_CREDITO as readonly number[]).includes(v),
       { message: "Forma de devolución inválida" },
     ),
-});
+  /** Crédito o débito: obligatorio si se devuelve en tarjeta (SPEC-PAGO-001). */
+  tipoTarjeta: tipoTarjetaDevolucionSchema,
+}).superRefine(controlarTipoTarjetaDevolucion);
 
 /** Consulta de lo devuelto y lo que queda por renglón (`GET ?comprobanteId=`). */
 export const consultaDevolucionSchema = z.object({
