@@ -178,7 +178,19 @@ La migración `20261211120000_fisc003_serie_fiscal` clasificó lo existente sin 
 
 `PATCH /api/comprobantes` (`comprobantes:set` y acceso a la sucursal del comprobante) cambia fecha o tipo (Factura A/B/C) solo si el estado es `Rechazada`, `No` por error de prevalidación o `No` sin solicitar. En una sola transacción deja la factura en "sin solicitar" y le limpia número, CAE, resultado e identidad del intento viejo; **el intento anterior queda en el historial** y se registra una constancia con el usuario y el cambio. En cualquier otro estado responde 409. Una factura en `No` **sin registro de ARCA** también se puede corregir (SPEC-FISC-004); como no hay intento donde anotarlo, ese cambio no deja constancia en el historial. Un presupuesto o remito responde 400.
 
-### 5.9 Limitaciones conocidas
+### 5.9 Autorizar al confirmar o después (SPEC-FISC-005)
+
+Todo comercio autoriza **automáticamente** al confirmar (`AUTOMATICA`, el valor de fábrica). En Configuración › Fiscal se puede pasar el comercio, o una sucursal con configuración propia, a `DELEGADA_CONTROLADA`: quien tiene `facturacion:set` ve "Solicitar autorización en ARCA" al emitir una nota y puede dejarla para después.
+
+- **Qué se puede dejar para después:** solo Notas de Crédito y de Débito desde una factura con CAE. Ventas, cobros y las notas que emite el Portal se autorizan siempre al momento.
+- **Una sola regla:** `evaluarElegibilidadAutorizacion()` (`politicaAutorizacion.ts`) decide lo que muestra la pantalla y lo que acepta el servidor. Forzarlo por la API da 403 sin permiso o 400 si no corresponde, sin guardar nada.
+- **Qué queda guardado:** la nota, el stock, la caja y la decisión (quién, cuándo, con qué regla) en la misma transacción. La nota queda en `No`, sin factura electrónica, y el historial dice que se postergó por decisión y no por una falla.
+- **Seguimiento:** se autoriza desde el detalle o en lote. El plazo que se muestra (5 días desde la fecha) es el tope técnico de ARCA, no un plazo legal.
+- **Fechas:** ARCA no acepta una fecha de más de 5 días ni anterior a la última autorizada de la misma serie (`avisoFechaArca.ts`). PuntoX avisa y no la envía; la fecha nueva la elige el usuario ("Fecha nueva" del lote). El historial conserva la original.
+
+> **No activar `DELEGADA_CONTROLADA` en un comercio real** hasta que el contador responda `V4` (cuánto se puede demorar una nota). Es una regla de proceso: el código no lo impide y la pantalla lo avisa. Ver [ROADMAP](../ROADMAP.md).
+
+### 5.10 Limitaciones conocidas
 
 - **Dependencia de internals del SDK:** el SDK no admite un timeout, así que el cliente propio de WSFEv1 se armó con `soap` y reutiliza clases internas de `@arcasdk/core` 1.3.1 (versión fija). Una actualización del SDK puede romperlo y hay que revisarlo.
 - **Ticket de WSAA en `node_modules`:** sin `ticketStorage`, el SDK guarda el ticket de login dentro de `node_modules`. En un entorno de solo lectura el guardado falla y cada llamada vuelve a loguearse. Revisar en el entorno de despliegue (ROADMAP).
@@ -193,7 +205,7 @@ La migración `20261211120000_fisc003_serie_fiscal` clasificó lo existente sin 
 | Permiso | Para qué |
 |---|---|
 | `comprobantes:page` / `:get` / `:set` | `get`: consultar comprobantes, ver el historial fiscal y **Verificar en ARCA** (solo lectura). `set`: **reprocesar, autorizar pendientes, Recuperar, corregir un comprobante (PATCH) y el reproceso masivo**. |
-| `facturacion:page` / `:get` / `:set` | `get`: tablero y alertas de ARCA (`/api/dashboard/arca`). `set`: elegir la oportunidad de autorización en operaciones elegibles (lo usará SPEC-FISC-005). No resuelve inconsistencias. |
+| `facturacion:page` / `:get` / `:set` | `get`: tablero y alertas de ARCA (`/api/dashboard/arca`). `set`: elegir la oportunidad de autorización en operaciones elegibles (§5.9). No resuelve inconsistencias. |
 | `facturacion_supervision:page` / `:get` / `:set` | `get`: auditar series bloqueadas e inconsistencias. `set`: **Resolver inconsistencia**, con motivo obligatorio. |
 
 - **ADMINISTRADOR y SUPERADMIN** tienen todas las capacidades fiscales, incluida la supervisión, sin asignación de rol.
@@ -207,6 +219,8 @@ La migración `20261211120000_fisc003_serie_fiscal` clasificó lo existente sin 
 - **`FacturaElectronica`** (1:1 con `Comprobante`): `CbteTipo`, `CbteNumero` (opcional), `PuntoVenta`, `Concepto`, `DocTipo` / `DocNro`, importes (`ImpTotal`, `ImpNeto`, `ImpIva`…), `CAE`, `CAEFchVto`, `Estado`, `EstadoTecnico`, `IntentoVigenteId`, `CuitEmisor`, `EntornoProduccion`, `CbteFch`, `FechaAutorizacionArca`, `Resultado`, request y response guardados para auditoría, `Observaciones`, `Reprocesado`.
 - **`FacturaElectronicaIva`**: bases e importes por alícuota.
 - **`SerieFiscal`**: coordinador por serie (lease, fence, reserva activa, último autorizado). **`IntentoFacturaElectronica`** y **`EventoIntentoFiscal`**: historial. **`LoteAutorizacionFiscal`** y **`LoteAutorizacionFiscalItem`**: lotes.
+- **`DecisionAutorizacionFiscal`** (1:1 con `Comprobante`): notas postergadas por decisión, con usuario, regla, fecha original y plazo de referencia.
+- **`Configuracion`** y **`Sucursal`**: `PoliticaAutorizacion` y `SolicitarArcaAlConfirmar` (en la sucursal, vacías = usa las del comercio).
 - **`Configuracion`**: `AfipHabilitado`, `AfipEntornoProduccion`, `AfipCertificado`, `AfipClavePrivada`, `AfipCertificadoVence`.
 
 ## 8. API
@@ -237,6 +251,8 @@ Detalle completo, con códigos de respuesta, en [API.md](../API.md#ventas-compro
 | `/api/configuracion/fiscal` | GET · PUT | `configuracion:get` / `configuracion:set` | Datos fiscales e interruptor |
 | `/api/configuracion/fiscal/certificados` | POST · DELETE | `configuracion:set` | Certificado y clave |
 | `/api/configuracion/fiscal/puntos-venta` | GET · PUT | `configuracion:get` / `configuracion:set` | Punto de venta por sucursal |
+| `/api/configuracion/fiscal/politica` | GET · PUT | `configuracion:get` / `configuracion:set` | Cuándo se autoriza en ARCA |
+| `/api/facturacion/politica-autorizacion` | GET | `ventas:set` | Si una nota puede autorizarse después |
 | `/api/configuracion/fiscal/arca/verificar` | GET | `configuracion:get` | Probar la conexión |
 
 ## 9. Pantallas

@@ -12,6 +12,13 @@ import { useMediosPago } from "@/hooks/useMediosPago";
 import { mediosDePrueba } from "@/test/mediosPago";
 
 vi.mock("@/hooks/useMediosPago", () => ({ useMediosPago: vi.fn() }));
+// La política tiene su propio test (NotasPolitica.test.tsx): acá, un comercio automático
+vi.mock("@/hooks/usePoliticaAutorizacion", () => ({
+  usePoliticaAutorizacion: () => ({
+    cargando: false, ofrecer: false, solicitarArca: undefined, plazoReferencia: null,
+    elegir: vi.fn(), actualizar: vi.fn(), limpiar: vi.fn(),
+  }),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const pedido = vi.fn();

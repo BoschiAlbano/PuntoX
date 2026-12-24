@@ -45,4 +45,6 @@ export const crearNotaCreditoSchema = z.object({
     ),
   /** Crédito o débito: obligatorio si se devuelve en tarjeta (SPEC-PAGO-001). */
   tipoTarjeta: tipoTarjetaDevolucionSchema,
+  /** Autorizar en ARCA al confirmar; sin el campo, se autoriza (SPEC-FISC-005). */
+  solicitarArca: z.boolean().optional(),
 }).superRefine(controlarTipoTarjetaDevolucion);

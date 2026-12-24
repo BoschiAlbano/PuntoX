@@ -223,6 +223,7 @@ model Tenant {
   FacturasElectronicas      FacturaElectronica[]
   IntentosFiscales          IntentoFacturaElectronica[]
   EventosFiscales           EventoIntentoFiscal[]
+  DecisionesFiscales        DecisionAutorizacionFiscal[]
   LotesFiscales             LoteAutorizacionFiscal[]
   PromocionesCantidad       PromocionCantidad[]
   ArticulosComboItems       ArticuloComboItem[]
@@ -294,6 +295,11 @@ model Sucursal {
   FacturasElectronicas      FacturaElectronica[]
   /// Modalidad de caja propia de la sucursal. NULL hereda Configuracion.ModalidadCajaPredeterminada.
   ModalidadCaja             ModalidadCaja?
+  /// Política propia de autorización en ARCA. NULL hereda las dos columnas de Configuracion.
+  PoliticaAutorizacion      PoliticaAutorizacionFiscal?
+  /// Solo vale con PoliticaAutorizacion propia
+  SolicitarArcaAlConfirmar  Boolean?
+  DecisionesFiscales        DecisionAutorizacionFiscal[]
   PerfilesProveedorDeposito PerfilProveedor[]
   VinculosEntrega           VinculoComercial[]   @relation("VinculoSucursalEntrega")
   PedidosB2BEntrega         PedidoB2B[]          @relation("PedidoB2BSucursalEntrega")
@@ -669,6 +675,7 @@ model Comprobante {
   Movimiento                                                                 Movimiento[]
   /// Factura electrónica asociada (1:1, solo para comprobantes autorizados por ARCA)
   FacturaElectronica                                                         FacturaElectronica?
+  DecisionFiscal                                                             DecisionAutorizacionFiscal?
   /// Historial de intentos fiscales contra ARCA (SPEC-FISC-003)
   IntentosFiscales                                                           IntentoFacturaElectronica[]
   ItemsLoteFiscal                                                            LoteAutorizacionFiscalItem[]
@@ -958,6 +965,10 @@ model Configuracion {
   ModalidadCajaPredeterminada            ModalidadCaja @default(TURNO_UNICO)
   /// Medios de pago que acepta el comercio en operaciones nuevas (TIPO_PAGO 1 a 5)
   MediosPagoHabilitados                  Int[]         @default([1, 2, 3, 4, 5])
+  /// Cuándo se autorizan en ARCA las operaciones elegibles (SPEC-FISC-005)
+  PoliticaAutorizacion                   PoliticaAutorizacionFiscal @default(AUTOMATICA)
+  /// Valor inicial del control "Solicitar autorización en ARCA" con DELEGADA_CONTROLADA
+  SolicitarArcaAlConfirmar               Boolean                    @default(true)
   CondicionIva                           CondicionIva? @relation(fields: [CondicionIvaId], references: [Id], onUpdate: NoAction)
   Localidad                              Localidad?    @relation(fields: [LocalidadId], references: [Id], onUpdate: NoAction)
   Tenant                                 Tenant        @relation(fields: [TenantId], references: [Id])
@@ -1571,6 +1582,7 @@ model Usuario {
   Notificaciones                       Notificacion[]
   IntentosFiscales                     IntentoFacturaElectronica[]
   EventosFiscales                      EventoIntentoFiscal[]
+  DecisionesFiscales                   DecisionAutorizacionFiscal[]
   LotesFiscales                        LoteAutorizacionFiscal[]
   Persona_Empleado                     Persona_Empleado            @relation(fields: [EmpleadoId], references: [Id], onUpdate: NoAction)
   Tenant                               Tenant                      @relation("UsuariosDelTenant", fields: [TenantId], references: [Id])
@@ -2105,6 +2117,46 @@ model IntentoFacturaElectronica {
   @@index([CuitEmisor, EntornoProduccion, PuntoVenta, CbteTipo, CbteNumero])
   @@index([LoteId])
   @@index([TenantId, EstadoIntento])
+}
+
+/// Oportunidad de autorización en ARCA (SPEC-FISC-005). DELEGADA_CONTROLADA permite dejar
+/// para después las operaciones elegibles (hoy, solo notas de crédito y débito).
+enum PoliticaAutorizacionFiscal {
+  AUTOMATICA
+  DELEGADA_CONTROLADA
+}
+
+enum DecisionFiscal {
+  SOLICITAR
+  DELEGAR
+}
+
+/// Qué eligió el operador al confirmar una nota, cuando pudo elegir. Se guarda en la misma
+/// transacción que la nota y no se modifica: distingue una postergación de una falla técnica.
+model DecisionAutorizacionFiscal {
+  Id               BigInt                     @id @default(autoincrement())
+  TenantId         BigInt
+  SucursalId       BigInt
+  ComprobanteId    BigInt                     @unique
+  UsuarioId        BigInt?
+  Politica         PoliticaAutorizacionFiscal
+  /// La política era la del comercio (la sucursal no tenía propia)
+  PoliticaHeredada Boolean
+  /// Regla de elegibilidad que habilitó la elección
+  Regla            String                     @db.VarChar(60)
+  Decision         DecisionFiscal
+  /// Fecha original del comprobante (hora Argentina): se conserva aunque después se corrija
+  FechaComprobante DateTime                   @db.Date
+  /// Último día en que ARCA acepta esa fecha. Tope técnico, no plazo legal.
+  PlazoReferencia  DateTime                   @db.Date
+  CreatedAt        DateTime                   @default(now())
+
+  Tenant      Tenant      @relation(fields: [TenantId], references: [Id])
+  Sucursal    Sucursal    @relation(fields: [SucursalId], references: [Id])
+  Comprobante Comprobante @relation(fields: [ComprobanteId], references: [Id])
+  Usuario     Usuario?    @relation(fields: [UsuarioId], references: [Id], onDelete: SetNull)
+
+  @@index([TenantId, CreatedAt])
 }
 
 /// Eventos append-only de un intento: respuestas tardías, verificaciones y observaciones.

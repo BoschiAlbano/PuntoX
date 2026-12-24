@@ -15,7 +15,7 @@ Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md]
 - [ ] **Probar en homologación de ARCA** lo que queda (el resto se probó el 03/12/2026, ver [CHANGELOG](CHANGELOG.md)):
   - una factura del modo "puesto de caja separado" cobrada **otro día** que el de emisión;
   - una Nota de Crédito y una de Débito A sobre una factura autorizada ([archivo/nota-credito-afip.md](archivo/nota-credito-afip.md): falta confirmar el `Cuit` de `CbtesAsoc`);
-  - **el cliente WSFEv1 propio de SPEC-FISC-003** (`wsfev1.client.ts`: último autorizado, solicitud de CAE y consulta con timeout de 25 s): todas sus pruebas usaron ARCA simulado, nunca ARCA real. Probar a mano en homologación una factura, `Verificar en ARCA` y `Recuperar` sobre un comprobante ya autorizado, y un timeout provocado (ver [modules/facturacion-afip.md](modules/facturacion-afip.md#59-limitaciones-conocidas)).
+  - **el cliente WSFEv1 propio de SPEC-FISC-003** (`wsfev1.client.ts`: último autorizado, solicitud de CAE y consulta con timeout de 25 s): todas sus pruebas usaron ARCA simulado, nunca ARCA real. Probar a mano en homologación una factura, `Verificar en ARCA` y `Recuperar` sobre un comprobante ya autorizado, y un timeout provocado (ver [modules/facturacion-afip.md](modules/facturacion-afip.md#510-limitaciones-conocidas)).
 - [ ] Agregar las redes reales (X, Instagram, LinkedIn) a la metadata y al JSON-LD de la landing cuando existan.
 
 ## 🔴 2. Seguridad — decisiones pendientes
@@ -120,12 +120,18 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Sin E2E de "Crear cliente nuevo" al aprobar ni de los datos faltantes** (D8, D13): los cubren los tests de componente y de ruta.
 - [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [x] ~~**SPEC-FISC-004 — Gestión general de comprobantes**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
-- [ ] **SPEC-FISC-005 — Políticas de autorización fiscal:** aprobada por Albano el 10/12/2026, sin plan, tareas ni código. `V1..V4` siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
+- [x] ~~**SPEC-FISC-005 — Políticas de autorización fiscal**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
+- [ ] **Consultas al contador de SPEC-FISC-005** ([spec](../Specs/politicas-autorizacion-fiscal/spec.md)). Hasta tener respuesta, V1 a V3 siguen en automático:
+  - **V4 — la que frena el uso:** cuánto se puede demorar una Nota de Crédito o de Débito dentro de los 15 días de la RG 4540. **No activar `DELEGADA_CONTROLADA` en un comercio real antes de esto** (regla de proceso: el código no lo impide);
+  - V1: venta de mostrador con entrega a un Responsable Inscripto o monotributista;
+  - V2: cobro de una venta diferida que va entera a cuenta corriente;
+  - V3: pedido B2B facturado antes del despacho y sin cobro.
+- [ ] **Retoques de SPEC-FISC-005:** probar una nota postergada de punta a punta (emitir, ver la decisión en el historial y autorizar después) con un comercio en homologación. El comercio E2E no usa ARCA: ese camino está cubierto con tests unitarios y pantallas simuladas.
 - [ ] **Retoques de SPEC-FISC-004** ([CHANGELOG](CHANGELOG.md), [módulo](modules/facturacion-afip.md)):
   - corregir fecha o tipo de una factura en `No` **sin registro de ARCA** no deja constancia en el historial: no hay intento donde anotarla;
   - las vistas fiscales se revisaron con respuestas simuladas, porque el comercio E2E no usa ARCA: mirarlas con un comercio real en homologación;
   - "Comprobantes" no está en el buscador global (Ctrl+K), que no filtra las pantallas por permiso.
-- [ ] **Limitaciones técnicas de SPEC-FISC-003** ([detalle](modules/facturacion-afip.md#59-limitaciones-conocidas)):
+- [ ] **Limitaciones técnicas de SPEC-FISC-003** ([detalle](modules/facturacion-afip.md#510-limitaciones-conocidas)):
   - el cliente WSFEv1 depende de clases internas de `@arcasdk/core` 1.3.1 (versión fija): revisarlo al actualizar el SDK;
   - el SDK guarda el ticket de WSAA dentro de `node_modules` (sin `ticketStorage`): confirmar en el entorno de despliegue y, si es de solo lectura, pasar un almacenamiento propio;
   - `verificarConexionArca` (Configuración › Fiscal) no tiene el timeout de 25 s;

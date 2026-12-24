@@ -9,16 +9,18 @@
  * - Rechazo confirmado (toast rojo): `Rechazada`.
  * - Todo lo demás es una advertencia (toast amarillo): `Por verificar`, `No`, `Inconsistente`,
  *   `Pendiente` y `Procesando`. Nunca se presenta como éxito algo que no tiene CAE.
+ * - Una nota que el operador dejó para autorizar después (SPEC-FISC-005) va en tono neutral.
  */
 import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 
 /** Colores de `addToast` que usa el aviso. */
-export type TonoAvisoFiscal = "success" | "warning" | "danger";
+export type TonoAvisoFiscal = "success" | "warning" | "danger" | "default";
 
 /** Lo mínimo del bloque `fiscal` que hace falta (compatible con `RespuestaFiscal`). */
 export interface FiscalEntrada {
   estadoVisible?: EstadoVisibleFiscal | null;
   mensaje?: string | null;
+  postergada?: boolean;
 }
 
 export interface AvisoFiscal {
@@ -72,11 +74,12 @@ export function tonoDeEstadoFiscal(estado: EstadoVisibleFiscal): TonoAvisoFiscal
 export function avisoFiscalDe(fiscal: FiscalEntrada | null | undefined): AvisoFiscal | null {
   const estado = fiscal?.estadoVisible;
   if (!estado || !(estado in TITULOS)) return null;
+  const postergada = estado === "No" && fiscal?.postergada === true;
   return {
     estadoVisible: estado,
-    tono: tonoDeEstadoFiscal(estado),
+    tono: postergada ? "default" : tonoDeEstadoFiscal(estado),
     exitoso: esEstadoFiscalExitoso(estado),
-    titulo: TITULOS[estado],
+    titulo: postergada ? "Para autorizar después" : TITULOS[estado],
     mensaje: fiscal?.mensaje?.trim() || MENSAJES[estado],
   };
 }

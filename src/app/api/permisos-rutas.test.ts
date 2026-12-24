@@ -16,6 +16,8 @@ import {
 } from "@/lib/constants/comprobantes";
 import * as certificados from "./configuracion/fiscal/certificados/route";
 import * as puntosVenta from "./configuracion/fiscal/puntos-venta/route";
+import * as politicaFiscal from "./configuracion/fiscal/politica/route";
+import * as oportunidadFiscal from "./facturacion/politica-autorizacion/route";
 import * as arcaVerificar from "./configuracion/fiscal/arca/verificar/route";
 import * as comprobantes from "./comprobantes/route";
 import * as resumenComprobantes from "./comprobantes/resumen/route";
@@ -106,6 +108,10 @@ const casos: [string, Handler, string, string][] = [
   ["DELETE certificados ARCA", certificados.DELETE, "DELETE", SET_PERMISSIONS.CONFIGURACION],
   ["GET puntos de venta", puntosVenta.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   ["PUT puntos de venta", puntosVenta.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
+  // SPEC-FISC-005: política de autorización en ARCA y control de las notas
+  ["GET política de autorización", politicaFiscal.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
+  ["PUT política de autorización", politicaFiscal.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
+  ["GET oportunidad de autorización", oportunidadFiscal.GET, "GET", SET_PERMISSIONS.VENTAS],
   ["GET plataformas de pago", plataformasPago.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   ["POST plataformas de pago", plataformasPago.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
   ["PATCH plataformas de pago", plataformasPago.PATCH, "PATCH", SET_PERMISSIONS.CONFIGURACION],

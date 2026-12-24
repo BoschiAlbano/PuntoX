@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-FISC-005` *(núcleo)* |
-| **Versión** | `1.2.1` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026; sin `plan.md` ni `task.md`; `V1..V4` siguen pendientes de validación contable (mientras tanto, esos casos quedan en autorización automática) |
-| **Fecha de actualización** | 2026-12-10 |
+| **Versión** | `1.3.0` |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026; [plan](plan.md) y [tareas](task.md) aprobados, implementada y 🟢 cerrada el 24/12/2026; `V1..V4` siguen pendientes de validación contable (`V1..V3`: autorización automática; `V4`: ver §5.2) |
+| **Fecha de actualización** | 2026-12-24 |
 | **Clasificación** | Núcleo transversal de PuntoX; independiente de `Tenant.Tipo` y del Portal de Proveedores |
 | **Módulos relacionados** | Configuración fiscal, Ventas/POS (`crearVenta()`), Venta diferida (`PuestoCajaSeparado`), Cobros (`cobros/[id]`), Cuenta Corriente, Notas de Crédito y Débito, Comprobantes |
 | **Depende de** | [SPEC-FISC-003](../integridad-concurrencia-fiscal/spec.md) (coordinador, permisos `facturacion:*`, estados técnicos), [SPEC-FISC-004](../gestion-general-comprobantes/spec.md) (seguimiento no intrusivo en `/comprobantes`), [SPEC-VENT-001](../portal-proveedores/orquestacion-venta-compra/spec.md) |
@@ -19,6 +19,7 @@
 | 1.1.0 | 2026-12-10 | Consolidación (`FISC-CIERRE-01` + complemento): incorpora `FIS-D13`, preferencia inicial conceptual (`Solicitar autorización al confirmar` vs `Autorizar posteriormente`) en modo delegado, simplificación de UX **sin motivo manual ni popups** en operación elegible (registro automático de decisión y fundamento), alineación con estado neutral `No`, diferenciación entre `FechaAutorizacionArca` y `FechaRegistroRecuperacionArca`, rechazo HTTP inequívoco (`403` / `422`) sin cambios comerciales parciales ante intentos inválidos de delegación, matriz común de permisos (`facturacion:set` sin requerir `facturacion_supervision:set`), y referencias normativas directas verificadas. |
 | 1.2.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: ratifica para el núcleo transversal las decisiones previamente aprobadas: `AUTOMATICA` predeterminada; `DELEGADA_CONTROLADA` sólo en operaciones elegibles y con permisos; configuración tenant/sucursal y preferencia inicial existente; trazabilidad automática sin motivo en casos rutinarios y motivo sólo para excepciones sensibles; fechas comercial y fiscal diferenciadas. `V1..V4` continúan pendientes; ventana técnica WSFEv1 no se presenta como autorización legal y la configuración no modifica obligaciones normativas. |
 | 1.2.1 | 2026-12-10 | **Aprobada por Albano** (10/12/2026). Sin cambios de contenido. |
+| 1.3.0 | 2026-12-24 | Decisiones del [plan](plan.md) aprobadas por Albano: solo NC y ND emitidas desde una factura con CAE son elegibles; `V4` es una regla de proceso, sin bloqueo en el código (PD2, resuelve la contradicción de §5.2); la configuración propia de una sucursal es completa, modalidad y preferencia juntas (PD3); postergar no crea factura electrónica: la nota queda sin registro de ARCA y se ve `No` (PD8); las NC del Portal siguen automáticas (PD12). |
 
 ---
 
@@ -102,7 +103,7 @@ Esta especificación habilita una **configuración flexible, simple y no intrusi
 | **Nota de Crédito / Nota de Débito (`nota-credito`, `nota-debito`)** | **Elegible en `DELEGADA_CONTROLADA` (alcance final sujeto a `V4`)** | Requiere factura asociada con CAE (`RG 4540`, `COMP-3`). Permite elegir autorizar al confirmar o dejar en `No` dentro de límites de `V4` y ventana WSFEv1. | Operativo + Pendiente `V4` |
 | **Proveedor vs Comercio común / Medio o Plataforma de Pago** | **Reglas idénticas** | No existen excepciones por `Tenant.Tipo`, Portal ni medio/plataforma (`PAGO-D*`). | Aprobado |
 
-> **Regla de seguridad normativa:** mientras `V1..V4` permanezcan pendientes de validación contable profesional, **ninguno** de esos casos pendientes habilita postergación automática en producción; el backend mantiene autorización automática en todos ellos sin bloquear la entrega documental ni implementación de `SPEC-FISC-003` y `SPEC-FISC-004`.
+> **Regla de seguridad normativa:** mientras `V1..V4` permanezcan pendientes de validación contable profesional, **ninguno** de esos casos pendientes habilita postergación automática en producción. En `V1..V3` el backend mantiene la autorización automática. En `V4` (NC y ND) la función existe, pero `DELEGADA_CONTROLADA` **no se activa en un comercio real** hasta tener el dictamen: es una regla de proceso, sin bloqueo en el código (Albano, 24/12/2026). Nada de esto bloquea la entrega documental ni implementación de `SPEC-FISC-003` y `SPEC-FISC-004`.
 
 ---
 

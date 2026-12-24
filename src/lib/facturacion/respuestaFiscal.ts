@@ -27,6 +27,8 @@ export interface RespuestaFiscal {
   intentoId?: number;
   /** Por qué no se completó la autorización (sólo cuando no quedó autorizada). */
   motivo?: MotivoFiscal;
+  /** El operador la dejó para autorizar después (SPEC-FISC-005): no es una falla. */
+  postergada?: true;
 }
 
 /**
@@ -197,4 +199,17 @@ export function respuestaFiscalSinEnvio(
       arcaErrores: estado === "No" ? opciones.detalle : undefined,
     },
   };
+}
+
+/**
+ * Respuesta de una operación que el operador dejó para autorizar después (SPEC-FISC-005).
+ * Queda en `No`, sin `motivo` ni errores: una falla técnica nunca se informa así.
+ */
+export function respuestaFiscalPostergada(
+  operacion: OperacionFiscal,
+): { fiscal: RespuestaFiscal; compat: CompatArca } {
+  const { fiscal, compat } = respuestaFiscalSinEnvio(operacion, "No", {
+    mensaje: `${REGISTRADO[operacion]} sin autorizar. Autorizala desde Ventas › Comprobantes.`,
+  });
+  return { fiscal: { ...fiscal, postergada: true }, compat };
 }

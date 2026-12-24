@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import prisma from "@/DB/prisma";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
 import { createError } from "@/lib/errors/types";
 import { autorizarComprobante } from "@/lib/services/facturacion.service";
 import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
@@ -29,6 +30,7 @@ vi.mock("@/DB/prisma", () => ({
   },
 }));
 vi.mock("@/lib/services/facturacion.service", () => ({ autorizarComprobante: vi.fn() }));
+vi.mock("@/lib/facturacion/avisoFechaArca.db", () => ({ ultimasFechasDeSerie: vi.fn() }));
 vi.mock("@/lib/facturacion/recuperacion", () => ({ verificarEnArca: vi.fn() }));
 vi.mock("@/lib/facturacion/autorizacionFiscal", () => ({ resolverAutorizacionFiscal: vi.fn() }));
 
@@ -60,6 +62,7 @@ beforeEach(() => {
     comprobante: { updateMany: vi.fn() },
   };
   db.$transaction.mockImplementation(async (fn: any) => fn(tx));
+  vi.mocked(ultimasFechasDeSerie).mockResolvedValue(new Map());
 });
 
 const conPermisoDeAutorizar = () =>
@@ -109,6 +112,20 @@ describe("plazo de ARCA (PD12)", () => {
   it("con una fecha nueva entra; con otra también vencida, no", async () => {
     expect((await seleccionar({ fecha: "2026-12-20" })).elegibles).toHaveLength(3);
     expect((await seleccionar({ fecha: "2026-12-01" })).excluidos.length).toBeGreaterThan(0);
+  });
+
+  it("anterior a la última autorizada de su serie: pide fecha nueva; la misma fecha entra", async () => {
+    db.comprobante.findMany.mockResolvedValue([comp(1n), comp(2n, null, { Fecha: AHORA })]);
+    vi.mocked(ultimasFechasDeSerie).mockResolvedValue(new Map([["1", "2026-12-20"], ["2", "2026-12-20"]]));
+    const r = await seleccionar({ comprobantesIds: [1n, 2n] });
+    expect(r.elegibles.map((c) => c.Id)).toEqual([2n]);
+    expect(r.excluidos).toEqual([
+      { comprobanteId: 1n, fueraDePlazo: true, motivo: expect.stringMatching(/20\/12.*fecha nueva/) },
+    ]);
+    // Una fecha nueva anterior a la de la serie tampoco sirve
+    const otra = await seleccionar({ comprobantesIds: [1n, 2n], fecha: "2026-12-18" });
+    expect(otra.elegibles).toHaveLength(0);
+    expect((await seleccionar({ comprobantesIds: [1n, 2n], fecha: "2026-12-20" })).elegibles).toHaveLength(2);
   });
 
   it("el pre-resumen no escribe y coincide con el lote creado enseguida", async () => {

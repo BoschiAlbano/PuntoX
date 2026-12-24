@@ -18,6 +18,7 @@ import { useReportDirty } from "./OnboardingDirtyContext";
 import { VentasSection } from "./ventas/VentasPrimitives";
 import { ArcaSettings } from "./ArcaSettings";
 import { PuntosVentaSettings } from "./PuntosVentaSettings";
+import { PoliticaAutorizacionSettings } from "./PoliticaAutorizacionSettings";
 import { FiscalTabSkeleton } from "./ConfiguracionSkeleton";
 
 const monedas = [
@@ -305,6 +306,9 @@ export function FiscalTab() {
 
           {/* Puntos de Venta por Sucursal */}
           <PuntosVentaSettings />
+
+          {/* Cuándo se autorizan las notas (solo si el comercio usa ARCA) */}
+          {fiscalData?.afipHabilitado && <PoliticaAutorizacionSettings />}
         </div>
       </div>
     </div>

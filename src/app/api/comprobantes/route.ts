@@ -15,6 +15,7 @@ import {
   resolverAutorizacionFiscal,
 } from "@/lib/facturacion/autorizacionFiscal";
 import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
+import { rechazarPostergacion } from "@/lib/facturacion/politicaAutorizacion.db";
 import { createComprobanteBaseSchema } from "@/lib/services/comprobantes";
 import { disponiblesPorLinea } from "@/lib/comprobantes/notaCredito";
 import { acreditadoDe, aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
@@ -192,6 +193,12 @@ export async function POST(req: NextRequest) {
         { status: 401 },
       );
     }
+
+    // Una venta no se deja para autorizar después: se rechaza en lugar de ignorarlo (SPEC-FISC-005)
+    await rechazarPostergacion(
+      { tenantId: BigInt(tenantId), usuarioId: usuario.Id, sucursalId },
+      body,
+    );
 
     // Factura de un pedido B2B (SPEC-PROV-006 D4): el schema no es estricto y descartaría el campo
     const pedidoParseado = pedidoB2BIdSchema.safeParse(

@@ -8,6 +8,28 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Autorizar las notas en ARCA al confirmar o después (24/12/2026)
+Spec [SPEC-FISC-005](../Specs/politicas-autorizacion-fiscal/spec.md) (v1.3.0; plan y tareas aprobados el 24/12/2026).
+- **Qué cambia para el usuario:**
+  - **Por defecto, nada:** todos los comercios siguen autorizando al confirmar.
+  - **Configuración › Fiscal:** con ARCA habilitada, se puede permitir que las Notas de Crédito y de Débito se autoricen después, en todo el comercio o por sucursal.
+  - **Al emitir la nota:** quien tiene permiso para modificar Facturación ve "Solicitar autorización en ARCA". Si lo desmarca, la nota queda en "No" y se autoriza desde Ventas › Comprobantes.
+  - **Historial fiscal:** dice quién la dejó para después, cuándo y con qué fecha original.
+  - **Fechas:** si ARCA ya no acepta la fecha de un comprobante (más de 5 días, o anterior a la última autorizada de su serie), PuntoX avisa y no lo envía. La fecha nueva la elige el usuario.
+  - **Ventas y cobros** se autorizan siempre al momento.
+- **Antes de activarlo en un comercio real:** falta que el contador responda cuánto se puede demorar una nota (`V4`). El código no lo impide; la pantalla lo avisa.
+- **Qué cambia por dentro:**
+  - Migración `20261224210000_politica_autorizacion_fiscal`, de solo agregado. Aplicada **solo en la base de prueba**, con autorización de Albano.
+  - Una única regla (`src/lib/facturacion/politicaAutorizacion.ts`) decide lo que ofrece la pantalla y lo que acepta el servidor.
+  - La decisión se guarda en la misma transacción que la nota.
+  - Rutas nuevas: `/api/configuracion/fiscal/politica` y `/api/facturacion/politica-autorizacion` ([API.md](API.md)).
+  - No se tocaron el coordinador de series, la recuperación ni la emisión.
+- **Pruebas:**
+  - Unitarios: 10677 pasaron, 170 salteados, 0 fallaron.
+  - E2E: suite completa con 269 en verde, 1 salteado (5.10) y 0 fallos (1,0 h; 270 tests).
+  - Revisión visual en computadora y teléfono, con respuestas de ARCA simuladas.
+  - Sin probar contra la base: una nota postergada de punta a punta, porque el comercio E2E no usa ARCA.
+
 ### Gestión general de comprobantes (24/12/2026)
 Spec [SPEC-FISC-004](../Specs/gestion-general-comprobantes/spec.md) (v1.2.2; plan y tareas aprobados el 24/12/2026).
 - **Qué cambia para el usuario:**

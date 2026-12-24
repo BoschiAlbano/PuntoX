@@ -246,3 +246,29 @@ describe("HistorialFiscal", () => {
     });
   });
 });
+
+describe("decisión y fechas (SPEC-FISC-005)", () => {
+  const con = (estado: HistorialFiscalRespuesta["estadoVisible"], extra: Partial<HistorialFiscalRespuesta>) =>
+    renderHistorial({ ok: true, json: async () => ({ ...respuesta(estado, []), ...extra }) });
+
+  it("postergada: quién, la fecha original y el aviso de fecha", async () => {
+    con("No", {
+      avisoFecha: "ARCA acepta esta fecha hasta el 15/12.",
+      decision: { decision: "DELEGAR", usuarioId: 7, usuario: "ana", fechaComprobante: "2026-12-10", creadoEn: "2026-12-10T15:00:00.000Z" },
+    });
+    expect(await screen.findByText(/Se dejó para autorizar después: ana/)).toHaveTextContent("10/12/2026");
+    expect(screen.getByText(/hasta el 15\/12/)).toBeInTheDocument();
+  });
+
+  it("recuperada sin fecha de ARCA: 'Sin dato', y la recuperación aparte", async () => {
+    con("Sí", { fechaAutorizacionArca: null, fechaRegistroRecuperacionArca: "2026-12-10T15:00:00.000Z" });
+    expect(await screen.findByText(/Autorizada por ARCA: Sin dato/)).toBeInTheDocument();
+    expect(screen.getByText(/Recuperada en PuntoX: 10\/12\/2026/)).toBeInTheDocument();
+  });
+
+  it("sin decisión ni fechas no agrega nada", async () => {
+    con("No", { decision: null, avisoFecha: null });
+    await screen.findByText(/Todavía no hay intentos/);
+    expect(screen.queryByText(/autorizar después|Autorizada por ARCA/)).toBeNull();
+  });
+});

@@ -496,6 +496,85 @@ test.describe("Fase 8 — Nota de Crédito", () => {
     await expect(
       page.getByRole("dialog").getByLabel(`Cantidad a devolver de ${P1.nombre}`),
     ).toHaveValue("1");
+
+    // SPEC-FISC-005: sin ARCA (y en automático) no se ofrece dejarla para después…
+    await expect(
+      page.getByRole("dialog").getByRole("button", { name: /^Emitir/ }),
+    ).toBeEnabled({ timeout: 30000 });
+    await expect(page.getByText("Solicitar autorización en ARCA")).toHaveCount(0);
+
+    // …y forzarlo en el pedido se rechaza en las cuatro operaciones, sin guardar nada
+    const consulta = await page.request.get("/api/configuracion/fiscal/politica");
+    expect(consulta.status(), await consulta.text()).toBe(200);
+    const { politica } = await consulta.json();
+    expect(politica.comercio.modalidad, "de fábrica, automática").toBe("AUTOMATICA");
+    const sucursal = String(
+      politica.sucursales.find((s: { nombre: string }) => s.nombre === "Casa Central").sucursalId,
+    );
+    const headers = { "x-sucursal-id": sucursal };
+    const estado = async () => {
+      const [lista, caja, detalle, producto] = await Promise.all([
+        page.request.get("/api/comprobantes?page=1&limit=1", { headers }),
+        page.request.get(`/api/caja?soloAbierta=true&sucursalId=${sucursal}`, { headers }),
+        page.request.get(`/api/comprobantes?id=${venta.id}&detalle=true`, { headers }),
+        page.request.get(`/api/ventas/productos?q=${P1.barras}&limit=5`, { headers }),
+      ]);
+      for (const r of [lista, caja, detalle, producto]) expect(r.status(), await r.text()).toBe(200);
+      return {
+        total: (await lista.json()).pagination.total as number,
+        caja: await caja.json(),
+        detalle: await detalle.json(),
+        producto: (await producto.json()).data,
+      };
+    };
+    const antes = await estado();
+    const [linea] = antes.detalle.DetalleComprobante;
+    expect(antes.producto).toHaveLength(1);
+    const pagoEfectivo = [{ tipoPago: 1, monto: 1500 }];
+    const pedidos: [string, Record<string, unknown>][] = [
+      [
+        "/api/comprobantes/nota-credito",
+        { facturaId: venta.id, items: [{ detalleId: Number(linea.Id), cantidad: 1 }], tipoPago: 1 },
+      ],
+      [
+        "/api/comprobantes/nota-debito",
+        { facturaId: venta.id, concepto: "Recargo E2E", importe: 121, alicuotaIva: 21, tipoPago: 1 },
+      ],
+      [
+        "/api/comprobantes",
+        {
+          tipoComprobante: antes.detalle.TipoComprobante,
+          detalles: [
+            {
+              articuloId: Number(linea.ArticuloId),
+              codigo: linea.Codigo,
+              descripcion: linea.Descripcion,
+              cantidad: 1,
+              precio: 1500,
+              iva: 21,
+              subtotal: 1500,
+            },
+          ],
+          formasPago: pagoEfectivo,
+        },
+      ],
+      [`/api/cobros/${venta.id}`, { formasPago: pagoEfectivo }],
+    ];
+    for (const [ruta, data] of pedidos) {
+      const res = await page.request.post(ruta, {
+        headers,
+        data: { ...data, solicitarArca: false },
+      });
+      const cuerpo = await res.text();
+      expect(res.status(), `${ruta}: ${cuerpo}`).toBe(400);
+      // Rechazado por esta regla, no por otro dato del pedido
+      expect(cuerpo, ruta).toMatch(/autorización fiscal inmediata|no tiene ARCA habilitada/);
+    }
+    const despues = await estado();
+    expect(despues.total).toBe(antes.total);
+    expect(despues.caja).toEqual(antes.caja);
+    // El artículo, con su stock
+    expect(despues.producto).toEqual(antes.producto);
   });
 });
 

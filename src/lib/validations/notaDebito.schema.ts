@@ -36,6 +36,8 @@ export const crearNotaDebitoSchema = z.object({
     .refine((v) => (FORMAS_COBRO_NOTA_DEBITO as readonly number[]).includes(v), {
       message: "Forma de cobro inválida",
     }),
+  /** Autorizar en ARCA al confirmar; sin el campo, se autoriza (SPEC-FISC-005). */
+  solicitarArca: z.boolean().optional(),
 });
 
 export type CrearNotaDebitoInput = z.input<typeof crearNotaDebitoSchema>;

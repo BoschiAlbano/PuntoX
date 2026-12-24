@@ -16,6 +16,8 @@ import {
   addToast,
 } from "@heroui/react";
 import { BotonesSubtipo } from "@/components/pagos/DetallePago";
+import { usePoliticaAutorizacion } from "@/hooks/usePoliticaAutorizacion";
+import SolicitarArcaSwitch from "@/components/comprobantes/SolicitarArcaSwitch";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
@@ -97,6 +99,7 @@ export default function NotaCreditoModal({
   const [tipoPago, setTipoPago] = useState<number>(formaInicial);
   const [tipoTarjeta, setTipoTarjeta] = useState<TipoTarjetaPago | null>(null);
   const conTarjeta = tipoPago === TIPO_PAGO.TARJETA;
+  const politica = usePoliticaAutorizacion("nota-credito", factura.id, isOpen && !esDevolucion);
 
   const textoDe = (id: number) => editadas[id] ?? String(disponibles[id] ?? 0);
   const items = lineas
@@ -121,6 +124,7 @@ export default function NotaCreditoModal({
     setEditadas({});
     setTipoPago(formaInicial);
     setTipoTarjeta(null);
+    politica.limpiar();
   };
 
   const emitir = useMutation({
@@ -136,7 +140,13 @@ export default function NotaCreditoModal({
           body: JSON.stringify(
             esDevolucion
               ? { comprobanteId: factura.id, items, tipoPago, ...tarjeta }
-              : { facturaId: factura.id, items, tipoPago, ...tarjeta },
+              : {
+                  facturaId: factura.id,
+                  items,
+                  tipoPago,
+                  ...tarjeta,
+                  solicitarArca: politica.solicitarArca,
+                },
           ),
         },
       );
@@ -203,6 +213,7 @@ export default function NotaCreditoModal({
     },
     onError: (error: Error) => {
       addToast({ title: "Error", description: error.message, color: "danger" });
+      politica.actualizar();
     },
   });
 
@@ -302,6 +313,14 @@ export default function NotaCreditoModal({
           {conTarjeta && (
             <BotonesSubtipo valor={tipoTarjeta} onCambio={setTipoTarjeta} isDisabled={emitir.isPending} />
           )}
+          {politica.ofrecer && (
+            <SolicitarArcaSwitch
+              valor={politica.solicitarArca ?? true}
+              onCambio={politica.elegir}
+              plazoReferencia={politica.plazoReferencia}
+              isDisabled={emitir.isPending}
+            />
+          )}
         </ModalBody>
         <ModalFooter>
           <Button variant="flat" onPress={cerrar} isDisabled={emitir.isPending}>
@@ -311,7 +330,7 @@ export default function NotaCreditoModal({
             color="primary"
             className="font-semibold"
             onPress={() => emitir.mutate()}
-            isDisabled={total === null || (conTarjeta && !tipoTarjeta)}
+            isDisabled={total === null || (conTarjeta && !tipoTarjeta) || politica.cargando}
             isLoading={emitir.isPending}
           >
             Emitir {total !== null ? formatCurrency(total) : ""}

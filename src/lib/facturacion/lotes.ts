@@ -31,9 +31,11 @@ import type {
   TipoLoteFiscal,
 } from "../../../prisma/generated/prisma";
 import { AppErrorClass, createError } from "@/lib/errors/types";
-import { DIAS_PLAZO_ARCA, requiereAutorizacionAfip } from "@/lib/constants/afip";
+import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
 import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
+import { motivoFechaNoAceptada } from "@/lib/facturacion/avisoFechaArca";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
 import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
 import { estadoVisibleDeFila, SELECT_FE_ESTADO } from "@/lib/facturacion/estadoVisibleDb";
 import { verificarEnArca, type ResultadoVerificacion } from "@/lib/facturacion/recuperacion";
@@ -42,7 +44,7 @@ import {
   autorizarComprobante,
   type AutorizacionFiscalResultado,
 } from "@/lib/services/facturacion.service";
-import { rangoDiaArgentina } from "@/lib/utils/rangoFechas";
+import { fechaArgentina } from "@/lib/utils/rangoFechas";
 import { TIPOS_FACTURA_LOTE } from "@/lib/validations/loteFiscal.schema";
 
 // ---------------------------------------------------------------------------
@@ -163,12 +165,18 @@ export function esEditableFiscalmente(comprobante: ComprobanteParaLote): boolean
 }
 
 /**
- * Una factura `No` con fecha anterior al plazo de ARCA solo entra con una fecha nueva
- * (SPEC-FISC-004 PD12): al activar ARCA, las viejas no se deben enviar por descuido.
+ * Un comprobante en `No` con una fecha que ARCA ya no acepta solo entra con una fecha nueva:
+ * por antigüedad (SPEC-FISC-004 PD12: al activar ARCA, las viejas no se deben enviar por
+ * descuido) o porque su serie ya tiene uno posterior (SPEC-FISC-005 PD10).
  */
-export function fueraDePlazo(comprobante: ComprobanteParaLote, dia: string, ahora: Date): boolean {
-  const esNo = comprobante.FacturaElectronica?.EstadoTecnico !== "RECHAZO_ARCA_CONFIRMADO";
-  return esNo && dia < rangoDiaArgentina(ahora, -DIAS_PLAZO_ARCA).fecha;
+export function motivoFechaLote(
+  comprobante: ComprobanteParaLote,
+  dia: string,
+  ahora: Date,
+  ultimaFechaSerie?: string | null,
+): string | null {
+  if (comprobante.FacturaElectronica?.EstadoTecnico === "RECHAZO_ARCA_CONFIRMADO") return null;
+  return motivoFechaNoAceptada({ dia, hoy: fechaArgentina(ahora), ultimaFechaSerie });
 }
 
 /** Motivo por el que un comprobante no se puede consultar en ARCA, o `null` si se puede. */
@@ -404,6 +412,26 @@ export async function seleccionarParaLote(
       ? diaComprobante(fechaUniforme)
       : diaComprobante(c.Fecha);
 
+  // Última fecha autorizada de cada serie, solo para lo que se podría autorizar
+  const ultimasFechas =
+    accion === "autorizar"
+      ? await ultimasFechasDeSerie(
+          tenantId,
+          comprobantes
+            .filter((c) => motivoNoElegible(c) === null)
+            .map((c) => ({
+              Id: c.Id,
+              SucursalId: c.SucursalId,
+              TipoComprobante:
+                tipoUniforme &&
+                esEditableFiscalmente(c) &&
+                (TIPOS_FACTURA_LOTE as readonly number[]).includes(c.TipoComprobante)
+                  ? tipoUniforme
+                  : c.TipoComprobante,
+            })),
+        )
+      : new Map<string, string>();
+
   const elegibles: ComprobanteParaLote[] = [];
   const excluidos: ItemExcluido[] = [];
   for (const id of ids) {
@@ -411,6 +439,7 @@ export async function seleccionarParaLote(
     if (!comprobante) continue;
 
     let motivo: string | null = null;
+    let porFecha: string | null = null;
     if (comprobante.SucursalId == null) {
       motivo = `Sin sucursal asignada: ${accion === "verificar" ? "verificalo" : "reprocesalo"} de forma individual`;
     } else if (!accesoPorSucursal.get(comprobante.SucursalId.toString())) {
@@ -422,14 +451,19 @@ export async function seleccionarParaLote(
           : motivoNoElegible(comprobante);
     }
 
+    if (!motivo && accion === "autorizar") {
+      porFecha = motivoFechaLote(
+        comprobante,
+        diaEfectivo(comprobante),
+        ahora,
+        ultimasFechas.get(comprobante.Id.toString()),
+      );
+    }
+
     if (motivo) {
       excluidos.push({ comprobanteId: comprobante.Id, motivo });
-    } else if (accion === "autorizar" && fueraDePlazo(comprobante, diaEfectivo(comprobante), ahora)) {
-      excluidos.push({
-        comprobanteId: comprobante.Id,
-        motivo: `La fecha tiene más de ${DIAS_PLAZO_ARCA} días y ARCA no la acepta: elegí una fecha nueva`,
-        fueraDePlazo: true,
-      });
+    } else if (porFecha) {
+      excluidos.push({ comprobanteId: comprobante.Id, motivo: porFecha, fueraDePlazo: true });
     } else {
       elegibles.push(comprobante);
     }

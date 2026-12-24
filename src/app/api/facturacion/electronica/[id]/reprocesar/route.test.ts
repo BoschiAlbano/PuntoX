@@ -12,6 +12,7 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PermisoError } from "@/lib/requirePermiso";
 import { planIncluyeAFIP } from "@/lib/planes/features";
 import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
 import prisma from "@/DB/prisma";
 import {
   isFacturacionElectronicaHabilitada,
@@ -34,6 +35,7 @@ vi.mock("@/lib/facturacion/autorizacionFiscal", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/facturacion/autorizacionFiscal")>()),
   resolverAutorizacionFiscal: vi.fn(),
 }));
+vi.mock("@/lib/facturacion/avisoFechaArca.db", () => ({ ultimasFechasDeSerie: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
   default: {
     comprobante: { findUnique: vi.fn() },
@@ -72,11 +74,12 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
     vi.mocked(getAuthContext).mockResolvedValue({ ...sesion } as any);
     vi.mocked(resolverAutorizacionFiscal).mockResolvedValue(autorizacionOk as any);
     vi.mocked(planIncluyeAFIP).mockResolvedValue(true);
+    vi.mocked(ultimasFechasDeSerie).mockResolvedValue(new Map());
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
   });
 
   it("pide comprobantes:set (no ventas:set)", async () => {
-    db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+    db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
     vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1" } as any);
 
     await POST(crearReq(), ctx);
@@ -105,7 +108,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
   });
 
   it("retorna 403 cuando el plan no incluye Facturación Electrónica", async () => {
-    db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+    db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
     vi.mocked(planIncluyeAFIP).mockResolvedValue(false);
 
     const res = await POST(crearReq(), ctx);
@@ -118,7 +121,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
   });
 
   it("sin la facturación habilitada o sin certificados: 400", async () => {
-    db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+    db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
     vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
 
     const res = await POST(crearReq(), ctx);
@@ -130,7 +133,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
   describe("permisos y sucursal del comprobante (escenario de pérdida de permisos)", () => {
     it("releé la autorización con la sucursal DEL comprobante (no la del header)", async () => {
       vi.mocked(getAuthContext).mockResolvedValue({ ...sesion, sucursalId: 9 } as any);
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1" } as any);
 
       await POST(crearReq(), ctx);
@@ -143,7 +146,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
     });
 
     it("sin comprobantes:set vigente o sin acceso a la sucursal: 403 y el servicio NO se llama", async () => {
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(resolverAutorizacionFiscal).mockResolvedValue({
         ...autorizacionOk,
         gestionarComprobantes: false,
@@ -158,7 +161,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
 
     it("comprobante sin sucursal: un usuario común recibe 403 sin llamar al servicio", async () => {
       vi.mocked(getAuthContext).mockResolvedValue({ ...sesion, sucursalId: 9 } as any);
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: null, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: null, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
 
       const res = await POST(crearReq(), ctx);
 
@@ -172,7 +175,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
       ["SUPERADMIN", { isSuperAdmin: true }],
     ])("comprobante sin sucursal: %s lo reprocesa con la sucursal del header", async (_n, rol) => {
       vi.mocked(getAuthContext).mockResolvedValue({ ...sesion, ...rol, sucursalId: 9 } as any);
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: null, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: null, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1" } as any);
 
       const res = await POST(crearReq(), ctx);
@@ -195,7 +198,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
   describe("A5 / D8: sucursal del reproceso", () => {
     it("usa la sucursal del comprobante aunque venga otra en el header", async () => {
       vi.mocked(getAuthContext).mockResolvedValue({ ...sesion, sucursalId: 9 } as any);
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1" } as any);
 
       const res = await POST(crearReq(), ctx);
@@ -212,7 +215,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
           isAdministrador: true,
           sucursalId: header,
         } as any);
-        db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: null, FacturaElectronica: null });
+        db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: null, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
 
         const res = await POST(crearReq(), ctx);
         const data = await res.json();
@@ -226,7 +229,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
 
   describe("flujo fiscal nuevo", () => {
     it("sin factura electrónica previa: SOLICITUD_INICIAL con origen REPROCESO y el usuario", async () => {
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1" } as any);
 
       await POST(crearReq(), ctx);
@@ -279,7 +282,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
     });
 
     it("autorizado ahora: 200 con message, result y bloque fiscal", async () => {
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({
         success: true,
         cae: "1",
@@ -297,7 +300,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
     });
 
     it("rechazo confirmado de ARCA: 400 'Rechazado por AFIP' con detalles y bloque fiscal", async () => {
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({
         success: false,
         estadoVisible: "Rechazada",
@@ -316,7 +319,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
     });
 
     it("corte de red: NO se informa como rechazo; queda Por verificar (409) con arcaStatus PENDIENTE", async () => {
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({
         success: false,
         estadoVisible: "Por verificar",
@@ -337,7 +340,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
     it.each(["Procesando", "Inconsistente", "Pendiente"] as const)(
       "bloqueado por una solicitud en estado %s: 409 con bloque fiscal",
       async (estado) => {
-        db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+        db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
         vi.mocked(autorizarComprobante).mockResolvedValue({
           success: false,
           estadoVisible: estado,
@@ -353,7 +356,7 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
     );
 
     it("falla local de prevalidación (No): 400 con el motivo", async () => {
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockResolvedValue({
         success: false,
         estadoVisible: "No",
@@ -370,12 +373,47 @@ describe("POST /api/facturacion/electronica/[id]/reprocesar", () => {
 
     it("un error 409 del servicio (serie ocupada) sale como 409", async () => {
       const { createError } = await import("@/lib/errors/types");
-      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, FacturaElectronica: null });
+      db.comprobante.findUnique.mockResolvedValue({ Id: 1n, SucursalId: 5n, TipoComprobante: 2, Fecha: new Date(), FacturaElectronica: null });
       vi.mocked(autorizarComprobante).mockRejectedValue(createError.conflict("Serie ocupada"));
 
       const res = await POST(crearReq(), ctx);
 
       expect(res.status).toBe(409);
+    });
+  });
+
+  describe("fecha que ARCA ya no acepta (SPEC-FISC-005 PD10)", () => {
+    const hace = (dias: number) => new Date(Date.now() - dias * 86_400_000);
+    const con = (extra: Record<string, unknown>) =>
+      db.comprobante.findUnique.mockResolvedValue({
+        Id: 1n, SucursalId: 5n, TipoComprobante: 6, Fecha: new Date(), FacturaElectronica: null, ...extra,
+      });
+    beforeEach(() =>
+      vi.mocked(autorizarComprobante).mockResolvedValue({ success: true, cae: "1", estadoVisible: "Sí" } as any),
+    );
+
+    it.each([[5, 200], [6, 400]])("a %i días responde %i", async (dias, status) => {
+      con({ Fecha: hace(dias) });
+      expect((await POST(crearReq(), ctx)).status).toBe(status);
+      expect(autorizarComprobante).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    });
+
+    it("anterior a la última autorizada de su serie: avisa y no la envía", async () => {
+      con({ Fecha: hace(1) });
+      vi.mocked(ultimasFechasDeSerie).mockResolvedValue(
+        new Map([["1", new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10)]]),
+      );
+      const res = await POST(crearReq(), ctx);
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toMatch(/fecha nueva/);
+      expect(autorizarComprobante).not.toHaveBeenCalled();
+    });
+
+    it("una rechazada se reprocesa como siempre", async () => {
+      con({ Fecha: hace(9), FacturaElectronica: { Id: 1n, Estado: "RECHAZADO", EstadoTecnico: "RECHAZO_ARCA_CONFIRMADO", CAE: null, CbteNumero: 3 } });
+      await POST(crearReq(), ctx);
+      expect(autorizarComprobante).toHaveBeenCalled();
+      expect(ultimasFechasDeSerie).not.toHaveBeenCalled();
     });
   });
 });

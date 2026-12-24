@@ -48,8 +48,17 @@ export async function cargarComprobanteConAcceso(
     select: {
       Id: true,
       SucursalId: true,
+      TipoComprobante: true,
+      Fecha: true,
       FacturaElectronica: {
-        select: { Id: true, Estado: true, EstadoTecnico: true, CAE: true, CbteNumero: true },
+        select: {
+          Id: true,
+          Estado: true,
+          EstadoTecnico: true,
+          CAE: true,
+          CbteNumero: true,
+          FechaAutorizacionArca: true,
+        },
       },
     },
   });

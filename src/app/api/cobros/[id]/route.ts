@@ -17,6 +17,7 @@ import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { datosImpresionDeComprobanteONulo } from "@/lib/comprobantes/datosImpresion";
 import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
+import { rechazarPostergacion } from "@/lib/facturacion/politicaAutorizacion.db";
 import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
 import { fechaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
 import { fijarVencimientoPago } from "@/lib/cuentaCorriente";
@@ -97,6 +98,12 @@ export async function POST(
       sucursalCobro = usuario?.Sucursales[0]?.SucursalId ?? null;
     }
     if (!sucursalCobro) throw createError.validation("No tenés una sucursal asignada");
+
+    // Un cobro no se deja para autorizar después: se rechaza en lugar de ignorarlo (SPEC-FISC-005)
+    await rechazarPostergacion(
+      { tenantId: BigInt(tenantId), usuarioId: BigInt(usuarioId), sucursalId: sucursalCobro },
+      body,
+    );
 
     // Obtener el comprobante con su factura
     const comprobante = await prisma.comprobante.findFirst({

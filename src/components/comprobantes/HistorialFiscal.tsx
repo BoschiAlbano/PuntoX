@@ -57,6 +57,21 @@ export interface HistorialFiscalRespuesta {
   comprobanteId: number;
   estadoVisible: EstadoVisibleFiscal;
   intentos: IntentoFiscal[];
+  /** Fecha y hora que informó ARCA; `null` si no consta (nunca se inventa). */
+  fechaAutorizacionArca?: string | null;
+  /** Cuándo PuntoX recuperó la autorización, si no la recibió en el momento. */
+  fechaRegistroRecuperacionArca?: string | null;
+  /** En `No`: la fecha está por vencer o ARCA ya no la acepta (SPEC-FISC-005). */
+  avisoFecha?: string | null;
+  /** Lo que eligió el operador al emitir la nota, si pudo elegir (SPEC-FISC-005). */
+  decision?: {
+    decision: "SOLICITAR" | "DELEGAR";
+    usuarioId: number | null;
+    usuario: string | null;
+    /** `AAAA-MM-DD`: la original, aunque después se haya corregido. */
+    fechaComprobante: string;
+    creadoEn: string;
+  } | null;
 }
 
 const TIPO_ACCION: Record<string, string> = {
@@ -213,6 +228,35 @@ function FilaIntento({ intento }: { intento: IntentoFiscal }) {
   );
 }
 
+/** Decisión del operador, aviso de fecha y fechas de la autorización (SPEC-FISC-005 §7). */
+function ResumenFiscal({ data }: { data: HistorialFiscalRespuesta }) {
+  const { decision, avisoFecha, fechaAutorizacionArca, fechaRegistroRecuperacionArca } = data;
+  const autorizada = data.estadoVisible === "Sí" && (fechaAutorizacionArca || fechaRegistroRecuperacionArca);
+  if (!decision && !avisoFecha && !autorizada) return null;
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-700 sm:px-4">
+      {decision && (
+        <p>
+          {decision.decision === "DELEGAR"
+            ? "Se dejó para autorizar después"
+            : "Se eligió autorizar al confirmar"}
+          : {quienActuo(decision)}, {formatFecha(decision.creadoEn)} (fecha original
+          del comprobante: {decision.fechaComprobante.split("-").reverse().join("/")}).
+        </p>
+      )}
+      {avisoFecha && <p className="font-semibold">{avisoFecha}</p>}
+      {autorizada && (
+        <p>
+          Autorizada por ARCA: {fechaAutorizacionArca ? formatFecha(fechaAutorizacionArca) : "Sin dato"}
+        </p>
+      )}
+      {autorizada && fechaRegistroRecuperacionArca && (
+        <p>Recuperada en PuntoX: {formatFecha(fechaRegistroRecuperacionArca)}</p>
+      )}
+    </div>
+  );
+}
+
 export interface HistorialFiscalProps {
   comprobanteId: number;
   /** Permite "Verificar en ARCA" (`comprobantes:get`). */
@@ -294,6 +338,8 @@ export default function HistorialFiscal({
           </Button>
         )}
       </div>
+
+      {data && <ResumenFiscal data={data} />}
 
       {isLoading ? (
         <div className="flex flex-col gap-2" data-testid="historial-cargando">
