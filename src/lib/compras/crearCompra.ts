@@ -1,5 +1,5 @@
 import prisma from "@/DB/prisma";
-import type { Prisma } from "../../../prisma/generated/prisma";
+import { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
 import { exigirCajaParaEscritura } from "@/lib/caja/sesionCaja";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
@@ -220,6 +220,20 @@ export async function crearCompra({
           ...(observacion?.trim() ? { Observacion: observacion.trim().slice(0, 300) } : {}),
         },
       });
+
+      // 3b. Orden de locks (ver `productos/bajaArticulos.ts`): por artículo, Id ascendente,
+      // primero la fila de `Articulo` y después `ArticuloStock`. Se toman TODAS las filas de
+      // Articulo juntas, en UNA sentencia ascendente y con FOR NO KEY UPDATE (el modo del
+      // `UPDATE PrecioCosto` de 4c, que choca con el FOR SHARE de los reservadores), antes de
+      // tocar cualquier ArticuloStock. Sin esto, el upsert de stock (4b) retenía la fila de stock
+      // y recién después pedía la de Articulo: ciclo con un reservador (Articulo SHARE → stock),
+      // y renglones desordenados podían cruzarse con la baja. El orden de los renglones no cambia.
+      const idsOrdenados = [...new Set(articulosIds)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      await tx.$queryRaw(
+        Prisma.sql`SELECT "Id" FROM "Articulo"
+          WHERE "Id" IN (${Prisma.join(idsOrdenados)}) AND "TenantId" = ${tenantIdBigInt}
+          ORDER BY "Id" FOR NO KEY UPDATE`,
+      );
 
       // 4. Renglones (DetalleComprobante) + Stock + Precios
       for (const detalle of data.detalles) {

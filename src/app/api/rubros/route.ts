@@ -14,7 +14,22 @@ import {
 import { handleError } from "@/lib/errors/handler";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
 import { assertDescripcionNoRepetida, assertEdicionNoRepetida } from "@/lib/catalogos/descripcionRepetida";
+import { errorRubroConProductos, resumenActivosDelRubro } from "@/lib/proveedor/bajaRubro";
 import { Prisma } from "../../../../prisma/generated/prisma";
+
+/**
+ * Un proveedor no puede dar de baja un rubro con productos activos por estos caminos:
+ * 409 `RUBRO_CON_PRODUCTOS`. Se resuelve con `portal-proveedor/rubros/baja`. Una tienda no cambia.
+ */
+async function frenarBajaConProductos(
+  tipoComercio: string | undefined,
+  tenantId: number,
+  rubroId: number | bigint,
+): Promise<void> {
+  if (tipoComercio !== "PROVEEDOR") return;
+  const resumen = await resumenActivosDelRubro(prisma, tenantId, rubroId);
+  if (resumen) throw errorRubroConProductos(resumen);
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -156,7 +171,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const { tenantId, tipoComercio } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.PRODUCTOS,
     });
@@ -212,7 +227,11 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Toggle: invertir el estado. Reactivar no puede repetir uno activo.
+    // Toggle: invertir el estado. Dar de baja frena si un proveedor tiene productos activos.
+    if (!rubroActual.EstaEliminado) {
+      await frenarBajaConProductos(tipoComercio, tenantId, rubroId);
+    }
+    // Reactivar no puede repetir uno activo.
     if (rubroActual.EstaEliminado) {
       await assertDescripcionNoRepetida(
         "rubro",
@@ -238,7 +257,7 @@ export async function DELETE(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const { tenantId } = await getAuthContext({
+    const { tenantId, tipoComercio } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.PRODUCTOS,
     });
@@ -249,6 +268,10 @@ export async function PATCH(req: NextRequest) {
     const validatedData = updateRubroSchema.parse(body);
 
     const tenantIdBigInt = BigInt(tenantId);
+
+    if (validatedData.EstaEliminado === true) {
+      await frenarBajaConProductos(tipoComercio, tenantId, validatedData.Id);
+    }
 
     // Sin nombres repetidos (renombrar o reactivar); 404 si no existe
     await assertEdicionNoRepetida(

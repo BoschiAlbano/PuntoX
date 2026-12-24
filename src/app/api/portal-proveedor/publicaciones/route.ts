@@ -25,6 +25,15 @@ import {
   motivoNoPublicable,
   validarCantidades,
 } from "@/lib/marketplace";
+import {
+  detallesDeResolucion,
+  estadoCategoriaDeRubro,
+  mensajeRubroSinCategoria,
+  MENSAJE_CAMBIO_EN_CURSO,
+  mensajeRubrosSinCategoria,
+  whereArticuloConCategoriaValida,
+} from "@/lib/marketplace/categorias";
+import { bloquearArticulos, conLocksDeCategorias } from "@/lib/marketplace/categoriasLocks";
 import { createPaginationResponse } from "@/lib/pagination";
 import {
   accionMasivaPublicacionesSchema,
@@ -40,6 +49,62 @@ const MENSAJE_PUBLICACION_CAMBIO =
 
 /** Estados del vínculo cuyas listas de precios controla el aviso "Sin precio" (D15). */
 const ESTADOS_VINCULO_VISIBLES = ["APROBADO", "SUSPENDIDO"] as const;
+
+/** Locks para hacer PUBLICA: categorías globales y del comercio, ambos compartidos (plan: Locks). */
+const locksParaPublicar = (tenantId: bigint) =>
+  ({ global: "compartido", tenant: "compartido", tenantId }) as const;
+
+/** Lo que se lee del rubro para saber si tiene categoría válida. */
+const selectRubroConCategoria = (tenantId: bigint) => ({
+  Descripcion: true,
+  EstaEliminado: true,
+  CategoriaMarketplace: {
+    where: { TenantId: tenantId },
+    select: { Categoria: { select: { EstaEliminado: true } } },
+  },
+});
+
+type RubroConCategoria = {
+  Descripcion: string;
+  EstaEliminado: boolean;
+  CategoriaMarketplace?: { Categoria: { EstaEliminado: boolean } }[];
+};
+
+/** `true` si el rubro tiene una categoría del Marketplace habilitada. */
+function rubroConCategoriaValida(rubro: RubroConCategoria): boolean {
+  const relacion = rubro.CategoriaMarketplace?.[0];
+  return (
+    estadoCategoriaDeRubro(
+      relacion
+        ? { categoriaEliminada: relacion.Categoria.EstaEliminado, rubroEliminado: rubro.EstaEliminado }
+        : null,
+    ) === "VALIDA"
+  );
+}
+
+/**
+ * Exige categoría válida en los rubros indicados (dentro de los locks). Si alguno no la
+ * tiene, 400 con el mensaje y la ruta para completarla: nada se escribe (todo o nada).
+ */
+async function exigirCategoriaEnRubros(
+  tx: Prisma.TransactionClient,
+  tenantId: bigint,
+  rubroIds: bigint[],
+): Promise<void> {
+  const unicos = [...new Set(rubroIds.map(String))].map(BigInt);
+  if (unicos.length === 0) return;
+  const rubros = await tx.rubro.findMany({
+    where: { Id: { in: unicos }, TenantId: tenantId },
+    select: { Id: true, ...selectRubroConCategoria(tenantId) },
+  });
+  const sinCategoria = rubros.filter((r) => !rubroConCategoriaValida(r));
+  if (sinCategoria.length === 0) return;
+  const nombres = sinCategoria.map((r) => r.Descripcion);
+  throw createError.validation(
+    mensajeRubrosSinCategoria(nombres),
+    detallesDeResolucion({ rubros: sinCategoria.map((r) => ({ id: Number(r.Id), nombre: r.Descripcion })) }),
+  );
+}
 
 /** `?Id=` es un entero positivo (misma regla que el `id` del PATCH). */
 const idQuerySchema = editarPublicacionSchema.shape.id;
@@ -142,7 +207,7 @@ function selectPublicacion(tenantId: bigint, ctx: ContextoProveedor) {
         TipoVenta: true,
         EsCombo: true,
         Marca: { select: { Descripcion: true } },
-        Rubro: { select: { Descripcion: true } },
+        Rubro: { select: selectRubroConCategoria(tenantId) },
         // Solo los precios de las listas controladas (D15)
         Precios: {
           where: { ListaPrecioId: { in: ctx.listasControladas.map((l) => l.Id) } },
@@ -192,6 +257,13 @@ function filaPublicacion(p: PublicacionLeida, ctx: ContextoProveedor) {
     texto: a.texto,
     ...(a.listaId !== undefined ? { listaId: Number(a.listaId) } : {}),
   }));
+  // SIN_CATEGORIA lo agrega la ruta: una PUBLICA activa cuyo rubro perdió la categoría válida
+  if (p.Visibilidad === "PUBLICA" && !rubroConCategoriaValida(articulo.Rubro)) {
+    avisos.push({
+      tipo: "SIN_CATEGORIA",
+      texto: mensajeRubroSinCategoria(articulo.Rubro.Descripcion),
+    });
+  }
 
   return {
     id: Number(p.Id),
@@ -228,16 +300,21 @@ function filaPublicacion(p: PublicacionLeida, ctx: ContextoProveedor) {
 
 /**
  * Filtro "Con avisos" en la consulta (PD7): artículo dado de baja, por peso, combo
- * o sin precio en alguna lista controlada. Sin listas, todas las publicaciones
+ * o sin precio en alguna lista controlada, o pública sin categoría válida. Sin listas, todas las publicaciones
  * tienen aviso ("No tenés listas de precios"), así que no se filtra nada.
  */
-function filtroConAvisos(ctx: ContextoProveedor): Prisma.PublicacionArticuloWhereInput {
+function filtroConAvisos(
+  ctx: ContextoProveedor,
+  tenantId: bigint,
+): Prisma.PublicacionArticuloWhereInput {
   if (!ctx.hayListas) return {};
   return {
     OR: [
       { Articulo: { EstaEliminado: true } },
       { Articulo: { TipoVenta: "PESO" } },
       { Articulo: { EsCombo: true } },
+      // SIN_CATEGORIA: pública cuyo rubro no tiene categoría válida
+      { Visibilidad: "PUBLICA", Articulo: { NOT: whereArticuloConCategoriaValida(tenantId) } },
       ...ctx.listasControladas.map((lista) => ({
         Articulo: { Precios: { none: { ListaPrecioId: lista.Id } } },
       })),
@@ -288,7 +365,7 @@ export async function GET(req: NextRequest) {
         },
       });
     }
-    if (query.aviso === "con_avisos") condiciones.push(filtroConAvisos(ctx));
+    if (query.aviso === "con_avisos") condiciones.push(filtroConAvisos(ctx, TenantId));
 
     const where: Prisma.PublicacionArticuloWhereInput = {
       TenantId,
@@ -356,10 +433,26 @@ export async function POST(req: NextRequest) {
     );
     const datos = datosDeConfiguracion(configuracion);
 
-    const resultado = await prisma.$transaction(async (tx) => {
+    // PUBLICA exige categoría válida: verificación y escritura bajo los locks de categorías
+    const hacePublica = datos.Visibilidad === "PUBLICA";
+    const correr = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
+      hacePublica
+        ? conLocksDeCategorias(locksParaPublicar(TenantId), fn)
+        : prisma.$transaction(fn);
+
+    const resultado = await correr(async (tx) => {
+      // Filas de los artículos bloqueadas ANTES de leer el rubro: nadie lo cambia mientras se publica
+      if (hacePublica) await bloquearArticulos(tx, TenantId, articuloIds.map(BigInt));
       const articulos = await tx.articulo.findMany({
         where: { Id: { in: articuloIds.map(BigInt) }, TenantId },
-        select: { Id: true, Descripcion: true, EstaEliminado: true, TipoVenta: true, EsCombo: true },
+        select: {
+          Id: true,
+          Descripcion: true,
+          EstaEliminado: true,
+          TipoVenta: true,
+          EsCombo: true,
+          RubroId: true,
+        },
       });
       const articuloPorId = new Map(articulos.map((a) => [String(a.Id), a]));
 
@@ -391,6 +484,16 @@ export async function POST(req: NextRequest) {
         if (!existente) nuevos.push(BigInt(articuloId));
         else if (existente.EstaEliminado) quitados.push(BigInt(articuloId));
         else yaPublicadas++;
+      }
+
+      // Se rechaza entero (400) si algún rubro de lo que se va a publicar no tiene categoría válida
+      if (hacePublica) {
+        const aEscribir = new Set([...nuevos, ...quitados].map(String));
+        await exigirCategoriaEnRubros(
+          tx,
+          TenantId,
+          articulos.filter((a) => aEscribir.has(String(a.Id))).map((a) => a.RubroId),
+        );
       }
 
       let creadas = 0;
@@ -425,6 +528,79 @@ export async function POST(req: NextRequest) {
 }
 
 /* ------------------------------ PATCH ------------------------------ */
+
+/**
+ * Valida y guarda la edición de una publicación (404 si no es del comercio). Con
+ * `exigirCategoria` (hacerla PUBLICA), antes verifica que el rubro tenga categoría válida;
+ * en ese caso `db` es la transacción con los locks de categorías.
+ */
+async function guardarEdicion(
+  db: Prisma.TransactionClient | typeof prisma,
+  TenantId: bigint,
+  edicion: ReturnType<typeof editarPublicacionSchema.parse>,
+  exigirCategoria: boolean,
+) {
+  const id = BigInt(edicion.id);
+  const leer = () =>
+    db.publicacionArticulo.findFirst({
+      where: { Id: id, TenantId },
+      select: {
+        Id: true,
+        ArticuloId: true,
+        CantidadMinima: true,
+        MultiploVenta: true,
+        Articulo: { select: { RubroId: true } },
+      },
+    });
+  let actual = await leer();
+  if (!actual) throw createError.notFound("Publicación no encontrada");
+  if (exigirCategoria) {
+    const tx = db as Prisma.TransactionClient;
+    // Se bloquea la fila del artículo y se relee: el rubro leído antes pudo cambiar
+    await bloquearArticulos(tx, TenantId, [actual.ArticuloId]);
+    actual = await leer();
+    if (!actual) throw createError.notFound("Publicación no encontrada");
+    await exigirCategoriaEnRubros(tx, TenantId, [actual.Articulo.RubroId]);
+  }
+
+  // R5: el mínimo tiene que ser múltiplo del múltiplo, mezclando con lo guardado
+  if (edicion.cantidadMinima !== undefined || edicion.multiploVenta !== undefined) {
+    const error = validarCantidades({
+      cantidadMinima: edicion.cantidadMinima ?? actual.CantidadMinima,
+      multiploVenta: edicion.multiploVenta ?? actual.MultiploVenta,
+    });
+    if (error) throw createError.validation(error);
+  }
+
+  const data: Prisma.PublicacionArticuloUpdateInput = {};
+  if (edicion.visibilidad !== undefined) data.Visibilidad = edicion.visibilidad;
+  if (edicion.nombreUnidadVenta !== undefined) data.NombreUnidadVenta = edicion.nombreUnidadVenta;
+  if (edicion.unidadesPorBulto !== undefined) data.UnidadesPorBulto = edicion.unidadesPorBulto;
+  if (edicion.cantidadMinima !== undefined) data.CantidadMinima = edicion.cantidadMinima;
+  if (edicion.multiploVenta !== undefined) data.MultiploVenta = edicion.multiploVenta;
+  if (edicion.mostrarStock !== undefined) data.MostrarStock = edicion.mostrarStock;
+  if (edicion.permitePedirSinStock !== undefined) {
+    data.PermitePedirSinStock = edicion.permitePedirSinStock;
+  }
+  if (edicion.descripcionLarga !== undefined) data.DescripcionLarga = edicion.descripcionLarga;
+
+  return db.publicacionArticulo.update({
+    where: { Id: id },
+    data,
+    select: {
+      Id: true,
+      Visibilidad: true,
+      NombreUnidadVenta: true,
+      UnidadesPorBulto: true,
+      CantidadMinima: true,
+      MultiploVenta: true,
+      MostrarStock: true,
+      PermitePedirSinStock: true,
+      DescripcionLarga: true,
+      EstaEliminado: true,
+    },
+  });
+}
 
 /**
  * PATCH masivo `{ ids, cambios }` → `{ actualizadas }`. Alcanza solo las
@@ -468,59 +644,52 @@ export async function PATCH(req: NextRequest) {
           break;
       }
 
-      const { count } = await prisma.publicacionArticulo.updateMany({
-        where: { Id: { in: ids.map(BigInt) }, TenantId, EstaEliminado: false },
-        data,
-      });
+      const where = { Id: { in: ids.map(BigInt) }, TenantId, EstaEliminado: false };
+
+      if (cambios.tipo === "VISIBILIDAD" && cambios.visibilidad === "PUBLICA") {
+        // Todo o nada: si algún rubro no tiene categoría válida no se cambia ninguna
+        const count = await conLocksDeCategorias(locksParaPublicar(TenantId), async (tx) => {
+          // Se bloquean las filas de los artículos y se relee hasta que el conjunto no traiga
+          // ninguno sin bloquear: lo último leído ya es firme (el rubro no puede cambiar).
+          const bloqueados = new Set<string>();
+          let alcanzadas: { ArticuloId: bigint; Articulo: { RubroId: bigint } }[] = [];
+          let estable = false;
+          for (let intento = 0; intento < 3 && !estable; intento++) {
+            alcanzadas = await tx.publicacionArticulo.findMany({
+              where,
+              select: { ArticuloId: true, Articulo: { select: { RubroId: true } } },
+            });
+            const faltan = alcanzadas.filter((p) => !bloqueados.has(String(p.ArticuloId)));
+            if (faltan.length === 0) {
+              estable = true;
+              break;
+            }
+            await bloquearArticulos(tx, TenantId, faltan.map((p) => p.ArticuloId));
+            faltan.forEach((p) => bloqueados.add(String(p.ArticuloId)));
+          }
+          if (!estable) throw createError.conflict(MENSAJE_CAMBIO_EN_CURSO, { motivo: "CONCURRENCIA" });
+          await exigirCategoriaEnRubros(
+            tx,
+            TenantId,
+            alcanzadas.map((p) => p.Articulo.RubroId),
+          );
+          return (await tx.publicacionArticulo.updateMany({ where, data })).count;
+        });
+        return NextResponse.json({ actualizadas: count });
+      }
+
+      const { count } = await prisma.publicacionArticulo.updateMany({ where, data });
       return NextResponse.json({ actualizadas: count });
     }
 
     const edicion = editarPublicacionSchema.parse(body);
-    const id = BigInt(edicion.id);
+    const exigirCategoria = edicion.visibilidad === "PUBLICA";
 
-    const actual = await prisma.publicacionArticulo.findFirst({
-      where: { Id: id, TenantId },
-      select: { Id: true, CantidadMinima: true, MultiploVenta: true },
-    });
-    if (!actual) throw createError.notFound("Publicación no encontrada");
-
-    // R5: el mínimo tiene que ser múltiplo del múltiplo, mezclando con lo guardado
-    if (edicion.cantidadMinima !== undefined || edicion.multiploVenta !== undefined) {
-      const error = validarCantidades({
-        cantidadMinima: edicion.cantidadMinima ?? actual.CantidadMinima,
-        multiploVenta: edicion.multiploVenta ?? actual.MultiploVenta,
-      });
-      if (error) throw createError.validation(error);
-    }
-
-    const data: Prisma.PublicacionArticuloUpdateInput = {};
-    if (edicion.visibilidad !== undefined) data.Visibilidad = edicion.visibilidad;
-    if (edicion.nombreUnidadVenta !== undefined) data.NombreUnidadVenta = edicion.nombreUnidadVenta;
-    if (edicion.unidadesPorBulto !== undefined) data.UnidadesPorBulto = edicion.unidadesPorBulto;
-    if (edicion.cantidadMinima !== undefined) data.CantidadMinima = edicion.cantidadMinima;
-    if (edicion.multiploVenta !== undefined) data.MultiploVenta = edicion.multiploVenta;
-    if (edicion.mostrarStock !== undefined) data.MostrarStock = edicion.mostrarStock;
-    if (edicion.permitePedirSinStock !== undefined) {
-      data.PermitePedirSinStock = edicion.permitePedirSinStock;
-    }
-    if (edicion.descripcionLarga !== undefined) data.DescripcionLarga = edicion.descripcionLarga;
-
-    const guardada = await prisma.publicacionArticulo.update({
-      where: { Id: id },
-      data,
-      select: {
-        Id: true,
-        Visibilidad: true,
-        NombreUnidadVenta: true,
-        UnidadesPorBulto: true,
-        CantidadMinima: true,
-        MultiploVenta: true,
-        MostrarStock: true,
-        PermitePedirSinStock: true,
-        DescripcionLarga: true,
-        EstaEliminado: true,
-      },
-    });
+    const guardada = exigirCategoria
+      ? await conLocksDeCategorias(locksParaPublicar(TenantId), (tx) =>
+          guardarEdicion(tx, TenantId, edicion, true),
+        )
+      : await guardarEdicion(prisma, TenantId, edicion, false);
 
     return NextResponse.json({
       id: Number(guardada.Id),
@@ -559,30 +728,56 @@ export async function DELETE(req: NextRequest) {
     const id = idDeLaQuery(req);
     if (id === null) throw createError.validation("Id inválido");
 
-    const publicacion = await prisma.publicacionArticulo.findFirst({
-      where: { Id: id, TenantId },
-      select: {
-        Id: true,
-        EstaEliminado: true,
-        Articulo: { select: { EstaEliminado: true, TipoVenta: true, EsCombo: true } },
-      },
-    });
+    const leer = (db: Prisma.TransactionClient | typeof prisma) =>
+      db.publicacionArticulo.findFirst({
+        where: { Id: id, TenantId },
+        select: {
+          Id: true,
+          ArticuloId: true,
+          EstaEliminado: true,
+          Visibilidad: true,
+          Articulo: { select: { EstaEliminado: true, TipoVenta: true, EsCombo: true, RubroId: true } },
+        },
+      });
+    const publicacion = await leer(prisma);
     if (!publicacion) throw createError.notFound("Publicación no encontrada");
 
     const quitar = !publicacion.EstaEliminado;
-    if (!quitar) {
-      const motivo = motivoNoPublicable(publicacion.Articulo);
-      if (motivo) throw createError.validation(motivo);
-    }
 
-    // Condicional: si otra operación la cambió entre medio, no se pisa
-    const { count } = await prisma.publicacionArticulo.updateMany({
-      where: { Id: id, TenantId, EstaEliminado: publicacion.EstaEliminado },
-      data: quitar
-        ? { EstaEliminado: true }
-        : { EstaEliminado: false, FechaPublicacion: new Date() },
-    });
-    if (count === 0) throw createError.conflict(MENSAJE_PUBLICACION_CAMBIO);
+    // Quitar no exige nada ni toma locks. Reponer una PUBLICA exige categoría válida, bajo los
+    // locks y con la fila del artículo bloqueada (el rubro no puede cambiar mientras tanto).
+    const reponerPublica = !quitar && publicacion.Visibilidad === "PUBLICA";
+
+    /** Repone (o quita) con el estado leído; condicional: si otra operación la cambió, 409. */
+    const aplicar = async (db: Prisma.TransactionClient | typeof prisma, leida: typeof publicacion) => {
+      if (!quitar) {
+        const motivo = motivoNoPublicable(leida.Articulo);
+        if (motivo) throw createError.validation(motivo);
+        if (leida.Visibilidad === "PUBLICA") {
+          await exigirCategoriaEnRubros(db as Prisma.TransactionClient, TenantId, [leida.Articulo.RubroId]);
+        }
+      }
+      const { count } = await db.publicacionArticulo.updateMany({
+        // La visibilidad leída va en la condición: si pasó a PUBLICA entre medio, no se repone sin validar
+        where: quitar
+          ? { Id: id, TenantId, EstaEliminado: false }
+          : { Id: id, TenantId, EstaEliminado: true, Visibilidad: leida.Visibilidad },
+        data: quitar ? { EstaEliminado: true } : { EstaEliminado: false, FechaPublicacion: new Date() },
+      });
+      if (count === 0) throw createError.conflict(MENSAJE_PUBLICACION_CAMBIO);
+    };
+
+    if (reponerPublica) {
+      await conLocksDeCategorias(locksParaPublicar(TenantId), async (tx) => {
+        await bloquearArticulos(tx, TenantId, [publicacion.ArticuloId]);
+        const releida = await leer(tx);
+        if (!releida) throw createError.notFound("Publicación no encontrada");
+        if (!releida.EstaEliminado) throw createError.conflict(MENSAJE_PUBLICACION_CAMBIO);
+        await aplicar(tx, releida);
+      });
+    } else {
+      await aplicar(prisma, publicacion);
+    }
 
     return NextResponse.json({ success: true, id: Number(id), quitada: quitar });
   } catch (error) {

@@ -122,6 +122,8 @@ function escritura<T>(nombre: string, valor?: T) {
 
 function crearTx() {
   return {
+    // Lock de Articulo (orden de locks). No va al `log` de escrituras: es una lectura con lock.
+    $queryRaw: vi.fn(async (..._args: unknown[]) => []),
     comprobante: {
       create: vi.fn(async () => {
         log.push("comprobante.create");
@@ -729,6 +731,9 @@ const llamadas = (mock: { mock: { calls: unknown[][] } }) =>
 const orden = (m: unknown, i = 0) =>
   (m as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder[i];
 
+const llamadasOrden = (m: unknown) =>
+  (m as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder;
+
 describe("crearCompra — transacción identificable (CAJA-001 T01)", () => {
   it("una única $transaction con timeout de 30 s contiene número, comprobante, renglones, pagos, caja, movimiento y gancho", async () => {
     const alConfirmar = vi.fn(async () => {});
@@ -761,6 +766,73 @@ describe("crearCompra — transacción identificable (CAJA-001 T01)", () => {
       null,
       tx,
     );
+  });
+});
+
+describe("crearCompra — orden de locks de Articulo antes que ArticuloStock", () => {
+  const detalle = (articuloId: number) => ({
+    articuloId,
+    codigo: `A-${articuloId}`,
+    descripcion: `Art ${articuloId}`,
+    cantidad: 1,
+    costoUnitario: 100,
+    subtotal: 100,
+  });
+
+  it("toma UNA sentencia FOR NO KEY UPDATE de Articulo, ascendente, sin repetidos y del comercio, antes de cualquier escritura de stock o costo", async () => {
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      articuloDb({ Id: 30n }),
+      articuloDb({ Id: 50n }),
+      articuloDb({ Id: 70n }),
+    ] as never);
+    const datos = datosOk({
+      detalles: [detalle(70), detalle(30), detalle(50), detalle(30)],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 }],
+    });
+
+    await crearCompra(parametros({ datos }));
+
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const consulta = tx.$queryRaw.mock.calls[0][0] as { strings: string[]; values: unknown[] };
+    const sql = consulta.strings.join("?");
+    expect(sql).toContain('FROM "Articulo"');
+    expect(sql).toContain('ORDER BY "Id" FOR NO KEY UPDATE');
+    expect(sql).not.toContain("ArticuloStock");
+    expect(consulta.values).toEqual([30n, 50n, 70n, TENANT_ID]);
+
+    const lock = orden(tx.$queryRaw);
+    expect(lock).toBeGreaterThan(orden(tx.comprobante.create));
+    expect(lock).toBeLessThan(Math.min(...llamadasOrden(tx.articuloStock.upsert)));
+    expect(lock).toBeLessThan(Math.min(...llamadasOrden(tx.articulo.update)));
+  });
+
+  it("no cambia el resultado: un renglón por entrada, en el orden recibido, con stock y costo propios", async () => {
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      articuloDb({ Id: 30n }),
+      articuloDb({ Id: 70n }),
+    ] as never);
+    const datos = datosOk({
+      detalles: [detalle(70), detalle(30), detalle(70)],
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 300 }],
+    });
+
+    await crearCompra(parametros({ datos }));
+
+    expect(llamadas(tx.detalleComprobante.create as never).map((l) => l.data.ArticuloId)).toEqual([
+      70n,
+      30n,
+      70n,
+    ]);
+    expect(
+      llamadas(tx.articuloStock.upsert as never).map(
+        (l) => (l.where as { ArticuloId_SucursalId: { ArticuloId: bigint } }).ArticuloId_SucursalId.ArticuloId,
+      ),
+    ).toEqual([
+      70n,
+      30n,
+      70n,
+    ]);
+    expect(tx.articulo.update).toHaveBeenCalledTimes(3);
   });
 });
 

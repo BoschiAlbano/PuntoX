@@ -513,7 +513,8 @@ export async function armarRenglones(
   return renglones.map(({ articuloId, cantidad }): RenglonArmado => {
     const articulo = porId.get(articuloId);
     const publicacion = articulo?.Publicacion && !articulo.Publicacion.EstaEliminado ? articulo.Publicacion : null;
-    const visibleParaClientes = publicacion?.Visibilidad === "SOLO_CLIENTES";
+    // SPEC-PROV-011 R4: un cliente también puede pedir lo que el proveedor publicó para todos (PUBLICA)
+    const visibleParaClientes = publicacion?.Visibilidad === "SOLO_CLIENTES" || publicacion?.Visibilidad === "PUBLICA";
 
     const noDisponible = (descripcion: string, error: ErrorRenglon): RenglonArmado => ({
       articuloId,

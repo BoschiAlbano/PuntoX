@@ -21,6 +21,11 @@ import {
   type BorradorPedidos,
 } from "./pedidos/SeccionPedidosPerfil";
 import {
+  SeccionDirectorioPerfil,
+  cambiosDeDirectorio,
+  type BorradorDirectorio,
+} from "./SeccionDirectorioPerfil";
+import {
   usePerfilProveedor,
   type CambiosPerfilProveedor,
   type PerfilProveedorCompletoDto,
@@ -96,13 +101,14 @@ function DatosComercio({
 }
 
 export function PerfilComercialForm() {
-  const { query, guardar } = usePerfilProveedor();
+  const { query, guardar, pedirVerificacion } = usePerfilProveedor();
   const { data } = query;
 
   // Borradores: `null` = sin tocar, se muestra lo guardado
   const [descripcionBorrador, setDescripcionBorrador] = useState<string | null>(null);
   const [depositoBorrador, setDepositoBorrador] = useState<number | null>(null);
   const [pedidosBorrador, setPedidosBorrador] = useState<BorradorPedidos>({});
+  const [directorioBorrador, setDirectorioBorrador] = useState<BorradorDirectorio>({});
 
   const descripcionGuardada = data?.perfil.descripcion ?? "";
   const descripcion = descripcionBorrador ?? descripcionGuardada;
@@ -116,7 +122,9 @@ export function PerfilComercialForm() {
   const cambiosPedidos = data ? cambiosDePedidos(data.perfil, pedidosBorrador) : {};
   const pedidosCambio = Object.keys(cambiosPedidos).length > 0;
   const pedidosConErrores = Object.keys(erroresDePedidos(pedidosBorrador)).length > 0;
-  const hayCambios = descripcionCambio || depositoCambio || pedidosCambio;
+  const cambiosDir = data ? cambiosDeDirectorio(data.perfil, directorioBorrador) : {};
+  const directorioCambio = Object.keys(cambiosDir).length > 0;
+  const hayCambios = descripcionCambio || depositoCambio || pedidosCambio || directorioCambio;
 
   // En el onboarding, avisa al asistente que hay cambios sin guardar
   useReportDirty("perfil-comercial", hayCambios);
@@ -171,12 +179,13 @@ export function PerfilComercialForm() {
     if (depositoCambio && depositoBorrador !== null) {
       cambios.depositoPedidosId = depositoBorrador;
     }
-    Object.assign(cambios, cambiosPedidos);
+    Object.assign(cambios, cambiosPedidos, cambiosDir);
     guardar.mutate(cambios, {
       onSuccess: () => {
         setDescripcionBorrador(null);
         setDepositoBorrador(null);
         setPedidosBorrador({});
+        setDirectorioBorrador({});
         addToast({
           title: "Perfil comercial guardado",
           description: "Los cambios se guardaron correctamente.",
@@ -190,6 +199,23 @@ export function PerfilComercialForm() {
           color: "danger",
         });
       },
+    });
+  };
+
+  const handlePedirVerificacion = () => {
+    pedirVerificacion.mutate(undefined, {
+      onSuccess: () =>
+        addToast({
+          title: "Verificación solicitada",
+          description: "Revisamos tu comercio y te avisamos el resultado.",
+          color: "success",
+        }),
+      onError: (error) =>
+        addToast({
+          title: "No se pudo pedir la verificación",
+          description: error.message,
+          color: "danger",
+        }),
     });
   };
 
@@ -257,6 +283,16 @@ export function PerfilComercialForm() {
         perfil={data.perfil}
         borrador={pedidosBorrador}
         onChange={(cambio) => setPedidosBorrador((previo) => ({ ...previo, ...cambio }))}
+      />
+
+      <SeccionDirectorioPerfil
+        perfil={data.perfil}
+        faltantes={data.faltaParaVerificar ?? []}
+        borrador={directorioBorrador}
+        onChange={(cambio) => setDirectorioBorrador((previo) => ({ ...previo, ...cambio }))}
+        hayCambiosSinGuardar={hayCambios}
+        onPedirVerificacion={handlePedirVerificacion}
+        pidiendo={pedirVerificacion.isPending}
       />
 
       <div className="flex justify-end pb-6">

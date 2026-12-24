@@ -186,7 +186,7 @@ describe("PUT /api/portal-proveedor/reparto/configuracion", () => {
     ["preparación negativa", { ...cuerpo, diasPreparacion: -1 }],
     ["preparación mayor a 30", { ...cuerpo, diasPreparacion: 31 }],
     ["preparación decimal", { ...cuerpo, diasPreparacion: 1.5 }],
-    ["fuera de zona en 0", { ...cuerpo, diasEntregaFueraZona: 0 }],
+    ["fuera de zona negativo", { ...cuerpo, diasEntregaFueraZona: -1 }],
     ["fuera de zona mayor a 60", { ...cuerpo, diasEntregaFueraZona: 61 }],
     ["fecha con formato inválido", { ...cuerpo, fechasSinReparto: [{ fecha: "25/12/2026" }] }],
     ["fecha inexistente", { ...cuerpo, fechasSinReparto: [{ fecha: "2026-02-30" }] }],

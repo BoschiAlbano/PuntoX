@@ -37,6 +37,7 @@ let tx: Tx;
 
 function crearTx() {
   return {
+    $queryRaw: vi.fn(async () => []), // lock de Articulo (orden de locks)
     comprobante: { create: vi.fn(async () => ({ Id: COMPROBANTE_ID, Numero: 15 })) },
     comprobante_Compra: { create: vi.fn(async () => ({})) },
     detalleComprobante: { create: vi.fn(async () => ({})) },

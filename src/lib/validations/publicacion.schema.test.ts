@@ -118,8 +118,8 @@ describe("configuracionPublicacionSchema", () => {
     expect(configuracionPublicacionSchema.parse({ descripcionLarga: null }).descripcionLarga).toBeNull();
   });
 
-  it("rechaza visibilidad PUBLICA y campos de más (tenant)", () => {
-    expect(configuracionPublicacionSchema.safeParse({ visibilidad: "PUBLICA" }).success).toBe(false);
+  it("acepta visibilidad PUBLICA y rechaza campos de más (tenant)", () => {
+    expect(configuracionPublicacionSchema.safeParse({ visibilidad: "PUBLICA" }).success).toBe(true);
     expect(configuracionPublicacionSchema.safeParse({ tenantId: 1 }).success).toBe(false);
   });
 });
@@ -347,7 +347,7 @@ describe("listarPublicacionesQuerySchema", () => {
   });
 
   it("rechaza valores inválidos", () => {
-    expect(listarPublicacionesQuerySchema.safeParse({ visibilidad: "PUBLICA" }).success).toBe(false);
+    expect(listarPublicacionesQuerySchema.safeParse({ visibilidad: "OTRA" }).success).toBe(false);
     expect(listarPublicacionesQuerySchema.safeParse({ aviso: "otro" }).success).toBe(false);
     expect(listarPublicacionesQuerySchema.safeParse({ incluirQuitadas: "si" }).success).toBe(false);
     expect(listarPublicacionesQuerySchema.safeParse({ page: "0" }).success).toBe(false);

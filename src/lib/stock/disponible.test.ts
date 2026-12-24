@@ -3,6 +3,7 @@ import {
   comprometido,
   disponible,
   disponibleParaVenta,
+  bloquearArticulosParaReserva,
   liberar,
   reservar,
   reservarHasta,
@@ -19,18 +20,30 @@ function valores(llamada: unknown[]): unknown[] {
   return llamada.slice(1);
 }
 
+/** ¿La consulta es el lock `FOR SHARE` de `Articulo` (SPEC-PROV-011)? Llega como `Prisma.sql`. */
+function esLockArticulo(q: unknown): boolean {
+  return typeof q === "object" && q !== null && String((q as { sql?: string }).sql).includes('FROM "Articulo"');
+}
+
 function armarTx(opts: {
   descuentaStock?: boolean | null;
   filasActualizadas?: number;
   reservado?: string | null;
+  /** El artículo está dado de baja (`EstaEliminado`). */
+  eliminado?: boolean;
 }) {
   const articuloFindFirst = vi.fn().mockResolvedValue(
     opts.descuentaStock === null ? null : { DescuentaStock: opts.descuentaStock ?? true },
   );
   const executeRaw = vi.fn().mockResolvedValue(opts.filasActualizadas ?? 1);
-  const queryRaw = vi
-    .fn()
-    .mockResolvedValue(opts.reservado == null ? [] : [{ Reservado: opts.reservado }]);
+  // Todas las llamadas (lock y UPDATE) pasan por `queryRaw`; el lock devuelve la fila del artículo
+  const queryRaw = vi.fn().mockImplementation(async (q: unknown) =>
+    esLockArticulo(q)
+      ? [{ Id: 11n, Descripcion: "Coca-Cola", EstaEliminado: opts.eliminado ?? false }]
+      : opts.reservado == null
+        ? []
+        : [{ Reservado: opts.reservado }],
+  );
   const tx = {
     articulo: { findFirst: articuloFindFirst },
     $executeRaw: executeRaw,
@@ -38,6 +51,10 @@ function armarTx(opts: {
   } as unknown as TxStock;
   return { tx, articuloFindFirst, executeRaw, queryRaw };
 }
+
+/** Llamadas a `$queryRaw` que NO son el lock del artículo (el UPDATE de reserva). */
+const llamadasDeReserva = (queryRaw: { mock: { calls: unknown[][] } }) =>
+  queryRaw.mock.calls.filter((c) => !esLockArticulo(c[0]));
 
 const base = { tenantId: 7, articuloId: 11, sucursalId: 3, cantidad: 4 };
 
@@ -197,6 +214,54 @@ describe("reservar", () => {
     await expect(reservar(tx, { ...base, cantidad: -1 })).rejects.toThrow();
     await expect(reservar(tx, { ...base, cantidad: Number.NaN })).rejects.toThrow();
   });
+
+  it("SPEC-PROV-011: toma FOR SHARE del Articulo (del comercio) ANTES de leer DescuentaStock y de reservar", async () => {
+    const { tx, queryRaw, articuloFindFirst, executeRaw } = armarTx({});
+    await reservar(tx, base);
+
+    const lock = queryRaw.mock.calls[0];
+    const texto = String((lock[0] as { sql: string }).sql).replace(/\s+/g, " ");
+    expect(texto).toContain('FROM "Articulo"');
+    expect(texto).toContain('"TenantId" =');
+    expect(texto).toContain('ORDER BY "Id" FOR SHARE');
+    expect((lock[0] as { values: unknown[] }).values).toEqual([11n, 7n]);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(articuloFindFirst.mock.invocationCallOrder[0]);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(executeRaw.mock.invocationCallOrder[0]);
+  });
+
+  it("SPEC-PROV-011: un artículo dado de baja da 409 (no alcanzo:false) y no reserva", async () => {
+    const { tx, executeRaw } = armarTx({ eliminado: true });
+    await expect(reservar(tx, base)).rejects.toMatchObject({
+      statusCode: 409,
+      message: "El producto «Coca-Cola» fue dado de baja y no se puede reservar",
+      details: { codigo: "PRODUCTO_DADO_DE_BAJA" },
+    });
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("SPEC-PROV-011: el artículo que no descuenta stock también se bloquea y se rechaza si está de baja", async () => {
+    const ok = armarTx({ descuentaStock: false });
+    expect(await reservar(ok.tx, base)).toEqual({ alcanzo: true, reservado: 0 });
+    expect(esLockArticulo(ok.queryRaw.mock.calls[0][0])).toBe(true);
+
+    const baja = armarTx({ descuentaStock: false, eliminado: true });
+    await expect(reservar(baja.tx, base)).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
+
+describe("bloquearArticulosParaReserva (SPEC-PROV-011)", () => {
+  it("una sola sentencia con los ids únicos y ordenados de menor a mayor", async () => {
+    const { tx, queryRaw } = armarTx({});
+    await bloquearArticulosParaReserva(tx, 7, [12, 10n, 11, 10]);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect((queryRaw.mock.calls[0][0] as { values: unknown[] }).values).toEqual([10n, 11n, 12n, 7n]);
+  });
+
+  it("sin ids no consulta la base", async () => {
+    const { tx, queryRaw } = armarTx({});
+    await bloquearArticulosParaReserva(tx, 7, []);
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
 });
 
 describe("reservarHasta", () => {
@@ -205,7 +270,7 @@ describe("reservarHasta", () => {
     const r = await reservarHasta(tx, base);
 
     expect(r).toBe(2.5);
-    const llamada = queryRaw.mock.calls[0];
+    const llamada = llamadasDeReserva(queryRaw)[0];
     const texto = sql(llamada);
     expect(texto).toContain("LEAST(?::numeric, GREATEST(");
     expect(texto).toContain('"Stock" - "CantidadReservada"');
@@ -225,16 +290,38 @@ describe("reservarHasta", () => {
     expect(await reservarHasta(tx, base)).toBe(0);
   });
 
-  it("un artículo que no descuenta stock reserva 0 sin tocar la base (STOCK-11)", async () => {
+  it("un artículo que no descuenta stock reserva 0 sin reservar (STOCK-11): solo toma el lock del artículo", async () => {
     const { tx, queryRaw } = armarTx({ descuentaStock: false, reservado: "4.00" });
     expect(await reservarHasta(tx, base)).toBe(0);
-    expect(queryRaw).not.toHaveBeenCalled();
+    expect(llamadasDeReserva(queryRaw)).toHaveLength(0);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
   });
 
-  it("con cantidad 0 no hace nada", async () => {
+  it("con cantidad 0 no reserva (solo toma el lock del artículo)", async () => {
     const { tx, queryRaw } = armarTx({});
     expect(await reservarHasta(tx, { ...base, cantidad: 0 })).toBe(0);
-    expect(queryRaw).not.toHaveBeenCalled();
+    expect(llamadasDeReserva(queryRaw)).toHaveLength(0);
+  });
+
+  it("SPEC-PROV-011: toma FOR SHARE del Articulo antes de leer DescuentaStock y de reservar", async () => {
+    const { tx, queryRaw, articuloFindFirst } = armarTx({ reservado: "4.00" });
+    await reservarHasta(tx, base);
+    expect(esLockArticulo(queryRaw.mock.calls[0][0])).toBe(true);
+    expect(String((queryRaw.mock.calls[0][0] as { sql: string }).sql)).toContain("FOR SHARE");
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(articuloFindFirst.mock.invocationCallOrder[0]);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(queryRaw.mock.invocationCallOrder[1]);
+  });
+
+  it("SPEC-PROV-011: un artículo dado de baja da 409 y no reserva (también si no descuenta stock)", async () => {
+    const a = armarTx({ eliminado: true, reservado: "4.00" });
+    await expect(reservarHasta(a.tx, base)).rejects.toMatchObject({
+      statusCode: 409,
+      details: { codigo: "PRODUCTO_DADO_DE_BAJA" },
+    });
+    expect(llamadasDeReserva(a.queryRaw)).toHaveLength(0);
+
+    const b = armarTx({ eliminado: true, descuentaStock: false });
+    await expect(reservarHasta(b.tx, base)).rejects.toMatchObject({ statusCode: 409 });
   });
 });
 

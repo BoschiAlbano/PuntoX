@@ -16,6 +16,8 @@ import { perfilPublicoProveedor, type PerfilPublicoProveedor } from "@/lib/vincu
 import { precioPorUnidad, precioSinIva, esResponsableInscripto, redondear2 } from "./importes";
 import { listaParaCliente } from "./publicacion";
 import { precioDeFila } from "./precioTienda";
+import { whereArticuloConCategoriaValida } from "./categorias";
+import { whereProveedoresDelDirectorio } from "./directorio";
 import {
   disponibleEnDeposito,
   estadoStock,
@@ -227,7 +229,7 @@ function comoElegible(p: ProveedorVisible): Elegible | null {
 }
 
 /**
- * `where` de las publicaciones que ve la tienda (R2 a R4): `SOLO_CLIENTES`, no
+ * `where` de las publicaciones que ve la tienda (R2 a R4): `SOLO_CLIENTES` o `PUBLICA`, no
  * quitadas, artículo activo, por unidad, no combo, y con precio en la lista de su
  * proveedor (un `OR` por proveedor elegible). Se llama con `OR` vacío si no hay
  * ninguno, que no devuelve nada.
@@ -267,7 +269,7 @@ function wherePublicaciones(
   }
 
   return {
-    Visibilidad: "SOLO_CLIENTES",
+    Visibilidad: { in: ["SOLO_CLIENTES", "PUBLICA"] },
     EstaEliminado: false,
     Articulo: articulo,
     AND,
@@ -441,42 +443,492 @@ export async function armarCatalogo(
     if (!precioFila) continue;
     const stockFila = stocks.find((s) => s.ArticuloId === pub.ArticuloId && s.SucursalId === depositoId);
 
-    const articulo = pub.Articulo;
-    const precio = precioDeFila(precioFila);
-    const alicuota = Number(articulo.Iva.Porcentaje);
-    const estado = estadoStock({
-      descuentaStock: articulo.DescuentaStock,
-      // R6: Stock - CantidadReservada (lo reservado por otros pedidos no se ofrece)
-      disponible: disponibleEnDeposito(stockFila),
-      // D13: el mínimo del depósito y, si no tiene, el del artículo
-      stockMinimo: Number(stockFila?.StockMinimo ?? articulo.StockMinimo),
-      mostrar: pub.MostrarStock,
-    });
+    data.push(
+      itemDeCliente({ pub, proveedor, precioFila, stockFila, tiendaEsRI }),
+    );
+  }
 
+  return { data, pagination, filtros: filtrosSalida, sinProveedores };
+}
+
+/** Fila de publicación con lo mínimo que usan los armadores de ítem (`select` de arriba). */
+type PublicacionFila = {
+  Id: bigint;
+  ArticuloId: bigint;
+  NombreUnidadVenta: string;
+  UnidadesPorBulto: number;
+  CantidadMinima: number;
+  MultiploVenta: number;
+  MostrarStock: "EXACTO" | "RANGO";
+  DescripcionLarga: string | null;
+  Articulo: {
+    Descripcion: string;
+    Detalle: string | null;
+    Foto: string | null;
+    CodigoBarra: string;
+    DescuentaStock: boolean;
+    StockMinimo: unknown;
+    Marca: { Descripcion: string };
+    Rubro: { Descripcion: string };
+    Iva: { Porcentaje: unknown };
+  };
+};
+
+type StockFila = { Stock: unknown; CantidadReservada?: unknown; StockMinimo: unknown } | undefined;
+
+/** Estado de stock del depósito de pedidos para una publicación (R6, D13). */
+function estadoDeLaFila(
+  pub: Pick<PublicacionFila, "MostrarStock" | "Articulo">,
+  stockFila: StockFila,
+  mostrar: "EXACTO" | "RANGO",
+) {
+  return estadoStock({
+    descuentaStock: pub.Articulo.DescuentaStock,
+    // R6: Stock - CantidadReservada (lo reservado por otros pedidos no se ofrece)
+    disponible: disponibleEnDeposito(stockFila as Parameters<typeof disponibleEnDeposito>[0]),
+    // D13: el mínimo del depósito y, si no tiene, el del artículo
+    stockMinimo: Number(stockFila?.StockMinimo ?? pub.Articulo.StockMinimo),
+    mostrar,
+  });
+}
+
+/** Ítem de un proveedor del que la tienda es cliente: el de siempre (lo comparten ambos catálogos). */
+function itemDeCliente(params: {
+  pub: PublicacionFila & { TenantId: bigint };
+  proveedor: ProveedorVisible;
+  precioFila: Parameters<typeof precioDeFila>[0];
+  stockFila: StockFila;
+  tiendaEsRI: boolean;
+}): ItemCatalogo {
+  const { pub, proveedor, precioFila, stockFila, tiendaEsRI } = params;
+  const articulo = pub.Articulo;
+  const precio = precioDeFila(precioFila);
+  const alicuota = Number(articulo.Iva.Porcentaje);
+  const estado = estadoDeLaFila(pub, stockFila, pub.MostrarStock);
+  return {
+    publicacionId: Number(pub.Id),
+    articuloId: Number(pub.ArticuloId),
+    proveedor: { id: proveedor.proveedorTenantId, nombre: proveedor.nombre },
+    descripcion: articulo.Descripcion,
+    descripcionLarga: texto(pub.DescripcionLarga) ?? texto(articulo.Detalle),
+    foto: texto(articulo.Foto),
+    codigoBarra: articulo.CodigoBarra,
+    marca: articulo.Marca.Descripcion,
+    rubro: articulo.Rubro.Descripcion,
+    alicuotaIva: alicuota,
+    unidadVenta: { nombre: pub.NombreUnidadVenta, unidades: pub.UnidadesPorBulto },
+    cantidadMinima: pub.CantidadMinima,
+    multiploVenta: pub.MultiploVenta,
+    precio,
+    precioPorUnidad: precioPorUnidad(precio, pub.UnidadesPorBulto),
+    precioSinIva: tiendaEsRI ? precioSinIva(precio, alicuota) : null,
+    stock: {
+      tipo: estado.tipo,
+      ...(estado.cantidad !== undefined ? { cantidad: estado.cantidad } : {}),
+      texto: textoStock(estado, pub.NombreUnidadVenta),
+    },
+  };
+}
+
+// ─── Catálogo general (SPEC-PROV-011: D12, F2, F3, R3, TIENDA-1) ─────────────
+
+/** Tope de cada página del catálogo general y valor por defecto (D12). */
+const LIMITE_GENERAL_POR_DEFECTO = 24;
+
+/** Cliente de Prisma con lo que suma el catálogo general (proveedores del directorio y zonas). */
+export type DbGeneral = Db &
+  Pick<Prisma.TransactionClient, "tenant" | "zonaReparto" | "categoriaMarketplace">;
+
+/** Ítem de un proveedor del que la tienda es cliente: `ItemCatalogo` más la marca de relación. */
+export type ItemCatalogoCliente = ItemCatalogo & { relacion: "CLIENTE" };
+
+/**
+ * Ítem de un proveedor del directorio sin vínculo (R3): lista CERRADA de campos. Nunca lleva
+ * `precio*` (salvo `precioReferencia` con `LISTA_POR_DEFECTO`), ni `cantidad`, ni ids internos
+ * del artículo, código de barras, IVA, mínimos o múltiplos.
+ */
+export interface ItemCatalogoNoCliente {
+  relacion: "NO_CLIENTE";
+  publicacionId: number;
+  proveedor: { id: number; nombre: string };
+  descripcion: string;
+  descripcionLarga: string | null;
+  foto: string | null;
+  marca: string;
+  rubro: string;
+  categoria: { id: number; nombre: string } | null;
+  unidadVenta: { nombre: string; unidades: number };
+  /** Solo con `PreciosPublicos = LISTA_POR_DEFECTO` y precio en esa lista: precio de la unidad de venta. */
+  precioReferencia?: number;
+  /** Binario: "poca cantidad" se muestra como disponible y nunca hay cantidad. */
+  stock: { tipo: "DISPONIBLE" | "SIN_STOCK"; texto: string };
+}
+
+export type ItemCatalogoGeneral = ItemCatalogoCliente | ItemCatalogoNoCliente;
+
+export interface FiltrosCatalogoGeneral {
+  /** Descripción, marca o código de barras. */
+  q?: string;
+  categoriaId?: number;
+  proveedorId?: number;
+  /** Nombre de la marca (es por comercio: se compara por texto, sin distinguir mayúsculas). */
+  marca?: string;
+  /** Solo proveedores de los que la tienda es cliente. */
+  soloMisProveedores?: boolean;
+  /** Solo los que reparten en la localidad de la tienda (se ignora sin `localidadId`, F4). */
+  entreganEnMiZona?: boolean;
+  orden?: "az" | "nuevos";
+}
+
+export interface ResultadoCatalogoGeneral {
+  data: ItemCatalogoGeneral[];
+  pagination: { total: number; page: number; limit: number; totalPages: number };
+  filtros: {
+    proveedores: { id: number; nombre: string; relacion: "CLIENTE" | "NO_CLIENTE" }[];
+    categorias: OpcionFiltro[];
+  };
+  /** `false` si la tienda no tiene localidad: el filtro de zona no se puede aplicar (F4). */
+  zonaDisponible: boolean;
+}
+
+/** Artículos cuyo rubro está relacionado con esa categoría habilitada del proveedor. */
+function whereArticuloEnCategoria(
+  proveedorTenantId: bigint,
+  categoriaId: number,
+): Prisma.ArticuloWhereInput {
+  return {
+    Rubro: {
+      is: {
+        EstaEliminado: false,
+        CategoriaMarketplace: {
+          some: {
+            TenantId: proveedorTenantId,
+            CategoriaMarketplaceId: BigInt(categoriaId),
+            Categoria: { is: { EstaEliminado: false } },
+          },
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Catálogo general del Marketplace (D12): lo que ve la tienda de sus proveedores y de los del
+ * directorio, en una sola lista paginada en la base.
+ *
+ * - **CLIENTE** (vínculo `APROBADO`/`SUSPENDIDO`): el `ItemCatalogo` de siempre, `SOLO_CLIENTES`
+ *   o `PUBLICA`, con precio en su lista y SIN exigir categoría (F3).
+ * - **NO_CLIENTE**: proveedores visibles por R1 (`whereProveedoresDelDirectorio`, que excluye a
+ *   quien bloqueó a la tienda, F2), solo `PUBLICA` y CON categoría válida. Ítem cerrado (R3).
+ *
+ * El comercio sale siempre de `tiendaTenantId` (la sesión). `localidadId` es la de la tienda
+ * (ver `zonaDeLaTienda`) o `null`.
+ */
+export async function armarCatalogoGeneral(
+  db: DbGeneral,
+  params: {
+    tiendaTenantId: number | bigint;
+    localidadId?: number | null;
+    filtros?: FiltrosCatalogoGeneral;
+    page?: number;
+    limit?: number;
+    ahora?: Date;
+  },
+): Promise<ResultadoCatalogoGeneral> {
+  const filtros = params.filtros ?? {};
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const limit = Math.max(1, Math.floor(params.limit ?? LIMITE_GENERAL_POR_DEFECTO));
+  const localidadId = params.localidadId ?? null;
+  const tienda = BigInt(params.tiendaTenantId);
+  const ahora = params.ahora ?? new Date();
+
+  // Proveedores de los que es cliente (con su lista y depósito)
+  const visibles = await proveedoresVisibles(db, tienda, ahora);
+  const idsClientes = visibles.map((p) => BigInt(p.proveedorTenantId));
+
+  // Proveedores del directorio (R1) que no son sus clientes. Solo si no pidió "mis proveedores".
+  const directorio = filtros.soloMisProveedores
+    ? []
+    : await db.tenant.findMany({
+        where: {
+          AND: [
+            whereProveedoresDelDirectorio({ tiendaTenantId: tienda, ahora }),
+            { Id: { notIn: idsClientes } },
+          ],
+        },
+        select: {
+          Id: true,
+          Nombre: true,
+          PerfilProveedor: { select: { DepositoPedidosId: true, PreciosPublicos: true } },
+        },
+      });
+  const perfilesDirectorio = await Promise.all(directorio.map((t) => perfilPublicoProveedor(db, t.Id)));
+  const noClientes = directorio.flatMap((t, i) => {
+    const perfil = perfilesDirectorio[i];
+    const deposito = t.PerfilProveedor?.DepositoPedidosId;
+    if (deposito === undefined || !t.PerfilProveedor) return [];
+    return [
+      {
+        proveedorTenantId: Number(t.Id),
+        nombre: texto(perfil?.nombreFantasia) ?? texto(perfil?.razonSocial) ?? t.Nombre,
+        depositoId: Number(deposito),
+        preciosPublicos: t.PerfilProveedor.PreciosPublicos as "OCULTOS" | "LISTA_POR_DEFECTO",
+      },
+    ];
+  });
+
+  // "Entregan en mi zona": los que tienen la localidad de la tienda en alguna de sus zonas
+  const zonaDisponible = localidadId !== null;
+  let enZona: Set<number> | null = null;
+  if (filtros.entreganEnMiZona && zonaDisponible) {
+    const ids = [...idsClientes, ...noClientes.map((n) => BigInt(n.proveedorTenantId))];
+    const zonas =
+      ids.length === 0
+        ? []
+        : await db.zonaReparto.findMany({
+            where: {
+              TenantId: { in: ids },
+              EstaEliminado: false,
+              Localidades: { some: { LocalidadId: BigInt(localidadId) } },
+            },
+            select: { TenantId: true },
+          });
+    enZona = new Set(zonas.map((z) => Number(z.TenantId)));
+  }
+  const pasaFiltros = (id: number) =>
+    (filtros.proveedorId === undefined || id === filtros.proveedorId) && (enZona === null || enZona.has(id));
+
+  const clientes = visibles.filter((p) => pasaFiltros(p.proveedorTenantId));
+  const clientesElegibles = clientes.map(comoElegible).filter((e): e is Elegible => e !== null);
+  const noClientesElegibles = noClientes.filter((n) => pasaFiltros(n.proveedorTenantId));
+
+  const categorias = (
+    await db.categoriaMarketplace.findMany({
+      where: { EstaEliminado: false },
+      orderBy: [{ Orden: "asc" }, { Nombre: "asc" }],
+      select: { Id: true, Nombre: true },
+    })
+  ).map((c) => ({ id: Number(c.Id), nombre: c.Nombre }));
+  const filtrosSalida = {
+    proveedores: [
+      ...visibles.map((p) => ({ id: p.proveedorTenantId, nombre: p.nombre, relacion: "CLIENTE" as const })),
+      ...noClientes.map((n) => ({ id: n.proveedorTenantId, nombre: n.nombre, relacion: "NO_CLIENTE" as const })),
+    ],
+    categorias,
+  };
+
+  const vacio: ResultadoCatalogoGeneral = {
+    data: [],
+    pagination: { total: 0, page, limit, totalPages: 0 },
+    filtros: filtrosSalida,
+    zonaDisponible,
+  };
+  if (clientesElegibles.length === 0 && noClientesElegibles.length === 0) return vacio;
+
+  // Un bloque por proveedor: el cliente sin exigir categoría; el que explora, con categoría válida
+  const enCategoria = (t: bigint): Prisma.ArticuloWhereInput[] =>
+    filtros.categoriaId === undefined ? [] : [whereArticuloEnCategoria(t, filtros.categoriaId)];
+  const bloques: Prisma.PublicacionArticuloWhereInput[] = [
+    ...clientesElegibles.map((e) => {
+      const t = BigInt(e.proveedorTenantId);
+      return {
+        TenantId: t,
+        Visibilidad: { in: ["SOLO_CLIENTES", "PUBLICA"] as ("SOLO_CLIENTES" | "PUBLICA")[] },
+        Articulo: {
+          AND: [
+            { TenantId: t, Precios: { some: { ListaPrecioId: BigInt(e.lista.Id) } } },
+            ...enCategoria(t),
+          ],
+        },
+      };
+    }),
+    ...noClientesElegibles.map((n) => {
+      const t = BigInt(n.proveedorTenantId);
+      return {
+        TenantId: t,
+        Visibilidad: "PUBLICA" as const,
+        // F3: sin categoría válida, el producto no aparece para quien explora
+        Articulo: { AND: [{ TenantId: t }, whereArticuloConCategoriaValida(t), ...enCategoria(t)] },
+      };
+    }),
+  ];
+
+  const articulo: Prisma.ArticuloWhereInput = { EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false };
+  if (filtros.marca?.trim()) {
+    articulo.Marca = { is: { Descripcion: { equals: filtros.marca.trim(), mode: "insensitive" } } };
+  }
+  const AND: Prisma.PublicacionArticuloWhereInput[] = [{ OR: bloques }];
+  if (filtros.q) {
+    const contiene = { contains: filtros.q, mode: "insensitive" as const };
+    AND.push({
+      OR: [
+        { Articulo: { Descripcion: contiene } },
+        { Articulo: { Marca: { Descripcion: contiene } } },
+        { Articulo: { CodigoBarra: contiene } },
+      ],
+    });
+  }
+  const where: Prisma.PublicacionArticuloWhereInput = { EstaEliminado: false, Articulo: articulo, AND };
+  const orderBy: Prisma.PublicacionArticuloOrderByWithRelationInput[] =
+    filtros.orden === "nuevos"
+      ? [{ FechaPublicacion: "desc" }, { Id: "desc" }]
+      : [{ Articulo: { Descripcion: "asc" } }, { Id: "asc" }];
+
+  const [total, publicacionesCrudas] = await Promise.all([
+    db.publicacionArticulo.count({ where }),
+    db.publicacionArticulo.findMany({
+      where,
+      orderBy,
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        Id: true,
+        TenantId: true,
+        ArticuloId: true,
+        NombreUnidadVenta: true,
+        UnidadesPorBulto: true,
+        CantidadMinima: true,
+        MultiploVenta: true,
+        MostrarStock: true,
+        DescripcionLarga: true,
+        Articulo: {
+          select: {
+            Descripcion: true,
+            Detalle: true,
+            Foto: true,
+            CodigoBarra: true,
+            DescuentaStock: true,
+            StockMinimo: true,
+            Marca: { select: { Descripcion: true } },
+            Rubro: {
+              select: {
+                Descripcion: true,
+                CategoriaMarketplace: {
+                  where: { Categoria: { is: { EstaEliminado: false } } },
+                  take: 1,
+                  select: { Categoria: { select: { Id: true, Nombre: true } } },
+                },
+              },
+            },
+            Iva: { select: { Porcentaje: true } },
+          },
+        },
+      },
+    }),
+  ]);
+  const pagination = { total, page, limit, totalPages: Math.ceil(total / limit) };
+
+  const clientePorTenant = new Map(visibles.map((p) => [BigInt(p.proveedorTenantId), p]));
+  const noClientePorTenant = new Map(noClientes.map((n) => [BigInt(n.proveedorTenantId), n]));
+  // Defensa (TIENDA-1): solo publicaciones de un proveedor que esta tienda puede ver
+  const publicaciones = publicacionesCrudas.filter(
+    (pub) => clientePorTenant.has(pub.TenantId) || noClientePorTenant.has(pub.TenantId),
+  );
+  if (publicaciones.length === 0) return { ...vacio, pagination };
+
+  // Lista por defecto de los no clientes que muestran precio de referencia
+  const conReferencia = noClientes.filter((n) => n.preciosPublicos === "LISTA_POR_DEFECTO");
+  const listasReferencia = conReferencia.length
+    ? await db.listaPrecio.findMany({
+        where: { TenantId: { in: conReferencia.map((n) => BigInt(n.proveedorTenantId)) }, EstaEliminado: false },
+        select: { Id: true, TenantId: true, Nombre: true, PorDefecto: true, EstaEliminado: true },
+      })
+    : [];
+  const listaDeReferencia = new Map(
+    conReferencia.map((n) => [
+      n.proveedorTenantId,
+      listaParaCliente({
+        listaCliente: null,
+        listas: listasReferencia.filter((l) => Number(l.TenantId) === n.proveedorTenantId),
+      }),
+    ]),
+  );
+
+  /** Lista que se usa para el precio de cada publicación de la página (o `null` si no lleva precio). */
+  const listaDe = (tenantId: bigint): bigint | null => {
+    const cliente = clientePorTenant.get(tenantId);
+    if (cliente) return cliente.lista ? BigInt(cliente.lista.Id) : null;
+    const lista = listaDeReferencia.get(Number(tenantId));
+    return lista ? BigInt(lista.Id) : null;
+  };
+  const depositoDe = (tenantId: bigint): bigint =>
+    BigInt(clientePorTenant.get(tenantId)?.depositoId ?? noClientePorTenant.get(tenantId)!.depositoId);
+
+  const consultasPrecio = publicaciones.flatMap((pub) => {
+    const lista = listaDe(pub.TenantId);
+    return lista === null ? [] : [{ ArticuloId: pub.ArticuloId, ListaPrecioId: lista }];
+  });
+  const [precios, stocks, configTienda] = await Promise.all([
+    consultasPrecio.length
+      ? db.precioLista.findMany({
+          where: { OR: consultasPrecio },
+          select: { ArticuloId: true, ListaPrecioId: true, PrecioFinal: true },
+        })
+      : Promise.resolve([]),
+    db.articuloStock.findMany({
+      where: {
+        OR: publicaciones.map((pub) => ({
+          ArticuloId: pub.ArticuloId,
+          SucursalId: depositoDe(pub.TenantId),
+          TenantId: pub.TenantId,
+        })),
+      },
+      select: { ArticuloId: true, SucursalId: true, Stock: true, CantidadReservada: true, StockMinimo: true },
+    }),
+    db.configuracion.findFirst({
+      where: { TenantId: tienda, EstaEliminado: false },
+      orderBy: { Id: "desc" },
+      select: { CondicionIva: { select: { Descripcion: true } } },
+    }),
+  ]);
+  const tiendaEsRI = esResponsableInscripto(configTienda?.CondicionIva?.Descripcion);
+
+  const data: ItemCatalogoGeneral[] = [];
+  for (const pub of publicaciones) {
+    const lista = listaDe(pub.TenantId);
+    const precioFila =
+      lista === null
+        ? undefined
+        : precios.find((p) => p.ArticuloId === pub.ArticuloId && p.ListaPrecioId === lista);
+    const stockFila = stocks.find(
+      (s) => s.ArticuloId === pub.ArticuloId && s.SucursalId === depositoDe(pub.TenantId),
+    );
+
+    const cliente = clientePorTenant.get(pub.TenantId);
+    if (cliente) {
+      // R3 del catálogo de clientes: sin precio en su lista, no se muestra
+      if (!precioFila) continue;
+      data.push({
+        relacion: "CLIENTE",
+        ...itemDeCliente({ pub, proveedor: cliente, precioFila, stockFila, tiendaEsRI }),
+      });
+      continue;
+    }
+
+    const proveedor = noClientePorTenant.get(pub.TenantId)!;
+    const articulo = pub.Articulo;
+    // RANGO: nunca hay cantidad. "Pocas" se muestra como disponible (R3).
+    const estado = estadoDeLaFila(pub, stockFila, "RANGO");
+    const disponible = estado.tipo !== "SIN_STOCK";
+    const categoria = articulo.Rubro.CategoriaMarketplace[0]?.Categoria ?? null;
     data.push({
+      relacion: "NO_CLIENTE",
       publicacionId: Number(pub.Id),
-      articuloId: Number(pub.ArticuloId),
       proveedor: { id: proveedor.proveedorTenantId, nombre: proveedor.nombre },
       descripcion: articulo.Descripcion,
       descripcionLarga: texto(pub.DescripcionLarga) ?? texto(articulo.Detalle),
       foto: texto(articulo.Foto),
-      codigoBarra: articulo.CodigoBarra,
       marca: articulo.Marca.Descripcion,
       rubro: articulo.Rubro.Descripcion,
-      alicuotaIva: alicuota,
+      categoria: categoria ? { id: Number(categoria.Id), nombre: categoria.Nombre } : null,
       unidadVenta: { nombre: pub.NombreUnidadVenta, unidades: pub.UnidadesPorBulto },
-      cantidadMinima: pub.CantidadMinima,
-      multiploVenta: pub.MultiploVenta,
-      precio,
-      precioPorUnidad: precioPorUnidad(precio, pub.UnidadesPorBulto),
-      precioSinIva: tiendaEsRI ? precioSinIva(precio, alicuota) : null,
+      ...(precioFila ? { precioReferencia: precioDeFila(precioFila) } : {}),
       stock: {
-        tipo: estado.tipo,
-        ...(estado.cantidad !== undefined ? { cantidad: estado.cantidad } : {}),
-        texto: textoStock(estado, pub.NombreUnidadVenta),
+        tipo: disponible ? "DISPONIBLE" : "SIN_STOCK",
+        texto: disponible ? "Disponible" : "Sin stock",
       },
     });
   }
 
-  return { data, pagination, filtros: filtrosSalida, sinProveedores };
+  return { data, pagination, filtros: filtrosSalida, zonaDisponible };
 }

@@ -32,7 +32,13 @@ import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import { correrFechaSiHaceFalta, fechaParaPedido } from "@/lib/reparto/contexto";
-import { disponibleParaVenta, liberar, reservar, reservarHasta } from "@/lib/stock/disponible";
+import {
+  bloquearArticulosParaReserva,
+  disponibleParaVenta,
+  liberar,
+  reservar,
+  reservarHasta,
+} from "@/lib/stock/disponible";
 import {
   contextoInterno,
   contextoTienda,
@@ -171,6 +177,14 @@ async function reservarRenglones(
 ): Promise<Map<number, number>> {
   const reservados = new Map<number, number>();
   const ordenados = [...params.armados].sort((a, b) => a.articuloId - b.articuloId);
+
+  // SPEC-PROV-011: lock de todos los artículos (también los que no reservan), ascendente y antes
+  // del stock; rechaza con 409 los dados de baja
+  await bloquearArticulosParaReserva(
+    tx,
+    params.proveedorTenantId,
+    ordenados.map((r) => r.articuloId),
+  );
 
   for (const r of ordenados) {
     if (!r.articulo?.descuentaStock) {
@@ -326,6 +340,14 @@ export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): P
     if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
 
     const enRevision = evaluacion.revision.motivo !== null;
+    if (enRevision) {
+      // SPEC-PROV-011: en revisión no se reserva, pero el producto no puede darse de baja a mitad del alta
+      await bloquearArticulosParaReserva(
+        tx,
+        contexto.proveedorTenantId,
+        evaluacion.armados.map((r) => r.articuloId),
+      );
+    }
     const reservados = enRevision
       ? new Map<number, number>()
       : await reservarRenglones(tx, {
@@ -655,6 +677,13 @@ export async function aceptarPedido(
     // Antes de reservar nada: si la tabla única no lo permite, responde su 409
     if (!buscarTransicion(pedido.Estado, "ACEPTAR")) await transicionarPedido(tx, base);
 
+    // SPEC-PROV-011: lock de los artículos (los renglones ya vienen por ArticuloId ascendente);
+    // un producto dado de baja frena la aceptación con 409
+    await bloquearArticulosParaReserva(
+      tx,
+      proveedorTenantId,
+      pedido.Detalles.map((d) => d.ArticuloId),
+    );
     const renglones: ResultadoAceptar["renglones"] = [];
     for (const d of pedido.Detalles) {
       const pedida = Number(d.CantidadPedida);

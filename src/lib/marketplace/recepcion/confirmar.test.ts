@@ -676,21 +676,23 @@ describe("confirmarRecepcion — errores", () => {
   });
 
   it("el bloqueo del pedido sin filas (no es de la tienda): 404 y no queda nada", async () => {
-    tx.$queryRaw.mockResolvedValueOnce([]);
+    // La 1.ª consulta cruda es el lock de Articulo de crearCompra; la 2.ª, la del pedido
+    tx.$queryRaw.mockResolvedValueOnce([{ Id: 1n }]).mockResolvedValueOnce([]);
     await expect(confirmarRecepcion(params())).rejects.toMatchObject({ statusCode: 404 });
     expect(escrituras).toEqual([]);
   });
 
   it("el pedido se bloquea con FOR UPDATE filtrando por la tienda, antes de releer", async () => {
     await confirmarRecepcion(params());
-    const [textos, ...valores] = tx.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+    // calls[0] es el lock de Articulo de crearCompra; el del pedido es el siguiente
+    const [textos, ...valores] = tx.$queryRaw.mock.calls[1] as unknown as [TemplateStringsArray, ...unknown[]];
     expect(textos.join("?")).toMatch(/FROM "PedidoB2B"/);
     expect(textos.join("?")).toMatch(/"TiendaTenantId"/);
     expect(textos.join("?")).toMatch(/FOR UPDATE/);
     expect(valores).toEqual([1n, TIENDA]);
     // la caja se toma antes que el pedido (orden de locks de crearCompra)
     expect(vi.mocked(exigirCajaParaEscritura).mock.invocationCallOrder[0]).toBeLessThan(
-      tx.$queryRaw.mock.invocationCallOrder[0],
+      tx.$queryRaw.mock.invocationCallOrder[1],
     );
   });
 

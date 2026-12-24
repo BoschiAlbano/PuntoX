@@ -3,7 +3,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import PaginaProveedor from "./PaginaProveedor";
 import { renderConQuery, respuestaError, respuestaJson, simularApi } from "./test-utils";
 
@@ -115,6 +115,123 @@ describe("PaginaProveedor", () => {
       "/compras/marketplace/proveedores",
     );
     expect(screen.queryByText(/catalogo-del-proveedor/)).toBeNull();
+  });
+
+  describe("quien no es cliente (SPEC-PROV-011, D11)", () => {
+    const noCliente = (extra: Record<string, unknown> = {}) =>
+      proveedor({
+        relacion: "NO_CLIENTE",
+        estadoVinculo: null,
+        disponible: false,
+        repartoEnTuZona: "Reparte en tu zona: martes y viernes",
+        condiciones: {
+          montoMinimo: 50000,
+          aceptaContraEntrega: true,
+          aceptaAnticipado: false,
+          diasEntregaFueraZona: 4,
+          zonaDisponible: true,
+          repartoEnTuZona: true,
+          diasReparto: "martes y viernes",
+          preciosPublicos: "OCULTOS",
+        },
+        ...extra,
+      });
+
+    it("muestra las condiciones y 'Solicitar ser cliente', sin catálogo ni estado de vínculo", async () => {
+      simularApi(ruta(() => respuestaJson(noCliente())));
+      renderConQuery(<PaginaProveedor id={100} />);
+      const condiciones = await screen.findByTestId("condiciones-proveedor");
+      expect(condiciones).toHaveTextContent(/\$\s?50\.000/);
+      expect(screen.getByTestId("condicion-pagos")).toHaveTextContent(/^Contra entrega$/);
+      expect(condiciones).toHaveTextContent(
+        "La cuenta corriente la define el proveedor cuando te acepta como cliente.",
+      );
+      expect(condiciones).toHaveTextContent("4 días");
+      expect(screen.getByTestId("condicion-zona")).toHaveTextContent(
+        "Reparte en tu zona: martes y viernes",
+      );
+      expect(condiciones).toHaveTextContent("Los precios los ves cuando seas cliente.");
+      expect(screen.getByRole("button", { name: "Solicitar ser cliente" })).toBeInTheDocument();
+      expect(screen.queryByText(/catalogo-del-proveedor/)).toBeNull();
+      expect(screen.queryByText("Vinculado")).toBeNull();
+      expect(screen.queryByText(/no está disponible por ahora/i)).toBeNull();
+      expect(screen.getByRole("button", { name: /volver a explorar proveedores/i })).toHaveAttribute(
+        "href",
+        "/compras/marketplace/proveedores?tab=explorar",
+      );
+    });
+
+    it("con 0 días fuera de zona dice 'Entrega en el día'", async () => {
+      simularApi(
+        ruta(() =>
+          respuestaJson(
+            noCliente({
+              condiciones: {
+                montoMinimo: 0,
+                aceptaContraEntrega: false,
+                aceptaAnticipado: false,
+                diasEntregaFueraZona: 0,
+                zonaDisponible: true,
+                repartoEnTuZona: false,
+                diasReparto: null,
+                preciosPublicos: "OCULTOS",
+              },
+            }),
+          ),
+        ),
+      );
+      renderConQuery(<PaginaProveedor id={100} />);
+      const condiciones = await screen.findByTestId("condiciones-proveedor");
+      expect(condiciones).toHaveTextContent("Entrega en el día");
+      // Sin contra entrega ni anticipado: a convenir, y nunca "Cuenta corriente" como opción
+      expect(screen.getByTestId("condicion-pagos")).toHaveTextContent(
+        "Forma de pago a convenir con el proveedor",
+      );
+      expect(screen.getByTestId("condicion-pagos")).not.toHaveTextContent(/cuenta corriente/i);
+      expect(condiciones).not.toHaveTextContent("0 días");
+    });
+
+    it("con precios de referencia lo aclara", async () => {
+      simularApi(
+        ruta(() =>
+          respuestaJson(
+            noCliente({
+              condiciones: {
+                montoMinimo: 0,
+                aceptaContraEntrega: false,
+                aceptaAnticipado: false,
+                diasEntregaFueraZona: null,
+                zonaDisponible: false,
+                repartoEnTuZona: null,
+                diasReparto: null,
+                preciosPublicos: "LISTA_POR_DEFECTO",
+              },
+            }),
+          ),
+        ),
+      );
+      renderConQuery(<PaginaProveedor id={100} />);
+      const condiciones = await screen.findByTestId("condiciones-proveedor");
+      expect(condiciones).toHaveTextContent("Sin mínimo");
+      expect(condiciones).toHaveTextContent(/precios de referencia/i);
+      expect(screen.getByTestId("condicion-zona")).toHaveTextContent(/cargá la localidad/i);
+    });
+
+    it("con la solicitud pendiente no ofrece solicitar de nuevo", async () => {
+      simularApi(ruta(() => respuestaJson(noCliente({ estadoVinculo: "PENDIENTE" }))));
+      renderConQuery(<PaginaProveedor id={100} />);
+      expect(await screen.findByText(/tu solicitud está pendiente/i)).toBeInTheDocument();
+      expect(screen.getByText("Pendiente")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Solicitar ser cliente" })).toBeNull();
+    });
+
+    it("'Solicitar ser cliente' abre el formulario de solicitud existente", async () => {
+      simularApi(ruta(() => respuestaJson(noCliente())));
+      renderConQuery(<PaginaProveedor id={100} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Solicitar ser cliente" }));
+      expect(await screen.findByText("Mensaje para el proveedor (opcional)")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Enviar solicitud" })).toBeInTheDocument();
+    });
   });
 
   it("un id inválido se trata como no encontrado, sin pedir nada", () => {

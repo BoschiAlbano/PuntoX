@@ -8,9 +8,21 @@ import { GET, POST, PATCH, DELETE } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
-import { AppErrorClass } from "@/lib/errors/types";
+import { AppErrorClass, createError } from "@/lib/errors/types";
+import { bloquearArticulos, conLocksDeCategorias } from "@/lib/marketplace/categoriasLocks";
+import { darDeBajaArticulos } from "@/lib/productos/bajaArticulos";
+import { MENSAJE_CAMBIO_EN_CURSO, RUTA_CATEGORIAS } from "@/lib/marketplace/categorias";
+// Los locks se prueban en categoriasLocks.test.ts: acá el wrapper se reemplaza por un mock
+vi.mock("@/lib/marketplace/categoriasLocks", () => ({
+  conLocksDeCategorias: vi.fn(),
+  bloquearArticulos: vi.fn(),
+}));
 vi.mock("@/lib/auth/getAuthUser", () => ({
   getAuthContext: vi.fn(),
+}));
+// La regla de reservas y sus locks se prueban en src/lib/productos/bajaArticulos.test.ts
+vi.mock("@/lib/productos/bajaArticulos", () => ({
+  darDeBajaArticulos: vi.fn(),
 }));
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -19,11 +31,14 @@ vi.mock("@/DB/prisma", () => ({
       findMany: vi.fn(),
       findFirst: vi.fn(),
       findUnique: vi.fn(), // DELETE: lee el estado actual
+      findUniqueOrThrow: vi.fn(), // DELETE (desactivar): relee el artículo dado de baja
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
     },
     precio: { create: vi.fn(), update: vi.fn() },
+    publicacionArticulo: { findFirst: vi.fn() },
+    rubro: { findFirst: vi.fn() },
     articuloStock: { upsert: vi.fn() },
     tenant: { findUnique: vi.fn() },
     $transaction: vi.fn(),
@@ -404,7 +419,7 @@ describe("DELETE /api/productos", () => {
     vi.mocked(prisma.articulo.findUnique).mockResolvedValue({
       EstaEliminado: false,
     } as any);
-    vi.mocked(prisma.articulo.update).mockResolvedValue({
+    vi.mocked(prisma.articulo.findUniqueOrThrow).mockResolvedValue({
       Id: 1,
       EstaEliminado: true,
     } as any);
@@ -415,9 +430,41 @@ describe("DELETE /api/productos", () => {
     const data = await res.json();
     expect(res.status).toBe(201);
     expect(data.producto).toBeDefined();
-    // DELETE es un toggle: invierte EstaEliminado
+    // Desactivar pasa por el helper de baja (SPEC-PROV-011): con el comercio de la sesión
+    expect(darDeBajaArticulos).toHaveBeenCalledWith(1n, [1n]);
+    expect(prisma.articulo.update).not.toHaveBeenCalled();
+  });
+
+  it("SPEC-PROV-011: con reservas o pedidos abiertos responde 409 PRODUCTOS_CON_RESERVAS y no relee ni escribe", async () => {
+    vi.mocked(prisma.articulo.findUnique).mockResolvedValue({ EstaEliminado: false } as any);
+    vi.mocked(darDeBajaArticulos).mockRejectedValue(
+      createError.conflict("1 producto tiene stock reservado o pedidos sin facturar.", {
+        codigo: "PRODUCTOS_CON_RESERVAS",
+        productos: [{ id: 1, descripcion: "Coca", reservado: 3 }],
+        pedidos: [{ id: 1, cantidad: 1 }],
+      }),
+    );
+    const res = await DELETE(new NextRequest("http://localhost:3000/api/productos?Id=1", { method: "DELETE" }));
+    const data = await res.json();
+    expect(res.status).toBe(409);
+    expect(data.error.details).toMatchObject({ codigo: "PRODUCTOS_CON_RESERVAS" });
+    expect(prisma.articulo.update).not.toHaveBeenCalled();
+    expect(prisma.articulo.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("SPEC-PROV-011: reactivar no cambia (no pasa por el helper de baja)", async () => {
+    vi.mocked(prisma.articulo.findUnique).mockResolvedValue({
+      EstaEliminado: true,
+      Codigo: 10,
+      CodigoBarra: "111",
+    } as any);
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.articulo.update).mockResolvedValue({ Id: 1, EstaEliminado: false } as any);
+    const res = await DELETE(new NextRequest("http://localhost:3000/api/productos?Id=1", { method: "DELETE" }));
+    expect(res.status).toBe(201);
+    expect(darDeBajaArticulos).not.toHaveBeenCalled();
     expect(prisma.articulo.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { EstaEliminado: true } }),
+      expect.objectContaining({ data: { EstaEliminado: false } }),
     );
   });
 
@@ -853,5 +900,149 @@ describe("PATCH /api/productos: stock por debajo de lo comprometido (PROV-005 D1
     expect((await res.json()).error.message).toBe(
       "Hay 1 reservada para pedidos: el stock quedaría por debajo",
     );
+  });
+});
+
+describe("PATCH /api/productos: cambio de rubro con publicación PUBLICA (PROV-011 F3)", () => {
+  const LOCKS = { global: "compartido", tenant: "compartido", tenantId: 1n };
+  const rubroCon = { Descripcion: "Bebidas", EstaEliminado: false, CategoriaMarketplace: [{ Categoria: { EstaEliminado: false } }] };
+  const rubroSin = { Descripcion: "Limpieza", EstaEliminado: false, CategoriaMarketplace: [] };
+  let articuloUpdate: ReturnType<typeof vi.fn>;
+
+  const patch = (body: Record<string, unknown>) =>
+    PATCH(new NextRequest("http://localhost:3000/api/productos", { method: "PATCH", body: JSON.stringify({ Id: 1, ...body }) }));
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue({ Id: 1n, RubroId: 5n } as any);
+    articuloUpdate = vi.fn().mockResolvedValue({ Id: 1, Descripcion: "X" });
+    const tx = {
+      articulo: { update: articuloUpdate, findFirst: prisma.articulo.findFirst },
+      publicacionArticulo: { findFirst: prisma.publicacionArticulo.findFirst },
+      rubro: { findFirst: prisma.rubro.findFirst },
+    };
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb(tx));
+    vi.mocked(conLocksDeCategorias).mockImplementation((async (_op: unknown, cb: any) => cb(tx)) as never);
+  });
+
+  it("a un rubro con categoría válida lo permite, bajo los locks G + T compartidos", async () => {
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue({ Id: 9n } as any);
+    vi.mocked(prisma.rubro.findFirst).mockResolvedValue(rubroCon as any);
+
+    const res = await patch({ RubroId: 6 });
+
+    expect(res.status).toBe(201);
+    expect(conLocksDeCategorias).toHaveBeenCalledWith(LOCKS, expect.any(Function));
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.publicacionArticulo.findFirst).mock.calls[0][0]!.where).toEqual({
+      ArticuloId: 1n, TenantId: 1n, Visibilidad: "PUBLICA", EstaEliminado: false,
+    });
+    expect(articuloUpdate).toHaveBeenCalled();
+    // el cambio de rubro sí se escribe
+    expect(articuloUpdate.mock.calls[0][0].data.Rubro).toEqual({ connect: { Id: 6 } });
+  });
+
+  it("bloquea la fila del artículo ANTES de releer rubro y publicación, y de escribir", async () => {
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue({ Id: 9n } as any);
+    vi.mocked(prisma.rubro.findFirst).mockResolvedValue(rubroCon as any);
+
+    await patch({ RubroId: 6 });
+
+    expect(bloquearArticulos).toHaveBeenCalledWith(expect.anything(), 1n, [1n]);
+    const lock = vi.mocked(bloquearArticulos).mock.invocationCallOrder[0];
+    // la 1.ª lectura del artículo (pertenencia) es previa; la 2.ª (rubro actual) va después del bloqueo
+    expect(vi.mocked(prisma.articulo.findFirst).mock.invocationCallOrder[1]).toBeGreaterThan(lock);
+    expect(vi.mocked(prisma.publicacionArticulo.findFirst).mock.invocationCallOrder[0]).toBeGreaterThan(lock);
+    expect(vi.mocked(prisma.rubro.findFirst).mock.invocationCallOrder[0]).toBeGreaterThan(lock);
+    expect(articuloUpdate.mock.invocationCallOrder[0]).toBeGreaterThan(lock);
+  });
+
+  it("usa el rubro actual releído tras el bloqueo: si ya es el pedido, no exige categoría", async () => {
+    vi.mocked(prisma.articulo.findFirst)
+      .mockResolvedValueOnce({ Id: 1n, RubroId: 5n } as any)
+      .mockResolvedValueOnce({ RubroId: 6n } as any);
+
+    const res = await patch({ RubroId: 6 });
+
+    expect(res.status).toBe(201);
+    expect(prisma.rubro.findFirst).not.toHaveBeenCalled();
+    expect(prisma.publicacionArticulo.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("si la publicación pasó a PUBLICA justo antes del bloqueo, lo ve y exige la categoría", async () => {
+    // sin PUBLICA en la lectura inicial (no hay lectura previa ahora): se lee recién ya bloqueado
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue({ Id: 9n } as any);
+    vi.mocked(prisma.rubro.findFirst).mockResolvedValue(rubroSin as any);
+    expect((await patch({ RubroId: 6 })).status).toBe(400);
+    expect(articuloUpdate).not.toHaveBeenCalled();
+  });
+
+  it("a un rubro sin categoría responde 400 con mensaje y ruta, y no escribe", async () => {
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue({ Id: 9n } as any);
+    vi.mocked(prisma.rubro.findFirst).mockResolvedValue(rubroSin as any);
+
+    const res = await patch({ RubroId: 6 });
+    const json = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(json.error.message).toContain("«Limpieza»");
+    expect(json.error.details.ruta).toBe(RUTA_CATEGORIAS);
+    expect(articuloUpdate).not.toHaveBeenCalled();
+  });
+
+  it("a un rubro con la categoría deshabilitada responde 400", async () => {
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue({ Id: 9n } as any);
+    vi.mocked(prisma.rubro.findFirst).mockResolvedValue({
+      ...rubroCon, CategoriaMarketplace: [{ Categoria: { EstaEliminado: true } }],
+    } as any);
+    expect((await patch({ RubroId: 6 })).status).toBe(400);
+  });
+
+  it("sin publicación PUBLICA vigente el cambio de rubro no exige categoría (igual bloquea la fila)", async () => {
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue(null);
+
+    const res = await patch({ RubroId: 6 });
+
+    expect(res.status).toBe(201);
+    expect(conLocksDeCategorias).toHaveBeenCalledWith(LOCKS, expect.any(Function));
+    expect(bloquearArticulos).toHaveBeenCalledTimes(1);
+    expect(prisma.rubro.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("un PATCH que no manda el rubro no mira publicaciones ni toma locks ni bloquea filas", async () => {
+    expect((await patch({ Descripcion: "Nueva" })).status).toBe(201);
+    expect(articuloUpdate.mock.calls[0][0].data).not.toHaveProperty("Rubro");
+    expect(prisma.publicacionArticulo.findFirst).not.toHaveBeenCalled();
+    expect(conLocksDeCategorias).not.toHaveBeenCalled();
+    expect(bloquearArticulos).not.toHaveBeenCalled();
+  });
+
+  it("mandar el mismo rubro actual es el camino de siempre: sin locks, sin bloqueo de fila ni lecturas extra", async () => {
+    expect((await patch({ RubroId: 5, Descripcion: "Nueva" })).status).toBe(201);
+    // y no escribe el rubro: no pisa un cambio de rubro concurrente con un valor leído viejo
+    expect(articuloUpdate.mock.calls[0][0].data).toEqual({ Descripcion: "Nueva" });
+    expect(prisma.publicacionArticulo.findFirst).not.toHaveBeenCalled();
+    expect(prisma.rubro.findFirst).not.toHaveBeenCalled();
+    expect(conLocksDeCategorias).not.toHaveBeenCalled();
+    expect(bloquearArticulos).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("un deadlock o lock vencido al bloquear la fila (409) no escribe", async () => {
+    vi.mocked(conLocksDeCategorias).mockRejectedValue(createError.conflict(MENSAJE_CAMBIO_EN_CURSO, { motivo: "CONCURRENCIA" }));
+    expect((await patch({ RubroId: 6 })).status).toBe(409);
+    expect(articuloUpdate).not.toHaveBeenCalled();
+  });
+
+  it("55P03 del wrapper responde 409", async () => {
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue({ Id: 9n } as any);
+    vi.mocked(conLocksDeCategorias).mockRejectedValue(createError.conflict(MENSAJE_CAMBIO_EN_CURSO));
+
+    const res = await patch({ RubroId: 6 });
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.message).toBe(MENSAJE_CAMBIO_EN_CURSO);
   });
 });

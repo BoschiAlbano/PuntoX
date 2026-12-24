@@ -53,6 +53,12 @@ import * as invitacionTienda from "./marketplace/invitaciones/[token]/route";
 import * as sucursalesTienda from "./marketplace/sucursales/route";
 import * as catalogoTienda from "./marketplace/catalogo/route";
 import * as proveedorTienda from "./marketplace/proveedores/[id]/route";
+import * as categoriasMarketplace from "./marketplace/categorias/route";
+import * as categoriasProveedor from "./portal-proveedor/categorias/route";
+import * as bajaRubro from "./portal-proveedor/rubros/baja/route";
+import * as explorarProductos from "./marketplace/productos/route";
+import * as explorarProveedores from "./marketplace/proveedores/route";
+import * as verificacionPerfil from "./portal-proveedor/perfil/verificacion/route";
 import * as carritoTienda from "./marketplace/carrito/validar/route";
 import * as pedidosTienda from "./marketplace/pedidos/route";
 import * as pedidosProveedor from "./portal-proveedor/pedidos/route";
@@ -204,6 +210,13 @@ const casos: [string, Handler, string, string][] = [
   // PROV-004 T06: catálogo de la tienda y página del proveedor
   ["GET catálogo de la tienda", catalogoTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET página del proveedor", conId(proveedorTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["GET explorar proveedores", explorarProveedores.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["GET categorías del marketplace", categoriasMarketplace.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["GET categorías del proveedor", categoriasProveedor.GET, "GET", GET_PERMISSIONS.PUBLICACIONES],
+  ["PUT categorías del proveedor", categoriasProveedor.PUT, "PUT", SET_PERMISSIONS.PUBLICACIONES],
+  ["GET impacto de baja de rubro", bajaRubro.GET, "GET", GET_PERMISSIONS.PRODUCTOS],
+  ["POST baja de rubro", bajaRubro.POST, "POST", SET_PERMISSIONS.PRODUCTOS],
+  ["GET catálogo general", explorarProductos.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   // PROV-005 T07: carrito y pedidos de la tienda (tipoComercio TIENDA)
   ["POST validar carrito", carritoTienda.POST, "POST", GET_PERMISSIONS.MARKETPLACE],
   ["GET pedidos de la tienda", pedidosTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],

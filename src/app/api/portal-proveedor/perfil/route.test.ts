@@ -12,8 +12,10 @@ import { createError } from "@/lib/errors/types";
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => {
   const db = {
-    perfilProveedor: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
+    perfilProveedor: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
+    zonaReparto: { count: vi.fn() },
+    publicacionArticulo: { findFirst: vi.fn() },
     sucursal: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
     pedidoB2B: { count: vi.fn() },
     $queryRaw: vi.fn(),
@@ -57,6 +59,10 @@ const filaPerfil = {
   PermiteRetiro: true,
   DiasVigenciaReserva: 3,
   DepositoPedidos: { Nombre: "Casa Central" },
+  EstadoVerificacion: "SIN_SOLICITAR",
+  ObservacionVerificacion: null,
+  MostrarEnDirectorio: false,
+  PreciosPublicos: "OCULTOS",
 };
 
 beforeEach(() => {
@@ -70,6 +76,8 @@ beforeEach(() => {
   vi.mocked(prisma.perfilProveedor.update).mockResolvedValue(filaPerfil as never);
   vi.mocked(prisma.perfilProveedor.create).mockResolvedValue(filaPerfil as never);
   vi.mocked(prisma.sucursal.count).mockResolvedValue(1);
+  vi.mocked(prisma.zonaReparto.count).mockResolvedValue(0);
+  vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue(null);
 });
 
 describe("acceso", () => {
@@ -360,5 +368,72 @@ describe("PATCH /api/portal-proveedor/perfil: pedidos (SPEC-PROV-005)", () => {
     const res = await PATCH(patchReq({ montoMinimoPedido: 10000 }));
     expect(res.status).toBe(200);
     expect(prisma.pedidoB2B.count).not.toHaveBeenCalled();
+  });
+});
+
+describe("perfil: directorio y verificación (SPEC-PROV-011)", () => {
+  it("GET devuelve el estado, la observación, el directorio, los precios y lo que falta", async () => {
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
+      ...filaPerfil,
+      EstadoVerificacion: "RECHAZADO",
+      ObservacionVerificacion: "CUIT ilegible",
+      MostrarEnDirectorio: true,
+      PreciosPublicos: "LISTA_POR_DEFECTO",
+    } as never);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([]);
+
+    const data = await (await GET(getReq())).json();
+
+    expect(data.perfil).toMatchObject({
+      estadoVerificacion: "RECHAZADO",
+      observacionVerificacion: "CUIT ilegible",
+      mostrarEnDirectorio: true,
+      preciosPublicos: "LISTA_POR_DEFECTO",
+    });
+    expect(Array.isArray(data.faltaParaVerificar)).toBe(true);
+    expect(data.faltaParaVerificar.map((f: { codigo: string }) => f.codigo)).toEqual(
+      expect.arrayContaining(["RAZON_SOCIAL", "PUBLICACION", "ZONA_O_FUERA_DE_ZONA"]),
+    );
+  });
+
+  it("GET sin fila de perfil: defaults del directorio y 'Falta: guardar el perfil'", async () => {
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([]);
+
+    const data = await (await GET(getReq())).json();
+
+    expect(data.perfil).toMatchObject({
+      estadoVerificacion: "SIN_SOLICITAR",
+      mostrarEnDirectorio: false,
+      preciosPublicos: "OCULTOS",
+    });
+    expect(data.faltaParaVerificar).toEqual([{ codigo: "PERFIL", texto: "Falta: guardar el perfil" }]);
+  });
+
+  it("PATCH acepta mostrarEnDirectorio y preciosPublicos", async () => {
+    const res = await PATCH(patchReq({ mostrarEnDirectorio: true, preciosPublicos: "LISTA_POR_DEFECTO" }));
+    expect(res.status).toBe(200);
+    expect(prisma.perfilProveedor.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { TenantId: 3n },
+        data: { MostrarEnDirectorio: true, PreciosPublicos: "LISTA_POR_DEFECTO" },
+      }),
+    );
+  });
+
+  it.each([{ preciosPublicos: "TODOS" }, { mostrarEnDirectorio: "si" }])(
+    "PATCH rechaza %o con 400",
+    async (body) => {
+      expect((await PATCH(patchReq(body))).status).toBe(400);
+      expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it("PATCH no acepta cambiar el estado de verificación", async () => {
+    const res = await PATCH(patchReq({ estadoVerificacion: "VERIFICADO" }));
+    expect(res.status).toBe(400);
+    expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
   });
 });

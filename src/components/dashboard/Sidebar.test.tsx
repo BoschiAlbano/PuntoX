@@ -72,7 +72,8 @@ vi.mock("@/store/useUserStore", () => ({
         ? estado.permisos.includes("caja:page")
         : ruta.startsWith("/portal-proveedor/vinculos")
           ? estado.permisos.includes("vinculos:page")
-          : ruta.startsWith("/portal-proveedor/publicaciones")
+          : ruta.startsWith("/portal-proveedor/publicaciones") ||
+              ruta.startsWith("/portal-proveedor/categorias")
             ? estado.permisos.includes("publicaciones:page")
             : ruta.startsWith("/portal-proveedor/pedidos")
               ? estado.permisos.includes("pedidos_b2b:page")

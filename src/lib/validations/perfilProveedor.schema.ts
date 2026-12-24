@@ -72,6 +72,14 @@ export const perfilProveedorSchema = z
         message: `Los días de vigencia de la reserva no pueden superar ${DIAS_VIGENCIA_RESERVA_MAX}`,
       })
       .optional(),
+    /** Aparecer en el directorio del Marketplace; solo rige si está verificado (SPEC-PROV-011). */
+    mostrarEnDirectorio: z
+      .boolean({ message: "Indicá si querés aparecer en el directorio" })
+      .optional(),
+    /** Qué precios ve quien no es cliente (SPEC-PROV-011). */
+    preciosPublicos: z
+      .enum(["OCULTOS", "LISTA_POR_DEFECTO"], { message: "El modo de precios no es válido" })
+      .optional(),
   })
   .strict()
   .refine((datos) => Object.values(datos).some((valor) => valor !== undefined), {

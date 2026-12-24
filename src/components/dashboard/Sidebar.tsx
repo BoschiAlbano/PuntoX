@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo, memo, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { PackageCheck } from "lucide-react";
+import { PackageCheck, Tags } from "lucide-react";
 import { SucursalSelector } from "@/components/sucursal";
 import {
   SidebarBrand,
@@ -119,6 +119,12 @@ const menuSections: MenuSection[] = [
         ),
         label: "Publicaciones",
         href: "/portal-proveedor/publicaciones",
+      },
+      {
+        // Mismo permiso que Publicaciones: `publicaciones:page` (SPEC-PROV-011, D8)
+        icon: <Tags className="w-5 h-5" strokeWidth={2} />,
+        label: "Categorías",
+        href: "/portal-proveedor/categorias",
       },
       {
         // Con su propio permiso de página `pedidos_b2b:page` (SPEC-PROV-005, PD10)

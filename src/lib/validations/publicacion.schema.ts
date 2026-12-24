@@ -14,7 +14,7 @@ import {
   validarCantidades,
 } from "@/lib/marketplace/publicacion";
 
-export const VISIBILIDADES_PUBLICACION = ["SOLO_CLIENTES", "PAUSADA"] as const;
+export const VISIBILIDADES_PUBLICACION = ["SOLO_CLIENTES", "PUBLICA", "PAUSADA"] as const;
 export const MODOS_MOSTRAR_STOCK = ["EXACTO", "RANGO"] as const;
 export const ORDENES_CATALOGO = ["az", "nuevos"] as const;
 

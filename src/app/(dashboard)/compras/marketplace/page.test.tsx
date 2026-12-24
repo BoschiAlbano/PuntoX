@@ -1,5 +1,5 @@
 /**
- * Pantalla "Marketplace" de la tienda (SPEC-PROV-004, D10).
+ * Pantalla "Marketplace" de la tienda (SPEC-PROV-004, D10; SPEC-PROV-011, D13).
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi } from "vitest";
@@ -12,16 +12,14 @@ vi.mock("framer-motion", () => ({
 vi.mock("@/components/dashboard/PageHeader", () => ({
   PageHeader: ({ title }: any) => <h1>{title}</h1>,
 }));
-vi.mock("@/components/marketplace/Catalogo", () => ({
-  default: ({ proveedorFijo }: any) => (
-    <div>{proveedorFijo === undefined ? "catalogo-general" : "catalogo-fijo"}</div>
-  ),
+vi.mock("@/components/marketplace/InicioMarketplace", () => ({
+  default: () => <div>inicio-marketplace</div>,
 }));
 
 describe("/compras/marketplace", () => {
-  it("muestra el título y el catálogo de todos los proveedores", () => {
+  it("muestra el título y el inicio del Marketplace", () => {
     render(<MarketplacePage />);
     expect(screen.getByRole("heading", { level: 1, name: "Marketplace" })).toBeInTheDocument();
-    expect(screen.getByText("catalogo-general")).toBeInTheDocument();
+    expect(screen.getByText("inicio-marketplace")).toBeInTheDocument();
   });
 });

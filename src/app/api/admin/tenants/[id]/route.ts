@@ -56,6 +56,18 @@ export async function GET(
             ZonaHoraria: true,
             Forzar2FA: true,
             AfipHabilitado: true,
+            Foto: true,
+          },
+        },
+        PerfilProveedor: {
+          select: {
+            Descripcion: true,
+            EstadoVerificacion: true,
+            FechaSolicitudVerificacion: true,
+            FechaVerificacion: true,
+            ObservacionVerificacion: true,
+            MostrarEnDirectorio: true,
+            PreciosPublicos: true,
           },
         },
         _count: {
@@ -114,6 +126,20 @@ export async function GET(
             zonaHoraria: config.ZonaHoraria,
             forzar2FA: config.Forzar2FA,
             afipHabilitado: config.AfipHabilitado,
+            logo: config.Foto,
+          }
+        : null,
+      /** Verificación del Marketplace (solo proveedores); null en una tienda. */
+      perfilProveedor: tenant.PerfilProveedor
+        ? {
+            descripcion: tenant.PerfilProveedor.Descripcion,
+            estadoVerificacion: tenant.PerfilProveedor.EstadoVerificacion,
+            fechaSolicitudVerificacion:
+              tenant.PerfilProveedor.FechaSolicitudVerificacion?.toISOString() ?? null,
+            fechaVerificacion: tenant.PerfilProveedor.FechaVerificacion?.toISOString() ?? null,
+            observacionVerificacion: tenant.PerfilProveedor.ObservacionVerificacion,
+            mostrarEnDirectorio: tenant.PerfilProveedor.MostrarEnDirectorio,
+            preciosPublicos: tenant.PerfilProveedor.PreciosPublicos,
           }
         : null,
       conteos: {

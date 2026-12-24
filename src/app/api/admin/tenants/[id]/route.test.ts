@@ -49,6 +49,43 @@ describe("GET /api/admin/tenants/[id]", () => {
     expect(vi.mocked(prisma.tenant.findUnique).mock.calls[0][0]?.select).toMatchObject({ Tipo: true });
   });
 
+  it("trae logo, perfil y estado de verificación de un proveedor", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ isSuperAdmin: true } as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({
+      ...fila("PROVEEDOR"),
+      Configuraciones: [{ RazonSocial: "Norte SA", Cuit: "30-71234567-8", Foto: "https://x/logo.png" }],
+      PerfilProveedor: {
+        Descripcion: "Distribuidora",
+        EstadoVerificacion: "PENDIENTE",
+        FechaSolicitudVerificacion: new Date("2026-12-20T10:00:00Z"),
+        FechaVerificacion: null,
+        ObservacionVerificacion: null,
+        MostrarEnDirectorio: false,
+        PreciosPublicos: "OCULTOS",
+      },
+    } as any);
+    const data = await (await GET(pedir(), ctx("9"))).json();
+    expect(data.configuracion.logo).toBe("https://x/logo.png");
+    expect(data.configuracion.cuit).toBe("30-71234567-8");
+    expect(data.perfilProveedor).toMatchObject({
+      descripcion: "Distribuidora",
+      estadoVerificacion: "PENDIENTE",
+      fechaSolicitudVerificacion: "2026-12-20T10:00:00.000Z",
+      fechaVerificacion: null,
+      mostrarEnDirectorio: false,
+      preciosPublicos: "OCULTOS",
+    });
+    expect(vi.mocked(prisma.tenant.findUnique).mock.calls[0][0]?.select).toMatchObject({
+      PerfilProveedor: expect.any(Object),
+    });
+  });
+
+  it("una tienda no tiene perfilProveedor", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({ isSuperAdmin: true } as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue(fila("TIENDA") as any);
+    expect((await (await GET(pedir(), ctx("9"))).json()).perfilProveedor).toBeNull();
+  });
+
   it("una tienda devuelve TIENDA", async () => {
     vi.mocked(getAuthContext).mockResolvedValue({ isSuperAdmin: true } as any);
     vi.mocked(prisma.tenant.findUnique).mockResolvedValue(fila("TIENDA") as any);

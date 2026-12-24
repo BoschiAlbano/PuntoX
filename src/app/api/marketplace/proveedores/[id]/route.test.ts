@@ -6,10 +6,21 @@ import { createError } from "@/lib/errors/types";
 import { GET_PERMISSIONS } from "@/lib/constants/permissions";
 import prisma from "@/DB/prisma";
 import { fechaParaPedido } from "@/lib/reparto/contexto";
+import { perfilPublicoProveedor } from "@/lib/vinculos/perfiles";
 import { GET } from "./route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
-vi.mock("@/DB/prisma", () => ({ default: { vinculoComercial: { findFirst: vi.fn() } } }));
+vi.mock("@/DB/prisma", () => ({
+  default: {
+    vinculoComercial: { findFirst: vi.fn() },
+    tenant: { findFirst: vi.fn() },
+    sucursal: { findFirst: vi.fn() },
+    configuracion: { findFirst: vi.fn() },
+    perfilProveedor: { findUnique: vi.fn() },
+    zonaReparto: { findMany: vi.fn() },
+  },
+}));
+vi.mock("@/lib/vinculos/perfiles", () => ({ perfilPublicoProveedor: vi.fn() }));
 vi.mock("@/lib/marketplace/catalogo", () => ({ proveedoresVisibles: vi.fn() }));
 vi.mock("@/lib/reparto/contexto", () => ({ fechaParaPedido: vi.fn() }));
 
@@ -35,6 +46,15 @@ const visible = (sobre: Record<string, unknown> = {}) => ({
   ...sobre,
 });
 
+const PERFIL_DB = {
+  MontoMinimoPedido: "15000.00",
+  AceptaContraEntrega: true,
+  AceptaAnticipado: false,
+  DiasEntregaFueraZona: 3,
+  PreciosPublicos: "OCULTOS",
+  DepositoPedidosId: 99n,
+};
+
 /** Lo que devuelve `fechaParaPedido` para un proveedor sin zonas (R6). */
 const RESULTADO_SIN_ZONAS = {
   fecha: null,
@@ -49,7 +69,13 @@ const RESULTADO_SIN_ZONAS = {
 describe("GET /api/marketplace/proveedores/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 7 } as never);
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 7, sucursalId: 0 } as never);
+    vi.mocked(prisma.sucursal.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({ LocalidadId: 100n } as never);
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(PERFIL_DB as never);
+    vi.mocked(prisma.zonaReparto.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.tenant.findFirst).mockResolvedValue(null);
+    vi.mocked(perfilPublicoProveedor).mockResolvedValue(null);
     vi.mocked(proveedoresVisibles).mockResolvedValue([
       visible(),
       visible({ proveedorTenantId: 6, nombre: "Otro" }),
@@ -89,6 +115,17 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
       motivoEstado: null,
       disponible: true,
       repartoEnTuZona: null,
+      relacion: "CLIENTE",
+      condiciones: {
+        montoMinimo: 15000,
+        aceptaContraEntrega: true,
+        aceptaAnticipado: false,
+        diasEntregaFueraZona: 3,
+        zonaDisponible: true,
+        repartoEnTuZona: false,
+        diasReparto: null,
+        preciosPublicos: "OCULTOS",
+      },
     });
   });
 
@@ -181,7 +218,7 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
       expect(body.repartoEnTuZona).toBe("Reparte en tu zona: martes y viernes · Corte 18 h");
       expect(prisma.vinculoComercial.findFirst).toHaveBeenCalledWith({
         where: { ProveedorTenantId: 5n, TiendaTenantId: 7n },
-        select: { PersonaClienteId: true, SucursalEntregaId: true },
+        select: { PersonaClienteId: true, SucursalEntregaId: true, Estado: true },
       });
       expect(fechaParaPedido).toHaveBeenCalledWith(prisma, {
         proveedorTenantId: 5,
@@ -192,7 +229,7 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
       // R7: la tienda no ve ni las zonas ni la configuración, solo el texto
       const texto = JSON.stringify(body);
       expect(texto).not.toContain("Centro");
-      expect(texto).not.toContain("diasReparto");
+      expect(texto).not.toContain("DepositoPedidosId");
       expect(texto).not.toContain("18:00");
     });
 
@@ -242,6 +279,195 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
 
       expect(body.repartoEnTuZona).toBeNull();
       expect(fechaParaPedido).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("quien no es cliente (SPEC-PROV-011: R1, D11, F2, F4)", () => {
+    beforeEach(() => {
+      vi.mocked(proveedoresVisibles).mockResolvedValue([]);
+      vi.mocked(prisma.tenant.findFirst).mockResolvedValue({ Id: 5n } as never);
+      vi.mocked(perfilPublicoProveedor).mockResolvedValue({
+        tenantId: 5,
+        razonSocial: "Sur SRL",
+        nombreFantasia: "Distribuidora Sur",
+        logo: "https://img/logo.png",
+        localidad: "Rosario",
+        descripcion: "Mayorista de almacén",
+      });
+      vi.mocked(prisma.vinculoComercial.findFirst).mockResolvedValue(null);
+    });
+
+    it("un proveedor del directorio se ve como NO_CLIENTE con sus condiciones", async () => {
+      const res = await GET(req(), ctx("5"));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body).toEqual({
+        id: 5,
+        nombre: "Distribuidora Sur",
+        perfil: {
+          logo: "https://img/logo.png",
+          razonSocial: "Sur SRL",
+          nombreFantasia: "Distribuidora Sur",
+          localidad: "Rosario",
+          descripcion: "Mayorista de almacén",
+        },
+        estadoVinculo: null,
+        motivoEstado: null,
+        disponible: false,
+        repartoEnTuZona: null,
+        relacion: "NO_CLIENTE",
+        condiciones: {
+          montoMinimo: 15000,
+          aceptaContraEntrega: true,
+          aceptaAnticipado: false,
+          diasEntregaFueraZona: 3,
+          zonaDisponible: true,
+          repartoEnTuZona: false,
+          diasReparto: null,
+          preciosPublicos: "OCULTOS",
+        },
+      });
+      expect(fechaParaPedido).not.toHaveBeenCalled();
+    });
+
+    it("R1: filtra con la regla del directorio, con la tienda de la sesión", async () => {
+      await GET(req(), ctx("5"));
+
+      const where = vi.mocked(prisma.tenant.findFirst).mock.calls[0][0]?.where as { AND: unknown[] };
+      expect(where.AND[0]).toEqual({ Id: 5n });
+      expect(where.AND[1]).toMatchObject({
+        Id: { not: 7n },
+        Tipo: "PROVEEDOR",
+        PerfilProveedor: { is: { EstadoVerificacion: "VERIFICADO", MostrarEnDirectorio: true } },
+        VinculosComoProveedor: { none: { TiendaTenantId: 7n, Estado: "BLOQUEADO" } },
+      });
+    });
+
+    it("no visible por R1 (sin verificar, sin la opción, vencido, bloqueó) responde 404 sin revelar nada", async () => {
+      vi.mocked(prisma.tenant.findFirst).mockResolvedValue(null);
+
+      const res = await GET(req(), ctx("5"));
+
+      expect(res.status).toBe(404);
+      expect((await res.json()).error.message).toBe("No encontramos a este proveedor");
+      expect(perfilPublicoProveedor).not.toHaveBeenCalled();
+    });
+
+    it("dos proveedores: el visible se ve y el no visible da 404", async () => {
+      vi.mocked(prisma.tenant.findFirst).mockImplementation((async (args: {
+        where: { AND: [{ Id: bigint }] };
+      }) => (args.where.AND[0].Id === 5n ? { Id: 5n } : null)) as never);
+
+      expect((await GET(req(), ctx("5"))).status).toBe(200);
+      expect((await GET(req(), ctx("6"))).status).toBe(404);
+    });
+
+    it("dos tiendas: la misma página es CLIENTE para una y NO_CLIENTE para la otra", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 7, sucursalId: 0 } as never);
+      vi.mocked(proveedoresVisibles).mockImplementation((async (_db: unknown, tienda: number) =>
+        tienda === 7 ? [visible()] : []) as never);
+
+      const cliente = await (await GET(req(), ctx("5"))).json();
+      vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 8, sucursalId: 0 } as never);
+      const noCliente = await (await GET(req(), ctx("5"))).json();
+
+      expect(cliente.relacion).toBe("CLIENTE");
+      expect(noCliente.relacion).toBe("NO_CLIENTE");
+    });
+
+    it("un vínculo pendiente se informa como estado", async () => {
+      vi.mocked(prisma.vinculoComercial.findFirst).mockResolvedValue({
+        PersonaClienteId: null,
+        SucursalEntregaId: 4n,
+        Estado: "PENDIENTE",
+      } as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.estadoVinculo).toBe("PENDIENTE");
+    });
+
+    it("reparte en tu zona, sin pasar por fechaParaPedido", async () => {
+      vi.mocked(prisma.zonaReparto.findMany).mockResolvedValue([
+        { Id: 1n, Nombre: "Centro", DiasReparto: [2, 5], Localidades: [{ LocalidadId: 100n }] },
+      ] as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.repartoEnTuZona).toBe("Reparte en tu zona: martes y viernes");
+      expect(body.condiciones).toMatchObject({ repartoEnTuZona: true, diasReparto: "martes y viernes" });
+      expect(fechaParaPedido).not.toHaveBeenCalled();
+      expect(JSON.stringify(body)).not.toContain("Centro");
+    });
+
+    it("con zonas pero fuera de ellas", async () => {
+      vi.mocked(prisma.zonaReparto.findMany).mockResolvedValue([
+        { Id: 1n, Nombre: "Norte", DiasReparto: [2], Localidades: [{ LocalidadId: 555n }] },
+      ] as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.repartoEnTuZona).toBe("Tu localidad está fuera de sus zonas de reparto");
+    });
+
+    it("F4: sin localidad la zona no está disponible", async () => {
+      vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({ LocalidadId: null } as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.condiciones).toMatchObject({ zonaDisponible: false, repartoEnTuZona: null });
+      expect(body.repartoEnTuZona).toBeNull();
+    });
+
+    it("usa la localidad de la sucursal activa si la tiene", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 7, sucursalId: 3 } as never);
+      vi.mocked(prisma.sucursal.findFirst).mockResolvedValue({ LocalidadId: 555n } as never);
+      vi.mocked(prisma.zonaReparto.findMany).mockResolvedValue([
+        { Id: 1n, Nombre: "Norte", DiasReparto: [3], Localidades: [{ LocalidadId: 555n }] },
+      ] as never);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.condiciones.repartoEnTuZona).toBe(true);
+      expect(prisma.sucursal.findFirst).toHaveBeenCalledWith({
+        where: { Id: 3n, TenantId: 7n, EstaEliminado: false },
+        select: { LocalidadId: true },
+      });
+    });
+
+    it("la respuesta no trae el depósito de pedidos ni listas ni zonas", async () => {
+      const texto = JSON.stringify(await (await GET(req(), ctx("5"))).json());
+
+      expect(texto).not.toContain("DepositoPedidosId");
+      expect(texto).not.toContain("99");
+      expect(Object.keys(JSON.parse(texto).condiciones).sort()).toEqual([
+        "aceptaAnticipado",
+        "aceptaContraEntrega",
+        "diasEntregaFueraZona",
+        "diasReparto",
+        "montoMinimo",
+        "preciosPublicos",
+        "repartoEnTuZona",
+        "zonaDisponible",
+      ]);
+    });
+
+    it("sin la fila de perfil las condiciones son null", async () => {
+      vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(null);
+
+      const body = await (await GET(req(), ctx("5"))).json();
+
+      expect(body.condiciones).toBeNull();
+    });
+
+    it("un proveedor recibe 403 y no consulta nada", async () => {
+      vi.mocked(getAuthContext).mockRejectedValue(createError.forbidden("Esta función es solo para tiendas"));
+
+      const res = await GET(req(), ctx("5"));
+
+      expect(res.status).toBe(403);
+      expect(prisma.tenant.findFirst).not.toHaveBeenCalled();
     });
   });
 });

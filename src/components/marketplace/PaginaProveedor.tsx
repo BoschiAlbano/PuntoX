@@ -5,15 +5,133 @@
  * estado del vínculo y su catálogo. Si el proveedor no está disponible, solo el aviso.
  * SPEC-PROV-007 (D14): "Reparte en tu zona: martes y viernes · Corte 18 h" junto a sus datos.
  */
+import { useState } from "react";
 import Link from "next/link";
 import { Button, Chip, Skeleton } from "@heroui/react";
 import { AlertTriangle, ArrowLeft, MapPin, Truck } from "lucide-react";
-import { usePerfilProveedorMarketplace } from "@/hooks/useMarketplace";
+import {
+  usePerfilProveedorMarketplace,
+  type EstadoVinculo,
+  type PerfilProveedorDto,
+  type PerfilProveedorMarketplaceDto,
+} from "@/hooks/useMarketplace";
+import { textoEntregaFueraZona } from "@/lib/reparto/fechaEntrega";
 import Catalogo from "./Catalogo";
 import { LogoProveedor } from "./PerfilProveedorCard";
-import { colorEstado, textoEstado } from "./presentacion";
+import { colorEstado, sePuedeSolicitar, textoEstado } from "./presentacion";
+import { SolicitarSerClienteModal } from "./SolicitarSerClienteModal";
+import type { CondicionesProveedorDto, DatosDirectorioProveedor } from "./useExplorarProveedores";
 
 const URL_MIS_PROVEEDORES = "/compras/marketplace/proveedores";
+const URL_EXPLORAR = `${URL_MIS_PROVEEDORES}?tab=explorar`;
+
+const formatoPesos = (valor: number) =>
+  new Intl.NumberFormat("es-AR", {
+    style: "currency",
+    currency: "ARS",
+    maximumFractionDigits: 0,
+  }).format(valor);
+
+function VolverAExplorar() {
+  return (
+    <Button
+      as={Link}
+      href={URL_EXPLORAR}
+      variant="light"
+      size="sm"
+      className="self-start"
+      startContent={<ArrowLeft size={14} aria-hidden />}
+    >
+      Volver a Explorar proveedores
+    </Button>
+  );
+}
+
+/** Condiciones de D11 de quien todavía no es cliente: lista cerrada que arma el servidor. */
+function CondicionesProveedor({ condiciones }: { condiciones: CondicionesProveedorDto }) {
+  // Solo lo que el proveedor tiene habilitado en su perfil (src/lib/pedidos/carrito.ts:659-662).
+  // La cuenta corriente depende de la ficha del cliente (carrito.ts:649, 827): no se lista.
+  const pagos: string[] = [];
+  if (condiciones.aceptaContraEntrega) pagos.push("Contra entrega");
+  if (condiciones.aceptaAnticipado) pagos.push("Pago anticipado");
+  return (
+    <section
+      data-testid="condiciones-proveedor"
+      className="rounded-2xl border border-slate-200 bg-white p-4"
+    >
+      <h3 className="mb-2 text-sm font-extrabold text-slate-800">Condiciones para comprarle</h3>
+      <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Pedido mínimo</dt>
+          <dd className="text-slate-800">
+            {condiciones.montoMinimo > 0 ? formatoPesos(condiciones.montoMinimo) : "Sin mínimo"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Formas de pago</dt>
+          <dd data-testid="condicion-pagos" className="text-slate-800">
+            {pagos.length > 0 ? pagos.join(", ") : "Forma de pago a convenir con el proveedor"}
+          </dd>
+          <dd className="text-xs text-slate-500">
+            La cuenta corriente la define el proveedor cuando te acepta como cliente.
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Entrega en tu zona</dt>
+          <dd data-testid="condicion-zona" className="text-slate-800">
+            {!condiciones.zonaDisponible
+              ? "Cargá la localidad de tu comercio para ver si reparte en tu zona"
+              : condiciones.repartoEnTuZona
+                ? `Reparte en tu zona${condiciones.diasReparto ? `: ${condiciones.diasReparto}` : ""}`
+                : "No reparte en tu zona"}
+          </dd>
+        </div>
+        {condiciones.diasEntregaFueraZona !== null && (
+          <div>
+            <dt className="text-xs font-medium text-slate-500">Entrega fuera de zona</dt>
+            <dd className="text-slate-800">{textoEntregaFueraZona(condiciones.diasEntregaFueraZona)}</dd>
+          </div>
+        )}
+        <div className="sm:col-span-2">
+          <dt className="text-xs font-medium text-slate-500">Precios</dt>
+          <dd className="text-slate-800">
+            {condiciones.preciosPublicos === "LISTA_POR_DEFECTO"
+              ? "Muestra precios de referencia a quienes no son clientes. El precio final lo ves cuando seas cliente."
+              : "Los precios los ves cuando seas cliente."}
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+/** "Solicitar ser cliente" (flujo de solicitud existente) o el estado si ya hay un vínculo. */
+function SolicitarSerCliente({
+  estadoVinculo,
+  proveedor,
+}: {
+  estadoVinculo: EstadoVinculo | null;
+  proveedor: PerfilProveedorDto;
+}) {
+  const [abierto, setAbierto] = useState(false);
+  if (!sePuedeSolicitar(estadoVinculo)) {
+    return (
+      <p role="status" className="text-sm text-slate-600">
+        {estadoVinculo === "PENDIENTE"
+          ? "Tu solicitud está pendiente: el proveedor todavía no respondió."
+          : "Ya tenés un vínculo con este proveedor: lo ves en Mis proveedores."}
+      </p>
+    );
+  }
+  return (
+    <div className="flex justify-end">
+      <Button color="primary" onPress={() => setAbierto(true)}>
+        Solicitar ser cliente
+      </Button>
+      <SolicitarSerClienteModal isOpen={abierto} onOpenChange={setAbierto} proveedor={proveedor} />
+    </div>
+  );
+}
 
 function VolverAMisProveedores() {
   return (
@@ -73,21 +191,27 @@ export default function PaginaProveedor({ id }: { id: number }) {
     );
   }
 
-  const suspendido = data.estadoVinculo === "SUSPENDIDO";
+  // SPEC-PROV-011: `relacion` y `condiciones` los suma la API; una respuesta vieja es de un cliente
+  const extra = data as PerfilProveedorMarketplaceDto & DatosDirectorioProveedor;
+  const noCliente = extra.relacion === "NO_CLIENTE";
+  const estadoVinculo = (data.estadoVinculo ?? null) as EstadoVinculo | null;
+  const suspendido = estadoVinculo === "SUSPENDIDO";
   const perfil = data.perfil;
 
   return (
     <div className="flex flex-col gap-4">
-      <VolverAMisProveedores />
+      {noCliente ? <VolverAExplorar /> : <VolverAMisProveedores />}
 
       <section className="flex gap-4 rounded-2xl border border-slate-200 bg-white p-4">
         <LogoProveedor logo={perfil?.logo} nombre={data.nombre} className="h-16 w-16" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="break-words text-lg font-extrabold text-slate-800">{data.nombre}</h2>
-            <Chip size="sm" variant="flat" color={colorEstado(data.estadoVinculo)}>
-              {textoEstado(data.estadoVinculo, suspendido ? data.motivoEstado : null)}
-            </Chip>
+            {estadoVinculo && (
+              <Chip size="sm" variant="flat" color={colorEstado(estadoVinculo)}>
+                {textoEstado(estadoVinculo, suspendido ? data.motivoEstado : null)}
+              </Chip>
+            )}
           </div>
           {perfil?.localidad && (
             <p className="mt-1 flex items-center gap-1 text-xs font-medium text-slate-500">
@@ -121,7 +245,24 @@ export default function PaginaProveedor({ id }: { id: number }) {
         </p>
       )}
 
-      {data.disponible ? (
+      {noCliente && (
+        <>
+          {extra.condiciones && <CondicionesProveedor condiciones={extra.condiciones} />}
+          <SolicitarSerCliente
+            estadoVinculo={estadoVinculo}
+            proveedor={{
+              tenantId: data.id,
+              razonSocial: perfil?.razonSocial ?? data.nombre,
+              nombreFantasia: perfil?.nombreFantasia ?? null,
+              logo: perfil?.logo ?? null,
+              localidad: perfil?.localidad ?? null,
+              descripcion: perfil?.descripcion ?? null,
+            }}
+          />
+        </>
+      )}
+
+      {noCliente ? null : data.disponible ? (
         <Catalogo proveedorFijo={id} />
       ) : (
         <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-600">

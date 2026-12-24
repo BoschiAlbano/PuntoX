@@ -16,7 +16,7 @@ import type { Prisma, PrismaClient } from "../../../prisma/generated/prisma";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
-import { liberar, reservarHasta } from "@/lib/stock/disponible";
+import { bloquearArticulosParaReserva, liberar, reservarHasta } from "@/lib/stock/disponible";
 import { fechaArgentina, parseFechaHasta, rangoDiaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
 import { registrarEventoPedido, textoEstado } from "./estado";
 import { formatearNumeroPedido } from "./numero";
@@ -304,6 +304,13 @@ export async function volverAReservar(
       throw createError.conflict("El pedido cambió: no se puede volver a reservar");
     }
 
+    // SPEC-PROV-011: lock de los artículos (los renglones ya vienen por ArticuloId ascendente);
+    // un producto dado de baja frena el "volver a reservar" con 409
+    await bloquearArticulosParaReserva(
+      tx,
+      tenantId,
+      pedido.Detalles.map((d) => d.ArticuloId),
+    );
     const renglones: ResultadoVolverAReservar["renglones"] = [];
     for (const d of pedido.Detalles) {
       const pedida = Number(d.CantidadPedida);

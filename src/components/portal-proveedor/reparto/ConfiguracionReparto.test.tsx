@@ -90,8 +90,39 @@ describe("ConfiguracionRepartoTab", () => {
     renderPestana();
 
     expect(await screen.findByLabelText("Horario de corte")).toHaveValue("");
-    expect(screen.getByLabelText("Días fuera de zona")).toHaveValue(null);
+    expect(screen.getByLabelText("Sin plazo estimado")).toBeChecked();
+    expect(screen.queryByLabelText("Días fuera de zona")).not.toBeInTheDocument();
     expect(screen.getByText("No cargaste fechas sin reparto.")).toBeInTheDocument();
+  });
+
+  it("las tres opciones fuera de zona: en el día manda 0, plazo manda N y sin plazo manda null", async () => {
+    const user = userEvent.setup();
+    renderPestana();
+    await screen.findByLabelText("Horario de corte");
+    const guardarYLeer = async (n: number) => {
+      await user.click(screen.getByRole("button", { name: "Guardar configuración" }));
+      await waitFor(() => expect(puts()).toHaveLength(n));
+      return JSON.parse(puts()[n - 1][1].body).diasEntregaFueraZona;
+    };
+
+    // Arranca con plazo de 5 días
+    expect(screen.getByLabelText("Plazo estimado de 1 a 60 días")).toBeChecked();
+    expect(screen.getByLabelText("Días fuera de zona")).toHaveValue(5);
+    expect(await guardarYLeer(1)).toBe(5);
+
+    await user.click(screen.getByLabelText("Entrega estimada en el día"));
+    expect(screen.queryByLabelText("Días fuera de zona")).not.toBeInTheDocument();
+    expect(await guardarYLeer(2)).toBe(0);
+
+    await user.click(screen.getByLabelText("Sin plazo estimado"));
+    expect(await guardarYLeer(3)).toBeNull();
+  });
+
+  it("un 0 guardado se muestra como entrega en el día", async () => {
+    configuracion = { ...BASE, diasEntregaFueraZona: 0 };
+    renderPestana();
+
+    expect(await screen.findByLabelText("Entrega estimada en el día")).toBeChecked();
   });
 
   it("sin zonas avisa que la tienda no verá la fecha (D13)", async () => {
@@ -120,7 +151,7 @@ describe("ConfiguracionRepartoTab", () => {
     fireEvent.change(await screen.findByLabelText("Horario de corte"), { target: { value: "17:30" } });
     await user.clear(screen.getByLabelText("Días de preparación"));
     await user.type(screen.getByLabelText("Días de preparación"), "2");
-    await user.clear(screen.getByLabelText("Días fuera de zona"));
+    await user.click(screen.getByLabelText("Sin plazo estimado"));
     await user.click(screen.getByRole("button", { name: "Guardar configuración" }));
 
     await waitFor(() => expect(puts()).toHaveLength(1));
@@ -198,11 +229,11 @@ describe("ConfiguracionRepartoTab", () => {
     await user.type(prep, "45");
     const fuera = screen.getByLabelText("Días fuera de zona");
     await user.clear(fuera);
-    await user.type(fuera, "0");
+    await user.type(fuera, "61");
     await user.click(screen.getByRole("button", { name: "Guardar configuración" }));
 
     expect(await screen.findByText("Tiene que ser un número entero entre 0 y 30")).toBeInTheDocument();
-    expect(screen.getByText("Dejalo vacío o poné un número entero entre 1 y 60")).toBeInTheDocument();
+    expect(screen.getByText("Poné un número entero de días entre 1 y 60")).toBeInTheDocument();
     expect(puts()).toHaveLength(0);
   });
 

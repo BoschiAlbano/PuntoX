@@ -43,7 +43,7 @@ export interface ConfiguracionReparto {
   /** "HH:mm" o `null` (sin corte). */
   horarioCorte: string | null;
   diasPreparacion: number;
-  /** `null` = fuera de zona no se estima. */
+  /** 0 = entrega en el día; 1..60 = plazo; `null` = fuera de zona no se estima. */
   diasEntregaFueraZona: number | null;
   fechasSinReparto: FechaSinReparto[];
   /** Hay al menos una zona activa (D13). */

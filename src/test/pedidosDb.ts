@@ -16,7 +16,7 @@ export interface ArticuloFalso {
   Foto?: string | null;
   Publicacion?: {
     EstaEliminado?: boolean;
-    Visibilidad?: "SOLO_CLIENTES" | "PAUSADA";
+    Visibilidad?: "SOLO_CLIENTES" | "PUBLICA" | "PAUSADA";
     NombreUnidadVenta?: string;
     UnidadesPorBulto?: number;
     CantidadMinima?: number;

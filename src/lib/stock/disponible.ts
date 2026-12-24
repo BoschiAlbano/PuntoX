@@ -12,7 +12,7 @@
  * - Los artículos con `DescuentaStock = false` no reservan ni se controlan
  *   (`STOCK-11`): nunca quedan "a reponer".
  */
-import type { Prisma } from "../../../prisma/generated/prisma";
+import { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
 
@@ -130,6 +130,45 @@ export async function disponibleParaVenta(
   return resultado;
 }
 
+/**
+ * Lock de lectura (`FOR SHARE`) sobre los artículos y rechazo de los dados de baja
+ * (SPEC-PROV-011 T08). Es la única regla "no se reserva un producto dado de baja": la usan
+ * `reservar`, `reservarHasta` y `enviarPedido` (renglones que no reservan).
+ *
+ * Es un statement nuevo, así que ve lo ya confirmado. El lock dura hasta el fin de la
+ * transacción: la baja (`FOR NO KEY UPDATE` sobre la misma fila, ver `productos/bajaArticulos.ts`)
+ * espera a que el pedido se confirme y, cuando entra, ve el pedido abierto y responde 409. Los
+ * ids se toman en una sola sentencia y en orden ascendente de `Id` (jerarquía: `Articulo` antes
+ * que `ArticuloStock`, ascendente por `ArticuloId`). Un id que no es del comercio no se
+ * bloquea ni se rechaza (el resto del flujo ya lo trata como "no reserva").
+ *
+ * Lanza 409 con `codigo: "PRODUCTO_DADO_DE_BAJA"` (no `alcanzo: false`, que se leería como
+ * falta de stock).
+ */
+export async function bloquearArticulosParaReserva(
+  tx: Pick<TxStock, "$queryRaw">,
+  tenantId: Id,
+  articuloIds: readonly Id[],
+): Promise<void> {
+  const ids = [...new Set(articuloIds.map((id) => BigInt(id)))].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  if (ids.length === 0) return;
+  const filas = await tx.$queryRaw<{ Id: bigint; Descripcion?: string | null; EstaEliminado: boolean }[]>(
+    Prisma.sql`SELECT "Id", "Descripcion", "EstaEliminado" FROM "Articulo"
+      WHERE "Id" IN (${Prisma.join(ids)}) AND "TenantId" = ${BigInt(tenantId)}
+      ORDER BY "Id" FOR SHARE`,
+  );
+  const dados = (Array.isArray(filas) ? filas : []).filter((f) => f.EstaEliminado === true);
+  if (dados.length > 0) {
+    const nombre = dados[0].Descripcion ?? `#${dados[0].Id}`;
+    throw createError.conflict(`El producto «${nombre}» fue dado de baja y no se puede reservar`, {
+      codigo: "PRODUCTO_DADO_DE_BAJA",
+      productos: dados.map((f) => ({ id: Number(f.Id), descripcion: f.Descripcion ?? "" })),
+    });
+  }
+}
+
 /** ¿El artículo (del comercio) descuenta stock? Si no existe, no reserva. */
 async function descuentaStock(
   tx: Pick<TxStock, "articulo">,
@@ -169,6 +208,8 @@ export async function reservar(
   const articuloId = BigInt(params.articuloId);
   const sucursalId = BigInt(params.sucursalId);
 
+  // SPEC-PROV-011: primero el lock del artículo (rechaza los dados de baja), para todo artículo
+  await bloquearArticulosParaReserva(tx, tenantId, [articuloId]);
   if (!(await descuentaStock(tx, tenantId, articuloId))) {
     return { alcanzo: true, reservado: 0 };
   }
@@ -201,6 +242,8 @@ export async function reservarHasta(
   const articuloId = BigInt(params.articuloId);
   const sucursalId = BigInt(params.sucursalId);
 
+  // SPEC-PROV-011: primero el lock del artículo (rechaza los dados de baja), para todo artículo
+  await bloquearArticulosParaReserva(tx, tenantId, [articuloId]);
   if (cantidad === 0) return 0;
   if (!(await descuentaStock(tx, tenantId, articuloId))) return 0;
 

@@ -8,6 +8,8 @@
  * `erroresConfiguracion` antes de enviar.
  */
 import type { Dispatch, SetStateAction } from "react";
+import Link from "next/link";
+import { RUTA_CATEGORIAS } from "./usePublicaciones";
 import { Input, Radio, RadioGroup, Switch, Textarea } from "@heroui/react";
 import { DESCRIPCION_LARGA_MAXIMA, CANTIDAD_MAXIMA, NOMBRE_UNIDAD_MAXIMO } from "@/lib/marketplace/publicacion";
 import {
@@ -142,9 +144,16 @@ export function ConfiguracionPublicacionForm({
           label="Visibilidad"
           orientation="horizontal"
           value={valores.visibilidad}
-          onValueChange={(v) => cambiar({ visibilidad: v === "PAUSADA" ? "PAUSADA" : "SOLO_CLIENTES" })}
+          onValueChange={(v) =>
+            cambiar({
+              visibilidad: v === "PAUSADA" ? "PAUSADA" : v === "PUBLICA" ? "PUBLICA" : "SOLO_CLIENTES",
+            })
+          }
           isDisabled={isDisabled}
         >
+          <Radio value="PUBLICA" description="Aparece en Explorar proveedores y en el catálogo general, sin precio salvo que tu perfil lo permita">
+            Pública (visible para tiendas que exploran)
+          </Radio>
           <Radio value="SOLO_CLIENTES" description="La ven tus tiendas vinculadas">
             Para clientes
           </Radio>
@@ -152,6 +161,14 @@ export function ConfiguracionPublicacionForm({
             Pausada
           </Radio>
         </RadioGroup>
+      )}
+      {mostrar("visibilidad") && valores.visibilidad === "PUBLICA" && (
+        <p className="-mt-3 text-xs text-slate-500">
+          Para ser pública, el rubro del artículo necesita una categoría.{" "}
+          <Link href={RUTA_CATEGORIAS} className="font-semibold text-[#0066FF] underline">
+            Completar categorías
+          </Link>
+        </p>
       )}
 
       {mostrar("descripcion") && (

@@ -18,32 +18,83 @@ enum TipoTenant {
 /// Perfil comercial del proveedor (SPEC-PROV-002). Razón social, CUIT, logo,
 /// dirección y contacto están en Configuracion: no se repiten acá.
 model PerfilProveedor {
-  TenantId                   BigInt   @id
-  Descripcion                String?  @db.VarChar(1000)
+  TenantId                   BigInt             @id
+  Descripcion                String?            @db.VarChar(1000)
   /// Sucursal desde la que se reservan y facturan los pedidos B2B
   DepositoPedidosId          BigInt
   /// Pedidos B2B (SPEC-PROV-005)
-  MontoMinimoPedido          Decimal  @default(0) @db.Decimal(18, 2)
-  AceptaContraEntrega        Boolean  @default(true)
-  AceptaAnticipado           Boolean  @default(false)
-  DiasToleranciaDeudaVencida Int      @default(0)
-  RevisarTodosLosPedidos     Boolean  @default(false)
-  UltimoNumeroPedido         Int      @default(0)
+  MontoMinimoPedido          Decimal            @default(0) @db.Decimal(18, 2)
+  AceptaContraEntrega        Boolean            @default(true)
+  AceptaAnticipado           Boolean            @default(false)
+  DiasToleranciaDeudaVencida Int                @default(0)
+  RevisarTodosLosPedidos     Boolean            @default(false)
+  UltimoNumeroPedido         Int                @default(0)
   /// Último número de hoja de carga del proveedor (SPEC-PROV-008 D2)
-  UltimoNumeroCarga          Int      @default(0)
+  UltimoNumeroCarga          Int                @default(0)
   /// Los clientes pueden retirar en el local (D17)
-  PermiteRetiro              Boolean  @default(false)
+  PermiteRetiro              Boolean            @default(false)
   /// Días que dura la reserva de un pedido; 0 = no vence (SPEC-PROV-006 D11)
-  DiasVigenciaReserva        Int      @default(3)
+  DiasVigenciaReserva        Int                @default(3)
   /// Reparto (SPEC-PROV-007): "HH:mm" en hora Argentina; vacío = sin corte
-  HorarioCorte               String?  @db.VarChar(5)
+  HorarioCorte               String?            @db.VarChar(5)
   /// Días corridos de preparación
-  DiasPreparacion            Int      @default(1)
+  DiasPreparacion            Int                @default(1)
   /// Días estimados fuera de zona; vacío = no se estima
   DiasEntregaFueraZona       Int?
-  FechaActualizacion         DateTime @updatedAt
-  Tenant                     Tenant   @relation(fields: [TenantId], references: [Id])
-  DepositoPedidos            Sucursal @relation(fields: [DepositoPedidosId], references: [Id])
+  FechaActualizacion         DateTime           @updatedAt
+  /// Verificación y directorio del Marketplace (SPEC-PROV-011)
+  EstadoVerificacion         EstadoVerificacion @default(SIN_SOLICITAR)
+  FechaSolicitudVerificacion DateTime?
+  FechaVerificacion          DateTime?
+  /// Superadmin que decidió la verificación
+  VerificadoPorUsuarioId     BigInt?
+  /// Motivo visible al proveedor (rechazo o retiro)
+  ObservacionVerificacion    String?            @db.VarChar(500)
+  /// El proveedor eligió aparecer en el directorio (apagado por defecto)
+  MostrarEnDirectorio        Boolean            @default(false)
+  /// Qué precios ve quien no es cliente
+  PreciosPublicos            PreciosPublicos    @default(OCULTOS)
+  Tenant                     Tenant             @relation(fields: [TenantId], references: [Id])
+  DepositoPedidos            Sucursal           @relation(fields: [DepositoPedidosId], references: [Id])
+
+  @@index([EstadoVerificacion, MostrarEnDirectorio])
+}
+
+/// Estado de la verificación de un proveedor por el superadmin (SPEC-PROV-011).
+enum EstadoVerificacion {
+  SIN_SOLICITAR
+  PENDIENTE
+  VERIFICADO
+  RECHAZADO
+}
+
+/// Precios que ve una tienda que no es cliente (SPEC-PROV-011 D7).
+enum PreciosPublicos {
+  OCULTOS
+  LISTA_POR_DEFECTO
+}
+
+/// Lista común de categorías del Marketplace, sin TenantId (SPEC-PROV-011 D8).
+model CategoriaMarketplace {
+  Id            BigInt                      @id @default(autoincrement())
+  Nombre        String                      @unique @db.VarChar(80)
+  Orden         Int                         @default(0)
+  EstaEliminado Boolean                     @default(false)
+  Rubros        RubroCategoriaMarketplace[]
+}
+
+/// Rubro del proveedor relacionado con una categoría común (SPEC-PROV-011 D8).
+/// El TenantId sale de la sesión y el rubro se valida en la aplicación.
+model RubroCategoriaMarketplace {
+  Id                     BigInt               @id @default(autoincrement())
+  TenantId               BigInt
+  RubroId                BigInt
+  CategoriaMarketplaceId BigInt
+  Rubro                  Rubro                @relation(fields: [RubroId], references: [Id], onDelete: Cascade)
+  Categoria              CategoriaMarketplace @relation(fields: [CategoriaMarketplaceId], references: [Id], onDelete: Restrict)
+
+  @@unique([TenantId, RubroId])
+  @@index([CategoriaMarketplaceId])
 }
 
 /// Estado del vínculo proveedor-tienda (SPEC-PROV-003 D2).
@@ -73,6 +124,7 @@ enum CanalInvitacion {
 enum VisibilidadPublicacion {
   SOLO_CLIENTES
   PAUSADA
+  PUBLICA
 }
 
 /// Cómo ve la tienda el stock de una publicación (SPEC-PROV-004 D5)
@@ -1455,13 +1507,14 @@ model Proveedor {
 
 /// Rubros o categorÃ­as de artÃ­culos.
 model Rubro {
-  Id            BigInt     @id @default(autoincrement())
-  Descripcion   String     @db.VarChar(250)
-  EstaEliminado Boolean
+  Id                   BigInt                      @id @default(autoincrement())
+  Descripcion          String                      @db.VarChar(250)
+  EstaEliminado        Boolean
   /// Tenant dueÃ±o de este rubro
-  TenantId      BigInt
-  Articulo      Articulo[]
-  Tenant        Tenant     @relation(fields: [TenantId], references: [Id])
+  TenantId             BigInt
+  Articulo             Articulo[]
+  Tenant               Tenant                      @relation(fields: [TenantId], references: [Id])
+  CategoriaMarketplace RubroCategoriaMarketplace[]
 
   @@index([TenantId])
 }

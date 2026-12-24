@@ -11,14 +11,23 @@ import { PermisoError } from "@/lib/requirePermiso";
 import { createError } from "@/lib/errors/types";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { MOTIVOS } from "@/lib/marketplace";
+import { whereArticuloConCategoriaValida } from "@/lib/marketplace/categorias";
+import { bloquearArticulos, conLocksDeCategorias } from "@/lib/marketplace/categoriasLocks";
+import { MENSAJE_CAMBIO_EN_CURSO, RUTA_CATEGORIAS } from "@/lib/marketplace/categorias";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
+// Los locks se prueban en categoriasLocks.test.ts: acá el wrapper corre la función sobre el mock de prisma
+vi.mock("@/lib/marketplace/categoriasLocks", () => ({
+  conLocksDeCategorias: vi.fn(),
+  bloquearArticulos: vi.fn(),
+}));
 vi.mock("@/DB/prisma", () => ({
   default: {
     perfilProveedor: { findUnique: vi.fn() },
     listaPrecio: { findMany: vi.fn() },
     vinculoComercial: { findMany: vi.fn() },
     articulo: { findMany: vi.fn() },
+    rubro: { findMany: vi.fn() },
     publicacionArticulo: {
       count: vi.fn(),
       findMany: vi.fn(),
@@ -37,6 +46,7 @@ const db = prisma as unknown as {
   listaPrecio: Mocks<"findMany">;
   vinculoComercial: Mocks<"findMany">;
   articulo: Mocks<"findMany">;
+  rubro: Mocks<"findMany">;
   publicacionArticulo: Mocks<"count" | "findMany" | "findFirst" | "createMany" | "updateMany" | "update">;
   $transaction: ReturnType<typeof vi.fn>;
 };
@@ -113,6 +123,8 @@ beforeEach(() => {
   sesion();
   db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prisma));
   db.publicacionArticulo.updateMany.mockResolvedValue({ count: 1 });
+  vi.mocked(conLocksDeCategorias).mockImplementation((async (_op: unknown, fn: (tx: unknown) => unknown) =>
+    fn(prisma)) as never);
 });
 
 describe("permisos y tipo de comercio", () => {
@@ -326,8 +338,8 @@ describe("GET /api/portal-proveedor/publicaciones", () => {
     await GET(get("?aviso=con_avisos"));
 
     const { where } = db.publicacionArticulo.findMany.mock.calls[0][0];
-    // 3 fijos (baja, peso, combo) + una condición por cada una de las 2 listas
-    expect(where.AND[0].OR).toHaveLength(5);
+    // 4 fijos (baja, peso, combo, pública sin categoría) + una condición por cada una de las 2 listas
+    expect(where.AND[0].OR).toHaveLength(6);
   });
 
   it("aviso=con_avisos filtra en la consulta: baja, peso, combo y sin precio por cada lista controlada", async () => {
@@ -347,6 +359,7 @@ describe("GET /api/portal-proveedor/publicaciones", () => {
             { Articulo: { EstaEliminado: true } },
             { Articulo: { TipoVenta: "PESO" } },
             { Articulo: { EsCombo: true } },
+            { Visibilidad: "PUBLICA", Articulo: { NOT: whereArticuloConCategoriaValida(T) } },
             { Articulo: { Precios: { none: { ListaPrecioId: 1n } } } },
             { Articulo: { Precios: { none: { ListaPrecioId: 2n } } } },
           ],
@@ -397,7 +410,7 @@ describe("GET /api/portal-proveedor/publicaciones", () => {
 
   it("un filtro inválido responde 400", async () => {
     contextoNormal();
-    const res = await GET(get("?visibilidad=PUBLICA"));
+    const res = await GET(get("?visibilidad=OTRA"));
     expect(res.status).toBe(400);
     expect((await GET(get("?aviso=otro"))).status).toBe(400);
   });
@@ -796,8 +809,10 @@ describe("PATCH de una publicación", () => {
 describe("DELETE /api/portal-proveedor/publicaciones", () => {
   const conArticulo = (extra: Record<string, unknown> = {}, articulo: Record<string, unknown> = {}) => ({
     Id: 11n,
+    ArticuloId: 100n,
     EstaEliminado: false,
-    Articulo: { EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false, ...articulo },
+    Visibilidad: "SOLO_CLIENTES",
+    Articulo: { EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false, RubroId: 20n, ...articulo },
     ...extra,
   });
 
@@ -829,7 +844,7 @@ describe("DELETE /api/portal-proveedor/publicaciones", () => {
 
     expect(await res.json()).toEqual({ success: true, id: 11, quitada: false });
     const args = db.publicacionArticulo.updateMany.mock.calls[0][0];
-    expect(args.where).toEqual({ Id: 11n, TenantId: T, EstaEliminado: true });
+    expect(args.where).toEqual({ Id: 11n, TenantId: T, EstaEliminado: true, Visibilidad: "SOLO_CLIENTES" });
     expect(args.data).toMatchObject({ EstaEliminado: false });
     expect(args.data.FechaPublicacion).toBeInstanceOf(Date);
     // solo toca la visibilidad y la configuración si se piden: acá no se pisa nada
@@ -867,5 +882,476 @@ describe("DELETE /api/portal-proveedor/publicaciones", () => {
   it.each(["", "?Id=", "?Id=abc", "?Id=-1"])("sin un Id válido (%s) responde 400", async (qs) => {
     expect((await DELETE(del(qs))).status).toBe(400);
     expect(db.publicacionArticulo.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+/* ---------- SPEC-PROV-011 T07: categoría obligatoria para hacer pública ---------- */
+
+describe("PUBLICA exige categoría válida en el rubro (PROV-011 F3)", () => {
+  const LOCKS = { global: "compartido", tenant: "compartido", tenantId: T };
+  const RUBRO_CON = { Id: 10n, Descripcion: "Bebidas", EstaEliminado: false, CategoriaMarketplace: [{ Categoria: { EstaEliminado: false } }] };
+  const RUBRO_SIN = { Id: 20n, Descripcion: "Limpieza", EstaEliminado: false, CategoriaMarketplace: [] };
+  const RUBRO_DESHAB = { Id: 30n, Descripcion: "Snacks", EstaEliminado: false, CategoriaMarketplace: [{ Categoria: { EstaEliminado: true } }] };
+  const art = (id: bigint, RubroId: bigint) => ({
+    Id: id, Descripcion: `Artículo ${id}`, EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false, RubroId,
+  });
+  const publica = (extra: Record<string, unknown> = {}) => ({ articuloIds: [1, 2], configuracion: { visibilidad: "PUBLICA", ...extra } });
+
+  describe("POST", () => {
+    it("con categoría válida publica bajo los locks G compartido + T compartido", async () => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 10n), art(2n, 10n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      db.publicacionArticulo.createMany.mockResolvedValue({ count: 2 });
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON]);
+
+      const res = await POST(enviar("POST", publica()));
+
+      expect(res.status).toBe(201);
+      expect(conLocksDeCategorias).toHaveBeenCalledWith(LOCKS, expect.any(Function));
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(db.rubro.findMany.mock.calls[0][0].where).toEqual({ Id: { in: [10n] }, TenantId: T });
+      expect(db.publicacionArticulo.createMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("bloquea las filas de los artículos ANTES de leer el rubro y de escribir", async () => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 10n), art(2n, 10n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      db.publicacionArticulo.createMany.mockResolvedValue({ count: 2 });
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON]);
+
+      await POST(enviar("POST", { articuloIds: [2, 1], configuracion: { visibilidad: "PUBLICA" } }));
+
+      expect(bloquearArticulos).toHaveBeenCalledWith(expect.anything(), T, [2n, 1n]);
+      const lock = vi.mocked(bloquearArticulos).mock.invocationCallOrder[0];
+      expect(lock).toBeLessThan(db.articulo.findMany.mock.invocationCallOrder[0]);
+      expect(lock).toBeLessThan(db.rubro.findMany.mock.invocationCallOrder[0]);
+      expect(lock).toBeLessThan(db.publicacionArticulo.createMany.mock.invocationCallOrder[0]);
+    });
+
+    it("SOLO_CLIENTES / PAUSADA no bloquean filas", async () => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 20n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      db.publicacionArticulo.createMany.mockResolvedValue({ count: 1 });
+      await POST(enviar("POST", { articuloIds: [1], configuracion: { visibilidad: "PAUSADA" } }));
+      expect(bloquearArticulos).not.toHaveBeenCalled();
+    });
+
+    it("un deadlock o lock vencido al bloquear filas (409 del wrapper) no escribe", async () => {
+      vi.mocked(conLocksDeCategorias).mockRejectedValue(
+        createError.conflict(MENSAJE_CAMBIO_EN_CURSO, { motivo: "CONCURRENCIA" }),
+      );
+      const res = await POST(enviar("POST", publica()));
+      expect(res.status).toBe(409);
+      expect(db.publicacionArticulo.createMany).not.toHaveBeenCalled();
+    });
+
+    it("sin categoría responde 400 con mensaje y ruta, y no escribe", async () => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 20n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      db.rubro.findMany.mockResolvedValue([RUBRO_SIN]);
+
+      const res = await POST(enviar("POST", publica()));
+      const json = await res.json();
+
+      expect(res.status).toBe(400);
+      expect(json.error.message).toContain("«Limpieza»");
+      expect(json.error.details.ruta).toBe(RUTA_CATEGORIAS);
+      expect(db.publicacionArticulo.createMany).not.toHaveBeenCalled();
+      expect(db.publicacionArticulo.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("masivo todo o nada: un rubro sin categoría rechaza el lote entero", async () => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 10n), art(2n, 20n), art(3n, 30n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON, RUBRO_SIN, RUBRO_DESHAB]);
+
+      const res = await POST(enviar("POST", { articuloIds: [1, 2, 3], configuracion: { visibilidad: "PUBLICA" } }));
+      const json = await res.json();
+
+      expect(res.status).toBe(400);
+      expect(json.error.message).toContain("«Limpieza»");
+      expect(json.error.message).toContain("«Snacks»");
+      expect(json.error.message).not.toContain("«Bebidas»");
+      expect(db.publicacionArticulo.createMany).not.toHaveBeenCalled();
+    });
+
+    it("una categoría deshabilitada tampoco vale", async () => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 30n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      db.rubro.findMany.mockResolvedValue([RUBRO_DESHAB]);
+      expect((await POST(enviar("POST", publica()))).status).toBe(400);
+    });
+
+    it("las ya publicadas no se tocan, así que su rubro no se exige", async () => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 20n), art(2n, 10n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([{ ArticuloId: 1n, EstaEliminado: false }]);
+      db.publicacionArticulo.createMany.mockResolvedValue({ count: 1 });
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON]);
+
+      const res = await POST(enviar("POST", publica()));
+
+      expect(res.status).toBe(201);
+      expect(db.rubro.findMany.mock.calls[0][0].where.Id).toEqual({ in: [10n] });
+    });
+
+    it.each(["SOLO_CLIENTES", "PAUSADA"])("%s no exige categoría ni toma locks", async (visibilidad) => {
+      db.articulo.findMany.mockResolvedValue([art(1n, 20n)]);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      db.publicacionArticulo.createMany.mockResolvedValue({ count: 1 });
+
+      const res = await POST(enviar("POST", { articuloIds: [1], configuracion: { visibilidad } }));
+
+      expect(res.status).toBe(201);
+      expect(conLocksDeCategorias).not.toHaveBeenCalled();
+      expect(db.rubro.findMany).not.toHaveBeenCalled();
+    });
+
+    it("un lock vencido (409 del wrapper) se devuelve como 409", async () => {
+      vi.mocked(conLocksDeCategorias).mockRejectedValue(
+        createError.conflict(MENSAJE_CAMBIO_EN_CURSO, { motivo: "CONCURRENCIA" }),
+      );
+      const res = await POST(enviar("POST", publica()));
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.message).toBe(MENSAJE_CAMBIO_EN_CURSO);
+    });
+  });
+
+  describe("PATCH masivo de visibilidad", () => {
+    const masivo = (visibilidad: string) =>
+      PATCH(enviar("PATCH", { ids: [1, 2], cambios: { visibilidad } }));
+
+    it("a PUBLICA con categoría válida actualiza bajo los locks", async () => {
+      db.publicacionArticulo.findMany.mockResolvedValue([
+        { ArticuloId: 1n, Articulo: { RubroId: 10n } },
+        { ArticuloId: 2n, Articulo: { RubroId: 10n } },
+      ]);
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON]);
+      db.publicacionArticulo.updateMany.mockResolvedValue({ count: 2 });
+
+      const res = await masivo("PUBLICA");
+
+      expect(await res.json()).toEqual({ actualizadas: 2 });
+      expect(conLocksDeCategorias).toHaveBeenCalledWith(LOCKS, expect.any(Function));
+      expect(db.publicacionArticulo.updateMany.mock.calls[0][0]).toEqual({
+        where: { Id: { in: [1n, 2n] }, TenantId: T, EstaEliminado: false },
+        data: { Visibilidad: "PUBLICA" },
+      });
+    });
+
+    it("todo o nada: si un rubro no tiene categoría responde 400 y no actualiza ninguna", async () => {
+      db.publicacionArticulo.findMany.mockResolvedValue([
+        { ArticuloId: 1n, Articulo: { RubroId: 10n } },
+        { ArticuloId: 2n, Articulo: { RubroId: 20n } },
+      ]);
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON, RUBRO_SIN]);
+
+      const res = await masivo("PUBLICA");
+
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.details.ruta).toBe(RUTA_CATEGORIAS);
+      expect(db.publicacionArticulo.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("bloquea las filas y relee: valida el rubro de la lectura posterior al bloqueo", async () => {
+      // antes del bloqueo el rubro era válido; ya bloqueado, otro lo había cambiado a uno sin categoría
+      db.publicacionArticulo.findMany
+        .mockResolvedValueOnce([
+          { ArticuloId: 2n, Articulo: { RubroId: 10n } },
+          { ArticuloId: 1n, Articulo: { RubroId: 10n } },
+        ])
+        .mockResolvedValueOnce([
+          { ArticuloId: 2n, Articulo: { RubroId: 20n } },
+          { ArticuloId: 1n, Articulo: { RubroId: 10n } },
+        ]);
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON, RUBRO_SIN]);
+
+      const res = await masivo("PUBLICA");
+
+      expect(res.status).toBe(400);
+      expect(bloquearArticulos).toHaveBeenCalledTimes(1);
+      expect(bloquearArticulos).toHaveBeenCalledWith(expect.anything(), T, [2n, 1n]);
+      const orden = vi.mocked(bloquearArticulos).mock.invocationCallOrder[0];
+      expect(db.publicacionArticulo.findMany).toHaveBeenCalledTimes(2);
+      expect(db.publicacionArticulo.findMany.mock.invocationCallOrder[0]).toBeLessThan(orden);
+      expect(db.publicacionArticulo.findMany.mock.invocationCallOrder[1]).toBeGreaterThan(orden);
+      expect(db.rubro.findMany.mock.invocationCallOrder[0]).toBeGreaterThan(orden);
+      expect(db.publicacionArticulo.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("si el conjunto sigue cambiando y aparecen artículos sin bloquear, los bloquea y relee", async () => {
+      db.publicacionArticulo.findMany
+        .mockResolvedValueOnce([{ ArticuloId: 1n, Articulo: { RubroId: 10n } }])
+        .mockResolvedValueOnce([
+          { ArticuloId: 1n, Articulo: { RubroId: 10n } },
+          { ArticuloId: 2n, Articulo: { RubroId: 10n } },
+        ])
+        .mockResolvedValue([
+          { ArticuloId: 1n, Articulo: { RubroId: 10n } },
+          { ArticuloId: 2n, Articulo: { RubroId: 10n } },
+        ]);
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON]);
+      db.publicacionArticulo.updateMany.mockResolvedValue({ count: 2 });
+
+      const res = await masivo("PUBLICA");
+
+      expect(res.status).toBe(200);
+      expect(vi.mocked(bloquearArticulos).mock.calls.map((c) => c[2])).toEqual([[1n], [2n]]);
+    });
+
+    it("si el conjunto no se estabiliza responde 409 y no actualiza", async () => {
+      let n = 0;
+      db.publicacionArticulo.findMany.mockImplementation(async () => [
+        { ArticuloId: BigInt(++n), Articulo: { RubroId: 10n } },
+      ]);
+      const res = await masivo("PUBLICA");
+      expect(res.status).toBe(409);
+      expect(db.publicacionArticulo.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each(["SOLO_CLIENTES", "PAUSADA"])("%s no exige categoría ni toma locks", async (visibilidad) => {
+      await masivo(visibilidad);
+      expect(bloquearArticulos).not.toHaveBeenCalled();
+      expect(conLocksDeCategorias).not.toHaveBeenCalled();
+      expect(db.publicacionArticulo.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("55P03 del wrapper responde 409", async () => {
+      vi.mocked(conLocksDeCategorias).mockRejectedValue(createError.conflict(MENSAJE_CAMBIO_EN_CURSO));
+      expect((await masivo("PUBLICA")).status).toBe(409);
+    });
+  });
+
+  describe("PATCH de una publicación", () => {
+    const guardada = {
+      Id: 11n, Visibilidad: "PUBLICA", NombreUnidadVenta: "Caja", UnidadesPorBulto: 12, CantidadMinima: 2,
+      MultiploVenta: 2, MostrarStock: "RANGO", PermitePedirSinStock: false, DescripcionLarga: null, EstaEliminado: false,
+    };
+    const hacerPublica = () => PATCH(enviar("PATCH", { id: 11, visibilidad: "PUBLICA" }));
+    const actual = (RubroId: bigint) => ({ Id: 11n, ArticuloId: 100n, CantidadMinima: 2, MultiploVenta: 2, Articulo: { RubroId } });
+
+    it("con categoría válida la hace pública bajo los locks", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(actual(10n));
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON]);
+      db.publicacionArticulo.update.mockResolvedValue(guardada);
+
+      const res = await hacerPublica();
+
+      expect(res.status).toBe(200);
+      expect(conLocksDeCategorias).toHaveBeenCalledWith(LOCKS, expect.any(Function));
+      expect(db.publicacionArticulo.update.mock.calls[0][0].data).toEqual({ Visibilidad: "PUBLICA" });
+    });
+
+    it("bloquea la fila del artículo y relee: usa el rubro posterior al bloqueo", async () => {
+      db.publicacionArticulo.findFirst
+        .mockResolvedValueOnce(actual(10n))
+        .mockResolvedValueOnce(actual(20n));
+      db.rubro.findMany.mockResolvedValue([RUBRO_SIN]);
+
+      const res = await hacerPublica();
+
+      expect(res.status).toBe(400);
+      expect(bloquearArticulos).toHaveBeenCalledWith(expect.anything(), T, [100n]);
+      const orden = vi.mocked(bloquearArticulos).mock.invocationCallOrder[0];
+      expect(db.publicacionArticulo.findFirst.mock.invocationCallOrder[0]).toBeLessThan(orden);
+      expect(db.publicacionArticulo.findFirst.mock.invocationCallOrder[1]).toBeGreaterThan(orden);
+      expect(db.rubro.findMany.mock.invocationCallOrder[0]).toBeGreaterThan(orden);
+      expect(db.rubro.findMany.mock.calls[0][0].where.Id).toEqual({ in: [20n] });
+      expect(db.publicacionArticulo.update).not.toHaveBeenCalled();
+    });
+
+    it("sin categoría responde 400 con la ruta y no actualiza", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(actual(20n));
+      db.rubro.findMany.mockResolvedValue([RUBRO_SIN]);
+
+      const res = await hacerPublica();
+
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.details.ruta).toBe(RUTA_CATEGORIAS);
+      expect(db.publicacionArticulo.update).not.toHaveBeenCalled();
+    });
+
+    it.each(["SOLO_CLIENTES", "PAUSADA"])("%s no exige categoría ni toma locks", async (visibilidad) => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(actual(20n));
+      db.publicacionArticulo.update.mockResolvedValue({ ...guardada, Visibilidad: visibilidad });
+
+      const res = await PATCH(enviar("PATCH", { id: 11, visibilidad }));
+
+      expect(res.status).toBe(200);
+      expect(conLocksDeCategorias).not.toHaveBeenCalled();
+      expect(bloquearArticulos).not.toHaveBeenCalled();
+      expect(db.rubro.findMany).not.toHaveBeenCalled();
+    });
+
+    it("editar otros campos de una pública no exige categoría", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(actual(20n));
+      db.publicacionArticulo.update.mockResolvedValue(guardada);
+      expect((await PATCH(enviar("PATCH", { id: 11, mostrarStock: "EXACTO" }))).status).toBe(200);
+      expect(conLocksDeCategorias).not.toHaveBeenCalled();
+    });
+
+    it("55P03 del wrapper responde 409", async () => {
+      vi.mocked(conLocksDeCategorias).mockRejectedValue(createError.conflict(MENSAJE_CAMBIO_EN_CURSO));
+      expect((await hacerPublica()).status).toBe(409);
+    });
+  });
+
+  describe("DELETE: reponer una PUBLICA (PROV-011)", () => {
+    const quitada = (Visibilidad: string, RubroId: bigint, extra: Record<string, unknown> = {}) => ({
+      Id: 11n,
+      ArticuloId: 100n,
+      EstaEliminado: true,
+      Visibilidad,
+      Articulo: { EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false, RubroId },
+      ...extra,
+    });
+
+    it("con categoría válida repone bajo los locks, con la fila bloqueada antes de releer", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(quitada("PUBLICA", 10n));
+      db.rubro.findMany.mockResolvedValue([RUBRO_CON]);
+
+      const res = await DELETE(del("?Id=11"));
+
+      expect(await res.json()).toEqual({ success: true, id: 11, quitada: false });
+      expect(conLocksDeCategorias).toHaveBeenCalledWith(LOCKS, expect.any(Function));
+      expect(bloquearArticulos).toHaveBeenCalledWith(expect.anything(), T, [100n]);
+      const orden = vi.mocked(bloquearArticulos).mock.invocationCallOrder[0];
+      expect(db.publicacionArticulo.findFirst.mock.invocationCallOrder[1]).toBeGreaterThan(orden);
+      expect(db.rubro.findMany.mock.invocationCallOrder[0]).toBeGreaterThan(orden);
+      expect(db.publicacionArticulo.updateMany.mock.calls[0][0].where).toEqual({
+        Id: 11n, TenantId: T, EstaEliminado: true, Visibilidad: "PUBLICA",
+      });
+    });
+
+    it("sin categoría responde 400 con mensaje y ruta, y no repone", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(quitada("PUBLICA", 20n));
+      db.rubro.findMany.mockResolvedValue([RUBRO_SIN]);
+
+      const res = await DELETE(del("?Id=11"));
+      const json = await res.json();
+
+      expect(res.status).toBe(400);
+      expect(json.error.message).toContain("«Limpieza»");
+      expect(json.error.details.ruta).toBe(RUTA_CATEGORIAS);
+      expect(db.publicacionArticulo.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("con la categoría deshabilitada también responde 400", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(quitada("PUBLICA", 30n));
+      db.rubro.findMany.mockResolvedValue([RUBRO_DESHAB]);
+      expect((await DELETE(del("?Id=11"))).status).toBe(400);
+      expect(db.publicacionArticulo.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("usa el rubro leído después del bloqueo, no el de la lectura inicial", async () => {
+      db.publicacionArticulo.findFirst
+        .mockResolvedValueOnce(quitada("PUBLICA", 10n))
+        .mockResolvedValueOnce(quitada("PUBLICA", 20n));
+      db.rubro.findMany.mockResolvedValue([RUBRO_SIN]);
+
+      expect((await DELETE(del("?Id=11"))).status).toBe(400);
+      expect(db.rubro.findMany.mock.calls[0][0].where.Id).toEqual({ in: [20n] });
+    });
+
+    it("si ya no estaba quitada al releer, responde 409", async () => {
+      db.publicacionArticulo.findFirst
+        .mockResolvedValueOnce(quitada("PUBLICA", 10n))
+        .mockResolvedValueOnce(quitada("PUBLICA", 10n, { EstaEliminado: false }));
+      expect((await DELETE(del("?Id=11"))).status).toBe(409);
+      expect(db.publicacionArticulo.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each(["SOLO_CLIENTES", "PAUSADA"])("reponer una %s no exige categoría ni toma locks", async (v) => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(quitada(v, 20n));
+
+      const res = await DELETE(del("?Id=11"));
+
+      expect(res.status).toBe(200);
+      expect(conLocksDeCategorias).not.toHaveBeenCalled();
+      expect(bloquearArticulos).not.toHaveBeenCalled();
+      expect(db.rubro.findMany).not.toHaveBeenCalled();
+      expect(db.publicacionArticulo.updateMany.mock.calls[0][0].where.Visibilidad).toBe(v);
+    });
+
+    it("si pasó a PUBLICA entre la lectura y la reposición (sin locks), no pisa: 409", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(quitada("SOLO_CLIENTES", 20n));
+      db.publicacionArticulo.updateMany.mockResolvedValue({ count: 0 });
+      expect((await DELETE(del("?Id=11"))).status).toBe(409);
+    });
+
+    it("quitar una PUBLICA activa no valida categoría ni toma locks", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(quitada("PUBLICA", 20n, { EstaEliminado: false }));
+
+      const res = await DELETE(del("?Id=11"));
+
+      expect(await res.json()).toEqual({ success: true, id: 11, quitada: true });
+      expect(conLocksDeCategorias).not.toHaveBeenCalled();
+      expect(bloquearArticulos).not.toHaveBeenCalled();
+      expect(db.rubro.findMany).not.toHaveBeenCalled();
+    });
+
+    it("55P03 / deadlock (409 del wrapper) responde 409", async () => {
+      db.publicacionArticulo.findFirst.mockResolvedValue(quitada("PUBLICA", 10n));
+      vi.mocked(conLocksDeCategorias).mockRejectedValue(createError.conflict(MENSAJE_CAMBIO_EN_CURSO));
+      expect((await DELETE(del("?Id=11"))).status).toBe(409);
+    });
+  });
+
+  describe("GET: aviso SIN_CATEGORIA", () => {
+    const rubro = (extra: Record<string, unknown>) => ({ Descripcion: "Limpieza", EstaEliminado: false, CategoriaMarketplace: [], ...extra });
+
+    it("una PUBLICA sin categoría válida trae el aviso, con el rubro y sin pisar los demás", async () => {
+      contextoNormal();
+      db.publicacionArticulo.count.mockResolvedValue(1);
+      db.publicacionArticulo.findMany.mockResolvedValue([
+        publicacion({ Visibilidad: "PUBLICA" }, { Rubro: rubro({}) }),
+      ]);
+
+      const fila = (await (await GET(get())).json()).data[0];
+
+      expect(fila.avisos).toEqual([
+        { tipo: "SIN_CATEGORIA", texto: expect.stringContaining("«Limpieza»") },
+      ]);
+    });
+
+    it("la categoría deshabilitada también avisa", async () => {
+      contextoNormal();
+      db.publicacionArticulo.count.mockResolvedValue(1);
+      db.publicacionArticulo.findMany.mockResolvedValue([
+        publicacion(
+          { Visibilidad: "PUBLICA" },
+          { Rubro: rubro({ CategoriaMarketplace: [{ Categoria: { EstaEliminado: true } }] }) },
+        ),
+      ]);
+      const fila = (await (await GET(get())).json()).data[0];
+      expect(fila.avisos.map((a: { tipo: string }) => a.tipo)).toEqual(["SIN_CATEGORIA"]);
+    });
+
+    it("una PUBLICA con categoría válida no avisa", async () => {
+      contextoNormal();
+      db.publicacionArticulo.count.mockResolvedValue(1);
+      db.publicacionArticulo.findMany.mockResolvedValue([
+        publicacion(
+          { Visibilidad: "PUBLICA" },
+          { Rubro: rubro({ CategoriaMarketplace: [{ Categoria: { EstaEliminado: false } }] }) },
+        ),
+      ]);
+      expect((await (await GET(get())).json()).data[0].avisos).toEqual([]);
+    });
+
+    it.each(["SOLO_CLIENTES", "PAUSADA"])("%s sin categoría no avisa", async (Visibilidad) => {
+      contextoNormal();
+      db.publicacionArticulo.count.mockResolvedValue(1);
+      db.publicacionArticulo.findMany.mockResolvedValue([publicacion({ Visibilidad }, { Rubro: rubro({}) })]);
+      expect((await (await GET(get())).json()).data[0].avisos).toEqual([]);
+    });
+
+    it("el select trae solo la relación del tenant de la sesión", async () => {
+      contextoNormal();
+      db.publicacionArticulo.count.mockResolvedValue(0);
+      db.publicacionArticulo.findMany.mockResolvedValue([]);
+      await GET(get());
+      const { select } = db.publicacionArticulo.findMany.mock.calls[0][0];
+      expect(select.Articulo.select.Rubro.select.CategoriaMarketplace.where).toEqual({ TenantId: T });
+    });
   });
 });

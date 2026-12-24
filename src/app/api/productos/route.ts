@@ -14,6 +14,7 @@ import {
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
 import { assertCodigosLibres } from "@/lib/productos/codigos";
+import { darDeBajaArticulos } from "@/lib/productos/bajaArticulos";
 import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { comprometido } from "@/lib/stock/disponible";
 import { ejecutarBorradoFisico } from "@/lib/errors/hardDelete";
@@ -24,6 +25,12 @@ import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/fea
 import { guardarEnCacheSiCorresponde } from "@/lib/services/imagenProductoCache";
 import { ImagenCacheFuente, type Prisma } from "../../../../prisma/generated/prisma";
 import { optimizeImageToWebp } from "@/lib/utils/imageOptimizer";
+import {
+  detallesDeResolucion,
+  estadoCategoriaDeRubro,
+  mensajeRubroSinCategoria,
+} from "@/lib/marketplace/categorias";
+import { bloquearArticulos, conLocksDeCategorias } from "@/lib/marketplace/categoriasLocks";
 
 export async function GET(req: NextRequest) {
   try {
@@ -570,6 +577,56 @@ async function controlarStockBajoComprometido(
   );
 }
 
+/** `true` si el artículo tiene una publicación PUBLICA vigente (no quitada). */
+async function tienePublicaVigente(
+  db: Prisma.TransactionClient | typeof prisma,
+  tenantId: bigint,
+  articuloId: bigint | number,
+): Promise<boolean> {
+  const publicacion = await db.publicacionArticulo.findFirst({
+    where: {
+      ArticuloId: BigInt(articuloId),
+      TenantId: tenantId,
+      Visibilidad: "PUBLICA",
+      EstaEliminado: false,
+    },
+    select: { Id: true },
+  });
+  return publicacion !== null;
+}
+
+/** 400 (con la ruta para resolverlo) si el rubro no tiene una categoría del Marketplace válida. */
+async function exigirCategoriaEnRubro(
+  tx: Prisma.TransactionClient,
+  tenantId: bigint,
+  rubroId: bigint,
+): Promise<void> {
+  const rubro = await tx.rubro.findFirst({
+    where: { Id: rubroId, TenantId: tenantId },
+    select: {
+      Descripcion: true,
+      EstaEliminado: true,
+      CategoriaMarketplace: {
+        where: { TenantId: tenantId },
+        select: { Categoria: { select: { EstaEliminado: true } } },
+      },
+    },
+  });
+  if (!rubro) throw createError.validation("El rubro no existe");
+  const relacion = rubro.CategoriaMarketplace[0];
+  const estado = estadoCategoriaDeRubro(
+    relacion
+      ? { categoriaEliminada: relacion.Categoria.EstaEliminado, rubroEliminado: rubro.EstaEliminado }
+      : null,
+  );
+  if (estado !== "VALIDA") {
+    throw createError.validation(
+      mensajeRubroSinCategoria(rubro.Descripcion),
+      detallesDeResolucion({ rubro: { id: Number(rubroId), nombre: rubro.Descripcion } }),
+    );
+  }
+}
+
 export async function PATCH(req: NextRequest) {
   try {
     const { tenantId, sucursalId, isSuperAdmin, usuarioId } = await getAuthContext({
@@ -631,12 +688,41 @@ export async function PATCH(req: NextRequest) {
       articulo.Id,
     );
 
+    // SPEC-PROV-011 (F3): la invariante "un artículo PUBLICA no queda en un rubro sin categoría
+    // válida" solo se puede romper si ESTE PATCH cambia el rubro. Solo en ese caso va bajo los
+    // locks de categorías (G + T compartidos) y con la fila del artículo bloqueada, para no cruzarse
+    // con "hacer PUBLICA" del mismo artículo; el rubro y la publicación se releen DESPUÉS del
+    // bloqueo. Sin cambio de rubro (no viene o es el mismo) no se toma nada: el rubro no cambia, así
+    // que no hay nada que proteja la invariante. Además, en ese caso NO se escribe `RubroId` (ver
+    // más abajo): así un cambio de rubro concurrente no se pisa con un valor leído viejo. Un pisado
+    // concurrente de otros campos es el comportamiento general ya existente del endpoint.
+    const tocaRubro =
+      validarProducto.RubroId !== undefined &&
+      BigInt(validarProducto.RubroId) !== articulo.RubroId;
+    const correrTx = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
+      tocaRubro
+        ? conLocksDeCategorias({ global: "compartido", tenant: "compartido", tenantId: tenantIdBigInt }, fn)
+        : prisma.$transaction(fn);
+
     // Path de la foto anterior en el bucket: se borra después de que la base confirme (R6)
     let fotoViejaABorrar: string | null = null;
 
-    const producto = await prisma.$transaction(async (tx) => {
+    const producto = await correrTx(async (tx) => {
       // Si la transacción se reintenta, no arrastramos un path de la corrida anterior
       fotoViejaABorrar = null;
+
+      if (tocaRubro) {
+        await bloquearArticulos(tx, tenantIdBigInt, [articulo.Id]);
+        const actual = await tx.articulo.findFirst({
+          where: { Id: articulo.Id, TenantId: tenantIdBigInt },
+          select: { RubroId: true },
+        });
+        if (!actual) throw createError.notFound("Artículo no encontrado o no pertenece a tu tenant");
+        const rubroNuevo = BigInt(validarProducto.RubroId as number);
+        if (rubroNuevo !== actual.RubroId && (await tienePublicaVigente(tx, tenantIdBigInt, articulo.Id))) {
+          await exigirCategoriaEnRubro(tx, tenantIdBigInt, rubroNuevo);
+        }
+      }
 
       // D15: antes de escribir nada, si el stock baja por debajo de lo reservado
       if (sucursalId && validarProducto.Stock !== undefined) {
@@ -817,7 +903,9 @@ export async function PATCH(req: NextRequest) {
       // Relationships
       if (validarProducto.MarcaId !== undefined)
         articuloData.Marca = { connect: { Id: validarProducto.MarcaId } };
-      if (validarProducto.RubroId !== undefined)
+      // El rubro solo se escribe cuando este PATCH lo cambia (con locks y bloqueo de fila): si no,
+      // omitirlo evita pisar un cambio de rubro concurrente con un valor leído viejo.
+      if (tocaRubro)
         articuloData.Rubro = { connect: { Id: validarProducto.RubroId } };
       if (validarProducto.UnidadMedidaId !== undefined)
         articuloData.UnidadMedida = {
@@ -1010,15 +1098,23 @@ export async function DELETE(req: NextRequest) {
         BigInt(Number(Id)),
       );
     }
-    const articulo = await prisma.articulo.update({
-      where: {
-        Id: Number(Id),
-        TenantId: BigInt(tenantId),
-      },
-      data: {
-        EstaEliminado: !articuloActual.EstaEliminado,
-      },
-    });
+    let articulo;
+    if (articuloActual.EstaEliminado) {
+      articulo = await prisma.articulo.update({
+        where: {
+          Id: Number(Id),
+          TenantId: BigInt(tenantId),
+        },
+        data: { EstaEliminado: false },
+      });
+    } else {
+      // SPEC-PROV-011: desactivar exige sin stock reservado ni pedidos B2B sin facturar (409
+      // PRODUCTOS_CON_RESERVAS); el helper bloquea el artículo y baja todo o nada
+      await darDeBajaArticulos(BigInt(tenantId), [BigInt(Number(Id))]);
+      articulo = await prisma.articulo.findUniqueOrThrow({
+        where: { Id: Number(Id), TenantId: BigInt(tenantId) },
+      });
+    }
 
     return NextResponse.json(
       {

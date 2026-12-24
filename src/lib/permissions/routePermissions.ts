@@ -26,6 +26,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/portal-proveedor/vinculos": "vinculos:page",
   // Publicaciones del proveedor (PROV-004 T02)
   "/portal-proveedor/publicaciones": "publicaciones:page",
+  // Categorías del Marketplace por rubro (PROV-011 T14): mismo permiso que Publicaciones
+  "/portal-proveedor/categorias": "publicaciones:page",
   // Pedidos B2B recibidos por el proveedor (PROV-005 T02)
   "/portal-proveedor/pedidos": "pedidos_b2b:page",
   // Entregas del proveedor (PROV-008 T03)

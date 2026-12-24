@@ -233,6 +233,65 @@ describe("PublicacionesCRUD", () => {
     expect(tabla().queryAllByRole("checkbox")).toHaveLength(0);
   });
 
+  describe("visibilidad pública (PROV-011)", () => {
+    it("muestra el chip Pública y el aviso SIN_CATEGORIA con el enlace para resolverlo", () => {
+      datos.filas = [
+        fila(4, {
+          visibilidad: "PUBLICA",
+          avisos: [{ tipo: "SIN_CATEGORIA", texto: "El rubro Bebidas no tiene categoría" }],
+        }),
+      ];
+      renderTabla();
+      const t = tabla();
+      expect(t.getByText("Pública")).toBeInTheDocument();
+      expect(t.getByText(/El rubro Bebidas no tiene categoría/)).toBeInTheDocument();
+      expect(t.getByRole("link", { name: /completar categoría/i })).toHaveAttribute(
+        "href",
+        "/portal-proveedor/categorias",
+      );
+    });
+
+    it("Hacer pública manda visibilidad PUBLICA", async () => {
+      renderTabla();
+      const usuario = await elegirFilas(["Artículo 1", "Artículo 2"]);
+      await abrirMasAcciones(usuario);
+      await usuario.click(await screen.findByRole("menuitem", { name: "Hacer pública" }));
+
+      await waitFor(() => expect(escrituras()).toHaveLength(1));
+      expect(cuerpoDe(escrituras()[0])).toEqual({ ids: [1, 2], cambios: { visibilidad: "PUBLICA" } });
+    });
+
+    it("si el servidor rechaza (400), muestra su mensaje", async () => {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (!init?.method || init.method === "GET") return respuestaOk({ data: datos.filas });
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({
+            error: {
+              message: "El rubro Bebidas no tiene categoría",
+              details: { ruta: "/portal-proveedor/categorias" },
+            },
+          }),
+        } as Response;
+      });
+      renderTabla();
+      const usuario = await elegirFilas(["Artículo 1"]);
+      await abrirMasAcciones(usuario);
+      await usuario.click(await screen.findByRole("menuitem", { name: "Hacer pública" }));
+
+      await waitFor(() =>
+        expect(addToast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: "No se pudo aplicar el cambio",
+            description: "El rubro Bebidas no tiene categoría",
+            color: "danger",
+          }),
+        ),
+      );
+    });
+  });
+
   describe("quitar y volver a publicar por fila", () => {
     it("Quitar pide confirmación y alterna con DELETE ?Id=", async () => {
       renderTabla();
