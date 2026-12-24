@@ -26,7 +26,7 @@ Spec [SPEC-PAGO-001](../Specs/gestion-medios-pago/spec.md) (v0.4.2; plan y tarea
 - **Pruebas:**
   - Unitarios: 10446 pasaron, 169 salteados, 0 fallaron.
   - E2E: suite completa con 245 en verde, 1 salteado (5.10), 1 fallo y 5 sin correr por ese fallo (57,3 min): el test de la fase 13 buscaba "EFECTIVO" en mayúsculas. Corregido el texto, la fase completa pasó 18/18. Seis pruebas nuevas en las fases 7, 8 y 9.
-  - **Sin correr:** la concurrencia de caja contra PostgreSQL, que necesita autorización. Sus datos se adaptaron.
+  - Concurrencia de caja contra PostgreSQL, con autorización de Albano: 58 de 58 en 13,1 min, con los datos adaptados al crédito o débito obligatorio.
 
 ### Peso en vivo desde la balanza (23/12/2026, pendiente de prueba con una balanza real)
 Etapa B de [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.3.1; plan, tareas y decisiones aprobados el 23/12/2026). Se construyó con una balanza simulada: **no se probó con ninguna real** y se cierra recién con una Systel Cuora Max (§7.6). Sin migraciones, rutas, permisos ni dependencias nuevas.

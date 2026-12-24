@@ -118,7 +118,7 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Permisos nuevos en la base:** las claves `vinculos:*` y `marketplace:*` entran en la tabla `Permiso` al guardar un rol o con `scripts/sync-permisos.ts` (el Administrador no las necesita).
   - **Listado "Mis proveedores":** lee el perfil de cada proveedor por fila (N+1 acotado por la página) y filtra en el navegador (hasta 100 vínculos); si una tienda tiene muchos, pasar el filtro a la API.
   - **Sin E2E de "Crear cliente nuevo" al aprobar ni de los datos faltantes** (D8, D13): los cubren los tests de componente y de ruta.
-- [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)). Queda correr, con autorización, la concurrencia de caja (`caja.concurrent.test.ts`): sus datos se adaptaron al crédito o débito obligatorio.
+- [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [ ] **SPEC-FISC-004/005 — núcleo fiscal transversal:** aprobadas por Albano el 10/12/2026, sin planes/tareas/código; no bloquean Caja. Dependen de FISC-003, ya implementada (14/12/2026). `V1..V4` de FISC-005 siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
 - [ ] **Lo que SPEC-FISC-003 dejó para SPEC-FISC-004** ([spec](../Specs/gestion-general-comprobantes/spec.md)):
   - listado general `/comprobantes` con filtros y la vista "Actividad fiscal" (hoy el estado se ve en Caja actual y en el detalle);
