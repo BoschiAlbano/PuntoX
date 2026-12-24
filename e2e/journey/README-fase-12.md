@@ -22,7 +22,7 @@ Verificar que el dashboard (`/dashboard`) y las analíticas (`/analiticas`) mues
 - [x] **12.4** "Cobranza del día" = suma de medios de `/api/dashboard/payment-methods`, "N pagos"; cantidades y porcentajes por medio coherentes
 - [x] **12.5** "Stock bajo" y "Alertas" coinciden con summary y `/api/dashboard/low-stock` (y entre sí); "Ver todos" → `/productos?bajoStock=true`
 - [x] **12.5b** La tarjeta "Alertas" abre el modal "Alertas de Inventario Crítico" con el total y los productos de la API (01/12/2026)
-- [x] **12.5c** "Pendientes", "Rechazadas" y "Estado" coinciden con `/api/dashboard/arca`; con ARCA activa, "Pendientes" lleva a Caja (01/12/2026). SPEC-FISC-003 T10 (14/12/2026): el administrador tiene permiso (`facturacion:get` o `comprobantes:get`; 200) y la respuesta trae `dias = 5` y `porEstado` con los 8 estados solo si el comercio emite con ARCA (`pendientes` = `No` + `Pendiente`, `rechazadas` = `Rechazada`); el comercio E2E no usa ARCA: `porEstado`, `pendientes` y `rechazadas` son `null`
+- [x] **12.5c** "Pendientes", "Rechazadas" y "Estado" coinciden con `/api/dashboard/arca`; con ARCA activa, "Pendientes" lleva a Caja (01/12/2026). SPEC-FISC-003 T10 (14/12/2026): el administrador tiene permiso (`facturacion:get` o `comprobantes:get`; 200) y la respuesta trae `dias = 5` y `porEstado` con los 8 estados solo si el comercio emite con ARCA (`pendientes` = `No` + `Pendiente`, `rechazadas` = `Rechazada`); el comercio E2E no usa ARCA: `porEstado`, `pendientes` y `rechazadas` son `null` **SPEC-FISC-004 (24/12/2026):** la respuesta ya no trae `dias`; "Pendientes" y "Rechazadas" pasan a ser contadores por estado que llevan al listado filtrado, y no se muestran sin ARCA
 
 ### Analytics (`/analiticas`)
 

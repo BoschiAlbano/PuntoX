@@ -104,6 +104,8 @@ pnpm test:e2e -- e2e/journey/06-caja.spec.ts --project=chromium
 
 Medios de pago (SPEC-PAGO-001, 23/12/2026): el **7.10b** carga un gasto con tarjeta de crédito en 3 cuotas, comprueba que pida crédito o débito y que editarlo conserve el detalle.
 
+Comprobantes (SPEC-FISC-004, 24/12/2026): el **7.31** busca en `/comprobantes` la venta de una caja ya cerrada, abre su detalle y comprueba que el cajero sin permiso no entra al listado; el **7.32** sigue el enlace desde Caja Actual.
+
 Notas: si "Ingreso manual de caja inicial" está desactivado, la apertura es
 con $0 (7.3/7.5 se adaptan). En el cierre, el efectivo contado es obligatorio
 (0 es válido): "Confirmar Cierre" queda deshabilitado con el campo vacío.

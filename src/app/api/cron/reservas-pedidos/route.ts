@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { evaluarCompartible } from "@/lib/comprobantes/compartible";
+import { requiereAutorizacionAfip } from "@/lib/constants/afip";
+import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { handleError } from "@/lib/errors/handler";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
@@ -157,19 +160,33 @@ export async function GET(req: NextRequest) {
           ComprobanteVenta: {
             select: {
               TipoComprobante: true,
-              FacturaElectronica: { select: { Estado: true, CAE: true } },
+              FacturaElectronica: {
+                select: { Estado: true, EstadoTecnico: true, CAE: true, CbteNumero: true },
+              },
             },
           },
         },
         orderBy: { Id: "asc" },
       });
+      const usaArca = new Map<bigint, boolean>();
       for (const pedido of pendientes) {
         try {
           const comprobante = pedido.ComprobanteVenta;
           if (!comprobante) continue;
+          const fe = comprobante.FacturaElectronica;
+          let requiereArca = !!fe;
+          if (!fe && requiereAutorizacionAfip(comprobante.TipoComprobante)) {
+            // Sin registro de ARCA: falta autorizarla solo si el proveedor usa ARCA
+            const proveedor = pedido.ProveedorTenantId;
+            if (!usaArca.has(proveedor)) {
+              usaArca.set(proveedor, await isFacturacionElectronicaHabilitada(proveedor));
+            }
+            requiereArca = usaArca.get(proveedor)!;
+          }
           const { compartible } = evaluarCompartible({
             tipoComprobante: comprobante.TipoComprobante,
-            facturaElectronica: comprobante.FacturaElectronica,
+            facturaElectronica: fe,
+            estadoVisible: estadoVisibleDe(fe, { requiereArca }),
           });
           // Sin CAE todavía: sigue pendiente para la corrida de mañana
           if (!compartible) continue;

@@ -482,6 +482,7 @@ export default function ComprobanteDetalleScreen({
         // Sin datosImpresion, el pie configurado (igual que en la venta)
         pie: configuracion?.observacionPieFactura ?? "",
         arcaStatus: fe?.Estado,
+        estadoFiscal: selectedTicket.estadoVisible ?? null,
         cae: fe?.CAE,
         caeFchVto: fe?.CAEFchVto,
         cuitEmisor: configuracion?.cuit || "",
@@ -602,6 +603,7 @@ export default function ComprobanteDetalleScreen({
             comprobanteId={Number(selectedTicket.Id)}
             tipoComprobante={selectedTicket.TipoComprobante}
             facturaElectronica={fe}
+            estadoVisible={selectedTicket.estadoVisible ?? null}
             nombreCliente={clientePantalla.nombre}
             telefonoCliente={selectedTicket.cliente?.Telefono ?? null}
             etiqueta={etiquetaCompartir}

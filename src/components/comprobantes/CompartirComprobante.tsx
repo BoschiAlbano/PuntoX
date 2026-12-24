@@ -18,6 +18,7 @@ import {
 import { Link2, Link2Off, MessageCircle, Share2 } from "lucide-react";
 import { esCompartible } from "@/lib/comprobantes/compartible";
 import type { FacturaElectronicaCompartible } from "@/lib/comprobantes/compartible";
+import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { urlWhatsappComprobante } from "@/lib/utils/whatsapp";
 import { useUserStore } from "@/store/useUserStore";
@@ -32,6 +33,8 @@ export interface CompartirComprobanteProps {
   tipoComprobante: number;
   /** Registro de ARCA del comprobante; `null` si no pasó por ARCA (R4). */
   facturaElectronica?: FacturaElectronicaCompartible | null;
+  /** Estado fiscal visible: con ARCA, una factura en "No" no admite links nuevos (SPEC-FISC-004 PD7). */
+  estadoVisible?: EstadoVisibleFiscal | null;
   /** Nombre del cliente para el saludo (R9). */
   nombreCliente?: string | null;
   /** Teléfono del cliente, tal como está cargado (R9). */
@@ -87,6 +90,7 @@ export default function CompartirComprobante({
   comprobanteId,
   tipoComprobante,
   facturaElectronica,
+  estadoVisible,
   nombreCliente,
   telefonoCliente,
   etiqueta,
@@ -102,8 +106,9 @@ export default function CompartirComprobante({
     !!isAdministrador ||
     !!isSuperAdmin ||
     !!permissions?.includes(PERMISO_ESCRITURA);
-  const visible =
-    puedeEscribir && esCompartible({ tipoComprobante, facturaElectronica });
+  const compartible = esCompartible({ tipoComprobante, facturaElectronica, estadoVisible });
+  // Una factura en "No" puede tener un link de antes de activar ARCA: hay que poder anularlo
+  const puedeTenerEnlace = puedeEscribir && (compartible || estadoVisible === "No");
 
   const queryKey = ["enlace-comprobante", comprobanteId];
   const { data: enlaceVigente } = useQuery({
@@ -116,13 +121,12 @@ export default function CompartirComprobante({
       const body = await res.json();
       return (body.enlace as EnlaceVigente | null) ?? null;
     },
-    enabled: visible,
+    enabled: puedeTenerEnlace,
     staleTime: 0,
   });
 
-  if (!visible) return null;
-
   const tieneEnlace = !!enlaceVigente;
+  if (!puedeTenerEnlace || (!compartible && !tieneEnlace)) return null;
 
   /** Pide el link (D5: si ya hay uno vigente devuelve el mismo) y arma la URL completa. */
   const pedirLink = async (): Promise<string> => {

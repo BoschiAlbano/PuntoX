@@ -123,6 +123,7 @@ function conPermisos(
     isAdministrador: false,
     isSuperAdmin: false,
     permissions,
+    canAccessRoute: () => permissions.includes("comprobantes:page") || !!roles.isAdministrador,
     ...roles,
   } as any);
 }
@@ -159,6 +160,21 @@ describe("CajaActual: estado fiscal por comprobante", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     configFiscal.afipHabilitado = true;
+  });
+
+  it("enlaza al listado de esta caja solo si el usuario puede entrar", () => {
+    montarCaja([movimiento(1, null)]);
+    conPermisos(["comprobantes:get"]);
+    const { unmount } = renderWithQueryClient(<CajaActual />);
+    expect(screen.queryByRole("link", { name: /comprobantes de esta caja/ })).toBeNull();
+    unmount();
+
+    conPermisos(["comprobantes:page"]);
+    renderWithQueryClient(<CajaActual />);
+    expect(screen.getByRole("link", { name: /comprobantes de esta caja/ })).toHaveAttribute(
+      "href",
+      `/comprobantes?cajaId=${cajaAbierta().Id}`,
+    );
   });
 
   it("comercio con ARCA deshabilitada: una factura sin FE es No aplica y no ofrece Autorizar", () => {

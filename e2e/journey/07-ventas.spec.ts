@@ -263,6 +263,27 @@ test.describe.serial("Fase 8 — Ventas", () => {
     await expect(page.getByText(CLIENTE).first()).toBeVisible();
     await expect(page.getByText(/2\.700,00/).first()).toBeVisible();
     await expect(page.getByText(P1.nombre).first()).toBeAttached();
+
+    // SPEC-FISC-004 (PD8): el ticket de una factura sin CAE lo dice; sin ARCA no habla de autorización
+    const leyenda = page.getByTestId("ticket-no-valido").first();
+    await expect(leyenda).toContainText("DOCUMENTO NO VÁLIDO COMO FACTURA");
+    await expect(leyenda).not.toContainText("ARCA");
+  });
+
+  test("8.38 la factura aparece en Comprobantes filtrando por cliente y pago (SPEC-FISC-004)", async ({
+    e2ePage: page,
+  }) => {
+    test.skip(!factura, "Necesita la factura del test anterior");
+    await page.goto(`/comprobantes?q=${encodeURIComponent(CLIENTE)}&pago=cobrado&limit=100`);
+    await expect(
+      page.locator(`a[href="/comprobantes/${factura!.id}"]`).filter({ visible: true }).first(),
+    ).toBeVisible({ timeout: 30_000 });
+    // Con un filtro que no le corresponde, no está
+    await page.getByRole("combobox", { name: "Pago", exact: true }).selectOption("cuenta-corriente");
+    await expect(page).toHaveURL(/pago=cuenta-corriente/);
+    await expect(
+      page.locator(`a[href="/comprobantes/${factura!.id}"]`).filter({ visible: true }),
+    ).toHaveCount(0, { timeout: 30_000 });
   });
 
   test("compartir la factura: el link abre sin sesión y descarga el PDF (SPEC-COMP-002)", async ({
@@ -725,12 +746,18 @@ test.describe("Fase 8 — Etiqueta de balanza (SPEC-VENT-002)", () => {
     });
 
     // El buscador lee la etiqueta con la configuración: hay que esperar a que cargue
-    const configurada = page.waitForResponse(
-      (r) => r.url().endsWith("/api/configuracion") && r.request().method() === "GET",
-      { timeout: 30000 },
-    );
+    // (la de /ventas y leída al llegar: la de la pantalla anterior se pierde al navegar)
+    const configurada = page
+      .waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/configuracion") &&
+          r.request().method() === "GET" &&
+          r.frame().url().includes("/ventas"),
+        { timeout: 30000 },
+      )
+      .then((r) => r.json());
     await irAVentas(page);
-    expect((await (await configurada).json()).configuracion.activarBascula).toBe(true);
+    expect((await configurada).configuracion.activarBascula).toBe(true);
     const { Codigo } = await articuloPeso(page);
     const campo = page.locator("#product-quantity-input");
     await expect(campo).toBeFocused();

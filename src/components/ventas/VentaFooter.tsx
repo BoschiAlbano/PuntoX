@@ -416,6 +416,7 @@ export default function VentaFooter({
         formasPago: pagos.map(nuevo.conNombres),
         pie: configuracion?.observacionPieFactura,
         arcaStatus: data.comprobante.arcaStatus,
+        estadoFiscal: data.comprobante.fiscal?.estadoVisible ?? null,
         cae: data.comprobante.cae,
         caeFchVto: data.comprobante.caeFchVto,
         cuitEmisor: fiscal?.cuit || configuracion?.cuit || "",

@@ -698,6 +698,8 @@ model Comprobante {
 
   @@index([TenantId])
   @@index([TenantId, SucursalId])
+  /// Listado de la gestión general, ordenado por fecha (SPEC-FISC-004)
+  @@index([TenantId, SucursalId, Fecha, Id])
   @@index([SucursalId])
   @@index([EmpleadoId])
   @@index([UsuarioId])
@@ -2009,6 +2011,8 @@ enum EstadoItemLoteFiscal {
   POR_VERIFICAR
   OMITIDO
   CANCELADO
+  /// Consultado en ARCA por una verificación masiva: no cambia la factura (SPEC-FISC-004)
+  VERIFICADO
 }
 
 /// Coordinador persistente de una serie fiscal real (CUIT, entorno, PV, tipo). SIN TenantId:
@@ -2117,14 +2121,18 @@ model EventoIntentoFiscal {
   /// Huella sanitizada de la respuesta (sin secretos)
   Evidencia       Json?
   UsuarioId       BigInt?
+  /// Verificación masiva que lo generó; null si fue individual (SPEC-FISC-004)
+  LoteId          BigInt?
   CreatedAt       DateTime                @default(now())
 
   Tenant  Tenant                    @relation(fields: [TenantId], references: [Id])
+  Lote    LoteAutorizacionFiscal?   @relation(fields: [LoteId], references: [Id], onDelete: SetNull)
   Intento IntentoFacturaElectronica @relation(fields: [IntentoId], references: [Id])
   Usuario Usuario?                  @relation(fields: [UsuarioId], references: [Id], onDelete: SetNull)
 
   @@index([IntentoId, CreatedAt])
   @@index([TenantId, Tipo])
+  @@index([LoteId])
 }
 
 /// Operación masiva de autorización/verificación fiscal. Se procesa en tramos (D1), no
@@ -2154,6 +2162,7 @@ model LoteAutorizacionFiscal {
   UsuarioIniciador Usuario?                     @relation(fields: [UsuarioIniciadorId], references: [Id], onDelete: SetNull)
   Items            LoteAutorizacionFiscalItem[]
   Intentos         IntentoFacturaElectronica[]
+  Eventos          EventoIntentoFiscal[]
 
   @@index([TenantId, FechaCreacion])
   @@index([TenantId, EstadoGeneral])
@@ -2171,6 +2180,8 @@ model LoteAutorizacionFiscalItem {
   Motivo         String?              @db.VarChar(500)
   IntentoId      BigInt?
   FechaProcesado DateTime?
+  /// Qué respondió ARCA en una verificación masiva (AUTORIZADO_EN_ARCA_COINCIDE, NO_FIGURA...)
+  ResultadoVerificacion String? @db.VarChar(40)
 
   Lote        LoteAutorizacionFiscal     @relation(fields: [LoteId], references: [Id], onDelete: Cascade)
   Comprobante Comprobante                @relation(fields: [ComprobanteId], references: [Id])

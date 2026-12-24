@@ -20,7 +20,8 @@ import {
   useDisclosure,
 } from "@heroui/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import ContadoresFiscales from "@/components/dashboard/ContadoresFiscales";
+import { useUserStore } from "@/store/useUserStore";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { InstalarAppAviso } from "@/components/pwa/InstalarAppAviso";
 import { textoCantidad } from "@/lib/stock/cantidad";
@@ -31,11 +32,9 @@ export default function DashboardPage() {
   const { data: summaryData, isLoading } = useDashboardSummary();
   const { data: lowStockData, isLoading: isLoadingLowStock } = useLowStock();
   const { data: arca, isLoading: isLoadingArca } = useArcaDashboard();
-  const router = useRouter();
 
-  // Tarjetas de ARCA: sin facturación electrónica activa no hay conteos
-  const emiteArca = arca?.pendientes != null;
-  const irACaja = () => router.push("/caja");
+  const sucursalId = useUserStore((state) => state.currentBranch?.Id);
+  const puedeVerComprobantes = useUserStore((state) => state.canAccessRoute("/comprobantes"));
   const estadoArca = (() => {
     if (isLoadingArca || !arca)
       return { valor: "...", detalle: "Cargando...", color: "blue" as const };
@@ -378,10 +377,10 @@ export default function DashboardPage() {
                 Comprobantes
               </h2>
               {infoBadge(
-                "Emitidas: ventas del día. Pendientes y rechazadas: facturas, notas de crédito y débito de esta sucursal de los últimos días (los que ARCA todavía acepta). Estado: configuración de la facturación electrónica.",
+                "Emitidas: ventas del día. Estado: configuración de la facturación electrónica. Los contadores suman todos los comprobantes de esta sucursal, sin límite de días.",
               )}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <StatCard
                 title="Emitidas"
                 value={summaryData?.todaySales?.transactions || 0}
@@ -391,44 +390,6 @@ export default function DashboardPage() {
                 colorScheme="green"
                 chartType="bar"
                 delay={0.7}
-              />
-
-              <StatCard
-                title="Pendientes"
-                value={isLoadingArca ? "..." : emiteArca ? arca!.pendientes! : "—"}
-                subtitle="Sin emitir en ARCA"
-                bottomText={
-                  emiteArca
-                    ? `Últimos ${arca!.dias} días · Emitir en Caja →`
-                    : "Sin facturación electrónica"
-                }
-                icon={AlertTriangle}
-                colorScheme="orange"
-                chartType="none"
-                delay={0.75}
-                {...(emiteArca && {
-                  onPress: irACaja,
-                  actionLabel: "Ir a Caja para emitir las pendientes",
-                })}
-              />
-
-              <StatCard
-                title="Rechazadas"
-                value={isLoadingArca ? "..." : emiteArca ? arca!.rechazadas! : "—"}
-                subtitle="Con error de ARCA"
-                bottomText={
-                  emiteArca
-                    ? `Últimos ${arca!.dias} días · Reintentar en Caja →`
-                    : "Sin facturación electrónica"
-                }
-                icon={AlertTriangle}
-                colorScheme="red"
-                chartType="none"
-                delay={0.8}
-                {...(emiteArca && {
-                  onPress: irACaja,
-                  actionLabel: "Ir a Caja para reintentar las rechazadas",
-                })}
               />
 
               <StatCard
@@ -442,6 +403,13 @@ export default function DashboardPage() {
                 delay={0.85}
               />
             </div>
+            {arca?.porEstado && (
+              <ContadoresFiscales
+                porEstado={arca.porEstado}
+                sucursalId={sucursalId}
+                conEnlaces={puedeVerComprobantes}
+              />
+            )}
           </div>
         </div>
       </motion.div>

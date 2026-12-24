@@ -197,6 +197,26 @@ const menuSections: MenuSection[] = [
       {
         icon: (
           <svg
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            stroke="currentColor"
+            className="w-5 h-5"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9 14.25h6M9 10.5h6M6 3.75h12v16.5l-3-1.5-3 1.5-3-1.5-3 1.5V3.75Z"
+            />
+          </svg>
+        ),
+        label: "Comprobantes",
+        href: "/comprobantes",
+      },
+      {
+        icon: (
+          <svg
             className="w-5 h-5"
             fill="none"
             stroke="currentColor"

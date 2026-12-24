@@ -92,6 +92,18 @@ describe("GET /api/facturacion/electronica/[id]/intentos", () => {
     });
   });
 
+  it("devuelve el nombre de quien actuó; null si fue un proceso", async () => {
+    const evento = { Id: 1n, Tipo: "VERIFICACION", Resultado: null, Mensaje: null, Evidencia: null, UsuarioId: null, Usuario: null, CreatedAt: fecha };
+    db.intentoFacturaElectronica.findMany.mockResolvedValue([
+      intento({ Usuario: { Nombre: "ana" }, Eventos: [evento] }),
+    ]);
+
+    const { intentos } = await (await GET(req(), ctx)).json();
+
+    expect(intentos[0].usuario).toBe("ana");
+    expect(intentos[0].eventos[0].usuario).toBeNull();
+  });
+
   it("no pide ni devuelve payload, XML, token, sign ni certificados (select explícito)", async () => {
     await GET(req(), ctx);
 

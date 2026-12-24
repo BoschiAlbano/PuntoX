@@ -1,4 +1,4 @@
-import { test as base } from "@playwright/test";
+import { expect, test as base } from "@playwright/test";
 import { E2E_PROVEEDOR, E2E_TENANT } from "./e2e-tenant";
 
 import { credenciales } from "./credenciales";
@@ -7,14 +7,28 @@ import { credenciales } from "./credenciales";
 
 // ── Helpers de login ─────────────────────────────────────────────────────────
 
+/**
+ * Completa y envía el formulario. Si el clic llega antes de que React active la página, el
+ * navegador lo envía por su cuenta (`/signin?`) y el login nunca sale: solo en ese caso, repite.
+ */
+async function enviarLogin(page: import("@playwright/test").Page, usuario: string, clave: string) {
+  await expect(async () => {
+    await page.getByLabel(/nombre de usuario/i).fill(usuario);
+    await page.getByLabel("Contraseña", { exact: true }).fill(clave);
+    await Promise.all([
+      page.waitForRequest(
+        (r) => r.url().endsWith("/api/auth/login") && r.method() === "POST",
+        { timeout: 5000 },
+      ),
+      page.getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i }).click({ timeout: 5000 }),
+    ]);
+  }).toPass({ timeout: 25000 });
+}
+
 /** Login como administrador del tenant E2E creado en el globalSetup. */
 async function loginAsE2ETenant(page: import("@playwright/test").Page) {
   await page.goto("/signin");
-  await page.getByLabel(/nombre de usuario/i).fill(E2E_TENANT.adminUsername);
-  await page.getByLabel("Contraseña", { exact: true }).fill(credenciales.e2eAdminPassword);
-  await page
-    .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
-    .click();
+  await enviarLogin(page, E2E_TENANT.adminUsername, credenciales.e2eAdminPassword);
   await page.waitForURL(/\/(ventas|dashboard|not-branches)/, {
     timeout: 25000,
   });
@@ -27,11 +41,7 @@ async function loginAsE2ETenant(page: import("@playwright/test").Page) {
  */
 async function loginAsE2EProveedor(page: import("@playwright/test").Page) {
   await page.goto("/signin");
-  await page.getByLabel(/nombre de usuario/i).fill(E2E_PROVEEDOR.adminUsername);
-  await page.getByLabel("Contraseña", { exact: true }).fill(credenciales.e2eAdminPassword);
-  await page
-    .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
-    .click();
+  await enviarLogin(page, E2E_PROVEEDOR.adminUsername, credenciales.e2eAdminPassword);
   await page.waitForURL(/\/(ventas|dashboard|not-branches|onboarding)/, {
     timeout: 25000,
   });
@@ -40,11 +50,7 @@ async function loginAsE2EProveedor(page: import("@playwright/test").Page) {
 /** Login como SuperAdmin (panel /admin). */
 async function loginAsSuperAdmin(page: import("@playwright/test").Page) {
   await page.goto("/signin");
-  await page.getByLabel(/nombre de usuario/i).fill(credenciales.saUsername);
-  await page.getByLabel("Contraseña", { exact: true }).fill(credenciales.saPassword);
-  await page
-    .getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i })
-    .click();
+  await enviarLogin(page, credenciales.saUsername, credenciales.saPassword);
   await page.waitForURL(/\/admin/, { timeout: 25000 });
 }
 

@@ -10,6 +10,9 @@
 import prisma from "@/DB/prisma";
 import { createError } from "@/lib/errors/types";
 import { generarTokenPublico } from "@/lib/utils/tokenPublico";
+import { TIPOS_COMPROBANTE_FISCAL } from "@/lib/constants/afip";
+import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import { evaluarCompartible } from "./compartible";
 
 export {
@@ -59,8 +62,8 @@ export async function obtenerEnlaceVigente(
 
 /**
  * Devuelve el link vigente del comprobante o crea uno (D5).
- * Valida que el comprobante sea del comercio, no esté dado de baja y se pueda
- * compartir (R4).
+ * Valida que el comprobante sea del comercio y no esté dado de baja. Un link que ya
+ * existe se devuelve siempre; uno nuevo, solo si se puede compartir (R4).
  */
 export async function crearOReutilizarEnlace(
   comprobanteId: bigint,
@@ -71,18 +74,29 @@ export async function crearOReutilizarEnlace(
     where: { Id: comprobanteId, TenantId: tenantId, EstaEliminado: false },
     select: {
       TipoComprobante: true,
-      FacturaElectronica: { select: { Estado: true, CAE: true } },
+      FacturaElectronica: {
+        select: { Estado: true, EstadoTecnico: true, CAE: true, CbteNumero: true },
+      },
     },
   });
   if (!comprobante) {
     throw createError.notFound("Comprobante no encontrado");
   }
 
+  const fe = comprobante.FacturaElectronica;
+  // Solo hace falta saber si el comercio usa ARCA cuando la factura no tiene registro
+  const requiereArca =
+    !!fe ||
+    ((TIPOS_COMPROBANTE_FISCAL as readonly number[]).includes(comprobante.TipoComprobante) &&
+      (await isFacturacionElectronicaHabilitada(tenantId)));
   const { compartible, motivo } = evaluarCompartible({
     tipoComprobante: comprobante.TipoComprobante,
-    facturaElectronica: comprobante.FacturaElectronica,
+    facturaElectronica: fe,
+    estadoVisible: estadoVisibleDe(fe, { requiereArca }),
   });
   if (!compartible) {
+    const existente = await obtenerEnlaceVigente(comprobanteId, tenantId);
+    if (existente) return { token: existente.Token, creado: false };
     throw createError.validation(
       motivo ?? "Este comprobante no se puede compartir.",
     );

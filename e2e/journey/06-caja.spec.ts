@@ -99,6 +99,8 @@ const bloque = {
   cajaAdmin: null as { id: number; fondo: number } | null,
   cajaCajero: null as { id: number; fondo: number } | null,
   ventaAdmin: null as { id: number; numero: number; total: number } | null,
+  /** La caja del cajero, ya cerrada: la busca 7.31. */
+  cajaCerradaId: null as number | null,
   ventaCajero: null as { id: number; numero: number; total: number } | null,
   cajero: null as { page: Page; cerrar: () => Promise<void> } | null,
 };
@@ -1048,6 +1050,7 @@ test.describe.serial("Fase 7 — Caja", () => {
     const restantes = await monitor(page);
     expect(restantes.filter((c) => c.modalidad === "POR_USUARIO")).toHaveLength(0);
     bloque.cajaAdmin = null;
+    bloque.cajaCerradaId = bloque.cajaCajero!.id;
     bloque.cajaCajero = null;
   });
 
@@ -1058,6 +1061,45 @@ test.describe.serial("Fase 7 — Caja", () => {
     expect(await modalidadConfigurada(page)).toBe(modalidadDestino());
     const sucursales = await api(page, "/api/sucursales");
     expect(sucursales.body.data[0].modalidadCajaEfectiva).toBe(modalidadDestino());
+  });
+
+  test("7.31 Comprobantes: se encuentra la venta de una caja ya cerrada y solo entra quien tiene permiso (SPEC-FISC-004)", async ({
+    e2ePage: page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const venta = bloque.ventaCajero!;
+    // La caja del cajero está cerrada: antes, esta venta solo se veía en el historial
+    await page.goto(`/comprobantes?cajaId=${bloque.cajaCerradaId}`);
+    await expect(page.getByRole("button", { name: /Caja #/ })).toBeVisible({ timeout: 30_000 });
+    const buscador = page.getByPlaceholder("N.º, cliente, CUIT o CAE").filter({ visible: true }).first();
+    await buscador.fill(String(venta.numero));
+    await expect(page).toHaveURL(new RegExp(`q=${venta.numero}`), { timeout: 15_000 });
+    const enlace = page.locator(`a[href="/comprobantes/${venta.id}"]`).filter({ visible: true }).first();
+    await expect(enlace).toBeVisible({ timeout: 30_000 });
+    // El comercio E2E no usa ARCA: nada fiscal a la vista
+    await expect(page.getByTestId("estado-fiscal-chip")).toHaveCount(0);
+    await expect(page.getByText("Actividad fiscal")).toHaveCount(0);
+
+    // Los filtros quedan en la dirección: al recargar siguen
+    await page.reload();
+    await expect(enlace).toBeVisible({ timeout: 30_000 });
+    await enlace.click();
+    await expect(page).toHaveURL(new RegExp(`/comprobantes/${venta.id}$`), { timeout: 30_000 });
+    await expect(page.getByText(`#${String(venta.numero).padStart(8, "0")}`).first()).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // El cajero no tiene el permiso: ni el listado ni la API; el detalle de su venta sí
+    const cajero = await paginaCajero(browser, baseURL);
+    expect((await api(cajero, "/api/comprobantes?page=1")).status).toBe(403);
+    await cajero.goto("/comprobantes");
+    await expect(cajero).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+    await cajero.goto(`/comprobantes/${venta.id}`);
+    await expect(cajero.getByText(`#${String(venta.numero).padStart(8, "0")}`).first()).toBeVisible({
+      timeout: 30_000,
+    });
   });
 
   test("7.29 POR_USUARIO — limpieza: el cajero de prueba queda bloqueado", async ({
@@ -1079,5 +1121,12 @@ test.describe.serial("Fase 7 — Caja", () => {
     if ((await irACaja(page)) === "cerrada") await abrirCaja(page);
     await expect(botonCerrar(page)).toBeVisible();
     bloque.iniciado = false; // todo en orden: nada que deshacer en afterAll
+  });
+
+  test("7.32 Caja Actual enlaza a los comprobantes de esa caja (SPEC-FISC-004)", async ({ e2ePage: page }) => {
+    await irACaja(page);
+    await page.getByRole("link", { name: "Ver todos los comprobantes de esta caja" }).click();
+    await expect(page).toHaveURL(/\/comprobantes\?cajaId=\d+/, { timeout: 30_000 });
+    await expect(page.getByRole("button", { name: /Caja #\d+/ })).toBeVisible({ timeout: 30_000 });
   });
 });

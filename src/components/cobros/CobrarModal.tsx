@@ -239,6 +239,7 @@ export function CobrarModal({
         // ARCA (la factura se autoriza al cobrarla): con CAE el ticket lleva
         // el número que autorizó ARCA y el QR fiscal.
         arcaStatus: cobro.arcaStatus ?? undefined,
+        estadoFiscal: cobro.fiscal?.estadoVisible ?? null,
         cae: cobro.cae,
         caeFchVto: cobro.caeFchVto,
         cuitEmisor: fiscal?.cuit || configuracion?.cuit || "",

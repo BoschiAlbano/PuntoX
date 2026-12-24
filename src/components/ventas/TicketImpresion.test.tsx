@@ -20,7 +20,7 @@ vi.mock("qrcode.react", () => ({
 }));
 
 import { useConfiguracion } from "@/hooks/useConfiguracion";
-import { TicketImpresion } from "./TicketImpresion";
+import { TicketImpresion, leyendasSinCae } from "./TicketImpresion";
 
 type DatosVenta = NonNullable<
   React.ComponentProps<typeof TicketImpresion>["datosVenta"]
@@ -807,5 +807,32 @@ describe("detalle del pago (SPEC-PAGO-001, T9)", () => {
     const { texto } = renderTicket(datosVenta({ formasPago: [{ tipoPago: 2, monto: 100 }] }));
     expect(texto).toMatch(/Tarjeta: .*100/);
     expect(texto).not.toMatch(/sin especificar/);
+  });
+});
+
+describe("leyenda de comprobante sin CAE (SPEC-FISC-004 PD8)", () => {
+  const NO_VALIDO = "DOCUMENTO NO VÁLIDO COMO FACTURA";
+  const PENDIENTE = "PENDIENTE DE AUTORIZACIÓN ARCA";
+
+  it.each([
+    ["Factura B", "No", [NO_VALIDO, PENDIENTE]],
+    ["Nota de Crédito", "Por verificar", [NO_VALIDO, PENDIENTE]],
+    ["Factura C", "No aplica", [NO_VALIDO]],
+    ["Presupuesto", "No aplica", []],
+    ["Remito", null, []],
+  ] as const)("%s en estado %s", (tipoComprobante, estadoFiscal, esperado) => {
+    expect(leyendasSinCae({ tipoComprobante, estadoFiscal })).toEqual(esperado);
+  });
+
+  it("con CAE no agrega nada", () => {
+    expect(leyendasSinCae({ tipoComprobante: "Factura B", estadoFiscal: "Sí", cae: "74123456789012" })).toEqual([]);
+  });
+
+  it("se imprime en el ticket solo si falta el CAE", () => {
+    const sinCae = renderTicket(datosVenta({ tipoComprobante: "Factura B", cae: undefined, estadoFiscal: "No" }));
+    expect(sinCae.container.querySelector('[data-testid="ticket-no-valido"]')?.textContent).toBe(NO_VALIDO + PENDIENTE);
+
+    const conCae = renderTicket(datosVenta({ tipoComprobante: "Factura B", cae: "74123456789012", estadoFiscal: "Sí" }));
+    expect(conCae.container.querySelector('[data-testid="ticket-no-valido"]')).toBeNull();
   });
 });

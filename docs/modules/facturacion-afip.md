@@ -74,12 +74,12 @@ La investigación completa está en [archivo/nota-credito-afip.md](../archivo/no
 - **Comprobante A a monotributista**: el ticket lleva la leyenda de la Ley 27.618. Se guarda en la foto de los datos de impresión (`leyendaFiscal` dentro de `datosImpresion`, `src/lib/comprobantes/datosImpresion.ts`), que devuelven la venta, el cobro y el detalle del comprobante.
 - **Foto al autorizar** ([SPEC-COMP-001](../../Specs/datos-impresion-comprobante/spec.md)): cuando ARCA da el CAE (también si se recupera un CAE que ARCA había dado pero no llegó a guardarse), la foto se vuelve a tomar, así lo impreso coincide con lo autorizado aunque el comercio o el cliente hayan cambiado mientras estaba pendiente. Con CAE la foto ya no cambia. Si falla, el CAE se guarda igual y se registra el error.
 - **Descuento global (A/B)**: neto e IVA se calculan con el descuento y cierran al centavo con el total (probado en homologación el 03/12/2026).
-- **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal.
+- **Ticket**: con CAE imprime el número que autorizó ARCA (no el interno) y el QR fiscal. Una factura, NC o ND **sin CAE** imprime "DOCUMENTO NO VÁLIDO COMO FACTURA" y, si el comercio usa ARCA, "PENDIENTE DE AUTORIZACIÓN ARCA" (`leyendasSinCae()`).
 - **Día del comprobante en hora Argentina** ([SPEC-COMP-002](../../Specs/link-compartir-comprobante/spec.md), D9): `diaComprobante()` (`src/lib/comprobantes/fechaComprobante.ts`) es la única fuente del día para el `CbteFch` que se informa a ARCA, el QR del ticket y el del PDF. Una fecha `AAAA-MM-DD` se guarda al mediodía de Argentina, así cualquier conversión da el mismo día.
 - **QR de ARCA** (RG 4291): `armarUrlQrArca()` en `src/lib/comprobantes/qrArca.ts`, con la fecha de emisión. El receptor va como "sin identificar" (campos opcionales para ARCA).
-- **Factura A4 en PDF** (link para compartir): con CAE, el neto y el IVA por alícuota salen de `FacturaElectronicaIva`, lo mismo que se informó; sin CAE se calculan desde los renglones con la regla del ticket (`discriminacionIva.ts`). Una factura o nota que pasó por ARCA solo se comparte con CAE.
+- **Factura A4 en PDF** (link para compartir): con CAE, el neto y el IVA por alícuota salen de `FacturaElectronicaIva`, lo mismo que se informó; sin CAE se calculan desde los renglones con la regla del ticket (`discriminacionIva.ts`). No se crean links nuevos para una factura o nota sin autorizar (estados distintos de `Sí` y `No aplica`).
 - **Límites**: 30 pedidos a ARCA por minuto por comercio (`arcaComercio`); crear lotes de reproceso, 5 cada 5 minutos (`arcaLoteComercio`).
-- **Dashboard**: tarjetas con los comprobantes de la sucursal activa de los últimos 5 días contados por estado visible, y el "Estado" de la configuración (`/api/dashboard/arca`). Hace falta `facturacion:get` o `comprobantes:get`.
+- **Dashboard**: tarjetas con los comprobantes de la sucursal activa contados por estado visible, sin límite de días, y el "Estado" de la configuración (`/api/dashboard/arca`). Hace falta `facturacion:get` o `comprobantes:get`.
 
 ## 5. Integridad y concurrencia fiscal (SPEC-FISC-003)
 
@@ -156,6 +156,13 @@ El reproceso masivo (`POST /api/facturacion/electronica/bulk-reprocesar`) ya no 
 - **Cancelar** (`PATCH` con `{ "accion": "cancelar" }`): solo afecta los ítems todavía `PENDIENTE`; lo que ya se está procesando o tiene resultado sigue su curso.
 - **Pantalla:** el modal de emisión masiva de Caja actual muestra el progreso (se consulta cada 2 segundos) y permite cancelar. Una fecha fuera de ±5 días de hoy se corrige con un lote de un solo comprobante y un modal de fecha.
 
+**Desde SPEC-FISC-004:**
+
+- **Pre-resumen** (`POST …/lotes/previa`): cuenta elegibles y excluidos con la misma función que crea el lote (`seleccionarParaLote()`), sin escribir. Admite todos los del filtro, hasta 500.
+- **Fuera de plazo:** una factura en `No` con más de 5 días (`DIAS_PLAZO_ARCA`) queda excluida salvo que se elija una fecha nueva.
+- **Verificación masiva** (`VERIFICACION_MASIVA`): solo consulta ARCA. La factura no cambia; cada ítem queda `VERIFICADO` con su `ResultadoVerificacion` (`VIGENTE`, `AUTORIZADO_EN_ARCA_COINCIDE`, no figura…). Un error de consulta queda `OMITIDO`.
+- **Eventos con lote:** `EventoIntentoFiscal.LoteId` evita repetir en la actividad individual lo que hizo un lote.
+
 ### 5.7 Históricos y datos anteriores
 
 La migración `20261211120000_fisc003_serie_fiscal` clasificó lo existente sin inventar nada:
@@ -169,7 +176,7 @@ La migración `20261211120000_fisc003_serie_fiscal` clasificó lo existente sin 
 
 ### 5.8 Corregir un rechazado
 
-`PATCH /api/comprobantes` (`comprobantes:set` y acceso a la sucursal del comprobante) cambia fecha o tipo (Factura A/B/C) solo si el estado es `Rechazada`, `No` por error de prevalidación o `No` sin solicitar. En una sola transacción deja la factura en "sin solicitar" y le limpia número, CAE, resultado e identidad del intento viejo; **el intento anterior queda en el historial** y se registra una constancia con el usuario y el cambio. En cualquier otro estado responde 409. Un comprobante sin factura electrónica sigue respondiendo 400.
+`PATCH /api/comprobantes` (`comprobantes:set` y acceso a la sucursal del comprobante) cambia fecha o tipo (Factura A/B/C) solo si el estado es `Rechazada`, `No` por error de prevalidación o `No` sin solicitar. En una sola transacción deja la factura en "sin solicitar" y le limpia número, CAE, resultado e identidad del intento viejo; **el intento anterior queda en el historial** y se registra una constancia con el usuario y el cambio. En cualquier otro estado responde 409. Una factura en `No` **sin registro de ARCA** también se puede corregir (SPEC-FISC-004); como no hay intento donde anotarlo, ese cambio no deja constancia en el historial. Un presupuesto o remito responde 400.
 
 ### 5.9 Limitaciones conocidas
 
@@ -221,6 +228,11 @@ Detalle completo, con códigos de respuesta, en [API.md](../API.md#ventas-compro
 | `/api/facturacion/lotes/[id]` | GET · PATCH | `comprobantes:get` · `comprobantes:set` | Progreso del lote / cancelarlo |
 | `/api/facturacion/lotes/[id]/continuar` | POST | Interna, `CRON_SECRET` | Siguiente tramo del lote |
 | `/api/cron/lotes-fiscales` | GET | Cron | Retomar lotes frenados |
+| `/api/comprobantes` · `/api/comprobantes/resumen` | GET | `comprobantes:get` | Listado general y contadores por estado |
+| `/api/facturacion/actividad` | GET | `comprobantes:get` | Acciones individuales recientes |
+| `/api/facturacion/lotes` | GET | `comprobantes:get` | Lotes del comercio |
+| `/api/facturacion/lotes/previa` | POST | `comprobantes:get` / `comprobantes:set` | Pre-resumen, sin escribir |
+| `/api/facturacion/lotes/verificar` | POST | `comprobantes:get` | Lote de solo consulta |
 | `/api/dashboard/arca` | GET | `facturacion:get` o `comprobantes:get` | Estado de ARCA y conteo por estado visible |
 | `/api/configuracion/fiscal` | GET · PUT | `configuracion:get` / `configuracion:set` | Datos fiscales e interruptor |
 | `/api/configuracion/fiscal/certificados` | POST · DELETE | `configuracion:set` | Certificado y clave |
@@ -231,7 +243,9 @@ Detalle completo, con códigos de respuesta, en [API.md](../API.md#ventas-compro
 
 - **Caja actual** (`CajaActual.tsx`): chip con los 8 estados y acciones por estado y permiso (Autorizar, Verificar en ARCA, Recuperar, `accionesFiscales.ts`); emisión masiva con progreso del lote.
 - **Detalle del comprobante:** estado fiscal, sección "Historial fiscal" (intentos y eventos, sin secretos) y, para supervisión, "Resolver inconsistencia" con motivo y descarga de la exportación para soporte.
-- **Dashboard › Comprobantes ARCA:** conteo por estado visible de la sucursal activa (5 días).
+- **Ventas › Comprobantes** (`/comprobantes`, permiso `comprobantes:page`; SPEC-FISC-004): listado de todas las sucursales del usuario con filtros en la dirección, contadores por estado, acciones por fila y sobre la selección con pre-resumen (`PrevioLoteModal`). Sin ARCA no muestra nada fiscal. El detalle `/comprobantes/[id]` sigue abierto para quien llega desde Ventas, Caja o Clientes.
+- **Actividad fiscal** (`?vista=actividad`): lotes con su desglose, que siguen ahí al recargar (`&lote=`), y acciones individuales recientes.
+- **Dashboard › Comprobantes:** contadores por estado de la sucursal activa, sin límite de días, con enlace al listado filtrado. `No` es neutral; se destacan `Rechazada`, `Por verificar` e `Inconsistente` cuando hay.
 - **Roles:** los tres módulos nuevos, con su ayuda, en el formulario del rol.
 - **Venta, cobro, NC y ND:** el aviso depende del estado real (`avisoFiscal.ts`).
 

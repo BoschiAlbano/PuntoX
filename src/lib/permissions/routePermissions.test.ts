@@ -188,3 +188,12 @@ describe("vínculos comerciales (PROV-003 T03)", () => {
     expect(tienePermisoParaRuta(["sucursales:page"], "/sucursales/transferencias")).toBe(false);
   });
 });
+
+describe("Comprobantes (SPEC-FISC-004)", () => {
+  it("el listado pide comprobantes:page; el detalle sigue abierto para quien llega de otra pantalla", () => {
+    expect(tienePermisoParaRuta(["ventas:page", "comprobantes:get"], "/comprobantes")).toBe(false);
+    expect(tienePermisoParaRuta(["comprobantes:page"], "/comprobantes")).toBe(true);
+    expect(tienePermisoParaRuta(["comprobantes:page"], "/comprobantes?estado=no")).toBe(true);
+    expect(tienePermisoParaRuta([], "/comprobantes/125")).toBe(true);
+  });
+});

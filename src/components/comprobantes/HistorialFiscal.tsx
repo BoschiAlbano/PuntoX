@@ -21,6 +21,8 @@ export interface EventoFiscal {
   mensaje: string | null;
   evidencia: unknown;
   usuarioId: number | null;
+  /** Nombre de quien actuó; `null` si fue un proceso automático. */
+  usuario?: string | null;
   creadoEn: string;
 }
 
@@ -43,6 +45,8 @@ export interface IntentoFiscal {
   evidencia: unknown;
   motivo: string | null;
   usuarioId: number | null;
+  /** Nombre de quien actuó; `null` si fue un proceso automático. */
+  usuario?: string | null;
   procesoOrigen: string;
   loteId: number | null;
   creadoEn: string;
@@ -82,6 +86,10 @@ const TIPO_EVENTO: Record<string, string> = {
 
 /** Estados en los que tiene sentido consultar a ARCA desde acá. */
 const ESTADOS_VERIFICABLES: EstadoVisibleFiscal[] = ["Por verificar", "Inconsistente"];
+
+/** Quién hizo la acción. Si el usuario se borró no queda su id: se ve como automático. */
+const quienActuo = (r: { usuarioId: number | null; usuario?: string | null }) =>
+  r.usuario ?? (r.usuarioId != null ? `Usuario #${r.usuarioId}` : "Proceso automático");
 
 const formatFecha = (iso: string) =>
   new Date(iso).toLocaleString("es-AR", {
@@ -152,7 +160,7 @@ function FilaIntento({ intento }: { intento: IntentoFiscal }) {
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-        {intento.usuarioId != null && <span>Usuario #{intento.usuarioId}</span>}
+        <span>{quienActuo(intento)}</span>
         {intento.puntoVenta != null && numero && (
           <span>
             Comprobante {String(intento.puntoVenta).padStart(4, "0")}-{numero}
@@ -191,7 +199,7 @@ function FilaIntento({ intento }: { intento: IntentoFiscal }) {
                     </span>
                     {e.resultado && <span>({e.resultado})</span>}
                     <span className="text-slate-400">{formatFecha(e.creadoEn)}</span>
-                    {e.usuarioId != null && <span>Usuario #{e.usuarioId}</span>}
+                    <span>{quienActuo(e)}</span>
                   </div>
                   {e.mensaje && <p className="leading-relaxed">{e.mensaje}</p>}
                   <Evidencia valor={e.evidencia} />

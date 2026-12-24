@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { GET } from "./route";
 import prisma from "@/DB/prisma";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import { avisarFactura } from "@/lib/pedidos/facturarPedido";
 import {
@@ -30,6 +31,8 @@ vi.mock("@/lib/pedidos/vencimiento", () => ({
   seleccionarPorVencerHoy: vi.fn(),
   seleccionarVencidas: vi.fn(),
 }));
+
+vi.mock("@/lib/services/facturacion.service", () => ({ isFacturacionElectronicaHabilitada: vi.fn() }));
 
 const llamar = (headers: Record<string, string> = {}) =>
   GET(
@@ -185,6 +188,21 @@ describe("GET /api/cron/reservas-pedidos", () => {
       autorizado: true,
     });
     expect(avisarFactura).toHaveBeenCalledWith(prisma, expect.objectContaining({ pedidoId: 4n }));
+  });
+
+  it.each([
+    [true, 0],
+    [false, 2],
+  ])("facturas sin registro de ARCA, proveedor que usa ARCA: %s → %i avisos", async (usaArca, avisos) => {
+    dbMock.pedidoB2B.findMany.mockResolvedValue([pedidoFacturado(1, null), pedidoFacturado(2, null)]);
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(usaArca);
+    vi.mocked(avisarFactura).mockResolvedValue({ avisado: true, token: "t", tiendaNotificada: true });
+
+    const data = await (await llamar(conToken)).json();
+
+    expect(data).toMatchObject({ avisosFactura: avisos, errores: 0 });
+    // Una sola consulta por proveedor, no una por pedido
+    expect(isFacturacionElectronicaHabilitada).toHaveBeenCalledTimes(1);
   });
 
   it("un aviso de factura ya hecho por otra corrida no se cuenta", async () => {

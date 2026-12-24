@@ -18,6 +18,8 @@ import * as certificados from "./configuracion/fiscal/certificados/route";
 import * as puntosVenta from "./configuracion/fiscal/puntos-venta/route";
 import * as arcaVerificar from "./configuracion/fiscal/arca/verificar/route";
 import * as comprobantes from "./comprobantes/route";
+import * as resumenComprobantes from "./comprobantes/resumen/route";
+import * as actividadFiscal from "./facturacion/actividad/route";
 import * as dashboardArca from "./dashboard/arca/route";
 import * as enlaceComprobante from "./comprobantes/enlace/route";
 import * as devolucion from "./comprobantes/devolucion/route";
@@ -29,6 +31,9 @@ import * as resolverFiscal from "./facturacion/electronica/[id]/resolver/route";
 import * as intentosFiscal from "./facturacion/electronica/[id]/intentos/route";
 import * as bulkReprocesar from "./facturacion/electronica/bulk-reprocesar/route";
 import * as lotesFiscales from "./facturacion/lotes/[id]/route";
+import * as listaLotes from "./facturacion/lotes/route";
+import * as previaLote from "./facturacion/lotes/previa/route";
+import * as verificarLote from "./facturacion/lotes/verificar/route";
 import * as onboarding from "./onboarding/complete/route";
 import * as plataformasPago from "./plataformas-pago/route";
 import * as tarjetas from "./tarjetas/route";
@@ -112,8 +117,14 @@ const casos: [string, Handler, string, string][] = [
   ["GET verificar ARCA", arcaVerificar.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   // FISC-003 T10: corregir fecha/tipo pasa de ventas:set a comprobantes:set (además se valida la sucursal del comprobante)
   ["PATCH comprobante rechazado", comprobantes.PATCH, "PATCH", SET_PERMISSIONS.COMPROBANTES],
-  // El detalle sigue con ventas:get (FIS-D09); el acceso a la sucursal del comprobante se relee en la ruta
-  ["GET detalle del comprobante", comprobantes.GET, "GET", GET_PERMISSIONS.VENTAS],
+  // SPEC-FISC-004: sin id es el listado. El detalle acepta ventas:get O comprobantes:get (route.listado.test.ts)
+  ["GET listado de comprobantes", comprobantes.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
+  ["GET contadores de comprobantes", resumenComprobantes.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
+  ["GET lotes fiscales", listaLotes.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
+  // Con accion "autorizar" pide además comprobantes:set (previa/route.test.ts)
+  ["POST pre-resumen de un lote", previaLote.POST, "POST", GET_PERMISSIONS.COMPROBANTES],
+  ["POST verificación masiva", verificarLote.POST, "POST", GET_PERMISSIONS.COMPROBANTES],
+  ["GET actividad fiscal individual", actividadFiscal.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
   ["GET link del comprobante", enlaceComprobante.GET, "GET", GET_PERMISSIONS.VENTAS],
   ["POST link del comprobante", enlaceComprobante.POST, "POST", SET_PERMISSIONS.VENTAS],
   ["DELETE link del comprobante", enlaceComprobante.DELETE, "DELETE", SET_PERMISSIONS.VENTAS],

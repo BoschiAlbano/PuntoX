@@ -193,6 +193,7 @@ describe("calcularProgreso", () => {
       autorizados: 1,
       rechazados: 1,
       porVerificar: 1,
+      verificados: 0,
       omitidos: 2,
       cancelados: 1,
       pendientes: 2,
@@ -299,6 +300,10 @@ describe("resultadoDeItem", () => {
 // ---------------------------------------------------------------------------
 
 describe("crearLote", () => {
+  // Los comprobantes de prueba son del 2/12: dentro del plazo de ARCA (SPEC-FISC-004 PD12)
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-04T15:00:00Z") }));
+  afterEach(() => void vi.useRealTimers());
+
   const base = { tenantId: 1n, usuarioId: 7n };
   const itemsCreados = () => tx.loteAutorizacionFiscalItem.createMany.mock.calls[0][0].data;
 

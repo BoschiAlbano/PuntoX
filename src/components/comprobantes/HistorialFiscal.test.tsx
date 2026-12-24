@@ -94,6 +94,21 @@ describe("HistorialFiscal", () => {
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1));
   });
 
+  it("dice quién actuó: nombre, id si no llega el nombre, o proceso automático", async () => {
+    renderHistorial(
+      ok(
+        respuesta("Por verificar", [
+          intento({ usuario: "ana.caja" }),
+          intento({ id: 2, intentoNumero: 2, usuarioId: 8 }),
+          intento({ id: 3, intentoNumero: 3, usuarioId: null, usuario: null }),
+        ]),
+      ),
+    );
+    expect(await screen.findByText("ana.caja")).toBeInTheDocument();
+    expect(screen.getByText("Usuario #8")).toBeInTheDocument();
+    expect(screen.getByText("Proceso automático")).toBeInTheDocument();
+  });
+
   it("lista los intentos con número, acción, estado, fecha, usuario y mensaje", async () => {
     renderHistorial(
       ok(

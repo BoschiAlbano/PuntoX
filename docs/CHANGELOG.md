@@ -8,6 +8,30 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Gestión general de comprobantes (24/12/2026)
+Spec [SPEC-FISC-004](../Specs/gestion-general-comprobantes/spec.md) (v1.2.2; plan y tareas aprobados el 24/12/2026).
+- **Qué cambia para el usuario:**
+  - **Ventas › Comprobantes:** todos los comprobantes de las sucursales del usuario, también los de cajas cerradas, con búsqueda, filtros y contadores por estado. Los filtros quedan en la dirección.
+  - **Autorizar o verificar varios a la vez,** hasta 500. Antes de confirmar se ve cuántos entran, cuáles no y por qué. Una factura de más de 5 días pide una fecha nueva.
+  - **Actividad fiscal:** los lotes siguen ahí al recargar, con cada resultado por separado, y las últimas acciones individuales con quién las hizo.
+  - **Ticket:** una factura o nota sin CAE dice "DOCUMENTO NO VÁLIDO COMO FACTURA", también en un comercio sin ARCA.
+  - **Compartir:** no se crean links nuevos de una factura sin autorizar. Los que ya existían siguen abriendo.
+  - **Dashboard:** los contadores ya no se cortan a los 5 días y llevan al listado filtrado. Reemplazan a "Pendientes" y "Rechazadas".
+  - **Caja Actual** enlaza a los comprobantes de esa caja.
+  - En un comercio sin ARCA no aparece nada fiscal en el listado.
+  - **Permiso:** la pantalla pide `comprobantes:page`. El administrador ya lo tiene; a los demás roles hay que dárselo.
+- **Qué cambia por dentro:**
+  - Migración `20261224150000_gestion_comprobantes`, de solo agregado. Aplicada **solo en la base de prueba**, con autorización de Albano.
+  - Los 8 estados se calculan también en la base (`src/lib/facturacion/estadoVisibleDb.ts`): el listado, sus contadores y el Dashboard cuentan igual. Una solicitud abandonada figura `Por verificar`.
+  - Rutas nuevas: `GET /api/comprobantes` sin `id`, `/api/comprobantes/resumen`, `/api/facturacion/actividad` y `/api/facturacion/lotes` con `previa` y `verificar` ([API.md](API.md)). `/api/dashboard/arca` ya no devuelve `dias`.
+  - No se tocaron el coordinador de series, la recuperación ni la emisión.
+- **Pruebas:**
+  - Unitarios: 10584 pasaron, 170 salteados, 0 fallaron.
+  - Concurrencia fiscal contra PostgreSQL, con autorización de Albano: 41 de 41. Después se ajustó un resultado de la verificación masiva y se repitió ese caso.
+  - E2E: suite completa con 268 en verde, 1 salteado (5.10) y 1 fallo (59,8 min): el 8.32 leía tarde una respuesta. Corregido el test, la fase 8 completa pasó 26/26.
+  - El inicio de sesión de las pruebas fallaba si el clic llegaba antes de que la página se activara; ahora reintenta solo en ese caso.
+  - Revisión visual en computadora y teléfono; las vistas fiscales, con respuestas simuladas.
+
 ### Medios, tarjetas y plataformas de pago (24/12/2026)
 Spec [SPEC-PAGO-001](../Specs/gestion-medios-pago/spec.md) (v0.4.2; plan y tareas aprobados el 23/12/2026).
 - **Qué cambia para el usuario:**

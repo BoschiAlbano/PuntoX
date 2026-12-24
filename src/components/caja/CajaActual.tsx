@@ -57,12 +57,14 @@ import { parseArcaObservations } from "@/lib/constants/arca-errors";
 import { ReporteCajaImprimible } from "./ReporteCajaImprimible";
 import { useReactToPrint } from "react-to-print";
 import { ETIQUETA_SIN_AUTOR_CIERRE } from "@/lib/caja/presentacionCierre";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { usePlanFeatures } from "@/hooks/usePlanFeatures";
 import { useUserStore } from "@/store/useUserStore";
+import { mensajeDeErrorApi, useAccionFiscal } from "@/hooks/useAccionFiscal";
 import { modalMotionProps } from "@/lib/motionConfig";
 import EstadoFiscalChip from "@/components/comprobantes/EstadoFiscalChip";
 import LoteFiscalProgreso, {
@@ -71,12 +73,9 @@ import LoteFiscalProgreso, {
 } from "@/components/caja/LoteFiscalProgreso";
 import {
   accionesFiscalesDe,
-  esSerieAguardandoVerificacion,
   estadoVisibleDeMovimiento,
   permisosFiscalesDe,
-  type AccionFiscalCaja,
 } from "@/lib/facturacion/accionesFiscales";
-import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
 
 /** Comprobantes que pasan por ARCA (facturas y notas). El resto es `No aplica`. */
 const TIPOS_AFIP: number[] = [
@@ -86,12 +85,6 @@ const TIPOS_AFIP: number[] = [
   TIPO_COMPROBANTE_VENTA.NOTA_CREDITO,
   TIPO_COMPROBANTE_VENTA.NOTA_DEBITO,
 ];
-
-/** Saca el mensaje de un error de la API (`{ error: "..." }` o `{ error: { message } }`). */
-function mensajeDeErrorApi(body: any, porDefecto: string): string {
-  const e = body?.error;
-  return (typeof e === "string" ? e : e?.message) || porDefecto;
-}
 
 const movimientosColumns: Column[] = [
   { uid: "fecha", name: "Fecha", sortable: false },
@@ -216,11 +209,9 @@ export default function CajaActual({
   const [isReprocesando, setIsReprocesando] = useState(false);
   // Lote de autorización en curso (el progreso se muestra en la pantalla, no en el modal)
   const [lote, setLote] = useState<{ id: number; creado: LoteFiscalCreado } | null>(null);
-  // Acción fiscal individual en curso ("<comprobanteId>:<accion>"), para no duplicarla
-  const [accionEnCurso, setAccionEnCurso] = useState<string | null>(null);
 
   // Permisos de comprobantes: ADMINISTRADOR y SUPERADMIN todo; el resto por permiso
-  const { isAdministrador, isSuperAdmin, permissions } = useUserStore();
+  const { isAdministrador, isSuperAdmin, permissions, canAccessRoute } = useUserStore();
   const permisosFiscales = useMemo(
     () => permisosFiscalesDe({ isAdministrador, isSuperAdmin, permissions }),
     [isAdministrador, isSuperAdmin, permissions],
@@ -355,111 +346,7 @@ export default function CajaActual({
     router.refresh();
   }, [refetch, queryClient, router]);
 
-  /** Toast del resultado de una acción individual, con el mensaje del servidor. */
-  const avisarResultadoAccion = (
-    accion: AccionFiscalCaja,
-    ok: boolean,
-    data: any,
-  ) => {
-    if (accion === "verificar") {
-      if (!ok) {
-        addToast({
-          title: "No se pudo verificar en ARCA",
-          description: mensajeDeErrorApi(data, "Error al verificar en ARCA"),
-          color: "danger",
-        });
-        return;
-      }
-      addToast({
-        title: "Verificación en ARCA",
-        description: data?.mensaje,
-        color:
-          data?.estadoObservado === "AUTORIZADO_EN_ARCA_COINCIDE"
-            ? "success"
-            : "warning",
-        timeout: 10000,
-      });
-      return;
-    }
-
-    if (accion === "recuperar") {
-      if (!ok) {
-        addToast({
-          title: "No se pudo recuperar la autorización",
-          description: mensajeDeErrorApi(data, "Error al recuperar la autorización"),
-          color: esSerieAguardandoVerificacion(mensajeDeErrorApi(data, "")) ? "warning" : "danger",
-        });
-        return;
-      }
-      const aviso = avisoFiscalDe({
-        estadoVisible: data?.estadoVisible,
-        mensaje: data?.mensaje,
-      });
-      addToast({
-        title: data?.success ? "Autorización recuperada" : "Recuperación en ARCA",
-        description: aviso?.mensaje ?? data?.mensaje,
-        color: data?.success ? "success" : (aviso?.tono ?? "warning"),
-        timeout: 10000,
-      });
-      return;
-    }
-
-    // Autorizar (reprocesar)
-    const aviso = avisoFiscalDe(data?.fiscal);
-    if (ok) {
-      addToast({
-        title: "Comprobante autorizado",
-        description: aviso?.mensaje ?? data?.message,
-        color: "success",
-      });
-      return;
-    }
-    const detalle = mensajeDeErrorApi(data, "Error al autorizar el comprobante");
-    const serieBloqueada = [detalle, aviso?.mensaje, data?.details].some((t) =>
-      esSerieAguardandoVerificacion(typeof t === "string" ? t : null),
-    );
-    addToast({
-      title: serieBloqueada
-        ? "Serie aguardando verificación"
-        : (aviso?.titulo ?? "No se pudo autorizar"),
-      description: serieBloqueada
-        ? "Hay un comprobante de esta serie por verificar en ARCA. Verificalo o recuperalo y después reintentá."
-        : (aviso?.mensaje ?? detalle),
-      color: aviso?.tono ?? "danger",
-      timeout: 12000,
-    });
-  };
-
-  /** Autorizar, Verificar o Recuperar un comprobante: una llamada a su ruta individual. */
-  const ejecutarAccionFiscal = async (
-    comprobanteId: number,
-    accion: AccionFiscalCaja,
-  ) => {
-    if (accionEnCurso) return;
-    const ruta: Record<AccionFiscalCaja, string> = {
-      autorizar: "reprocesar",
-      verificar: "verificar",
-      recuperar: "recuperar",
-    };
-    setAccionEnCurso(`${comprobanteId}:${accion}`);
-    try {
-      const res = await fetch(
-        `/api/facturacion/electronica/${comprobanteId}/${ruta[accion]}`,
-        { method: "POST" },
-      );
-      const data = await res.json().catch(() => ({}));
-      avisarResultadoAccion(accion, res.ok, data);
-      refrescarTrasAccionFiscal();
-    } catch (err: any) {
-      addToast({
-        title: "Error",
-        description: err?.message ?? "No se pudo completar la acción",
-        color: "danger",
-      });
-    } finally {
-      setAccionEnCurso(null);
-    }
-  };
+  const { accionEnCurso, ejecutar: ejecutarAccionFiscal } = useAccionFiscal(refrescarTrasAccionFiscal);
 
   /**
    * "Autorizar" de un comprobante. Con la fecha dentro del rango de ARCA se reprocesa
@@ -1094,11 +981,19 @@ export default function CajaActual({
         isLoading={isLoading}
       >
         {/* Movements Table Section */}
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-semibold flex items-center gap-2">
             <TrendingUp size={18} className="text-[#69b0c3]" />
             Movimientos
           </h2>
+          {cajaActual?.Id && canAccessRoute("/comprobantes") && (
+            <Link
+              href={`/comprobantes?cajaId=${cajaActual.Id}`}
+              className="rounded text-sm font-semibold text-[#0066FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0066FF]"
+            >
+              Ver todos los comprobantes de esta caja
+            </Link>
+          )}
         </div>
         <AvisoListaTruncada listaMovimientos={listaMovimientos} />
         {lote && (

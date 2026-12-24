@@ -891,7 +891,7 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
     await expect(modal).toHaveCount(0);
   });
 
-  test("12.5c tarjetas de ARCA (Pendientes, Rechazadas, Estado) coinciden con la API", async () => {
+  test("12.5c estado de ARCA y contadores fiscales coinciden con la API", async () => {
     // Antes eran fijas: 0, 0 y "OK"
     const arcaP = esperarApi(page, "/api/dashboard/arca");
     await page.goto("/dashboard");
@@ -902,12 +902,10 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       pendientes: number | null;
       rechazadas: number | null;
       porEstado: Record<string, number> | null;
-      dias: number;
     }>(arcaP);
 
     // FISC-003 (T10): el administrador tiene permiso (200 en `json`); la respuesta trae el
     // desglose por los 8 estados visibles solo si el comercio emite con ARCA
-    expect(arca.dias).toBe(5);
     const ESTADOS = [
       "Sí",
       "No",
@@ -931,9 +929,6 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
       expect(arca.rechazadas).toBeNull();
     }
 
-    const esperado = (n: number | null) => (n === null ? "—" : String(n));
-    await expect(valorStat(page, "Pendientes")).toHaveText(esperado(arca.pendientes));
-    await expect(valorStat(page, "Rechazadas")).toHaveText(esperado(arca.rechazadas));
     const estado: Record<string, string> = {
       activa: "Activa",
       "vence-pronto": `Vence en ${arca.diasParaVencer} d`,
@@ -943,14 +938,16 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
     };
     await expect(valorStat(page, "Estado")).toHaveText(estado[arca.estado]);
 
-    // Con facturación electrónica activa, "Pendientes" lleva a Caja
-    if (arca.pendientes !== null) {
-      await page
-        .getByRole("button", { name: "Ir a Caja para emitir las pendientes" })
-        .filter({ visible: true })
-        .first()
-        .click();
-      await expect(page).toHaveURL(/\/caja/, { timeout: 30_000 });
+    // Con facturación electrónica activa, cada contador lleva al listado filtrado; sin ella no hay
+    const contadores = page.getByRole("list", { name: "Comprobantes por estado fiscal" });
+    if (arca.porEstado) {
+      await expect(contadores.getByTestId("contador-fiscal-rechazada")).toContainText(
+        String(arca.porEstado["Rechazada"]),
+      );
+      await contadores.getByTestId("contador-fiscal-rechazada").getByRole("link").click();
+      await expect(page).toHaveURL(/\/comprobantes\?estado=rechazada/, { timeout: 30_000 });
+    } else {
+      await expect(contadores).toHaveCount(0);
     }
   });
 });

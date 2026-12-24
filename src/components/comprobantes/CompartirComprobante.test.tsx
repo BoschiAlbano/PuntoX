@@ -126,6 +126,25 @@ describe("CompartirComprobante", () => {
       expect(screen.getByRole("button", { name: "Compartir" })).toBeInTheDocument();
     });
 
+    it("factura en No sin link: no aparece", async () => {
+      const api = simularApi();
+      renderBoton({ facturaElectronica: null, estadoVisible: "No" });
+      await waitFor(() => expect(llamadas(api, "GET")).toHaveLength(1));
+      expect(screen.queryByRole("button", { name: "Compartir" })).not.toBeInTheDocument();
+    });
+
+    it("factura en No con un link anterior: aparece, para poder anularlo", async () => {
+      simularApi({ enlace: { token: TOKEN, ruta: RUTA } });
+      renderBoton({ facturaElectronica: null, estadoVisible: "No" });
+      expect(await screen.findByRole("button", { name: "Compartir" })).toBeInTheDocument();
+    });
+
+    it("factura en No aplica: aparece", () => {
+      simularApi();
+      renderBoton({ facturaElectronica: null, estadoVisible: "No aplica" });
+      expect(screen.getByRole("button", { name: "Compartir" })).toBeInTheDocument();
+    });
+
     it("factura sin registro de ARCA (comercio sin ARCA): aparece", () => {
       simularApi();
       renderBoton({ facturaElectronica: null });

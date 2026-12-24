@@ -27,7 +27,7 @@ Estas specs pertenecen al núcleo general de PuntoX y se enlazan aquí sólo par
 | [SPEC-CAJA-002 v1.4.2](caja-por-usuario/spec.md) · n.º 27 | ✅ Aprobada (10/12/2026) y 🟢 implementada en DEV (11/12/2026) | Depende de CAJA-001; gate FISC-003 cumplido (14/12/2026, regla de proceso): `POR_USUARIO` puede usarse con clientes |
 | [SPEC-PAGO-001 v0.4.2](../gestion-medios-pago/spec.md) | ✅ Aprobada (10/12/2026); plan y tareas aprobados (23/12/2026); 🟢 implementada y cerrada (24/12/2026) | Integración con Caja, Venta/Compra, CTA, Fiscalidad y Analytics; SEC-TARJETA-01 es backlog de Seguridad independiente |
 | [SPEC-FISC-003 v1.3.0](../integridad-concurrencia-fiscal/spec.md) | ✅ Aprobada (10/12/2026). 🟢 Implementada y ✅ cerrada (11–14/12/2026; E2E completa en verde) | Depende de COR/VENT/COMP; **gate fiscal productivo para COMPARTIDA/POR_USUARIO cumplido** (regla de proceso, sin flags) |
-| [SPEC-FISC-004 v1.2.1](../gestion-general-comprobantes/spec.md) | ✅ Aprobada (10/12/2026); sin plan/task ni implementación | Depende de FISC-003; no bloquea Caja |
+| [SPEC-FISC-004 v1.2.2](../gestion-general-comprobantes/spec.md) | ✅ Aprobada (10/12/2026); 🟢 implementada y cerrada (24/12/2026) | Depende de FISC-003; no bloquea Caja |
 | [SPEC-FISC-005 v1.2.1](../politicas-autorizacion-fiscal/spec.md) | ✅ Aprobada (10/12/2026); `V1..V4` pendientes de validación contable; sin plan/task ni implementación | Depende de FISC-003/004 y VENT; no bloquea Caja |
 
 Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. Cada spec tiene su carpeta con `spec.md`; el `plan.md` y el `task.md` se escriben al empezar a implementarla.

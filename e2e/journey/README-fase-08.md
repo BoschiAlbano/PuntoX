@@ -120,6 +120,8 @@ pnpm test:e2e -- e2e/journey/07-ventas.spec.ts --project=chromium
 - **Tests pasando:** 10 / 10 (Chromium, 14/12/2026, con SPEC-FISC-003 y SPEC-CTA-001 integradas). 8.21 a 8.23 corren después de 5.12 y con la caja abierta. En la suite completa del cierre de SPEC-CTA-001 falló por tiempo de carga el "Corrige a" de la ND (más de 5 s, ninguna pantalla de esta spec) y, repetida la fase completa junto con la 7, pasó 36 / 36.
 - 🐞 **Bug real encontrado por 8.22 y 8.23:** el selector "Aplicar a la factura" mostraba la fecha de la factura en UTC (una venta de las 22 h figuraba al día siguiente). Corregido con `formatDiaComprobante` (hora Argentina) y su test.
 
+Comprobantes (SPEC-FISC-004, 24/12/2026): 8.15 comprueba la leyenda del ticket sin CAE y el **8.38** encuentra la factura en `/comprobantes` por cliente y forma de pago.
+
 Notas: usa "Producto E2E" ($1500) y crea "Producto E2E Dos" ($500); suma 10
 de stock a cada uno. La venta exige pago exacto: 8.13 verifica que un pago
 mayor al total no deja confirmar. No depende de la Fase 5 salvo porque

@@ -22,6 +22,8 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 | **14** — Portal de proveedores  | [README-fase-14.md](README-fase-14.md) | `13-portal-proveedores.spec.ts` | 55 (con su preparación y limpieza) | ✅ Completada (55/55 en dos corridas el 22/12/2026; SPEC-PROV-003 a SPEC-PROV-009) |
 
+**Corrida de cierre de SPEC-FISC-004** (24/12/2026, Chromium, un worker, 59,8 min, base por el puerto 5432): **270 tests; 268 pasaron, 1 salteado (5.10) y 1 falló**. El 8.32 leía tarde una respuesta; corregido el test, la fase 8 completa pasó 26/26.
+
 **Corrida de cierre de la Etapa A de SPEC-VENT-002** (22/12/2026, Chromium, un worker, 56,2 min, base por el puerto 5432): **244 tests; 243 pasaron, 1 salteado (5.10) y 0 fallaron**.
 
 **Corrida de cierre de SPEC-PROV-009** (22/12/2026, Chromium, un worker, 1,1 h, con la base de prueba lenta: ~300 ms por consulta): **240 tests; 143 pasaron, 12 fallaron y 85 no corrieron** por la serie. La fase 14 pasó 55/55 y también las fases 1 a 3 y 13; los 12 fallos, en las fases 4 a 12, fueron todos por tiempo (inicios de sesión de más de 25 s, pantallas que no cargaron a tiempo, la caja sin abrir en cadena). Repetidas las fases 4 a 12: 92 pasaron, 5 fallaron y 24 no corrieron, en otros tests y otra vez por tiempo. Albano dio la spec por cerrada con estos resultados. Los conteos por fase de esta tabla, salvo la 14, son de antes de las specs 9 a 12 y de SPEC-COMP-003: el total era de **240 tests**.

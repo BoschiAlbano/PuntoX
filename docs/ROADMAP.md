@@ -119,12 +119,12 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Listado "Mis proveedores":** lee el perfil de cada proveedor por fila (N+1 acotado por la página) y filtra en el navegador (hasta 100 vínculos); si una tienda tiene muchos, pasar el filtro a la API.
   - **Sin E2E de "Crear cliente nuevo" al aprobar ni de los datos faltantes** (D8, D13): los cubren los tests de componente y de ruta.
 - [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
-- [ ] **SPEC-FISC-004/005 — núcleo fiscal transversal:** aprobadas por Albano el 10/12/2026, sin planes/tareas/código; no bloquean Caja. Dependen de FISC-003, ya implementada (14/12/2026). `V1..V4` de FISC-005 siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
-- [ ] **Lo que SPEC-FISC-003 dejó para SPEC-FISC-004** ([spec](../Specs/gestion-general-comprobantes/spec.md)):
-  - listado general `/comprobantes` con filtros y la vista "Actividad fiscal" (hoy el estado se ve en Caja actual y en el detalle);
-  - mostrar el **nombre** del usuario en el historial fiscal (hoy dice "Usuario #id");
-  - corregir fecha o tipo (`PATCH /api/comprobantes`) de un comprobante **sin** factura electrónica: hoy responde 400;
-  - que el tablero ARCA distinga un lease vencido: una solicitud `SOLICITANDO` con el lease vencido se cuenta como `Procesando` en vez de `Por verificar`.
+- [x] ~~**SPEC-FISC-004 — Gestión general de comprobantes**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
+- [ ] **SPEC-FISC-005 — Políticas de autorización fiscal:** aprobada por Albano el 10/12/2026, sin plan, tareas ni código. `V1..V4` siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
+- [ ] **Retoques de SPEC-FISC-004** ([CHANGELOG](CHANGELOG.md), [módulo](modules/facturacion-afip.md)):
+  - corregir fecha o tipo de una factura en `No` **sin registro de ARCA** no deja constancia en el historial: no hay intento donde anotarla;
+  - las vistas fiscales se revisaron con respuestas simuladas, porque el comercio E2E no usa ARCA: mirarlas con un comercio real en homologación;
+  - "Comprobantes" no está en el buscador global (Ctrl+K), que no filtra las pantallas por permiso.
 - [ ] **Limitaciones técnicas de SPEC-FISC-003** ([detalle](modules/facturacion-afip.md#59-limitaciones-conocidas)):
   - el cliente WSFEv1 depende de clases internas de `@arcasdk/core` 1.3.1 (versión fija): revisarlo al actualizar el SDK;
   - el SDK guarda el ticket de WSAA dentro de `node_modules` (sin `ticketStorage`): confirmar en el entorno de despliegue y, si es de solo lectura, pasar un almacenamiento propio;
