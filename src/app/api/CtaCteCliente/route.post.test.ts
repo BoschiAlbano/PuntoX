@@ -634,6 +634,7 @@ describe("CtaCteCliente: contrato de caja CAJA-001 T09 (cobro de cuenta corrient
     function crearTxServicio() {
       return {
         comprobante: { create: vi.fn().mockResolvedValue({ Id: 300n }) },
+        configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
         formaPago: { create: vi.fn().mockResolvedValue({ Id: 901n }) },
         formaPago_CtaCte: { create: vi.fn() },
         formaPago_Tarjeta: { create: vi.fn() },
@@ -1154,6 +1155,7 @@ describe("registrarPagoCuentaCorriente real — factura elegida y espera (SPEC-C
   function crearTxServicio() {
     return {
       comprobante: { create: vi.fn().mockResolvedValue({ Id: 300n }) },
+      configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
       formaPago: { create: vi.fn().mockResolvedValue({ Id: 901n }) },
       movimiento: { create: vi.fn().mockResolvedValue({ Id: 700n }) },
       movimiento_CuentaCorriente: { create: vi.fn().mockResolvedValue({ Id: 700n }) },

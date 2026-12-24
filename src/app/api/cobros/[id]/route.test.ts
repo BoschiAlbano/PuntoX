@@ -59,6 +59,7 @@ vi.mock("@/DB/prisma", () => {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     comprobante: { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
     formaPago_CtaCte: { create: vi.fn() },
     movimiento: { create: vi.fn() },
@@ -143,6 +144,7 @@ function armarTx(count = 1) {
   return {
     comprobante_Factura: { update: vi.fn(), updateMany: vi.fn(async () => ({ count })) },
     comprobante: { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn(async () => ({ Id: BigInt(900) })) },
     formaPago_CtaCte: { create: vi.fn() },
     movimiento: { create: vi.fn() },
@@ -833,7 +835,7 @@ describe("POST /api/cobros/[id]", () => {
       const res = await cobrar({
         formasPago: [
           { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
-          { tipoPago: TIPO_PAGO.TARJETA, monto: 600 },
+          { tipoPago: TIPO_PAGO.TARJETA, monto: 600, tipoTarjeta: "CREDITO" },
         ],
       });
       const data = await res.json();
@@ -1520,7 +1522,7 @@ describe("POST /api/cobros/[id]: estado comercial vs fiscal, cuenta corriente, s
       const tx = armarTx();
       usarTx(tx);
 
-      const res = await cobrar({ formasPago: [{ tipoPago, monto: 1000 }] });
+      const res = await cobrar({ formasPago: [{ tipoPago, monto: 1000, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }] });
 
       expect(res.status).toBe(200);
       expect(tx.caja.updateMany).toHaveBeenCalledTimes(1);
@@ -1578,7 +1580,7 @@ describe("POST /api/cobros/[id]: matriz transversal de caja (CAJA-001 T10B)", ()
     await cobrar({
       formasPago: [
         { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
-        { tipoPago: TIPO_PAGO.TARJETA, monto: 400 },
+        { tipoPago: TIPO_PAGO.TARJETA, monto: 400, tipoTarjeta: "CREDITO" },
       ],
     });
 

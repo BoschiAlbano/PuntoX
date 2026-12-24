@@ -146,6 +146,7 @@ function crearTx() {
     articuloStock: { upsert: vi.fn() },
     articulo: { update: vi.fn() },
     precioLista: { updateMany: vi.fn(), update: vi.fn() },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: vi.fn() },
     caja: { updateMany: vi.fn(), count: vi.fn() },
     detalleCaja: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
@@ -501,7 +502,7 @@ describe("POST /api/compras — rechazos (no se abre la transacción)", () => {
         bodyOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 650 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 650, tipoTarjeta: "CREDITO" },
           ],
         }),
       ),
@@ -795,7 +796,7 @@ describe("POST /api/compras — transacción (camino feliz)", () => {
           bodyOk({
             formasPago: [
               { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
-              { tipoPago: TIPO_PAGO.TARJETA, monto: 400 },
+              { tipoPago: TIPO_PAGO.TARJETA, monto: 400, tipoTarjeta: "CREDITO" },
             ],
           }),
         ),
@@ -814,6 +815,7 @@ describe("POST /api/compras — transacción (camino feliz)", () => {
         data: {
           ComprobanteId: COMPROBANTE_ID,
           TipoPago: TIPO_PAGO.TARJETA,
+          TipoTarjeta: "CREDITO",
           Monto: 400,
           EstaEliminado: false,
           TenantId: TENANT_ID,
@@ -827,7 +829,7 @@ describe("POST /api/compras — transacción (camino feliz)", () => {
       [TIPO_PAGO.CHEQUE, "TotalSalidaCheque"],
       [TIPO_PAGO.TRANSFERENCIA, "TotalSalidaTransf"],
     ])("el medio de pago %i incrementa el campo %s de la caja", async (tipoPago, campo) => {
-      await POST(pedido(bodyOk({ formasPago: [{ tipoPago, monto: 1000 }] })));
+      await POST(pedido(bodyOk({ formasPago: [{ tipoPago, monto: 1000, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }] })));
       expect(tx.caja.updateMany).toHaveBeenCalledTimes(1);
       expect(tx.caja.updateMany).toHaveBeenCalledWith({
         where: { Id: CAJA_ID, TenantId: TENANT_ID, FechaCierre: null },
@@ -917,7 +919,7 @@ describe("POST /api/compras — transacción (camino feliz)", () => {
           bodyOk({
             formasPago: [
               { tipoPago: TIPO_PAGO.EFECTIVO, monto: 600 },
-              { tipoPago: TIPO_PAGO.TARJETA, monto: 400 },
+              { tipoPago: TIPO_PAGO.TARJETA, monto: 400, tipoTarjeta: "CREDITO" },
             ],
           }),
         ),

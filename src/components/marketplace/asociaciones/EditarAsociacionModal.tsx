@@ -3,7 +3,7 @@
 /**
  * Editar una asociación (SPEC-PROV-009, D13, R5): cambiar el artículo de la tienda (con el buscador
  * de artículos) o el factor (unidades de la tienda por cada unidad del proveedor, mayor que 0 y con
- * hasta 2 decimales). Los cambios valen para las próximas recepciones, no para las confirmadas.
+ * hasta 3 decimales). Los cambios valen para las próximas recepciones, no para las confirmadas.
  */
 import { useEffect, useState } from "react";
 import {
@@ -20,6 +20,7 @@ import { X } from "lucide-react";
 import { BuscadorArticulo, type ArticuloElegido } from "@/components/portal-proveedor/pedidos/BuscadorArticulo";
 import { useActualizarAsociacion, type AsociacionDto } from "@/hooks/useRecepcionTienda";
 import { modalMotionProps } from "@/lib/motionConfig";
+import { milesimas } from "@/lib/stock/cantidad";
 import { modalClassNames } from "../modalEstilos";
 
 interface Props {
@@ -32,8 +33,8 @@ interface Props {
 export function leerFactor(texto: string): number {
   const numero = Number(texto.trim().replace(",", "."));
   if (!Number.isFinite(numero) || numero <= 0) return NaN;
-  // Hasta 2 decimales (D4)
-  return Math.abs(Math.round(numero * 100) - numero * 100) < 1e-9 ? numero : NaN;
+  // Hasta 3 decimales (D4; SPEC-STOCK-002, D9)
+  return Math.abs(numero * 1000 - milesimas(numero)) <= 1e-6 ? numero : NaN;
 }
 
 export function EditarAsociacionModal({ asociacion, onClose }: Props) {
@@ -133,7 +134,7 @@ export function EditarAsociacionModal({ asociacion, onClose }: Props) {
                 onValueChange={setFactor}
                 variant="bordered"
                 isInvalid={factor !== "" && !factorValido}
-                errorMessage="Ingresá un número mayor a cero, con hasta 2 decimales"
+                errorMessage="Ingresá un número mayor a cero, con hasta 3 decimales"
               />
               <p className="text-xs text-slate-500">
                 Los cambios valen para las próximas recepciones; las que ya confirmaste no se tocan.

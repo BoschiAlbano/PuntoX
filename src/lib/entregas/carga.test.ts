@@ -1119,6 +1119,21 @@ describe("listarParaEntregar", () => {
     expect(r.data[1].montoACobrar).toBe(0);
   });
 
+  it("los bultos se suman a 3 decimales (SPEC-STOCK-002)", async () => {
+    const pedido = fila(1);
+    const [detalle] = pedido.Detalles;
+    const { db } = listado([
+      {
+        ...pedido,
+        Detalles: ["0.355", "0.1", "0.2"].map((CantidadFacturada) => ({ ...detalle, CantidadFacturada })),
+      },
+    ] as never);
+
+    const r = await listarParaEntregar(db, { tenantId: TENANT });
+
+    expect(r.data[0].bultos).toBe(0.655);
+  });
+
   it("un pedido sin zona ni fecha figura con null", async () => {
     const { db } = listado([fila(1, { ZonaRepartoId: null, ZonaReparto: null, FechaEntregaEstimada: null, ComprobanteVenta: null, ComprobanteVentaId: null })]);
 

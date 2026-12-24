@@ -4,6 +4,7 @@
  * para la caja. Funciones puras, seguras para el navegador.
  */
 import { formatearPesos } from "@/lib/pedidos/numero";
+import { textoCantidad } from "@/lib/stock/cantidad";
 import { TIPO_PAGO_LABELS } from "@/lib/constants/comprobantes";
 import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 import type { EventoPedido } from "./tipos";
@@ -152,7 +153,7 @@ export function renglonesDeNcPendiente(datos: unknown): string[] {
   return datos.renglones.flatMap((r) => {
     if (!esObjeto(r) || typeof r.descripcion !== "string") return [];
     const cantidad = numeroODefecto(r.cantidad);
-    return [`${String(parseFloat(cantidad.toFixed(2))).replace(".", ",")} × ${r.descripcion}`];
+    return [`${textoCantidad(cantidad)} × ${r.descripcion}`];
   });
 }
 

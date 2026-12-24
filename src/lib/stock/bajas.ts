@@ -8,7 +8,7 @@
  */
 import type { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
-import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 
 /** Motivo de la baja de lo roto en una entrega (SPEC-PROV-008, D6). */
 export const MOTIVO_BAJA_ROTURA_REPARTO = "Rotura en reparto";
@@ -82,10 +82,10 @@ export async function registrarBaja(tx: TxBajas, params: ParamsBaja) {
   const sucursalId = BigInt(params.sucursalId);
   const articuloId = BigInt(params.articuloId);
 
-  if (!Number.isFinite(params.cantidad) || redondear2(params.cantidad) <= 0) {
+  if (!Number.isFinite(params.cantidad) || redondearCantidad(params.cantidad) <= 0) {
     throw createError.validation("La cantidad de la baja debe ser mayor a 0");
   }
-  const cantidad = redondear2(params.cantidad);
+  const cantidad = redondearCantidad(params.cantidad);
 
   const motivoTexto = params.motivo?.trim() ?? "";
   if (!motivoTexto) throw createError.validation("La baja necesita un motivo");
@@ -152,7 +152,7 @@ export async function registrarBaja(tx: TxBajas, params: ParamsBaja) {
           tenantId,
           sucursalId,
           componente.ComponenteId,
-          redondear2(cantidad * Number(componente.CantidadRequerida)),
+          redondearCantidad(cantidad * Number(componente.CantidadRequerida)),
         );
       }
     } else {

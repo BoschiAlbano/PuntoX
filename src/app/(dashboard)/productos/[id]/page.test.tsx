@@ -53,6 +53,13 @@ function montar() {
   );
 }
 
+/** El modal aparece con los botones desactivados hasta que termina el guardado anterior. */
+async function botonListo(name: string) {
+  const boton = await screen.findByRole("button", { name });
+  await waitFor(() => expect(boton).toBeEnabled());
+  return boton;
+}
+
 function cuerpos(fetchMock: ReturnType<typeof vi.fn>) {
   return fetchMock.mock.calls.map((c) => JSON.parse((c[1] as RequestInit).body as string));
 }
@@ -84,7 +91,7 @@ describe("EditarProductoPage: D15 stock por debajo de lo reservado", () => {
     montar();
 
     fireEvent.click(screen.getByText("guardar-form"));
-    fireEvent.click(await screen.findByRole("button", { name: "Confirmar" }));
+    fireEvent.click(await botonListo("Confirmar"));
 
     await waitFor(() => expect(mocks.back).toHaveBeenCalled());
     const [primero, segundo] = cuerpos(fetchMock);
@@ -103,7 +110,7 @@ describe("EditarProductoPage: D15 stock por debajo de lo reservado", () => {
     montar();
 
     fireEvent.click(screen.getByText("guardar-form"));
-    fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
+    fireEvent.click(await botonListo("Cancelar"));
 
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Confirmar" })).not.toBeInTheDocument(),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { listadoComprobantesSchema } from "./listadoComprobantes.schema";
 
 /** Tope de comprobantes por lote: con más, el lote tardaría demasiados tramos. */
 export const MAX_COMPROBANTES_POR_LOTE = 500;
@@ -41,6 +42,29 @@ export const crearLoteFiscalSchema = z.object({
 });
 
 export type CrearLoteFiscalInput = z.infer<typeof crearLoteFiscalSchema>;
+
+/** Body de `POST /api/facturacion/lotes/verificar`: solo consulta, sin fecha ni tipo. */
+export const verificarLoteSchema = crearLoteFiscalSchema.pick({ comprobantesIds: true });
+
+/**
+ * Body de `POST /api/facturacion/lotes/previa` (SPEC-FISC-004 PD10 y PD11): los comprobantes
+ * marcados, o `filtros` para tomar todos los del listado (hasta el tope de un lote).
+ */
+export const previaLoteSchema = crearLoteFiscalSchema
+  .partial({ comprobantesIds: true })
+  .extend({
+    accion: z.enum(["autorizar", "verificar"], { message: "Acción no permitida" }),
+    filtros: listadoComprobantesSchema.optional(),
+  })
+  .refine((b) => !!b.comprobantesIds !== !!b.filtros, {
+    message: "Elegí comprobantes o usá los filtros del listado",
+  });
+
+/** Query de `GET /api/facturacion/lotes`. */
+export const listaLotesSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(20).default(10),
+});
 
 /** Body de `PATCH /api/facturacion/lotes/[id]`: por ahora, sólo cancelar. */
 export const accionLoteFiscalSchema = z

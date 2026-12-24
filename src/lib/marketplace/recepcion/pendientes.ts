@@ -23,9 +23,11 @@ import { crearNotaCreditoProveedor } from "@/lib/compras/notaCreditoProveedor";
 import { registrarPagoProveedor } from "@/lib/compras/registrarPagoProveedor";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
+import type { LineaPago } from "@/lib/pagos/medios";
 import { formatearPesos } from "@/lib/pedidos/numero";
 import { resolverProveedorLocal } from "@/lib/vinculos/proveedorLocal";
 import { redondear2 } from "../importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { repartirTotal } from "./calculos";
 import {
   leerObservacionesNcDelPedido,
@@ -107,6 +109,10 @@ export interface PagoPendiente {
   cobroProveedorId: number | null;
   fechaCobro: Date;
 }
+
+/** Medios con los que ya cobró el proveedor (SPEC-PAGO-001 PD9). */
+export const mediosDeLosCobros = (cobros: readonly Pick<CobroLeido, "formas">[]): number[] =>
+  cobros.flatMap((c) => c.formas.map((f) => f.tipoPago));
 
 /** Lo que cobró el proveedor en un cobro (sin cuenta corriente, que no es plata), en centavos. */
 function centavosDelCobro(cobro: CobroLeido): number {
@@ -326,7 +332,7 @@ export interface RegistrarPagoPendienteParams extends ParamsRegistro {
   /** Monto a registrar. Por defecto, todo lo pendiente; no puede superarlo. */
   monto?: number;
   /** Medios con los que se paga. Por defecto, el medio sugerido por el monto. */
-  formasPago?: { tipoPago: number; monto: number }[];
+  formasPago?: LineaPago[];
 }
 
 /**
@@ -378,6 +384,8 @@ export async function registrarPagoPendiente(params: RegistrarPagoPendienteParam
         proveedorId,
         monto,
         formasPago: formas && formas.length > 0 ? formas : [{ tipoPago: pago.tipoPago, monto }],
+        operacionPago: "PAGO_RECEPCION",
+        mediosPermitidos: mediosDeLosCobros(lectura.cobros),
         pedidoB2BId: pedidoId,
         ...(pago.cobroProveedorId !== null ? { cobroProveedorId: pago.cobroProveedorId } : {}),
       });
@@ -473,7 +481,7 @@ export async function registrarNcPendiente(params: RegistrarNcPendienteParams) {
         const asociacion = asociaciones.find((a) => Number(a.ArticuloProveedorId) === r.articuloId)!;
         return {
           articuloId: asociacion.ArticuloId,
-          cantidad: redondear2(r.cantidad * Number(asociacion.Factor)),
+          cantidad: redondearCantidad(r.cantidad * Number(asociacion.Factor)),
           subtotal: montos[i],
         };
       });

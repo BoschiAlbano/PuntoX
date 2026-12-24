@@ -337,3 +337,6 @@ export function getCbteTipoNotaDebito(
       return null;
   }
 }
+
+/** Días hacia atrás que ARCA acepta como fecha de un comprobante. */
+export const DIAS_PLAZO_ARCA = 5;

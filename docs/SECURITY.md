@@ -61,6 +61,12 @@ IP y usuario se guardan hasheados. Al superar un límite la API responde **429**
 - Sin `console.log` con datos de clientes o comprobantes en el servidor (se quitaron los de ARCA); quedan solo los resúmenes de los crons y los `console.error` de fallas.
 - `.env` fuera del repositorio (ver §3).
 
+### Datos de tarjeta ([SPEC-PAGO-001](../Specs/gestion-medios-pago/spec.md))
+
+- El sistema no pide, no guarda ni devuelve números de tarjeta, CVV ni PIN. De un pago guarda crédito o débito, una etiqueta, cuotas y cupón.
+- El cupón y los nombres de tarjetas y plataformas rechazan un texto que parezca un número de tarjeta, y el mensaje no lo repite (`contieneNumeroDeTarjeta`).
+- La columna `FormaPago_Tarjeta.NumeroTarjeta` sigue en la base pero nada la escribe ni la lee. Para consultar el detalle se usa `DETALLE_TARJETA`; un test falla si algún archivo de `src` la nombra. Qué falta: SEC-TARJETA-01 en el [ROADMAP](ROADMAP.md).
+
 ### Cabeceras HTTP (`next.config.ts`)
 `Strict-Transport-Security`, `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: origin-when-cross-origin`.
 

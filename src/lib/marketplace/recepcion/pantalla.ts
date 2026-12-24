@@ -17,6 +17,7 @@ import { permisoDeDominio } from "@/lib/caja/autorizacionCaja";
 import { consultarSesionCaja, nombreResponsable } from "@/lib/caja/sesionCaja";
 import { formatearPesos } from "@/lib/pedidos/numero";
 import { redondear2 } from "../importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import {
   avisosDeCosto,
   cantidadCubiertaPorNc,
@@ -336,7 +337,7 @@ export async function armarPantallaRecepcion(
       : enReparto
         ? r.cantidadFacturada
         : (r.cantidadEntregada ?? r.cantidadFacturada);
-    const tope = redondear2(enReparto ? r.cantidadFacturada : (r.cantidadEntregada ?? r.cantidadFacturada));
+    const tope = redondearCantidad(enReparto ? r.cantidadFacturada : (r.cantidadEntregada ?? r.cantidadFacturada));
     const cubiertoPorNc = cantidadCubiertaPorNc({
       articuloId: r.articuloId,
       cantidadFacturada: r.cantidadFacturada,
@@ -372,7 +373,7 @@ export async function armarPantallaRecepcion(
       recibido,
       contado,
       tope,
-      pideMotivo: redondear2(recibido) < tope,
+      pideMotivo: redondearCantidad(recibido) < tope,
       motivo: r.motivo,
       comentario: r.comentario,
       cubiertoPorNc,
@@ -511,7 +512,7 @@ export async function armarPantallaRecepcion(
     resumen: {
       renglones: renglones.length,
       sinAsociar: renglones.filter((r) => r.asociacion === "SIN_ASOCIAR").length,
-      unidadesQueEntran: redondear2(renglones.reduce((s, r) => s + r.unidadesQueEntran, 0)),
+      unidadesQueEntran: redondearCantidad(renglones.reduce((s, r) => s + r.unidadesQueEntran, 0)),
       suben,
       bajan: renglones.filter((r) => r.avisoCosto?.tipo === "BAJA").length,
       preciosDistintos: renglones.filter((r) => r.avisoPrecio !== null).length,

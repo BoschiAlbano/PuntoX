@@ -3,6 +3,7 @@
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import GenericCrud from "@/components/shared/GenericCrud";
 import { Producto } from "@/lib/validations/producto.schema";
+import { combosPosibles, textoCantidad } from "@/lib/stock/cantidad";
 import { Chip, Skeleton, Tooltip } from "@heroui/react";
 import { productoListAdapter } from "@/lib/adapters/producto.adapter";
 import {
@@ -291,7 +292,7 @@ export default function ComboCRUD() {
 
     addToast({
       title: "Stock actualizado",
-      description: `Se agregó ${qty} al stock. Nuevo total: ${newStock}`,
+      description: `Se agregó ${textoCantidad(qty)} al stock. Nuevo total: ${textoCantidad(newStock)}`,
       color: "success",
     });
   };
@@ -466,7 +467,7 @@ export default function ComboCRUD() {
                             {item.ComponentesCombo.map((c: any, i: number) => {
                               const puedeArmar =
                                 c.CantidadRequerida > 0
-                                  ? Math.floor(c.Stock / c.CantidadRequerida)
+                                  ? combosPosibles(c.Stock, c.CantidadRequerida)
                                   : 0;
                               return (
                                 <li
@@ -474,7 +475,7 @@ export default function ComboCRUD() {
                                   className="flex justify-between gap-4"
                                 >
                                   <span className="truncate max-w-[120px]">
-                                    {c.CantidadRequerida}x {c.Descripcion}
+                                    {textoCantidad(c.CantidadRequerida)}x {c.Descripcion}
                                   </span>
                                   <span
                                     className={
@@ -483,7 +484,7 @@ export default function ComboCRUD() {
                                         : "text-slate-300"
                                     }
                                   >
-                                    Stock: {c.Stock} (Arma {puedeArmar})
+                                    Stock: {textoCantidad(c.Stock)} (Arma {puedeArmar})
                                   </span>
                                 </li>
                               );

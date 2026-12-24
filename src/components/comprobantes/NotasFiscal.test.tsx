@@ -16,6 +16,14 @@ vi.mock("@heroui/react", async () => {
   return { ...actual, addToast };
 });
 
+// La política tiene su propio test (NotasPolitica.test.tsx): acá, un comercio automático
+vi.mock("@/hooks/usePoliticaAutorizacion", () => ({
+  usePoliticaAutorizacion: () => ({
+    cargando: false, ofrecer: false, solicitarArca: undefined, plazoReferencia: null,
+    elegir: vi.fn(), actualizar: vi.fn(), limpiar: vi.fn(),
+  }),
+}));
+
 import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 import NotaCreditoModal from "./NotaCreditoModal";
 import NotaDebitoModal from "./NotaDebitoModal";

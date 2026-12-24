@@ -11,6 +11,8 @@ import {
 import { Package, X, TrendingUp, Minus, Plus } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { Producto } from "@/lib/validations/producto.schema";
+import { textoCantidad } from "@/lib/stock/cantidad";
+import { handleError } from "@/lib/auth/errorHandler";
 
 interface AddStockModalProps {
   isOpen: boolean;
@@ -121,7 +123,8 @@ export default function AddStockModal({
       await onConfirm(finalQty);
       onClose();
     } catch (e) {
-      console.error(e);
+      // El modal queda abierto para poder reintentar
+      handleError(e, "No se pudo sumar el stock");
     } finally {
       setIsLoading(false);
     }
@@ -178,7 +181,7 @@ export default function AddStockModal({
               <span className="text-sm text-slate-500">Stock actual</span>
             </div>
             <span className="text-lg font-bold text-slate-800">
-              {product?.Stock ?? 0}
+              {textoCantidad(product?.Stock ?? 0)}
             </span>
           </div>
 

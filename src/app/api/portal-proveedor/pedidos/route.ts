@@ -28,6 +28,7 @@ import { createError } from "@/lib/errors/types";
 import { createPaginationResponse } from "@/lib/pagination";
 import { avisarDiferenciaResuelta } from "@/lib/marketplace/recepcion/avisos";
 import { nombreDelProveedor } from "@/lib/pedidos/carrito";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import {
   aceptarPedido,
   cambiarFormaEntrega,
@@ -419,7 +420,7 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
         cantidad: pedida,
         reservada,
         aReponer:
-          conReserva && d.Articulo.DescuentaStock ? Math.max(0, +(pedida - reservada).toFixed(2)) : 0,
+          conReserva && d.Articulo.DescuentaStock ? Math.max(0, redondearCantidad(pedida - reservada)) : 0,
         cantidadFacturada: Number(d.CantidadFacturada),
         agregadoAlFacturar: d.AgregadoAlFacturar,
         precioUnitario: Number(d.PrecioUnitario),

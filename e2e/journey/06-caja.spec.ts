@@ -11,6 +11,7 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import { test, loginAsE2ETenant } from "../fixtures/auth";
 import { E2E_TENANT } from "../fixtures/e2e-tenant";
+import { elegirOpcion } from "../fixtures/pagos";
 
 const CONCEPTO = "Concepto E2E";
 const GASTO = `Gasto Test E2E ${Date.now()}`;
@@ -98,6 +99,8 @@ const bloque = {
   cajaAdmin: null as { id: number; fondo: number } | null,
   cajaCajero: null as { id: number; fondo: number } | null,
   ventaAdmin: null as { id: number; numero: number; total: number } | null,
+  /** La caja del cajero, ya cerrada: la busca 7.31. */
+  cajaCerradaId: null as number | null,
   ventaCajero: null as { id: number; numero: number; total: number } | null,
   cajero: null as { page: Page; cerrar: () => Promise<void> } | null,
 };
@@ -606,6 +609,47 @@ test.describe.serial("Fase 7 — Caja", () => {
     await expect(fila).toContainText("200,00");
   });
 
+  test("7.10b gasto con tarjeta: pide crédito o débito y el detalle se conserva al editar", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto("/caja/gastos");
+    await page.getByRole("button", { name: "Nuevo Gasto" }).first().click();
+    const modal = page.getByRole("dialog").filter({ hasText: "Registrar Gasto" });
+    await elegirOpcion(page, modal.getByRole("button", { name: /Concepto/ }).first(), CONCEPTO);
+    const descripcion = `${GASTO} tarjeta`;
+    await modal.getByLabel("Descripción").fill(descripcion);
+    await modal.getByRole("button", { name: "Agregar Pago" }).click();
+    const tipo = modal.locator("[aria-haspopup='listbox']").filter({ hasText: "Tipo" }).first();
+    await elegirOpcion(page, tipo, "Tarjeta");
+    await modal.getByLabel("Monto").fill("150");
+    await modal.getByRole("button", { name: "Guardar" }).click();
+    await expect(
+      page.getByText("Indicá si la tarjeta es de crédito o de débito").first(),
+    ).toBeVisible();
+    await modal.getByRole("button", { name: "Crédito", exact: true }).click();
+    await modal.getByRole("button", { name: "Agregar detalle" }).click();
+    await modal.getByLabel("Cuotas").fill("3");
+    const alta = page.waitForResponse(
+      (r) => r.url().includes("/api/gastos") && r.request().method() === "POST",
+      { timeout: 30000 },
+    );
+    await modal.getByRole("button", { name: "Guardar" }).click();
+    expect((await alta).ok()).toBe(true);
+    const fila = page.getByRole("row").filter({ hasText: descripcion });
+    await expect(fila).toContainText("Tarjeta de crédito · 3 cuotas", { timeout: 15000 });
+
+    // Editar sin tocar el pago no pierde el detalle
+    await fila.getByRole("button").first().click();
+    const edicion = page.getByRole("dialog").filter({ hasText: "Editar Gasto" });
+    await expect(edicion.getByLabel("Cuotas")).toHaveValue("3");
+    await edicion.getByLabel("Descripción").fill(`${descripcion} editado`);
+    await edicion.getByRole("button", { name: "Actualizar" }).click();
+    await expect(
+      page.getByRole("row").filter({ hasText: `${descripcion} editado` }),
+    ).toContainText("Tarjeta de crédito · 3 cuotas", { timeout: 20000 });
+  });
+
   test("7.11 /caja/cobros carga", async ({ e2ePage: page }) => {
     await page.goto("/caja/cobros");
     await expect(page).toHaveURL(/\/caja\/cobros/);
@@ -1006,6 +1050,7 @@ test.describe.serial("Fase 7 — Caja", () => {
     const restantes = await monitor(page);
     expect(restantes.filter((c) => c.modalidad === "POR_USUARIO")).toHaveLength(0);
     bloque.cajaAdmin = null;
+    bloque.cajaCerradaId = bloque.cajaCajero!.id;
     bloque.cajaCajero = null;
   });
 
@@ -1016,6 +1061,45 @@ test.describe.serial("Fase 7 — Caja", () => {
     expect(await modalidadConfigurada(page)).toBe(modalidadDestino());
     const sucursales = await api(page, "/api/sucursales");
     expect(sucursales.body.data[0].modalidadCajaEfectiva).toBe(modalidadDestino());
+  });
+
+  test("7.31 Comprobantes: se encuentra la venta de una caja ya cerrada y solo entra quien tiene permiso (SPEC-FISC-004)", async ({
+    e2ePage: page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const venta = bloque.ventaCajero!;
+    // La caja del cajero está cerrada: antes, esta venta solo se veía en el historial
+    await page.goto(`/comprobantes?cajaId=${bloque.cajaCerradaId}`);
+    await expect(page.getByRole("button", { name: /Caja #/ })).toBeVisible({ timeout: 30_000 });
+    const buscador = page.getByPlaceholder("N.º, cliente, CUIT o CAE").filter({ visible: true }).first();
+    await buscador.fill(String(venta.numero));
+    await expect(page).toHaveURL(new RegExp(`q=${venta.numero}`), { timeout: 15_000 });
+    const enlace = page.locator(`a[href="/comprobantes/${venta.id}"]`).filter({ visible: true }).first();
+    await expect(enlace).toBeVisible({ timeout: 30_000 });
+    // El comercio E2E no usa ARCA: nada fiscal a la vista
+    await expect(page.getByTestId("estado-fiscal-chip")).toHaveCount(0);
+    await expect(page.getByText("Actividad fiscal")).toHaveCount(0);
+
+    // Los filtros quedan en la dirección: al recargar siguen
+    await page.reload();
+    await expect(enlace).toBeVisible({ timeout: 30_000 });
+    await enlace.click();
+    await expect(page).toHaveURL(new RegExp(`/comprobantes/${venta.id}$`), { timeout: 30_000 });
+    await expect(page.getByText(`#${String(venta.numero).padStart(8, "0")}`).first()).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // El cajero no tiene el permiso: ni el listado ni la API; el detalle de su venta sí
+    const cajero = await paginaCajero(browser, baseURL);
+    expect((await api(cajero, "/api/comprobantes?page=1")).status).toBe(403);
+    await cajero.goto("/comprobantes");
+    await expect(cajero).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+    await cajero.goto(`/comprobantes/${venta.id}`);
+    await expect(cajero.getByText(`#${String(venta.numero).padStart(8, "0")}`).first()).toBeVisible({
+      timeout: 30_000,
+    });
   });
 
   test("7.29 POR_USUARIO — limpieza: el cajero de prueba queda bloqueado", async ({
@@ -1037,5 +1121,12 @@ test.describe.serial("Fase 7 — Caja", () => {
     if ((await irACaja(page)) === "cerrada") await abrirCaja(page);
     await expect(botonCerrar(page)).toBeVisible();
     bloque.iniciado = false; // todo en orden: nada que deshacer en afterAll
+  });
+
+  test("7.32 Caja Actual enlaza a los comprobantes de esa caja (SPEC-FISC-004)", async ({ e2ePage: page }) => {
+    await irACaja(page);
+    await page.getByRole("link", { name: "Ver todos los comprobantes de esta caja" }).click();
+    await expect(page).toHaveURL(/\/comprobantes\?cajaId=\d+/, { timeout: 30_000 });
+    await expect(page.getByRole("button", { name: /Caja #\d+/ })).toBeVisible({ timeout: 30_000 });
   });
 });

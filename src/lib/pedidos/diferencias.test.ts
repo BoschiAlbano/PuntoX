@@ -763,3 +763,42 @@ describe("R4: nunca escribe con el comercio de la tienda", () => {
     expect(h.tx.pedidoB2B.updateMany.mock.calls[0][0].where.ProveedorTenantId).toBe(TENANT);
   });
 });
+
+describe("diferencias a 3 decimales (SPEC-STOCK-002, A7)", () => {
+  const pesado = (extra: Record<string, unknown>) =>
+    renglon({ CantidadFacturada: "0.355", CantidadEntregada: "0.355", ...extra });
+
+  it("contar lo entregado completo no marca diferencia; contar 0,350 marca 0,005", () => {
+    expect(filasDeLaDiferencia([pesado({ CantidadRecibida: "0.355" })] as never)).toEqual([]);
+    const filas = filasDeLaDiferencia([pesado({ CantidadRecibida: "0.350" })] as never);
+    expect(filas[0]).toMatchObject({ entregada: 0.355, recibida: 0.35, diferencia: 0.005 });
+  });
+
+  it("una diferencia de 0,001 se marca", () => {
+    const filas = filasDeLaDiferencia([pesado({ CantidadRecibida: "0.354" })] as never);
+    expect(filas[0]).toMatchObject({ diferencia: 0.001 });
+  });
+
+  it("dos renglones del mismo artículo suman y se reparten a 3 decimales", () => {
+    const filas = filasDeLaDiferencia([
+      pesado({ CantidadRecibida: "0.255" }),
+      pesado({ Id: 101n, CantidadRecibida: "0.155" }),
+    ] as never);
+    const dos = origen({
+      DetalleComprobante: [
+        { Id: 900n, ArticuloId: 200n, Precio: "100", Cantidad: "0.155" },
+        { Id: 901n, ArticuloId: 200n, Precio: "80", Cantidad: "0.555" },
+      ],
+    });
+
+    expect(
+      itemsDeLaDiferencia(filas, dos as never, [
+        { detalleId: 900, cantidad: 0.155 },
+        { detalleId: 901, cantidad: 0.555 },
+      ]),
+    ).toEqual([
+      { detalleId: 900, cantidad: 0.155 },
+      { detalleId: 901, cantidad: 0.145 },
+    ]);
+  });
+});

@@ -107,8 +107,9 @@ describe("GET /api/configuracion", () => {
     const res = await GET(new NextRequest("http://localhost:3000/api/configuracion"));
     const { configuracion } = await res.json();
     expect(configuracion.puestoCajaSeparado).toBe(true);
-    expect(configuracion.tipoFormaPagoPorDefectoVenta).toBe(0); // null → 0, igual que antes
-    expect(configuracion.tipoFormaPagoPorDefectoCompra).toBe(0);
+    expect(configuracion.tipoFormaPagoPorDefectoVenta).toBe(1); // null y 0 → Efectivo (SPEC-PAGO-001 PD5)
+    expect(configuracion.tipoFormaPagoPorDefectoCompra).toBe(1);
+    expect(configuracion.mediosPagoHabilitados).toHaveLength(5);
   });
 });
 
@@ -649,7 +650,7 @@ describe("/api/configuracion — modalidad: lectura y datos del comercio", () =>
     );
   });
 
-  it("las preferencias de medio de pago 0 se guardan tal cual (la normalización es de SPEC-PAGO-001)", async () => {
+  it("un medio por defecto 0 se guarda como Efectivo (SPEC-PAGO-001 PD5)", async () => {
     await pedirPut({
       ...perfil,
       tipoFormaPagoPorDefectoVenta: 0,
@@ -657,8 +658,24 @@ describe("/api/configuracion — modalidad: lectura y datos del comercio", () =>
       modalidadCajaPredeterminada: "COMPARTIDA",
     });
     const [arg] = tx.configuracion.update.mock.calls.at(-1) as any[];
-    expect(arg.data.TipoFormaPagoPorDefectoVenta).toBe(0);
-    expect(arg.data.TipoFormaPagoPorDefectoCompra).toBe(0);
+    expect(arg.data.TipoFormaPagoPorDefectoVenta).toBe(1);
+    expect(arg.data.TipoFormaPagoPorDefectoCompra).toBe(1);
+  });
+
+  it("guarda los medios habilitados sin repetir y rechaza una lista vacía o con otro código", async () => {
+    await pedirPut({ ...perfil, mediosPagoHabilitados: [5, 1, 1], modalidadCajaPredeterminada: "COMPARTIDA" });
+    const [arg] = tx.configuracion.update.mock.calls.at(-1) as any[];
+    expect(arg.data.MediosPagoHabilitados).toEqual([1, 5]);
+    for (const mediosPagoHabilitados of [[], [1, 6], [0]]) {
+      expect((await pedirPut({ ...perfil, mediosPagoHabilitados })).status).toBe(400);
+    }
+    expect((await pedirPut({ ...perfil, tipoFormaPagoPorDefectoVenta: 7 })).status).toBe(400);
+  });
+
+  it("un medio por defecto null no cambia lo guardado", async () => {
+    await pedirPut({ ...perfil, tipoFormaPagoPorDefectoVenta: null, modalidadCajaPredeterminada: "COMPARTIDA" });
+    const [arg] = tx.configuracion.update.mock.calls.at(-1) as any[];
+    expect(arg.data.TipoFormaPagoPorDefectoVenta).toBeUndefined();
   });
 
   it("PuestoCajaSeparado se guarda solo cuando se envía y no depende de la modalidad", async () => {

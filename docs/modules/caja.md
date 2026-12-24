@@ -106,7 +106,7 @@ Contrato completo (permisos por capacidades, códigos y cuerpos) en [docs/API.md
 | `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente (y autorizarla en ARCA, con el estado fiscal real en el bloque `fiscal`) |
 | `/api/caja/pedidos-para-facturar` | GET | `caja:get`; solo proveedores | Pedidos B2B del depósito de la sucursal activa para facturar; `?Id=&paraVenta=true`, lo que precarga el POS (SPEC-PROV-006) |
 | `/api/caja/pendientes-entregas` | GET · PATCH | `caja:get` / `ventas:set`; solo proveedores | Notas de Crédito y cobros de entregas que quedaron para la caja del depósito; PATCH los resuelve (SPEC-PROV-008) |
-| `/api/tarjetas` | GET | `caja:get` | Tarjetas para los pagos |
+| `/api/medios-pago` | GET | Sesión | Medios habilitados, tarjetas y plataformas para registrar un pago (SPEC-PAGO-001) |
 | `/api/configuracion` · `/api/sucursales*` | GET · PUT / PATCH | permisos de configuración y sucursales | Modalidad predeterminada y propia/heredada/efectiva |
 
 ## 4. Pantallas y componentes

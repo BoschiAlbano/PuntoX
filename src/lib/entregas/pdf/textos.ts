@@ -4,6 +4,7 @@
  */
 import type { CondicionPagoPedido } from "../../../../prisma/generated/prisma";
 import { formatearPesos } from "@/lib/pedidos/numero";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import type { ParadaDeLaHoja } from "../hoja";
 
 const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
@@ -17,9 +18,9 @@ export function fechaCorta(dia: string | null): string | null {
   return `${diaSemana} ${String(d).padStart(2, "0")}/${String(mes).padStart(2, "0")}`;
 }
 
-/** Cantidad con hasta 2 decimales y coma decimal ("12", "1,5"). */
+/** Cantidad con hasta 3 decimales, coma decimal y separador de miles ("12", "1,5", "1.234,355"). */
 export function cantidadAr(valor: number): string {
-  const [entero, decimal] = valor.toFixed(2).split(".");
+  const [entero, decimal] = redondearCantidad(valor).toFixed(3).split(".");
   const miles = entero.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   const recortado = decimal.replace(/0+$/, "");
   return recortado ? `${miles},${recortado}` : miles;

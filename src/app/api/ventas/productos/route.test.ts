@@ -158,3 +158,51 @@ describe("GET /api/ventas/productos: reservas (SPEC-PROV-005 D2)", () => {
     expect(p).toMatchObject({ Stock: 5, Disponible: 3, CantidadReservada: 2 });
   });
 });
+
+describe("GET /api/ventas/productos: combos a 3 decimales (SPEC-STOCK-002 D4)", () => {
+  const componente = (req: string, Stock: string, CantidadReservada = "0.000") => ({
+    CantidadRequerida: req,
+    Componente: { ArticuloStock: [{ Stock, CantidadReservada }] },
+  });
+
+  async function pedirCombo(ArticulosCombo: unknown[]) {
+    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
+    vi.mocked(prisma.articulo.findMany).mockResolvedValue([
+      {
+        Id: BigInt(1),
+        Descripcion: "Combo",
+        EsCombo: true,
+        ArticulosCombo,
+        HoraLimiteVentaDesde: null,
+        HoraLimiteVentaHasta: null,
+        Precios: [],
+        PromocionesCantidad: [],
+        ArticuloStock: [],
+      },
+    ] as any);
+    vi.mocked(prisma.articulo.count).mockResolvedValue(1);
+    const res = await GET(new NextRequest("http://localhost:3000/api/ventas/productos"));
+    return (await res.json()).data[0];
+  }
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    ["0.200", "0.600", 3],
+    ["0.100", "0.300", 3],
+    ["0.355", "0.354", 0],
+  ])("con %s por combo y %s en stock alcanza para %s", async (req, stock, esperado) => {
+    const p = await pedirCombo([componente(req, stock)]);
+    expect(p).toMatchObject({ Stock: esperado, Disponible: esperado, CantidadReservada: 0 });
+  });
+
+  it("el disponible del combo descuenta lo reservado del componente", async () => {
+    const p = await pedirCombo([componente("0.100", "0.500", "0.200")]);
+    expect(p).toMatchObject({ Stock: 5, Disponible: 3, CantidadReservada: 2 });
+  });
+
+  it("saltea el componente con requerido 0", async () => {
+    const p = await pedirCombo([componente("0.000", "0.000"), componente("0.200", "0.600")]);
+    expect(p).toMatchObject({ Stock: 3, Disponible: 3 });
+  });
+});

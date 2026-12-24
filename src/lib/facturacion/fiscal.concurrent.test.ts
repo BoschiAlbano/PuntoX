@@ -39,6 +39,7 @@ import {
 } from "@/lib/constants/comprobantes";
 import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
 import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
+import { fechaArgentina } from "@/lib/utils/rangoFechas";
 import { createError } from "@/lib/errors/types";
 import { ArcaTransporteError } from "@/lib/services/wsfev1.client";
 import type { ArcaCredenciales } from "@/lib/services/wsfev1.client";
@@ -2168,6 +2169,44 @@ describe.skipIf(!ACTIVO)(
 
     // -----------------------------------------------------------------------
     describe("5. Lotes: lease del lote y alta con filtros `FacturaElectronica: { is }` reales", () => {
+      // Dentro del plazo de ARCA: una fecha vieja deja afuera a las facturas sin autorizar (SPEC-FISC-004 PD12)
+      const hoy = fechaArgentina(new Date());
+
+      it("verificación masiva con dos tramos a la vez y cortada a la mitad: cada comprobante se consulta una vez y nada cambia", async () => {
+        const s = await nuevaSerie();
+        const [cOk, cIncierto, cSinSolicitud] = await crearComprobantes(3);
+        expect(await emitir(cOk)).toMatchObject({ success: true });
+        await dejarIncierto(cIncierto, true); // ARCA lo autorizó, acá no se sabe
+        const antes = [await foto(s, cOk), await foto(s, cIncierto)];
+        const solicitudes = ctrl.sim.solicitudesDe(s).length;
+
+        const lote = await M.lotes.crearLoteVerificacion({
+          tenantId: F.tenantId,
+          usuarioId: F.u.admin.id,
+          comprobantesIds: [cOk.id, cIncierto.id, cSinSolicitud.id],
+        });
+        expect(lote).toMatchObject({ elegibles: 2, tipoAccion: "VERIFICACION_MASIVA" });
+        expect(lote.excluidos.map((e) => e.comprobanteId)).toEqual([cSinSolicitud.id]);
+
+        // Un tramo sin tiempo para más de un ítem, y después dos tramos a la vez
+        const inicio = Date.now();
+        let t = 0;
+        const corto = await M.lotes.procesarTramo(lote.loteId, { presupuestoMs: 1, ahoraMs: () => inicio + (t++ < 2 ? 0 : 5) });
+        expect(corto).toMatchObject({ estado: "PAUSADO", procesados: 1 });
+        const tramos = await Promise.all([M.lotes.procesarTramo(lote.loteId), M.lotes.procesarTramo(lote.loteId)]);
+        expect(tramos.map((x) => x.procesados).sort()).toEqual([0, 1]);
+
+        const items = await prisma.loteAutorizacionFiscalItem.findMany({ where: { LoteId: lote.loteId }, orderBy: { Orden: "asc" } });
+        expect(items.map((i) => [i.Estado, i.ResultadoVerificacion])).toEqual([
+          ["VERIFICADO", "VIGENTE"],
+          ["VERIFICADO", "AUTORIZADO_EN_ARCA_COINCIDE"],
+          ["OMITIDO", null],
+        ]);
+        expect(await prisma.eventoIntentoFiscal.count({ where: { LoteId: lote.loteId } })).toBe(2);
+        expect([await foto(s, cOk), await foto(s, cIncierto)]).toEqual(antes);
+        expect(ctrl.sim.solicitudesDe(s)).toHaveLength(solicitudes);
+      });
+
       it("tres tramos concurrentes sobre el mismo lote: uno solo procesa y cada ítem se procesa una vez", async () => {
         const s = await nuevaSerie();
         const cs = await crearComprobantes(3);
@@ -2290,14 +2329,14 @@ describe.skipIf(!ACTIVO)(
           tenantId: F.tenantId,
           usuarioId: F.u.admin.id,
           comprobantesIds: [cSinFe, cRechazo, cError, cIncierto, cAutorizado, cSintetico].map((c) => c.id),
-          fecha: "2026-12-01",
+          fecha: hoy,
           tipoComprobante: TIPO_COMPROBANTE_VENTA.FACTURA_C,
         });
         expect(lote.elegibles).toBe(3);
         expect(lote.excluidos).toHaveLength(3);
 
         const leer = (c: Comp) => prisma.comprobante.findUniqueOrThrow({ where: { Id: c.id }, select: { Fecha: true, TipoComprobante: true } });
-        const mediodia = new Date("2026-12-01T12:00:00-03:00").getTime();
+        const mediodia = new Date(`${hoy}T12:00:00-03:00`).getTime();
         for (const c of [cSinFe, cRechazo, cError]) {
           const comp = await leer(c);
           expect(comp.Fecha.getTime(), `fecha de ${c.id}`).toBe(mediodia);
@@ -2346,11 +2385,11 @@ describe.skipIf(!ACTIVO)(
           tenantId: F.tenantId,
           usuarioId: F.u.admin.id,
           comprobantesIds: [cLibre, cConFe, cSinFeQueSeTomo].map((c) => c.id),
-          fecha: "2026-12-02",
+          fecha: hoy,
         });
         expect(lote.elegibles).toBe(3); // los vio elegibles al leer
         const fecha = async (c: Comp) => (await prisma.comprobante.findUniqueOrThrow({ where: { Id: c.id } })).Fecha.toISOString();
-        expect(await fecha(cLibre)).toBe("2026-12-02T15:00:00.000Z");
+        expect(await fecha(cLibre)).toBe(`${hoy}T15:00:00.000Z`);
         // Los que ya estaban en vuelo NO se tocan (el `where` condicional con `is` lo impide)
         expect(await fecha(cConFe)).toBe(fechaVieja.toISOString());
         expect(await fecha(cSinFeQueSeTomo)).toBe(fechaVieja.toISOString());

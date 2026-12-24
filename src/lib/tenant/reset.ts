@@ -10,7 +10,8 @@
  * El stock de todos los artículos queda en cero.
  *
  * Se conserva: artículos y precios, clientes, proveedores, empleados y roles,
- * sucursales, configuración, auditoría, notificaciones y sesiones.
+ * sucursales, configuración, tarjetas y plataformas de pago, auditoría,
+ * notificaciones y sesiones.
  *
  * La numeración de ARCA no se toca: la lleva AFIP (getLastVoucher).
  */
@@ -147,6 +148,11 @@ export async function resetearTienda(
       // Cajas
       await tx.$executeRaw`DELETE FROM "DetalleCaja" WHERE "TenantId" = ${t}`;
       r.cajas = await tx.$executeRaw`DELETE FROM "Caja" WHERE "TenantId" = ${t}`;
+
+      // Transferencias de stock (los renglones se borran en cascada). Una en camino sumaría
+      // stock después de ponerlo en cero.
+      r.transferenciasStock = await tx.$executeRaw`DELETE FROM "TransferenciaStock" WHERE "TenantId" = ${t}`;
+      await tx.$executeRaw`UPDATE "Tenant" SET "UltimoNumeroTransferencia" = 0 WHERE "Id" = ${t}`;
 
       // Bajas de artículos, stock y numeración local
       r.bajasArticulo = await tx.$executeRaw`DELETE FROM "BajaArticulo" WHERE "TenantId" = ${t}`;

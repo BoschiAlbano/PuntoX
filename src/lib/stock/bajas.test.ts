@@ -175,7 +175,7 @@ describe("registrarBaja", () => {
     expect(m.bajaCreate).not.toHaveBeenCalled();
   });
 
-  it.each([0, -2, Number.NaN, Number.POSITIVE_INFINITY, 0.001])(
+  it.each([0, -2, Number.NaN, Number.POSITIVE_INFINITY, 0.0004])(
     "rechaza la cantidad inválida %s",
     async (cantidad) => {
       const m = armarTx({});
@@ -186,6 +186,44 @@ describe("registrarBaja", () => {
       expect(m.stockUpsert).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    [0.125, 0.125],
+    [0.001, 0.001],
+    [0.0005, 0.001],
+    [1.2344, 1.234],
+  ])("con 3 decimales: una baja de %s baja %s (R5, A6)", async (cantidad, esperado) => {
+    const m = armarTx({ motivo: { Id: 55n } });
+    await registrarBaja(m.tx, { ...base, cantidad });
+    expect(m.bajaCreate.mock.calls[0][0].data.Cantidad).toBe(esperado);
+    expect(m.stockUpsert.mock.calls[0][0]).toMatchObject({
+      update: { Stock: { decrement: esperado } },
+      create: { Stock: -esperado },
+    });
+  });
+
+  it.each([
+    // 3 × 0,1 da 0,30000000000000004 sin redondear (E6).
+    [3, "0.100", 0.3],
+    [3, "0.355", 1.065],
+    [0.355, "2", 0.71],
+    [0.125, "0.5", 0.063],
+  ])("combo: %s × %s baja %s del componente (D4)", async (cantidad, requerido, esperado) => {
+    const m = armarTx({
+      motivo: { Id: 55n },
+      articulo: {
+        Id: 10n,
+        DescuentaStock: true,
+        EsCombo: true,
+        ArticulosCombo: [{ ComponenteId: 101n, CantidadRequerida: requerido }],
+      },
+    });
+    await registrarBaja(m.tx, { ...base, cantidad });
+    expect(m.stockUpsert.mock.calls[0][0]).toMatchObject({
+      update: { Stock: { decrement: esperado } },
+      create: { Stock: -esperado },
+    });
+  });
 
   it("rechaza un motivo vacío", async () => {
     const m = armarTx({});

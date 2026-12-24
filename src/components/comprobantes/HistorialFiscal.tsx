@@ -21,6 +21,8 @@ export interface EventoFiscal {
   mensaje: string | null;
   evidencia: unknown;
   usuarioId: number | null;
+  /** Nombre de quien actuó; `null` si fue un proceso automático. */
+  usuario?: string | null;
   creadoEn: string;
 }
 
@@ -43,6 +45,8 @@ export interface IntentoFiscal {
   evidencia: unknown;
   motivo: string | null;
   usuarioId: number | null;
+  /** Nombre de quien actuó; `null` si fue un proceso automático. */
+  usuario?: string | null;
   procesoOrigen: string;
   loteId: number | null;
   creadoEn: string;
@@ -53,6 +57,21 @@ export interface HistorialFiscalRespuesta {
   comprobanteId: number;
   estadoVisible: EstadoVisibleFiscal;
   intentos: IntentoFiscal[];
+  /** Fecha y hora que informó ARCA; `null` si no consta (nunca se inventa). */
+  fechaAutorizacionArca?: string | null;
+  /** Cuándo PuntoX recuperó la autorización, si no la recibió en el momento. */
+  fechaRegistroRecuperacionArca?: string | null;
+  /** En `No`: la fecha está por vencer o ARCA ya no la acepta (SPEC-FISC-005). */
+  avisoFecha?: string | null;
+  /** Lo que eligió el operador al emitir la nota, si pudo elegir (SPEC-FISC-005). */
+  decision?: {
+    decision: "SOLICITAR" | "DELEGAR";
+    usuarioId: number | null;
+    usuario: string | null;
+    /** `AAAA-MM-DD`: la original, aunque después se haya corregido. */
+    fechaComprobante: string;
+    creadoEn: string;
+  } | null;
 }
 
 const TIPO_ACCION: Record<string, string> = {
@@ -82,6 +101,10 @@ const TIPO_EVENTO: Record<string, string> = {
 
 /** Estados en los que tiene sentido consultar a ARCA desde acá. */
 const ESTADOS_VERIFICABLES: EstadoVisibleFiscal[] = ["Por verificar", "Inconsistente"];
+
+/** Quién hizo la acción. Si el usuario se borró no queda su id: se ve como automático. */
+const quienActuo = (r: { usuarioId: number | null; usuario?: string | null }) =>
+  r.usuario ?? (r.usuarioId != null ? `Usuario #${r.usuarioId}` : "Proceso automático");
 
 const formatFecha = (iso: string) =>
   new Date(iso).toLocaleString("es-AR", {
@@ -152,7 +175,7 @@ function FilaIntento({ intento }: { intento: IntentoFiscal }) {
       </div>
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-        {intento.usuarioId != null && <span>Usuario #{intento.usuarioId}</span>}
+        <span>{quienActuo(intento)}</span>
         {intento.puntoVenta != null && numero && (
           <span>
             Comprobante {String(intento.puntoVenta).padStart(4, "0")}-{numero}
@@ -191,7 +214,7 @@ function FilaIntento({ intento }: { intento: IntentoFiscal }) {
                     </span>
                     {e.resultado && <span>({e.resultado})</span>}
                     <span className="text-slate-400">{formatFecha(e.creadoEn)}</span>
-                    {e.usuarioId != null && <span>Usuario #{e.usuarioId}</span>}
+                    <span>{quienActuo(e)}</span>
                   </div>
                   {e.mensaje && <p className="leading-relaxed">{e.mensaje}</p>}
                   <Evidencia valor={e.evidencia} />
@@ -202,6 +225,35 @@ function FilaIntento({ intento }: { intento: IntentoFiscal }) {
         </div>
       )}
     </li>
+  );
+}
+
+/** Decisión del operador, aviso de fecha y fechas de la autorización (SPEC-FISC-005 §7). */
+function ResumenFiscal({ data }: { data: HistorialFiscalRespuesta }) {
+  const { decision, avisoFecha, fechaAutorizacionArca, fechaRegistroRecuperacionArca } = data;
+  const autorizada = data.estadoVisible === "Sí" && (fechaAutorizacionArca || fechaRegistroRecuperacionArca);
+  if (!decision && !avisoFecha && !autorizada) return null;
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-700 sm:px-4">
+      {decision && (
+        <p>
+          {decision.decision === "DELEGAR"
+            ? "Se dejó para autorizar después"
+            : "Se eligió autorizar al confirmar"}
+          : {quienActuo(decision)}, {formatFecha(decision.creadoEn)} (fecha original
+          del comprobante: {decision.fechaComprobante.split("-").reverse().join("/")}).
+        </p>
+      )}
+      {avisoFecha && <p className="font-semibold">{avisoFecha}</p>}
+      {autorizada && (
+        <p>
+          Autorizada por ARCA: {fechaAutorizacionArca ? formatFecha(fechaAutorizacionArca) : "Sin dato"}
+        </p>
+      )}
+      {autorizada && fechaRegistroRecuperacionArca && (
+        <p>Recuperada en PuntoX: {formatFecha(fechaRegistroRecuperacionArca)}</p>
+      )}
+    </div>
   );
 }
 
@@ -286,6 +338,8 @@ export default function HistorialFiscal({
           </Button>
         )}
       </div>
+
+      {data && <ResumenFiscal data={data} />}
 
       {isLoading ? (
         <div className="flex flex-col gap-2" data-testid="historial-cargando">

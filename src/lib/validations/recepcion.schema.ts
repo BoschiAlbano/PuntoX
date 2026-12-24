@@ -6,6 +6,7 @@
  * acá como enteros positivos; que sean de la tienda lo verifica el dominio.
  */
 import { z } from "zod";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 import { MOTIVOS_RECEPCION } from "@/lib/marketplace/recepcion/calculos";
 
 /** Largo máximo del comentario de un renglón (`DetallePedidoB2B.ComentarioRecepcion`). */
@@ -27,18 +28,6 @@ export const idRecepcionSchema = z
       .positive({ message: "Id inválido" })
       .max(Number.MAX_SAFE_INTEGER, { message: "Id inválido" }),
   );
-
-/** Forma de pago: 1 efectivo, 2 tarjeta, 3 cheque, 4 cuenta corriente, 5 transferencia. */
-const formaPagoSchema = z
-  .object({
-    tipoPago: z
-      .number({ message: "Medio de pago inválido" })
-      .int({ message: "Medio de pago inválido" })
-      .min(1, { message: "Medio de pago inválido" })
-      .max(5, { message: "Medio de pago inválido" }),
-    monto: z.number({ message: "Monto inválido" }).positive({ message: "El monto tiene que ser mayor a cero" }),
-  })
-  .strict();
 
 const renglonRecepcionSchema = z
   .object({
@@ -87,7 +76,7 @@ export const recepcionPedidoSchema = z
   .object({
     accion: z.enum(ACCIONES_RECEPCION, { message: "Acción inválida" }),
     renglones: z.array(renglonRecepcionSchema).max(MAXIMO_RENGLONES_RECEPCION).optional(),
-    formasPago: z.array(formaPagoSchema).max(10).optional(),
+    formasPago: z.array(lineaPagoSchema("RECEPCION")).max(10).optional(),
   })
   .strict()
   .superRefine((datos, ctx) => {
@@ -105,7 +94,9 @@ export type RecepcionPedidoInput = z.output<typeof recepcionPedidoSchema>;
 export const registrarPagoSchema = z
   .object({
     monto: z.number({ message: "Monto inválido" }).positive({ message: "El monto tiene que ser mayor a cero" }).optional(),
-    formasPago: z.array(formaPagoSchema).min(1, { message: "Elegí el medio de pago" }).max(10).optional(),
+    formasPago: z
+      .array(lineaPagoSchema("PAGO_RECEPCION", { controlarMedio: false }))
+      .min(1, { message: "Elegí el medio de pago" }).max(10).optional(),
   })
   .strict();
 

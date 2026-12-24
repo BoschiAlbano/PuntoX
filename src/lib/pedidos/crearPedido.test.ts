@@ -1386,3 +1386,19 @@ describe("fecha de entrega y zona (SPEC-PROV-007)", () => {
     });
   });
 });
+
+describe("aceptarPedido con stock a 3 decimales (SPEC-STOCK-002)", () => {
+  it("lo que no alcanza queda a reponer con sus 3 decimales", async () => {
+    const db = dbConPedido();
+    pedidoExistente(db);
+    reservarHasta.mockResolvedValue(9.645);
+
+    const r = await aceptarPedido(db, { pedidoId: 55, proveedorTenantId: 7, usuarioId: 40 });
+
+    expect(r.renglones[0]).toMatchObject({ cantidad: 10, reservada: 9.645, aReponer: 0.355 });
+    expect(db.detallePedidoB2B.update).toHaveBeenCalledWith({
+      where: { Id: 900n },
+      data: { CantidadReservada: 9.645 },
+    });
+  });
+});

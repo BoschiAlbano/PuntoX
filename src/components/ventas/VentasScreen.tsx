@@ -31,9 +31,12 @@ import { Producto } from "@/lib/validations/producto.schema";
 import { useVentaStore, Item, OrigenPrecio } from "@/store/ventaStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { disponiblePos, reservadasPos } from "@/lib/ventas/disponiblePos";
+import { redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
 import { useUserStore } from "@/store/useUserStore";
 import FranjaPedido from "./FranjaPedido";
 import { usePedidoVenta } from "./usePedidoVenta";
+import { useBalanza } from "@/hooks/useBalanza";
+import { PanelBalanzaSimulada } from "@/components/balanza/PanelBalanzaSimulada";
 
 type MobileTab = "productos" | "pago";
 type InnerTab = "carrito" | "buscar";
@@ -110,7 +113,7 @@ export default function VentasScreen({
       Number((producto as Item).ArticuloId ?? producto.Id)
     ];
     return reservada
-      ? { ...producto, Disponible: disponiblePos(producto) + reservada }
+      ? { ...producto, Disponible: redondearCantidad(disponiblePos(producto) + reservada) }
       : producto;
   };
 
@@ -124,8 +127,8 @@ export default function VentasScreen({
         const reservadas = reservadasPos(product);
         throw new Error(
           reservadas > 0
-            ? `"${product.Descripcion || "El artículo"}" no tiene suficiente stock disponible. (Disponible: ${disponible}, hay ${reservadas} reservadas para pedidos)`
-            : `"${product.Descripcion || "El artículo"}" no tiene suficiente stock disponible. (Stock actual: ${product.Stock})`,
+            ? `"${product.Descripcion || "El artículo"}" no tiene suficiente stock disponible. (Disponible: ${textoCantidad(disponible)}, hay ${textoCantidad(reservadas)} reservadas para pedidos)`
+            : `"${product.Descripcion || "El artículo"}" no tiene suficiente stock disponible. (Stock actual: ${textoCantidad(Number(product.Stock))})`,
         );
       }
     }
@@ -198,7 +201,7 @@ export default function VentasScreen({
         .items
         .filter((i) => i.CodigoBarra === producto.CodigoBarra)
         .reduce((sum, i) => sum + i.cantidad, 0);
-      const totalQty = currentQty + cantidad;
+      const totalQty = redondearCantidad(currentQty + cantidad);
 
       checkProductRules(conReservaDelPedido(producto), totalQty);
 
@@ -234,7 +237,19 @@ export default function VentasScreen({
   const busquedaDeCamaraRef = useRef(false);
   const focoCamaraRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  const balanza = useBalanza();
+  const conectarBalanza = async () => {
+    const problema = await balanza
+      .conectar()
+      .catch(() => "El navegador no dejó elegir el puerto de la balanza.");
+    if (problema) {
+      addToast({ title: "Atención", description: problema, color: "warning" });
+    }
+    cantidadRef.current?.focus();
+  };
+
   const espera = useArticuloEnEspera({
+    balanza,
     onAgregar: handleAddItem,
     onBuscarCodigo: (codigo) => void buscadorRef.current?.buscar(codigo),
     onAviso: (mensaje) =>
@@ -349,8 +364,9 @@ export default function VentasScreen({
         .reduce((sum, i) => sum + i.cantidad, 0);
       const totalQty = cantidad - currentItemQty + totalOtherItems + cantidad;
 
-      const productForCheck = { ...item, cantidad: cantidad + totalOtherItems };
-      checkProductRules(productForCheck, cantidad + totalOtherItems);
+      const cantidadTotal = redondearCantidad(cantidad + totalOtherItems);
+      const productForCheck = { ...item, cantidad: cantidadTotal };
+      checkProductRules(productForCheck, cantidadTotal);
 
       updateItemQuantity(id, cantidad);
     } catch (error) {
@@ -502,6 +518,7 @@ export default function VentasScreen({
 
   return (
     <div className="flex-1 min-h-0 w-full flex flex-col gap-0">
+      <PanelBalanzaSimulada flotante />
       {pedido && (
         <FranjaPedido
           pedido={pedido}
@@ -577,6 +594,8 @@ export default function VentasScreen({
               ref={cantidadRef}
               espera={espera}
               listaPrecios={listaPrecios}
+              balanza={balanza}
+              onConectarBalanza={conectarBalanza}
             />
 
             <div className="hidden xl:block h-6 w-px bg-slate-200 mx-2" />

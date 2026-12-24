@@ -58,6 +58,8 @@ pnpm test:e2e -- e2e/journey/08-compras.spec.ts --project=chromium
 - **Tests escritos:** 2 (cubren las 8 tareas)
 - **Tests pasando:** 2 / 2 (Chromium)
 
+Medios de pago (SPEC-PAGO-001, 23/12/2026): el **9.9** compra con tarjeta de crédito y transferencia, cierra la caja, comprueba los importes por medio y la vuelve a abrir para las fases que siguen.
+
 Notas: cobertura liviana a propósito (va a cambiar con el Portal de
 Proveedores). Usa "Producto E2E Dos" (costo $500) y verifica que el stock
 suba. 9.8: la cantidad 0 no se aplica.

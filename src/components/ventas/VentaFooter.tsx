@@ -1,7 +1,7 @@
 "use client";
 
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
-import React, { useState, useEffect, ReactNode, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
   Button,
@@ -17,6 +17,8 @@ import {
   ModalFooter,
 } from "@heroui/react";
 import { ModalAbrirCaja } from "@/components/caja/ModalAbrirCaja";
+import { AvisoSinMedios, BotonesSubtipo, DetallePago } from "@/components/pagos/DetallePago";
+import { faltaSubtipo, lineaParaEnviar, usePagoNuevo } from "@/components/pagos/usePagoNuevo";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Trash2,
@@ -168,9 +170,15 @@ export default function VentaFooter({
   };
 
   // Payment Logic State
-  const [currentTipo, setCurrentTipo] = useState<number>(
-    configuracion?.tipoFormaPagoPorDefectoVenta || TIPO_PAGO.EFECTIVO,
-  );
+  // Un pedido contra entrega admite cuenta corriente sin activar (D19)
+  const ofreceCtaCte =
+    !!cliente?.Persona_Cliente?.ActivarCtaCte || pedido?.condicionPago === "CONTRA_ENTREGA";
+  const nuevo = usePagoNuevo({
+    operacion: "VENTA",
+    uso: "venta",
+    pagos,
+    excluir: ofreceCtaCte ? [] : [TIPO_PAGO.CUENTA_CORRIENTE],
+  });
   const [currentMonto, setCurrentMonto] = useState<string>("");
 
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
@@ -275,12 +283,11 @@ export default function VentaFooter({
   useEffect(() => {
     if (items.length === 0) {
       setPagos([]);
-      setCurrentTipo(
-        configuracion?.tipoFormaPagoPorDefectoVenta || TIPO_PAGO.EFECTIVO,
-      );
+      nuevo.elegir(null);
       setCurrentMonto("");
     }
-  }, [items, configuracion, setPagos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, setPagos]);
 
   useEffect(() => {
     if (restante > 0.001) {
@@ -304,18 +311,15 @@ export default function VentaFooter({
     const montoVal = parseFloat(currentMonto);
     if (isNaN(montoVal) || montoVal <= 0) return;
 
-    if (pagos.some((p) => p.tipoPago === currentTipo)) {
-      addToast({
-        title: "Error",
-        description: "Este método de pago ya ha sido agregado.",
-        color: "warning",
-      });
+    const { linea, error } = nuevo.armar(montoVal);
+    if (!linea) {
+      addToast({ title: "Atención", description: error, color: "warning" });
       return;
     }
 
     // Validación de Límite de Cuenta Corriente
     if (
-      currentTipo === TIPO_PAGO.CUENTA_CORRIENTE &&
+      linea.tipoPago === TIPO_PAGO.CUENTA_CORRIENTE &&
       cliente?.Persona_Cliente?.TieneLimiteCompra
     ) {
       const margenDisponible = cliente.Persona_Cliente.MargenDisponible ?? 0;
@@ -335,17 +339,18 @@ export default function VentaFooter({
       }
     }
 
-    addPago({ tipoPago: currentTipo, monto: montoVal });
+    addPago(linea);
+    nuevo.elegir(null);
   };
 
   const handleRemovePayment = (index: number) => {
     pagoAutomaticoRef.current = false;
     const quitado = pagos[index];
     removePago(index);
-    // Al agregar un pago su método sale de la lista y el selector pasa a otro
-    // (ej. Tarjeta). Al quitarlo se vuelve a ese método: si no, el siguiente
-    // "Agregar pago" se registraba con el otro sin que el cajero lo note.
-    if (quitado) setCurrentTipo(quitado.tipoPago);
+    // Al agregar un pago el selector pasa a proponer otro método (ej. Tarjeta).
+    // Al quitarlo se vuelve a ese método: si no, el siguiente "Agregar pago" se
+    // registraba con el otro sin que el cajero lo note.
+    if (quitado) nuevo.elegir(quitado.tipoPago);
   };
 
   const createSaleMutation = useMutation({
@@ -408,9 +413,10 @@ export default function VentaFooter({
         fecha: data.comprobante.fecha,
         numeroComprobante: data.comprobante.numero,
         tipoComprobante: getTipoComprobanteLabel(tipoComprobante),
-        formasPago: [...pagos],
+        formasPago: pagos.map(nuevo.conNombres),
         pie: configuracion?.observacionPieFactura,
         arcaStatus: data.comprobante.arcaStatus,
+        estadoFiscal: data.comprobante.fiscal?.estadoVisible ?? null,
         cae: data.comprobante.cae,
         caeFchVto: data.comprobante.caeFchVto,
         cuitEmisor: fiscal?.cuit || configuracion?.cuit || "",
@@ -528,6 +534,8 @@ export default function VentaFooter({
         description: err.message,
         color: "danger",
       });
+      // Si cambió la lista de medios mientras se cobraba, se vuelve a pedir
+      nuevo.refrescar();
       setIsSaving(false);
     },
   });
@@ -582,6 +590,15 @@ export default function VentaFooter({
       return;
     }
 
+    if (!modoDiferido && pagos.some(faltaSubtipo)) {
+      addToast({
+        title: "Atención",
+        description: "Indicá si la tarjeta es de crédito o de débito",
+        color: "warning",
+      });
+      return;
+    }
+
     setIsSaving(true);
 
     const payload = {
@@ -599,10 +616,7 @@ export default function VentaFooter({
       })),
       formasPago: modoDiferido
         ? []
-        : pagos.map((p) => ({
-            tipoPago: p.tipoPago,
-            monto: p.monto,
-          })),
+        : pagos.map(lineaParaEnviar),
       descuento: subtotal * (descuento / 100),
       fecha: new Date().toISOString(),
       ...(pedido && { pedidoB2BId: pedido.id }),
@@ -611,29 +625,6 @@ export default function VentaFooter({
   };
   // keep ref in sync with the latest closure
   handleFinalizeSaleRef.current = handleFinalizeSale;
-
-  const getTipoLabel = (tipo: number) => {
-    switch (tipo) {
-      case TIPO_PAGO.EFECTIVO:
-        return "Efectivo";
-      case TIPO_PAGO.TARJETA:
-        return "Tarjeta";
-      case TIPO_PAGO.CHEQUE:
-        return "Cheque";
-      case TIPO_PAGO.CUENTA_CORRIENTE:
-        if (
-          cliente?.Persona_Cliente?.ActivarCtaCte === true ||
-          pedidoACtaCte
-        ) {
-          return "Cta. Cte.";
-        }
-        return null;
-      case TIPO_PAGO.TRANSFERENCIA:
-        return "Transf.";
-      default:
-        return "Otro";
-    }
-  };
 
   const getTipoIcon = (tipo: number, size: number = 16) => {
     switch (tipo) {
@@ -652,37 +643,12 @@ export default function VentaFooter({
     }
   };
 
-  const paymentOptions = useMemo(
-    () =>
-      [
-        { key: TIPO_PAGO.EFECTIVO, label: "Efectivo" },
-        { key: TIPO_PAGO.TARJETA, label: "Tarjeta" },
-        { key: TIPO_PAGO.TRANSFERENCIA, label: "Transferencia" },
-        { key: TIPO_PAGO.CHEQUE, label: "Cheque" },
-        // Un pedido contra entrega admite cuenta corriente sin activar (D19)
-        ...(cliente?.Persona_Cliente?.ActivarCtaCte ||
-        pedido?.condicionPago === "CONTRA_ENTREGA"
-          ? [{ key: TIPO_PAGO.CUENTA_CORRIENTE, label: "Cta. Corriente" }]
-          : []),
-      ].filter((option) => !pagos.some((p) => p.tipoPago === option.key)),
-    [cliente, pagos, pedido?.condicionPago],
-  );
-
-  useEffect(() => {
-    if (
-      paymentOptions.length > 0 &&
-      !paymentOptions.find((op) => op.key === currentTipo)
-    ) {
-      setCurrentTipo(paymentOptions[0].key);
-    }
-  }, [paymentOptions, currentTipo]);
-
   return (
     <section className="flex-1 min-h-0 flex flex-col gap-2">
       {/* Payment Methods Section */}
       <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden flex-1 min-h-0 flex flex-col">
         {/* Section header */}
-        <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center gap-2.5 shrink-0">
+        <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center gap-2.5 [@media(max-height:800px)]:hidden shrink-0">
           <div className="p-1.5 rounded-lg bg-[#EFF6FF] border border-[#DBEAFE] text-[#0050cb]">
             <CreditCard size={14} strokeWidth={2.5} />
           </div>
@@ -720,7 +686,7 @@ export default function VentaFooter({
         ) : (
           <>
             {/* Header con margen de cta cte */}
-            {currentTipo === TIPO_PAGO.CUENTA_CORRIENTE &&
+            {nuevo.tipo === TIPO_PAGO.CUENTA_CORRIENTE &&
               cliente?.Persona_Cliente?.ActivarCtaCte && (
                 <div className="px-3 py-1.5 border-b border-slate-100 bg-slate-50/50 flex items-center shrink-0">
                   <div
@@ -762,14 +728,12 @@ export default function VentaFooter({
               <div className="flex gap-2 items-end shrink-0">
                 <Select
                   label="Método"
-                  selectedKeys={
-                  // Mientras el método elegido ya no está en la lista (se usó
-                  // en un pago), no se marca nada hasta que el efecto elija otro
-                  paymentOptions.some((op) => op.key === currentTipo)
-                    ? [currentTipo.toString()]
-                    : []
-                }
-                  onChange={(e) => setCurrentTipo(Number(e.target.value))}
+                  placeholder="Elegí el medio"
+                  disallowEmptySelection
+                  selectedKeys={nuevo.tipo === null ? [] : [String(nuevo.tipo)]}
+                  onChange={(e) => {
+                    if (e.target.value) nuevo.elegir(Number(e.target.value));
+                  }}
                   className="flex-[1.2]"
                   size="sm"
                   variant="flat"
@@ -779,7 +743,7 @@ export default function VentaFooter({
                     label: "text-xs",
                   }}
                 >
-                  {paymentOptions.map((option) => (
+                  {nuevo.opciones.map((option) => (
                     <SelectItem
                       key={option.key}
                       textValue={option.label}
@@ -818,6 +782,19 @@ export default function VentaFooter({
                   <Plus size={18} />
                 </button>
               </div>
+
+              {nuevo.opciones.length === 0 && <AvisoSinMedios />}
+              {restante > 0.001 && (
+                <DetallePago
+                  key={nuevo.tipo}
+                  tipoPago={nuevo.tipo}
+                  detalle={nuevo.detalle}
+                  onCambio={nuevo.setDetalle}
+                  tarjetas={nuevo.tarjetas}
+                  plataformas={nuevo.plataformas}
+                  enVentana
+                />
+              )}
 
               {/* Payment List */}
               <div className="flex-1 overflow-y-auto min-h-0 scrollbar-hide">
@@ -860,14 +837,14 @@ export default function VentaFooter({
                     {pagos.map((p, idx) => (
                       <div
                         key={idx}
-                        className="flex justify-between items-center px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-100 hover:border-slate-200 transition-all"
+                        className="flex flex-wrap justify-between items-center gap-x-2 gap-y-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-100 hover:border-slate-200 transition-all"
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
                           <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
                             {getTipoIcon(p.tipoPago, 13)}
                           </div>
-                          <span className="text-xs font-semibold text-slate-700">
-                            {getTipoLabel(p.tipoPago)}
+                          <span className="min-w-0 text-xs font-semibold text-slate-700">
+                            {nuevo.texto(p)}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -879,12 +856,20 @@ export default function VentaFooter({
                           </span>
                           <button
                             onClick={() => handleRemovePayment(idx)}
-                            aria-label={`Eliminar pago ${getTipoLabel(p.tipoPago)}`}
+                            aria-label={`Eliminar pago ${nuevo.texto(p)}`}
                             className="min-w-[28px] h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
                           >
                             <X size={13} />
                           </button>
                         </div>
+                        {faltaSubtipo(p) && (
+                          <BotonesSubtipo
+                            valor={null}
+                            onCambio={(tipoTarjeta) =>
+                              setPagos(pagos.map((x, i) => (i === idx ? { ...x, tipoTarjeta } : x)))
+                            }
+                          />
+                        )}
                       </div>
                     ))}
                   </div>
@@ -982,7 +967,7 @@ export default function VentaFooter({
       {/* Totals & Actions Card */}
       <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden shrink-0 relative z-10">
         {/* Section header */}
-        <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center gap-2.5 shrink-0">
+        <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center gap-2.5 [@media(max-height:800px)]:hidden shrink-0">
           <div className="p-1.5 rounded-lg bg-[#EFF6FF] border border-[#DBEAFE] text-[#0050cb]">
             <DollarSign size={14} strokeWidth={2.5} />
           </div>

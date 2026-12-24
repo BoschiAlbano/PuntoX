@@ -1,6 +1,6 @@
 # 🗺️ Roadmap — PuntoX
 
-**Actualizado:** 22 de diciembre de 2026
+**Actualizado:** 23 de diciembre de 2026
 
 Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md](CHANGELOG.md) con su fecha; el estado general está en [ESTADO_ACTUAL.md](ESTADO_ACTUAL.md).
 
@@ -15,7 +15,7 @@ Solo lo que **falta**, en orden de prioridad. Lo terminado pasa a [CHANGELOG.md]
 - [ ] **Probar en homologación de ARCA** lo que queda (el resto se probó el 03/12/2026, ver [CHANGELOG](CHANGELOG.md)):
   - una factura del modo "puesto de caja separado" cobrada **otro día** que el de emisión;
   - una Nota de Crédito y una de Débito A sobre una factura autorizada ([archivo/nota-credito-afip.md](archivo/nota-credito-afip.md): falta confirmar el `Cuit` de `CbtesAsoc`);
-  - **el cliente WSFEv1 propio de SPEC-FISC-003** (`wsfev1.client.ts`: último autorizado, solicitud de CAE y consulta con timeout de 25 s): todas sus pruebas usaron ARCA simulado, nunca ARCA real. Probar a mano en homologación una factura, `Verificar en ARCA` y `Recuperar` sobre un comprobante ya autorizado, y un timeout provocado (ver [modules/facturacion-afip.md](modules/facturacion-afip.md#59-limitaciones-conocidas)).
+  - **el cliente WSFEv1 propio de SPEC-FISC-003** (`wsfev1.client.ts`: último autorizado, solicitud de CAE y consulta con timeout de 25 s): todas sus pruebas usaron ARCA simulado, nunca ARCA real. Probar a mano en homologación una factura, `Verificar en ARCA` y `Recuperar` sobre un comprobante ya autorizado, y un timeout provocado (ver [modules/facturacion-afip.md](modules/facturacion-afip.md#510-limitaciones-conocidas)).
 - [ ] Agregar las redes reales (X, Instagram, LinkedIn) a la metadata y al JSON-LD de la landing cuando existan.
 
 ## 🔴 2. Seguridad — decisiones pendientes
@@ -29,7 +29,7 @@ Menores:
 
 - [ ] Decidir qué hacer con los modelos sin uso `TokenCsrf` y `Codigo2FA`: borrarlos en una migración o implementar CSRF y códigos de respaldo del 2FA.
 - [ ] Reemplazar `X-XSS-Protection` (ignorado por los navegadores) por una `Content-Security-Policy`.
-- [ ] **SEC-TARJETA-01 (P0; owner: responsable SDD de Seguridad):** inventariar writers, schemas, respuestas, serialización, logs, tickets, emails e informes; impedir capturar/almacenar/exponer PAN completo, CVV, PIN, track data y credenciales; definir campos permitidos y criterio de cierre con evidencia. Evaluar `NumeroTarjeta` en una tarea coordinada. No asumir datos sensibles históricos ni inspeccionarlos/borrarlos sin autorización separada. Independiente de SPEC-PAGO-001.
+- [ ] **SEC-TARJETA-01 (P0; Seguridad):** la parte preventiva se resolvió en SPEC-PAGO-001 (23/12/2026): nada escribe, lee ni devuelve números de tarjeta ([SECURITY.md](SECURITY.md)). **Falta**, con autorización de Albano: revisar si hay datos guardados en `FormaPago_Tarjeta.NumeroTarjeta` y eliminar la columna en una migración.
 
 ## 🟠 2b. Pendientes de la auditoría correctiva
 
@@ -47,9 +47,7 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 ## 🟡 3. Funcionalidades nuevas
 
 - [ ] **Portal de Proveedores & Marketplace B2B** — 26 specs SDD aprobadas (la 23 descartada; la 4 y la 5 pospuestas) ([mapa en Specs/portal-proveedores/](../Specs/portal-proveedores/README.md)). **Implementadas:** la spec 1 (`SPEC-VENT-001`, 09/12/2026), la spec 2 (`SPEC-PROV-002`, el proveedor como tipo de comercio, 14/12/2026, [módulo](modules/portal-proveedor.md)) la spec 3 (`SPEC-CTA-001`, plazo de pago y deuda vencida, 14/12/2026, [módulo](modules/clientes.md)) la spec 6 (`SPEC-PROV-003`, vínculos entre proveedor y tienda, 15/12/2026, [módulo](modules/vinculos-comerciales.md)), la spec 7 (`SPEC-PROV-004`, publicaciones del proveedor y catálogo de la tienda, 15/12/2026, [módulo](modules/publicaciones-proveedor.md)), la spec 8 (`SPEC-PROV-005`, pedidos B2B con reserva de stock, 16/12/2026, [módulo](modules/pedidos-b2b.md)) la spec 9 (`SPEC-PROV-006`, del pedido a la venta, vencimiento de reservas y la fase E2E 14 de la etapa 1, 16/12/2026, [módulo](modules/pedidos-b2b.md#10-del-pedido-a-la-venta-spec-prov-006)), la spec 10 (`SPEC-PROV-007`, zonas de reparto y fecha de entrega, 17/12/2026, [módulo](modules/reparto.md)) la spec 25 (`SPEC-COMP-003`, devolución no fiscal de presupuestos y remitos, 17/12/2026, [módulo](modules/ventas.md#4-notas-de-crédito-devoluciones-y-notas-de-débito)) la spec 11 (`SPEC-PROV-008`, entregas, hoja de carga y cobro de lo entregado, 18/12/2026, [módulo](modules/entregas.md)) y la spec 12 (`SPEC-PROV-009`, recepción en la tienda, 22/12/2026, [módulo](modules/recepcion-tienda.md)); también el núcleo transversal que se mantiene en la carpeta del portal (`SPEC-CAJA-001`, `SPEC-CAJA-002`) y `SPEC-FISC-003`. ~~Cerrar la etapa 1 con la spec 9~~ (hecho el 16/12/2026, ver [CHANGELOG](CHANGELOG.md)). ~~Spec 10 (`SPEC-PROV-007`, zonas y fecha de entrega; paso 9)~~ (hecho el 17/12/2026, ver [CHANGELOG](CHANGELOG.md)). ~~Spec 25 (`SPEC-COMP-003`, devolución no fiscal; paso 10)~~ (hecho el 17/12/2026, ver [CHANGELOG](CHANGELOG.md)). ~~Spec 11 (`SPEC-PROV-008`, entregas y hoja de carga; paso 11)~~ (hecho el 18/12/2026, ver [CHANGELOG](CHANGELOG.md)). ~~Spec 12 (`SPEC-PROV-009`, recepción en la tienda; paso 12)~~ (hecho el 22/12/2026, ver [CHANGELOG](CHANGELOG.md)). **Sigue:** la etapa 2 con el paso 13, la spec 13 ([devoluciones-cambios](../Specs/portal-proveedores/devoluciones-cambios/spec.md): devoluciones y cambios entre tienda y proveedor). El borrador de origen está en [archivo/](archivo/portal-proveedores-marketplace.md).
-- [ ] **Balanza en el POS, Etapa B** ([SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md)): peso en vivo por Web Serial. Espera la prueba previa con una Systel Cuora Max (§7.6). La Etapa A (campo Cantidad / Peso) está hecha ([CHANGELOG](CHANGELOG.md)); falta probarla con un lector y una cámara reales.
-- [ ] **`GET /api/configuracion/fiscal` responde 500 en vez de 403** a quien no tiene `configuracion:get` (por ejemplo, un cajero): `getAuthContext` está fuera del `try`. Visto en los E2E del 22/12/2026; es anterior a SPEC-VENT-002.
-- [ ] **Stock con 3 decimales** ([SPEC-STOCK-002](../Specs/stock-tres-decimales/spec.md), aprobada por Albano el 22/12/2026, sin implementar): el renglón de venta guarda 3 decimales y el stock 2, así que cada venta por peso puede desviar el stock hasta 5 g. Necesita una migración y revisar compras, reservas, bajas y combos.
+- [ ] **Balanza en el POS, Etapa B: probar con una Systel Cuora Max real** ([SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md), §7.6 y B7). ~~Construirla~~ (hecho el 23/12/2026 con una balanza simulada, ver [CHANGELOG](CHANGELOG.md)). Hasta esa prueba no se ofrece como función terminada. De paso, confirmar si el peso con tara es neto o bruto (R21).
 - [ ] **Etiquetas de balanza con precio:** la cantidad se calcula a 3 decimales y el total puede diferir del impreso ($3.017 en la etiqueta, $3.017,50 en el POS). Decidir si se cobra el importe de la etiqueta.
 - [ ] Notificaciones de pedidos B2B — después del Portal de Proveedores.
 - [ ] **Caja en producción — antes de usar `COMPARTIDA` y `POR_USUARIO` con clientes:** el **gate fiscal ([SPEC-FISC-003](../Specs/integridad-concurrencia-fiscal/spec.md)) está cumplido** (14/12/2026, regla de proceso sin flags en el código). SPEC-CAJA-001 y SPEC-CAJA-002 están implementadas en DEV (11/12/2026, [CHANGELOG](CHANGELOG.md)) y las migraciones están aplicadas solo en la base de prueba. Lo que falta antes de habilitarlas: medir la latencia real a la base (con ~125 ms por consulta una venta tardó ~6 s y una operación que espera un lock exclusivo puede vencer el `lock_timeout` de 5 s, 409) y la prueba en homologación del cliente WSFEv1 (sección 1). El comercio que no cambie la modalidad sigue en `TURNO_UNICO`.
@@ -102,7 +100,6 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Bandeja de pedidos al volver del POS:** depende del refresco de la tabla genérica; el detalle del pedido y la lista de Caja › Cobros ya refrescan al montar.
 - [ ] **Retoques de SPEC-PROV-005** ([CHANGELOG](CHANGELOG.md), [módulo](modules/pedidos-b2b.md)):
   - **Pedido interno con un empleado:** quien no es administrador no puede leer el perfil del proveedor, así que la pantalla "Nuevo pedido" le ofrece "Cambiar a retiro" y las tres condiciones de pago aunque el proveedor no las acepte (la API lo rechaza igual con 400). Para ocultarlo hay que exponer `permiteRetiro` y las condiciones aceptadas en una ruta que no sea solo de administradores.
-  - **"Sumar stock" sin aviso de error:** `AddStockModal` no muestra un toast si falla el guardado (solo `console.error`), así que tampoco muestra el aviso de lo reservado (D15) que sí ve la edición del artículo.
   - **Rendimiento del envío de un pedido:** ~3,3 s contra Supabase (medido en el test de concurrencia). Revisar las consultas de la transacción (contexto, cuenta corriente, renglones y reserva) antes de usarlo con clientes.
   - **Búsqueda de "Mis pedidos" de la tienda:** filtra solo la página visible; `GET /api/marketplace/pedidos` no tiene `?q=`. Sumarlo a la API (número o proveedor).
   - **E2E del cobro en el POS contra lo reservado:** la fase 14 prueba el freno de pantalla al agregar, no el rechazo del servidor al cobrar de más ("Stock insuficiente para…"), porque no abre caja en el comercio proveedor; lo cubren los unitarios de `crearVenta` y `comprobantes` y el test de concurrencia.
@@ -121,14 +118,20 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Permisos nuevos en la base:** las claves `vinculos:*` y `marketplace:*` entran en la tabla `Permiso` al guardar un rol o con `scripts/sync-permisos.ts` (el Administrador no las necesita).
   - **Listado "Mis proveedores":** lee el perfil de cada proveedor por fila (N+1 acotado por la página) y filtra en el navegador (hasta 100 vínculos); si una tienda tiene muchos, pasar el filtro a la API.
   - **Sin E2E de "Crear cliente nuevo" al aprobar ni de los datos faltantes** (D8, D13): los cubren los tests de componente y de ruta.
-- [ ] **SPEC-PAGO-001 — Gestión de medios, plataformas y canales:** núcleo transversal; aprobada por Albano el 10/12/2026 (D01–D09/P01–P07, v0.4.x), sin plan/task ni implementación. Falta preparar el diseño técnico/plan antes de implementar. SEC-TARJETA-01 P0 es backlog separado de Seguridad.
-- [ ] **SPEC-FISC-004/005 — núcleo fiscal transversal:** aprobadas por Albano el 10/12/2026, sin planes/tareas/código; no bloquean Caja. Dependen de FISC-003, ya implementada (14/12/2026). `V1..V4` de FISC-005 siguen pendientes de validación contable; preservar modo AUTOMATICA por defecto y no inferir autorización legal desde ventanas WSFEv1.
-- [ ] **Lo que SPEC-FISC-003 dejó para SPEC-FISC-004** ([spec](../Specs/gestion-general-comprobantes/spec.md)):
-  - listado general `/comprobantes` con filtros y la vista "Actividad fiscal" (hoy el estado se ve en Caja actual y en el detalle);
-  - mostrar el **nombre** del usuario en el historial fiscal (hoy dice "Usuario #id");
-  - corregir fecha o tipo (`PATCH /api/comprobantes`) de un comprobante **sin** factura electrónica: hoy responde 400;
-  - que el tablero ARCA distinga un lease vencido: una solicitud `SOLICITANDO` con el lease vencido se cuenta como `Procesando` en vez de `Por verificar`.
-- [ ] **Limitaciones técnicas de SPEC-FISC-003** ([detalle](modules/facturacion-afip.md#59-limitaciones-conocidas)):
+- [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
+- [x] ~~**SPEC-FISC-004 — Gestión general de comprobantes**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
+- [x] ~~**SPEC-FISC-005 — Políticas de autorización fiscal**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
+- [ ] **Consultas al contador de SPEC-FISC-005** ([spec](../Specs/politicas-autorizacion-fiscal/spec.md)). Hasta tener respuesta, V1 a V3 siguen en automático:
+  - **V4 — la que frena el uso:** cuánto se puede demorar una Nota de Crédito o de Débito dentro de los 15 días de la RG 4540. **No activar `DELEGADA_CONTROLADA` en un comercio real antes de esto** (regla de proceso: el código no lo impide);
+  - V1: venta de mostrador con entrega a un Responsable Inscripto o monotributista;
+  - V2: cobro de una venta diferida que va entera a cuenta corriente;
+  - V3: pedido B2B facturado antes del despacho y sin cobro.
+- [ ] **Retoques de SPEC-FISC-005:** probar una nota postergada de punta a punta (emitir, ver la decisión en el historial y autorizar después) con un comercio en homologación. El comercio E2E no usa ARCA: ese camino está cubierto con tests unitarios y pantallas simuladas.
+- [ ] **Retoques de SPEC-FISC-004** ([CHANGELOG](CHANGELOG.md), [módulo](modules/facturacion-afip.md)):
+  - corregir fecha o tipo de una factura en `No` **sin registro de ARCA** no deja constancia en el historial: no hay intento donde anotarla;
+  - las vistas fiscales se revisaron con respuestas simuladas, porque el comercio E2E no usa ARCA: mirarlas con un comercio real en homologación;
+  - "Comprobantes" no está en el buscador global (Ctrl+K), que no filtra las pantallas por permiso.
+- [ ] **Limitaciones técnicas de SPEC-FISC-003** ([detalle](modules/facturacion-afip.md#510-limitaciones-conocidas)):
   - el cliente WSFEv1 depende de clases internas de `@arcasdk/core` 1.3.1 (versión fija): revisarlo al actualizar el SDK;
   - el SDK guarda el ticket de WSAA dentro de `node_modules` (sin `ticketStorage`): confirmar en el entorno de despliegue y, si es de solo lectura, pasar un almacenamiento propio;
   - `verificarConexionArca` (Configuración › Fiscal) no tiene el timeout de 25 s;

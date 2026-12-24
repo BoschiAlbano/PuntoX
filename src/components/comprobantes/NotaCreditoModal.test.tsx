@@ -18,6 +18,14 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
 }));
 
+// La política tiene su propio test (NotasPolitica.test.tsx): acá, un comercio automático
+vi.mock("@/hooks/usePoliticaAutorizacion", () => ({
+  usePoliticaAutorizacion: () => ({
+    cargando: false, ofrecer: false, solicitarArca: undefined, plazoReferencia: null,
+    elegir: vi.fn(), actualizar: vi.fn(), limpiar: vi.fn(),
+  }),
+}));
+
 import NotaCreditoModal from "./NotaCreditoModal";
 
 const linea = {

@@ -16,6 +16,7 @@ import { fechaArgentina } from "@/lib/suscripcion/vencimiento";
 import { destinatariosAdministradores } from "@/lib/email/destinatarios";
 import { escapeHtml, renderEmailLayout, type DatoEmail } from "@/lib/email/layout";
 import { sendEmail } from "@/lib/email/send";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 export const ENTIDAD_TIPO_RESUMEN = "RESUMEN_DIARIO";
 const SITE_URL = "https://www.puntox.com.ar";
@@ -160,7 +161,7 @@ export function emailResumen(comercio: string, fecha: string, d: DatosResumen) {
     })),
     ...seccion("Stock bajo", d.stockBajoCount, d.stockBajo ?? [], (s) => ({
       label: s.sucursal ? `${s.nombre} · ${s.sucursal}` : s.nombre,
-      valor: `${s.stock} (mín. ${s.minimo})`,
+      valor: `${textoCantidad(Number(s.stock))} (mín. ${textoCantidad(Number(s.minimo))})`,
     })),
   ];
   const asunto = `Resumen del ${dia} · ${comercio}`;

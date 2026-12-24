@@ -17,6 +17,11 @@ import {
   SelectItem,
   addToast,
 } from "@heroui/react";
+import { AvisoSinMedios } from "@/components/pagos/DetallePago";
+import { useMediosPago } from "@/hooks/useMediosPago";
+import { mediosElegibles } from "@/lib/pagos/medios";
+import { usePoliticaAutorizacion } from "@/hooks/usePoliticaAutorizacion";
+import SolicitarArcaSwitch from "@/components/comprobantes/SolicitarArcaSwitch";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { avisoFiscalDe } from "@/lib/facturacion/avisoFiscal";
@@ -50,6 +55,10 @@ export default function NotaDebitoModal({
 }: NotaDebitoModalProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { habilitados, refrescar } = useMediosPago();
+  const ofrecidos = mediosElegibles("NOTA_DEBITO", habilitados).filter(
+    (m) => m !== TIPO_PAGO.CUENTA_CORRIENTE || clienteCtaCteHabilitada,
+  );
   const formaInicial = clienteCtaCteHabilitada
     ? TIPO_PAGO.CUENTA_CORRIENTE
     : TIPO_PAGO.EFECTIVO;
@@ -57,8 +66,11 @@ export default function NotaDebitoModal({
   const [concepto, setConcepto] = useState("");
   const [importeTexto, setImporteTexto] = useState("");
   const [alicuota, setAlicuota] = useState<number>(21);
-  const [tipoPago, setTipoPago] = useState<number>(formaInicial);
+  const [elegido, setElegido] = useState<number | null>(null);
+  // Si el medio de siempre está deshabilitado, hay que elegir uno: no se reemplaza solo
+  const tipoPago = [elegido, formaInicial].find((m) => m !== null && ofrecidos.includes(m)) ?? null;
   const [intentoEnviar, setIntentoEnviar] = useState(false);
+  const politica = usePoliticaAutorizacion("nota-debito", factura.id, isOpen);
 
   const esC = factura.letra === "C";
   const importe = Number(importeTexto.replace(",", "."));
@@ -71,8 +83,9 @@ export default function NotaDebitoModal({
     setConcepto("");
     setImporteTexto("");
     setAlicuota(21);
-    setTipoPago(formaInicial);
+    setElegido(null);
     setIntentoEnviar(false);
+    politica.limpiar();
   };
 
   const emitir = useMutation({
@@ -86,6 +99,7 @@ export default function NotaDebitoModal({
           importe,
           alicuotaIva: alicuota,
           tipoPago,
+          solicitarArca: politica.solicitarArca,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -141,6 +155,8 @@ export default function NotaDebitoModal({
     },
     onError: (error: Error) => {
       addToast({ title: "Error", description: error.message, color: "danger" });
+      refrescar();
+      politica.actualizar();
     },
   });
 
@@ -234,12 +250,12 @@ export default function NotaDebitoModal({
 
           <RadioGroup
             label="Forma de cobro"
-            value={String(tipoPago)}
-            onValueChange={(v) => setTipoPago(Number(v))}
+            value={tipoPago === null ? "" : String(tipoPago)}
+            onValueChange={(v) => setElegido(Number(v))}
             isDisabled={emitir.isPending}
             classNames={{ label: "text-sm font-medium text-foreground" }}
           >
-            {clienteCtaCteHabilitada && (
+            {ofrecidos.includes(TIPO_PAGO.CUENTA_CORRIENTE) && (
               <Radio
                 value={String(TIPO_PAGO.CUENTA_CORRIENTE)}
                 description="Se suma al saldo del cliente"
@@ -247,9 +263,22 @@ export default function NotaDebitoModal({
                 Cuenta corriente
               </Radio>
             )}
-            <Radio value={String(TIPO_PAGO.EFECTIVO)}>Efectivo</Radio>
-            <Radio value={String(TIPO_PAGO.TRANSFERENCIA)}>Transferencia</Radio>
+            {ofrecidos.includes(TIPO_PAGO.EFECTIVO) && (
+              <Radio value={String(TIPO_PAGO.EFECTIVO)}>Efectivo</Radio>
+            )}
+            {ofrecidos.includes(TIPO_PAGO.TRANSFERENCIA) && (
+              <Radio value={String(TIPO_PAGO.TRANSFERENCIA)}>Transferencia</Radio>
+            )}
           </RadioGroup>
+          {ofrecidos.length === 0 && <AvisoSinMedios />}
+          {politica.ofrecer && (
+            <SolicitarArcaSwitch
+              valor={politica.solicitarArca ?? true}
+              onCambio={politica.elegir}
+              plazoReferencia={politica.plazoReferencia}
+              isDisabled={emitir.isPending}
+            />
+          )}
         </ModalBody>
         <ModalFooter>
           <Button variant="flat" onPress={cerrar} isDisabled={emitir.isPending}>
@@ -259,6 +288,7 @@ export default function NotaDebitoModal({
             color="primary"
             className="font-semibold"
             onPress={enviar}
+            isDisabled={tipoPago === null || politica.cargando}
             isLoading={emitir.isPending}
           >
             Emitir {importeValido ? formatCurrency(importe) : ""}

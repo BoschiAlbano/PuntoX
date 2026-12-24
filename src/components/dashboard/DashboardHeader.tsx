@@ -26,6 +26,7 @@ import { useBreadcrumbStore } from "@/store/useBreadcrumbStore";
 const routeNames: Record<string, string> = {
   "/dashboard": "Dashboard",
   "/ventas": "Ventas",
+  "/comprobantes": "Comprobantes",
   "/caja": "Caja",
   "/productos": "Productos",
   "/productos/marcas": "Marcas",

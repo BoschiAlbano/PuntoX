@@ -102,6 +102,16 @@ describe("validarBajaArticulos", () => {
     });
   });
 
+  it("suma las reservas de 3 decimales sin error de coma flotante (SPEC-STOCK-002)", async () => {
+    db.articuloStock.findMany.mockResolvedValue([
+      { ArticuloId: 3n, CantidadReservada: "0.100" },
+      { ArticuloId: 3n, CantidadReservada: "0.200" },
+    ]);
+    await expect(validarBajaArticulos(db as never, TENANT, [3])).rejects.toMatchObject({
+      details: { productos: [{ id: 3, reservado: 0.3 }] },
+    });
+  });
+
   it("409 con un pedido abierto sin reserva (EN_REVISION o artículo sin control de stock), cuenta pedidos distintos", async () => {
     db.detallePedidoB2B.findMany.mockResolvedValue([
       { ArticuloId: 2n, PedidoId: 50n },

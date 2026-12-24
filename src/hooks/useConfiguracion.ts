@@ -66,8 +66,10 @@ export interface Configuracion {
   remitoDescuentaStock?: boolean;
   actualizaCostoDesdeCompra?: boolean;
   modificaPrecioVentaDesdeCompra?: boolean;
-  tipoFormaPagoPorDefectoVenta?: number;
-  tipoFormaPagoPorDefectoCompra?: number;
+  /** `null`: el valor guardado no corresponde a ningún medio. */
+  tipoFormaPagoPorDefectoVenta?: number | null;
+  tipoFormaPagoPorDefectoCompra?: number | null;
+  mediosPagoHabilitados?: number[];
   ingresoManualCajaInicial?: boolean;
   puestoCajaSeparado?: boolean;
   /** Modalidad que heredan las sucursales sin una propia. */
@@ -800,6 +802,7 @@ export function useConfiguracion(options?: {
     mutationFn: saveConfiguracion,
     onSuccess: (data, variables) => {
       queryClient.setQueryData(["configuracion"], data);
+      queryClient.invalidateQueries({ queryKey: ["medios-pago"] });
       if (variables.tenant) {
         queryClient.invalidateQueries({ queryKey: ["tenant"] });
       }

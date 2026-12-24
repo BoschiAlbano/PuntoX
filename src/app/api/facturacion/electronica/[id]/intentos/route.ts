@@ -3,7 +3,13 @@ import prisma from "@/DB/prisma";
 import { GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
+import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
+import { requiereAutorizacionAfip } from "@/lib/constants/afip";
+import { avisoFechaArca } from "@/lib/facturacion/avisoFechaArca";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
 import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
+import { fechaArgentina, fechaDbAString } from "@/lib/utils/rangoFechas";
 import {
   cargarComprobanteConAcceso,
   parsearComprobanteId,
@@ -12,6 +18,23 @@ import {
 
 /** Tipos de acción que se guardan como registro de lo que se hizo, no como una solicitud a ARCA. */
 const TIPOS_REGISTRO_ACCION = ["RECUPERACION", "RESOLUCION_SUPERVISADA"];
+
+/** Eventos que dejan una recuperación o una resolución; con `AUTORIZADO`, consolidaron el CAE. */
+const TIPOS_EVENTO_CONSOLIDA = ["RECUPERACION", "OBSERVACION"];
+
+/** Aviso de fecha de un comprobante en `No` (SPEC-FISC-005 PD10); `null` si el comercio no usa ARCA. */
+async function avisoDeFecha(
+  tenantId: bigint,
+  c: { Id: bigint; SucursalId: bigint | null; TipoComprobante: number; Fecha: Date },
+): Promise<string | null> {
+  if (!(await isFacturacionElectronicaHabilitada(tenantId))) return null;
+  const ultimas = await ultimasFechasDeSerie(tenantId, [c]);
+  return avisoFechaArca({
+    dia: diaComprobante(c.Fecha),
+    hoy: fechaArgentina(new Date()),
+    ultimaFechaSerie: ultimas.get(c.Id.toString()),
+  });
+}
 
 /** Tope de intentos que devuelve (un comprobante normal tiene muy pocos). */
 const MAX_INTENTOS = 200;
@@ -67,6 +90,7 @@ export async function GET(
         Evidencia: true,
         Motivo: true,
         UsuarioId: true,
+        Usuario: { select: { Nombre: true } },
         ProcesoOrigen: true,
         LoteId: true,
         CreatedAt: true,
@@ -79,15 +103,50 @@ export async function GET(
             Mensaje: true,
             Evidencia: true,
             UsuarioId: true,
+            Usuario: { select: { Nombre: true } },
             CreatedAt: true,
           },
         },
       },
     });
 
+    const fe = comprobante.FacturaElectronica;
+    const estadoVisible = estadoVisibleDe(fe, {
+      requiereArca: requiereAutorizacionAfip(comprobante.TipoComprobante),
+    });
+    const [decision, fechaAviso] = await Promise.all([
+      prisma.decisionAutorizacionFiscal.findFirst({
+        where: { ComprobanteId: comprobanteId, TenantId: BigInt(tenantId) },
+        select: {
+          Decision: true,
+          UsuarioId: true,
+          Usuario: { select: { Nombre: true } },
+          FechaComprobante: true,
+          CreatedAt: true,
+        },
+      }),
+      estadoVisible === "No" ? avisoDeFecha(BigInt(tenantId), comprobante) : null,
+    ]);
+
+    // Cuándo PuntoX registró una autorización recuperada: nunca reemplaza la fecha de ARCA
+    const recuperacion = intentos
+      .flatMap((i) => i.Eventos)
+      .find((e) => TIPOS_EVENTO_CONSOLIDA.includes(e.Tipo) && e.Resultado === "AUTORIZADO");
+
     const respuesta = {
       comprobanteId,
-      estadoVisible: estadoVisibleDe(comprobante.FacturaElectronica),
+      estadoVisible,
+      fechaAutorizacionArca: fe?.FechaAutorizacionArca ?? null,
+      fechaRegistroRecuperacionArca:
+        estadoVisible === "Sí" ? (recuperacion?.CreatedAt ?? null) : null,
+      avisoFecha: fechaAviso,
+      decision: decision && {
+        decision: decision.Decision,
+        usuarioId: decision.UsuarioId,
+        usuario: decision.Usuario?.Nombre ?? null,
+        fechaComprobante: fechaDbAString(decision.FechaComprobante),
+        creadoEn: decision.CreatedAt,
+      },
       intentos: intentos.map((i) => {
         const esRegistroAccion = TIPOS_REGISTRO_ACCION.includes(i.TipoAccion);
         return {
@@ -106,6 +165,7 @@ export async function GET(
           evidencia: i.Evidencia,
           motivo: i.Motivo,
           usuarioId: i.UsuarioId,
+          usuario: i.Usuario?.Nombre ?? null,
           procesoOrigen: i.ProcesoOrigen,
           loteId: i.LoteId,
           creadoEn: i.CreatedAt,
@@ -116,6 +176,7 @@ export async function GET(
             mensaje: e.Mensaje,
             evidencia: e.Evidencia,
             usuarioId: e.UsuarioId,
+            usuario: e.Usuario?.Nombre ?? null,
             creadoEn: e.CreatedAt,
           })),
         };

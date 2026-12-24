@@ -8,7 +8,7 @@ import {
   TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
 import { z } from "zod";
-import { formaPagoSchema } from "@/lib/services/comprobantes";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 import { registrarPagoProveedor } from "@/lib/compras/registrarPagoProveedor";
 
 export const pagoCtaCteProveedorSchema = z.object({
@@ -17,7 +17,7 @@ export const pagoCtaCteProveedorSchema = z.object({
     .number()
     .positive()
     .max(999_999_999_999, "El monto no puede exceder el límite permitido"),
-  formasPago: z.array(formaPagoSchema).min(1),
+  formasPago: z.array(lineaPagoSchema("PAGO_PROVEEDOR", { controlarMedio: false })).min(1),
 });
 
 export async function GET(req: NextRequest) {
@@ -224,7 +224,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const parsed = pagoCtaCteProveedorSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Datos inválidos", details: parsed.error.issues },
+        { status: 400 },
+      );
     }
 
     const { proveedorId, monto, formasPago } = parsed.data;

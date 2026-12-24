@@ -37,10 +37,10 @@ describe("GET /api/conceptos-gastos", () => {
     ] as any);
   });
 
-  it("lanza PermisoError cuando no tiene permiso CAJA", async () => {
+  it("retorna 403 cuando no tiene permiso CAJA", async () => {
     vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
     const req = new NextRequest("http://localhost:3000/api/conceptos-gastos");
-    await expect(GET(req)).rejects.toThrow(PermisoError);
+    expect((await GET(req)).status).toBe(403);
   });
 
   it("retorna 200 con conceptosGasto", async () => {
@@ -65,13 +65,13 @@ describe("POST /api/conceptos-gastos", () => {
     } as any);
   });
 
-  it("lanza PermisoError cuando no tiene permiso", async () => {
+  it("retorna 403 cuando no tiene permiso", async () => {
     vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
     const req = new NextRequest("http://localhost:3000/api/conceptos-gastos", {
       method: "POST",
       body: JSON.stringify({ Descripcion: "Nuevo concepto" }),
     });
-    await expect(POST(req)).rejects.toThrow(PermisoError);
+    expect((await POST(req)).status).toBe(403);
   });
 
   it("retorna 400 con details cuando body inválido", async () => {

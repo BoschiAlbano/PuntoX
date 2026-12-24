@@ -9,6 +9,8 @@ import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { SET_PERMISSIONS, GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { DETALLE_TARJETA, guardarLineaDePago, validarLineasDePago } from "@/lib/pagos/lineas";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 import type { Prisma } from "../../../../prisma/generated/prisma";
 
 /**
@@ -151,33 +153,18 @@ async function moverDetalleDePagos(
   }
 }
 
-/** Medio de pago de una línea de gasto: 1..5, y sin cuenta corriente (ver nota). */
-const tipoPagoGastoSchema = z
-  .number()
-  .int("El medio de pago no es válido")
-  .min(1, "El medio de pago no es válido")
-  .max(5, "El medio de pago no es válido")
-  // CAJA-PAY-01: un gasto a cuenta corriente exige acreedor y contrato de deuda, que
-  // hoy no existen en gastos. Hasta definirlos no se acepta (y deuda no es salida de caja).
-  .refine((v) => v !== TIPO_PAGO.CUENTA_CORRIENTE, {
-    message: "Los gastos a cuenta corriente no están disponibles",
+// CAJA-PAY-01: un gasto a cuenta corriente exige acreedor y contrato de deuda, que hoy
+// no existen en gastos. Hasta definirlos no se acepta (REGLAS_PAGO.GASTO).
+const gastoSchema = (opciones?: { exigirSubtipo: boolean }) =>
+  z.object({
+    conceptoGastoId: z.number().int().positive(),
+    descripcion: z.string().min(1, "La descripción es requerida"),
+    pagos: z.array(lineaPagoSchema("GASTO", opciones)).min(1, "Debe agregar al menos un pago"),
   });
 
-export const createGastoSchema = z.object({
-  conceptoGastoId: z.number().int().positive(),
-  descripcion: z.string().min(1, "La descripción es requerida"),
-  pagos: z
-    .array(
-      z.object({
-        tipoPago: tipoPagoGastoSchema,
-        monto: z
-          .number()
-          .min(0.01)
-          .max(999_999_999_999, "El monto de pago no puede exceder el límite"),
-      }),
-    )
-    .min(1, "Debe agregar al menos un pago"),
-});
+export const createGastoSchema = gastoSchema();
+/** Al editar, un pago anterior con tarjeta puede no tener crédito o débito: se controla con el gasto leído. */
+const updateGastoSchema = gastoSchema({ exigirSubtipo: false });
 
 /** Id numérico positivo de un parámetro de URL, o null si no es válido. */
 function parsearId(valor: string | null): bigint | null {
@@ -192,14 +179,14 @@ function numeroONull(valor: bigint | null | undefined): number | null {
 }
 
 /** Lee y valida el body JSON con el schema de gastos (antes de abrir la transacción). */
-async function leerBodyGasto(req: NextRequest) {
+async function leerBodyGasto(req: NextRequest, schema = createGastoSchema) {
   let body: unknown;
   try {
     body = await req.json();
   } catch {
     throw createError.validation("El cuerpo de la solicitud no es un JSON válido");
   }
-  return createGastoSchema.parse(body);
+  return schema.parse(body);
 }
 
 /** Verifica que el concepto exista en el comercio (se llama ya dentro de la transacción). */
@@ -292,6 +279,9 @@ export async function GET(req: NextRequest) {
         },
         FormaPago: {
           where: { EstaEliminado: false },
+          include: {
+            FormaPago_Tarjeta: DETALLE_TARJETA,
+          },
         },
         Caja: {
           select: {
@@ -390,6 +380,11 @@ export async function POST(req: NextRequest) {
 
       await exigirConcepto(tx, tenant, data.conceptoGastoId);
 
+      const lineas = await validarLineasDePago(tx, data.pagos, {
+        tenantId: tenant,
+        operacion: "GASTO",
+      });
+
       // 1. Crear Gasto. El autor sale de la sesión, nunca del body.
       const nuevoGasto = await tx.gasto.create({
         data: {
@@ -406,15 +401,9 @@ export async function POST(req: NextRequest) {
       });
 
       // 2. Crear Formas de Pago asociadas al Gasto
-      await tx.formaPago.createMany({
-        data: data.pagos.map((p) => ({
-          TenantId: tenant,
-          GastoId: nuevoGasto.Id,
-          TipoPago: p.tipoPago,
-          Monto: p.monto,
-          EstaEliminado: false,
-        })),
-      });
+      for (const linea of lineas) {
+        await guardarLineaDePago(tx, linea, { tenantId: tenant, gastoId: nuevoGasto.Id });
+      }
 
       // 3. Actualizar totales de la CAJA (Salidas), condicionado a que siga abierta
       await actualizarSalidasCaja(tx, {
@@ -584,7 +573,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "ID del gasto inválido" }, { status: 400 });
     }
 
-    const data = await leerBodyGasto(req); // Mismo schema que el alta: la estructura es igual
+    const data = await leerBodyGasto(req, updateGastoSchema);
 
     const tenant = BigInt(tenantId);
 
@@ -650,8 +639,23 @@ export async function PUT(req: NextRequest) {
       const pagosAnteriores = (
         await tx.formaPago.findMany({
           where: { GastoId: gastoId, TenantId: tenant, EstaEliminado: false },
+          include: { FormaPago_Tarjeta: { select: { TarjetaId: true } } },
         })
-      ).map((p) => ({ tipoPago: p.TipoPago, monto: Number(p.Monto) }));
+      ).map((p) => ({
+        tipoPago: p.TipoPago,
+        monto: Number(p.Monto),
+        tipoTarjeta: p.TipoTarjeta,
+        tarjetaId: p.FormaPago_Tarjeta?.TarjetaId ? Number(p.FormaPago_Tarjeta.TarjetaId) : null,
+        plataformaPagoId: p.PlataformaPagoId ? Number(p.PlataformaPagoId) : null,
+        plataformaNombre: p.PlataformaNombre ?? undefined,
+      }));
+
+      // Lo que el gasto ya tenía se puede conservar aunque hoy esté deshabilitado (SPEC-PAGO-001 PD9)
+      const lineas = await validarLineasDePago(tx, data.pagos, {
+        tenantId: tenant,
+        operacion: "GASTO",
+        anteriores: pagosAnteriores,
+      });
 
       // 1. Revertir impacto de pagos ANTERIORES en la caja (eran salidas: DECREMENTAR)
       await actualizarSalidasCaja(tx, {
@@ -680,15 +684,9 @@ export async function PUT(req: NextRequest) {
       });
 
       // 4. Crear NUEVAS Formas de Pago
-      await tx.formaPago.createMany({
-        data: data.pagos.map((p) => ({
-          TenantId: tenant,
-          GastoId: gastoActualizado.Id,
-          TipoPago: p.tipoPago,
-          Monto: p.monto,
-          EstaEliminado: false,
-        })),
-      });
+      for (const linea of lineas) {
+        await guardarLineaDePago(tx, linea, { tenantId: tenant, gastoId: gastoActualizado.Id });
+      }
 
       // 5. Aplicar impacto de NUEVOS pagos en la caja (sumar a salida). La caja no cambia.
       await actualizarSalidasCaja(tx, {

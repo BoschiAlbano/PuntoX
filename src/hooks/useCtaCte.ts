@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
+import type { LineaPago } from "@/lib/pagos/medios";
 
 export interface ClienteCtaCte {
   Id: number;
@@ -70,10 +71,7 @@ export interface EstadoCtaCteCliente {
 export interface PagoCtaCteInput {
   clienteId: number;
   monto: number;
-  formasPago: {
-    tipoPago: number;
-    monto: number;
-  }[];
+  formasPago: LineaPago[];
   /** Factura a la que se aplica el cobro; sin ella, a lo más viejo (D8). */
   facturaImputadaId?: number;
 }

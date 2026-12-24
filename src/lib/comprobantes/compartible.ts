@@ -4,6 +4,7 @@
  * "Compartir" del navegador.
  */
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 import {
   ESTADO_FACTURA_ELECTRONICA,
   TIPOS_COMPROBANTE_FISCAL,
@@ -36,6 +37,11 @@ export interface EntradaCompartible {
    * pasó por ARCA (comercio sin ARCA o emitido antes de activarla).
    */
   facturaElectronica?: FacturaElectronicaCompartible | null;
+  /**
+   * Estado fiscal visible (SPEC-FISC-004 PD7). Si viene, manda: sin CAE solo se comparte
+   * lo que es "No aplica" (el comercio no usa ARCA). Sin él, decide si hay registro de ARCA.
+   */
+  estadoVisible?: EstadoVisibleFiscal | null;
 }
 
 export interface ResultadoCompartible {
@@ -47,13 +53,14 @@ export interface ResultadoCompartible {
 /**
  * Regla R4: qué comprobantes se pueden compartir.
  * Facturas A/B/C, NC, ND, presupuestos, remitos y devoluciones. Si la factura o nota pasó
- * por ARCA (tiene registro de `FacturaElectronica`), solo con CAE autorizado;
- * si no pasó por ARCA, se comparte igual.
+ * por ARCA, o el comercio la usa, solo con CAE autorizado; en un comercio sin ARCA se
+ * comparte igual.
  * Función pura: también la usa el botón "Compartir".
  */
 export function evaluarCompartible({
   tipoComprobante,
   facturaElectronica,
+  estadoVisible,
 }: EntradaCompartible): ResultadoCompartible {
   if (!TIPOS_COMPARTIBLES.includes(tipoComprobante)) {
     return {
@@ -68,7 +75,8 @@ export function evaluarCompartible({
   const tieneCae =
     !!facturaElectronica?.CAE &&
     facturaElectronica.Estado === ESTADO_FACTURA_ELECTRONICA.AUTORIZADO;
-  if (esFiscal && facturaElectronica && !tieneCae) {
+  const pasaPorArca = estadoVisible ? estadoVisible !== "No aplica" : !!facturaElectronica;
+  if (esFiscal && pasaPorArca && !tieneCae) {
     const esNota =
       tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO ||
       tipoComprobante === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO;

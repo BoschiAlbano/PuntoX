@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { TiposVenta } from "../../../prisma/generated/prisma";
 import { OrigenPrecio } from "@/store/ventaStore";
+import { textoCantidad } from "@/lib/stock/cantidad";
 import { useQuery } from "@tanstack/react-query";
 
 interface VentaGridProps {
@@ -91,11 +92,11 @@ function getItemWarning(item: any): ItemWarning {
       if (item.cantidad > stock) {
         return {
           type: "stock",
-          message: `Sin stock suficiente (disponible: ${stock})`,
+          message: `Sin stock suficiente (disponible: ${textoCantidad(stock)})`,
         };
       }
       if (item.cantidad >= stock && stock > 0) {
-        return { type: "stock", message: `Último stock disponible (${stock})` };
+        return { type: "stock", message: `Último stock disponible (${textoCantidad(stock)})` };
       }
     }
   }
@@ -826,7 +827,7 @@ function ItemIcons({
       <div
         key="scale-scan"
         className="flex items-center justify-center w-[18px] h-[18px] rounded-sm bg-indigo-50 text-indigo-500 border border-indigo-200"
-        title="Ingresado desde escáner de balanza"
+        title="Ingresado desde la balanza"
       >
         <ScanBarcode size={11} strokeWidth={2.5} />
       </div>,

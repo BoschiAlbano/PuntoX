@@ -447,6 +447,8 @@ describe("registrarPagoPendiente", () => {
       proveedorId: PROVEEDOR_LOCAL,
       monto: 100000,
       formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100000 }],
+      operacionPago: "PAGO_RECEPCION",
+      mediosPermitidos: [TIPO_PAGO.EFECTIVO],
       pedidoB2BId: PEDIDO,
       cobroProveedorId: 31,
     });

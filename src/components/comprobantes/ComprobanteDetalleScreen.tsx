@@ -53,6 +53,7 @@ import {
   estadoVisibleDe,
   type EstadoVisibleFiscal,
 } from "@/lib/facturacion/estadoVisible";
+import { lineaDeFormaPago, textoLineaPago } from "@/lib/pagos/medios";
 import { etiquetaComprobante } from "@/lib/utils/whatsapp";
 import { tipoComercioDe } from "@/lib/tenant/modulos";
 import { EnviarAEntregasBoton } from "@/components/comprobantes/EnviarAEntregasBoton";
@@ -477,13 +478,11 @@ export default function ComprobanteDetalleScreen({
         // Con letra ("Nota de Débito B"): el QR de ARCA usa el código del tipo
         tipoComprobante: tipoLabel,
         formasPago:
-          selectedTicket.FormaPago?.map((fp: any) => ({
-            tipoPago: Number(fp.TipoPago ?? 0),
-            monto: Number(fp.Monto ?? 0),
-          })) || [],
+          selectedTicket.FormaPago?.map(lineaDeFormaPago) || [],
         // Sin datosImpresion, el pie configurado (igual que en la venta)
         pie: configuracion?.observacionPieFactura ?? "",
         arcaStatus: fe?.Estado,
+        estadoFiscal: selectedTicket.estadoVisible ?? null,
         cae: fe?.CAE,
         caeFchVto: fe?.CAEFchVto,
         cuitEmisor: configuracion?.cuit || "",
@@ -604,6 +603,7 @@ export default function ComprobanteDetalleScreen({
             comprobanteId={Number(selectedTicket.Id)}
             tipoComprobante={selectedTicket.TipoComprobante}
             facturaElectronica={fe}
+            estadoVisible={selectedTicket.estadoVisible ?? null}
             nombreCliente={clientePantalla.nombre}
             telefonoCliente={selectedTicket.cliente?.Telefono ?? null}
             etiqueta={etiquetaCompartir}
@@ -1183,11 +1183,7 @@ export default function ComprobanteDetalleScreen({
             </div>
             <div className="flex flex-wrap gap-3">
               {selectedTicket.FormaPago?.map((fp: any) => {
-                const label =
-                  Object.keys(TIPO_PAGO).find(
-                    (key) =>
-                      TIPO_PAGO[key as keyof typeof TIPO_PAGO] === fp.TipoPago,
-                  ) || "OTRO";
+                const label = textoLineaPago(lineaDeFormaPago(fp));
                 return (
                   <div
                     key={fp.Id}

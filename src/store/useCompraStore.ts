@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { Producto } from "@/lib/validations/producto.schema";
 import { TIPO_COMPROBANTE_COMPRA } from "@/lib/constants/comprobantes";
+import type { LineaPago } from "@/lib/pagos/medios";
 
 export interface ItemCompra extends Producto {
   /** Artículo real; `Id` identifica el renglón y puede diferir si se repite. */
@@ -13,10 +14,8 @@ export interface ItemCompra extends Producto {
   preciosListaActualizados: { ListaPrecioId: number; PorcentajeGanancia: number; PrecioFinal: number }[];
 }
 
-export interface PagoCompra {
-  tipoPago: number;
-  monto: number;
-}
+/** Una línea de pago con su detalle (SPEC-PAGO-001). */
+export type PagoCompra = LineaPago;
 
 export interface ProveedorCompra {
   Id: number;

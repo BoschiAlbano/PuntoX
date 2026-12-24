@@ -22,8 +22,10 @@
  * se hace en un solo test, lo más corto posible, y siempre se vuelve a
  * "Casa Central" (también si falla: try/finally y un afterAll de respaldo).
  */
+import { existsSync } from "node:fs";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { test, loginAsE2ETenant } from "../fixtures/auth";
+import { E2E_TENANT } from "../fixtures/e2e-tenant";
 
 const BUSCADOR = "Buscar por nombre o dirección...";
 const CASA_CENTRAL = "Casa Central";
@@ -247,6 +249,69 @@ async function buscarEmpleado(page: Page) {
     .fill(EMPLEADO.usuario);
   await respuesta;
   await page.waitForTimeout(500); // render
+}
+
+/** Artículo de la fase 8: descuenta stock y no es combo. */
+const ARTICULO = { nombre: "Producto E2E Dos", barras: "7790001110004", cantidad: 3, recibida: 2 };
+
+/** Deja el stock del artículo en ese valor en Casa Central (la sucursal activa), por la API. */
+async function fijarStockCentral(page: Page, centralId: string, stock: number) {
+  const lista = await page.request.get(`/api/productos?q=${ARTICULO.barras}&limit=20`);
+  expect(lista.ok(), await lista.text()).toBe(true);
+  const { data } = (await lista.json()) as { data: { Id: number; CodigoBarra: string }[] };
+  const articulo = data.find((a) => a.CodigoBarra === ARTICULO.barras);
+  expect(articulo, `falta el artículo "${ARTICULO.nombre}" (lo crea la fase 8)`).toBeTruthy();
+  const res = await page.request.patch("/api/productos", {
+    // `page.request` no pasa por el fetch de la app: el header va a mano
+    headers: { "x-sucursal-id": centralId },
+    data: { Id: articulo!.Id, Stock: stock },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+}
+
+/** Stock del artículo de prueba en Casa Central y en la sucursal de la corrida (solo lectura). */
+async function stockDeLasDos() {
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  const { PrismaClient } = await import("../../prisma/generated/prisma/index.js");
+  const prisma = new PrismaClient();
+  try {
+    const { TenantId } = await prisma.usuario.findUniqueOrThrow({
+      where: { Nombre: E2E_TENANT.adminUsername },
+      select: { TenantId: true },
+    });
+    const filas = await prisma.articuloStock.findMany({
+      where: { TenantId, Articulo: { CodigoBarra: ARTICULO.barras, EstaEliminado: false } },
+      select: { Stock: true, Sucursal: { select: { Nombre: true } } },
+    });
+    const central = await prisma.sucursal.findFirstOrThrow({
+      where: { TenantId, Nombre: CASA_CENTRAL, EsPrincipal: true },
+      select: { Id: true },
+    });
+    const de = (nombre: string) => Number(filas.find((f) => f.Sucursal.Nombre === nombre)?.Stock ?? 0);
+    return {
+      centralId: String(central.Id),
+      central: de(CASA_CENTRAL),
+      prueba: de(SUCURSAL.nombreEditado),
+    };
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+/** Confirma en el diálogo y espera la respuesta del PATCH de la transferencia. */
+async function confirmarTransferencia(page: Page, nombreBoton: string) {
+  const respuesta = page.waitForResponse(
+    (r) =>
+      /\/api\/sucursales\/transferencias\/\d+$/.test(r.url()) &&
+      r.request().method() === "PATCH",
+    { timeout: 30000 },
+  );
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: nombreBoton, exact: true })
+    .click();
+  const r = await respuesta;
+  expect(r.ok(), `PATCH transferencia: ${await r.text()}`).toBe(true);
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -480,6 +545,87 @@ test.describe.serial("Fase 11 — Sucursales", () => {
     }
     await page.reload();
     await expect(selector(page, CASA_CENTRAL)).toBeVisible({ timeout: 30000 });
+  });
+
+  test("11.13 transferencia: enviar, no poder desactivar el destino, y recibir con diferencia", async ({
+    e2ePage: page,
+  }) => {
+    test.setTimeout(180_000);
+    // Arranca con stock conocido; al final Casa Central vuelve al que tenía
+    const original = await stockDeLasDos();
+    await fijarStockCentral(page, original.centralId, 10);
+    const antes = await stockDeLasDos();
+    expect(antes).toMatchObject({ central: 10, prueba: 0 });
+
+    // Enviar desde Casa Central
+    await page.goto("/sucursales/transferencias");
+    await page
+      .getByRole("button", { name: "Nueva transferencia" })
+      .filter({ visible: true })
+      .first()
+      .click();
+    await page.waitForURL("**/sucursales/transferencias/nueva", { timeout: 30000 });
+    // Con un solo destino posible ya viene elegido
+    const buscador = page.getByLabel("Buscar artículo");
+    if (!(await buscador.isEnabled().catch(() => false))) {
+      await page.getByRole("button", { name: /Destino/ }).click();
+      await page.getByRole("option", { name: SUCURSAL.nombreEditado }).click();
+    }
+    await expect(page.getByRole("button", { name: /Destino/ })).toContainText(SUCURSAL.nombreEditado);
+    await buscador.fill(ARTICULO.barras);
+    await page
+      .getByRole("list", { name: "Artículos encontrados" })
+      .getByRole("button")
+      .filter({ hasText: ARTICULO.nombre })
+      .first()
+      .click();
+    await page.getByLabel(`Cantidad de ${ARTICULO.nombre}`).fill(String(ARTICULO.cantidad));
+    await page.getByRole("button", { name: "Enviar", exact: true }).click();
+    await expect(page.getByRole("dialog")).toContainText(
+      `Se van a descontar 1 artículo de ${CASA_CENTRAL}`,
+    );
+    await confirmarTransferencia(page, "Enviar");
+    await page.waitForURL(/\/sucursales\/transferencias\/\d+$/, { timeout: 30000 });
+    const urlTransferencia = page.url();
+    await expect(page.getByText("En camino").first()).toBeVisible({ timeout: 20000 });
+    await expect(page.getByRole("button", { name: "Recibir", exact: true })).toHaveCount(0);
+    expect(await stockDeLasDos()).toMatchObject({
+      central: antes.central - ARTICULO.cantidad,
+      prueba: antes.prueba,
+    });
+
+    // D13: con una en camino, el destino no se desactiva
+    await buscarSucursal(page, SUCURSAL.nombreEditado);
+    await boton(page, `Desactivar ${SUCURSAL.nombreEditado}`).click();
+    await expect(
+      page.getByText("Tiene transferencias en camino: recibilas o anulalas antes").first(),
+    ).toBeVisible({ timeout: 20000 });
+
+    quizasFueraDeCasaCentral = true;
+    try {
+      await cambiarSucursal(page, CASA_CENTRAL, SUCURSAL.nombreEditado);
+      await page.goto(urlTransferencia);
+      await page.getByRole("button", { name: "Recibir", exact: true }).click();
+      const recibida = page.getByLabel(`Recibida de ${ARTICULO.nombre}`);
+      await expect(recibida).toHaveValue(String(ARTICULO.cantidad));
+      await recibida.fill(String(ARTICULO.recibida));
+      await expect(page.getByText("Falta 1", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Confirmar recepción" }).click();
+      await confirmarTransferencia(page, "Recibir");
+      await expect(page.getByText("Con diferencias").first()).toBeVisible({ timeout: 20000 });
+      await cambiarSucursal(page, SUCURSAL.nombreEditado, CASA_CENTRAL);
+      quizasFueraDeCasaCentral = false;
+    } finally {
+      if (quizasFueraDeCasaCentral) {
+        await forzarCasaCentral(page);
+        quizasFueraDeCasaCentral = false;
+      }
+    }
+    expect(await stockDeLasDos()).toMatchObject({
+      central: antes.central - ARTICULO.cantidad,
+      prueba: antes.prueba + ARTICULO.recibida,
+    });
+    await fijarStockCentral(page, original.centralId, original.central);
   });
 
   test("11.11 desactivar la sucursal de prueba → desaparece de la lista", async ({

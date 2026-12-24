@@ -1634,7 +1634,7 @@ describe("crearVenta — venta diferida con lock de sucursal (CAJA-001 T07)", ()
 describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
   const mixto = [
     { tipoPago: TIPO_PAGO.EFECTIVO, monto: 120 },
-    { tipoPago: TIPO_PAGO.TARJETA, monto: 50 },
+    { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" },
     { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 30 },
   ];
 
@@ -1656,7 +1656,7 @@ describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
         datos: datosOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 50 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),
@@ -1677,7 +1677,7 @@ describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
         datos: datosOk({
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 99.995 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 99.995, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),
@@ -1693,7 +1693,7 @@ describe("crearVenta — pago mixto (CAJA-001 T01)", () => {
           descuento: 20,
           formasPago: [
             { tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 },
-            { tipoPago: TIPO_PAGO.TARJETA, monto: 80 },
+            { tipoPago: TIPO_PAGO.TARJETA, monto: 80, tipoTarjeta: "CREDITO" },
           ],
         }),
       }),
@@ -2716,5 +2716,81 @@ describe("crearVenta — control contra el disponible (PROV-005 PD2, R7)", () =>
     ];
     const r = await crearVenta(parametros());
     expect(r.avisosStock).toEqual(["Hay 4 reservadas para pedidos de Gaseosa"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cantidades a 3 decimales (SPEC-STOCK-002, R3, D4 y PD3)
+// ---------------------------------------------------------------------------
+
+describe("crearVenta — control de stock a 3 decimales (SPEC-STOCK-002)", () => {
+  const renglon = (cantidad: number) => ({
+    articuloId: 50, codigo: "A", descripcion: "Yerba 1kg", cantidad, precio: 100, iva: 21, subtotal: 100,
+  });
+  const venta = (...cantidades: number[]) =>
+    createComprobanteBaseSchema.parse({
+      tipoComprobante: T.FACTURA_B,
+      clienteId: null,
+      detalles: cantidades.map(renglon),
+      formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 * cantidades.length }],
+    });
+  const combo = (porCombo: string, stockComponente: number) =>
+    articuloBase({
+      Descripcion: "Combo Kiosco",
+      EsCombo: true,
+      ArticulosCombo: [
+        {
+          CantidadRequerida: porCombo,
+          Componente: {
+            Id: 60n,
+            Descripcion: "Queso",
+            PermiteStockNegativo: false,
+            ArticuloStock: [{ SucursalId: CENTRO, Stock: stockComponente }],
+          },
+        },
+      ],
+    });
+
+  it("A3: con 0,355 disponibles vende 0,355", async () => {
+    stock.set(CENTRO, 0.355);
+    await expect(crearVenta(parametros({ datos: venta(0.355) }))).resolves.toMatchObject({
+      comprobante: comprobanteDevuelto,
+    });
+  });
+
+  it("A3: con 0,354 rechaza 0,355 y el aviso muestra los dos números", async () => {
+    stock.set(CENTRO, 0.354);
+    const e = await rechazo(parametros({ datos: venta(0.355) }));
+    expect((e as Error).message).toBe(
+      "Stock insuficiente para Yerba 1kg. Requerido: 0.355, Disponible: 0.354",
+    );
+  });
+
+  it("dos renglones de 0,1 y 0,2 entran justos en 0,3", async () => {
+    stock.set(CENTRO, 0.3);
+    await expect(crearVenta(parametros({ datos: venta(0.1, 0.2) }))).resolves.toBeDefined();
+  });
+
+  it("A5: tres combos de 0,1 entran justos en 0,3", async () => {
+    articulosEnBase = [combo("0.100", 0.3)];
+    await expect(crearVenta(parametros({ datos: venta(3) }))).resolves.toBeDefined();
+  });
+
+  it("el aviso de un combo no muestra el error de coma flotante", async () => {
+    articulosEnBase = [combo("0.100", 0.299)];
+    const e = await rechazo(parametros({ datos: venta(3) }));
+    expect((e as Error).message).toBe(
+      "Stock insuficiente para Queso (requerido por: Combo Kiosco). Requerido: 0.3, Disponible: 0.299",
+    );
+  });
+
+  it("la reserva propia se suma al disponible a 3 decimales", async () => {
+    stock.set(CENTRO, 0.355);
+    reservado.set(CENTRO, 0.355);
+    await expect(
+      crearVenta(
+        parametros({ datos: venta(0.355), opciones: { reservaPropia: new Map([[50, 0.355]]) } }),
+      ),
+    ).resolves.toBeDefined();
   });
 });

@@ -12,6 +12,7 @@ import GenericTable, { type Column } from "@/components/shared/GenericTable";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useMisVinculos, usePuedeEscribirMarketplace } from "@/hooks/useMarketplace";
 import { useAsociaciones, type AsociacionDto } from "@/hooks/useRecepcionTienda";
+import { textoCantidad } from "@/lib/stock/cantidad";
 import { formatearFecha, nombreProveedor } from "../presentacion";
 import { BorrarAsociacionModal } from "./BorrarAsociacionModal";
 import { EditarAsociacionModal } from "./EditarAsociacionModal";
@@ -29,7 +30,7 @@ const columns: Column[] = [
 
 /** Factor sin ceros de más: `12`, `0,5`, `2,25`. */
 export function textoFactor(factor: number): string {
-  return String(Number(factor.toFixed(2))).replace(".", ",");
+  return textoCantidad(factor);
 }
 
 export default function ArticulosAsociados() {

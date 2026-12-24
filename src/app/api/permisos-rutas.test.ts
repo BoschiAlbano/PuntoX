@@ -16,8 +16,12 @@ import {
 } from "@/lib/constants/comprobantes";
 import * as certificados from "./configuracion/fiscal/certificados/route";
 import * as puntosVenta from "./configuracion/fiscal/puntos-venta/route";
+import * as politicaFiscal from "./configuracion/fiscal/politica/route";
+import * as oportunidadFiscal from "./facturacion/politica-autorizacion/route";
 import * as arcaVerificar from "./configuracion/fiscal/arca/verificar/route";
 import * as comprobantes from "./comprobantes/route";
+import * as resumenComprobantes from "./comprobantes/resumen/route";
+import * as actividadFiscal from "./facturacion/actividad/route";
 import * as dashboardArca from "./dashboard/arca/route";
 import * as enlaceComprobante from "./comprobantes/enlace/route";
 import * as devolucion from "./comprobantes/devolucion/route";
@@ -29,7 +33,12 @@ import * as resolverFiscal from "./facturacion/electronica/[id]/resolver/route";
 import * as intentosFiscal from "./facturacion/electronica/[id]/intentos/route";
 import * as bulkReprocesar from "./facturacion/electronica/bulk-reprocesar/route";
 import * as lotesFiscales from "./facturacion/lotes/[id]/route";
+import * as listaLotes from "./facturacion/lotes/route";
+import * as previaLote from "./facturacion/lotes/previa/route";
+import * as verificarLote from "./facturacion/lotes/verificar/route";
 import * as onboarding from "./onboarding/complete/route";
+import * as plataformasPago from "./plataformas-pago/route";
+import * as tarjetas from "./tarjetas/route";
 import * as tenant from "./tenant/route";
 import * as roles from "./roles/route";
 import * as empleados from "./empleados/route";
@@ -70,6 +79,12 @@ import * as recepcionTienda from "./marketplace/pedidos/[id]/recepcion/route";
 import * as pagoTienda from "./marketplace/pedidos/[id]/pago/route";
 import * as notaCreditoTienda from "./marketplace/pedidos/[id]/nota-credito/route";
 import * as asociacionesTienda from "./marketplace/asociaciones/route";
+import * as transferencias from "./sucursales/transferencias/route";
+import * as transferencia from "./sucursales/transferencias/[id]/route";
+import * as imprimirTransferencia from "./sucursales/transferencias/[id]/imprimir/route";
+import * as destinosTransferencia from "./sucursales/transferencias/destinos/route";
+import * as articulosTransferencia from "./sucursales/transferencias/articulos/route";
+import * as sugerenciaTransferencia from "./sucursales/transferencias/sugerencia/route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({ default: {} }));
@@ -99,11 +114,29 @@ const casos: [string, Handler, string, string][] = [
   ["DELETE certificados ARCA", certificados.DELETE, "DELETE", SET_PERMISSIONS.CONFIGURACION],
   ["GET puntos de venta", puntosVenta.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   ["PUT puntos de venta", puntosVenta.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
+  // SPEC-FISC-005: política de autorización en ARCA y control de las notas
+  ["GET política de autorización", politicaFiscal.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
+  ["PUT política de autorización", politicaFiscal.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
+  ["GET oportunidad de autorización", oportunidadFiscal.GET, "GET", SET_PERMISSIONS.VENTAS],
+  ["GET plataformas de pago", plataformasPago.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
+  ["POST plataformas de pago", plataformasPago.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
+  ["PATCH plataformas de pago", plataformasPago.PATCH, "PATCH", SET_PERMISSIONS.CONFIGURACION],
+  ["DELETE plataformas de pago", plataformasPago.DELETE, "DELETE", SET_PERMISSIONS.CONFIGURACION],
+  ["GET tarjetas", tarjetas.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
+  ["POST tarjetas", tarjetas.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
+  ["PATCH tarjetas", tarjetas.PATCH, "PATCH", SET_PERMISSIONS.CONFIGURACION],
+  ["DELETE tarjetas", tarjetas.DELETE, "DELETE", SET_PERMISSIONS.CONFIGURACION],
   ["GET verificar ARCA", arcaVerificar.GET, "GET", GET_PERMISSIONS.CONFIGURACION],
   // FISC-003 T10: corregir fecha/tipo pasa de ventas:set a comprobantes:set (además se valida la sucursal del comprobante)
   ["PATCH comprobante rechazado", comprobantes.PATCH, "PATCH", SET_PERMISSIONS.COMPROBANTES],
-  // El detalle sigue con ventas:get (FIS-D09); el acceso a la sucursal del comprobante se relee en la ruta
-  ["GET detalle del comprobante", comprobantes.GET, "GET", GET_PERMISSIONS.VENTAS],
+  // SPEC-FISC-004: sin id es el listado. El detalle acepta ventas:get O comprobantes:get (route.listado.test.ts)
+  ["GET listado de comprobantes", comprobantes.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
+  ["GET contadores de comprobantes", resumenComprobantes.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
+  ["GET lotes fiscales", listaLotes.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
+  // Con accion "autorizar" pide además comprobantes:set (previa/route.test.ts)
+  ["POST pre-resumen de un lote", previaLote.POST, "POST", GET_PERMISSIONS.COMPROBANTES],
+  ["POST verificación masiva", verificarLote.POST, "POST", GET_PERMISSIONS.COMPROBANTES],
+  ["GET actividad fiscal individual", actividadFiscal.GET, "GET", GET_PERMISSIONS.COMPROBANTES],
   ["GET link del comprobante", enlaceComprobante.GET, "GET", GET_PERMISSIONS.VENTAS],
   ["POST link del comprobante", enlaceComprobante.POST, "POST", SET_PERMISSIONS.VENTAS],
   ["DELETE link del comprobante", enlaceComprobante.DELETE, "DELETE", SET_PERMISSIONS.VENTAS],
@@ -207,6 +240,14 @@ const casos: [string, Handler, string, string][] = [
   ["GET invitación (tienda)", conToken(invitacionTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],
   ["POST aceptar invitación", conToken(invitacionTienda.POST), "POST", SET_PERMISSIONS.MARKETPLACE],
   ["GET sucursales de entrega", sucursalesTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  // Transferencias de stock (SPEC-STOCK-001 D11): permiso propio, no `sucursales:*`
+  ["GET transferencias", transferencias.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["POST transferencia", transferencias.POST, "POST", SET_PERMISSIONS.TRANSFERENCIAS],
+  ["PATCH transferencia", conId(transferencia.PATCH), "PATCH", SET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET hoja de transferencia", conId(imprimirTransferencia.GET), "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET destinos de transferencia", destinosTransferencia.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET artículos para transferir", articulosTransferencia.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
+  ["GET sugerencia de transferencia", sugerenciaTransferencia.GET, "GET", GET_PERMISSIONS.TRANSFERENCIAS],
   // PROV-004 T06: catálogo de la tienda y página del proveedor
   ["GET catálogo de la tienda", catalogoTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET página del proveedor", conId(proveedorTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],

@@ -8,6 +8,8 @@ import { GET } from "./route";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { PermisoError } from "@/lib/requirePermiso";
 import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import prisma from "@/DB/prisma";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
@@ -15,10 +17,13 @@ vi.mock("@/lib/facturacion/autorizacionFiscal", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/facturacion/autorizacionFiscal")>()),
   resolverAutorizacionFiscal: vi.fn(),
 }));
+vi.mock("@/lib/facturacion/avisoFechaArca.db", () => ({ ultimasFechasDeSerie: vi.fn() }));
+vi.mock("@/lib/services/facturacion.service", () => ({ isFacturacionElectronicaHabilitada: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
   default: {
     comprobante: { findUnique: vi.fn() },
     intentoFacturaElectronica: { findMany: vi.fn() },
+    decisionAutorizacionFiscal: { findFirst: vi.fn() },
   },
 }));
 
@@ -59,9 +64,14 @@ describe("GET /api/facturacion/electronica/[id]/intentos", () => {
     db.comprobante.findUnique.mockResolvedValue({
       Id: 1n,
       SucursalId: 5n,
+      TipoComprobante: 6,
+      Fecha: fecha,
       FacturaElectronica: { Id: 10n, Estado: "PENDIENTE", EstadoTecnico: "RESULTADO_INCIERTO", CAE: null, CbteNumero: 12 },
     });
     db.intentoFacturaElectronica.findMany.mockResolvedValue([intento()]);
+    db.decisionAutorizacionFiscal.findFirst.mockResolvedValue(null);
+    vi.mocked(ultimasFechasDeSerie).mockResolvedValue(new Map());
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
   });
 
   it("pide comprobantes:get", async () => {
@@ -90,6 +100,18 @@ describe("GET /api/facturacion/electronica/[id]/intentos", () => {
       cbteNumero: 12,
       usuarioId: 7,
     });
+  });
+
+  it("devuelve el nombre de quien actuó; null si fue un proceso", async () => {
+    const evento = { Id: 1n, Tipo: "VERIFICACION", Resultado: null, Mensaje: null, Evidencia: null, UsuarioId: null, Usuario: null, CreatedAt: fecha };
+    db.intentoFacturaElectronica.findMany.mockResolvedValue([
+      intento({ Usuario: { Nombre: "ana" }, Eventos: [evento] }),
+    ]);
+
+    const { intentos } = await (await GET(req(), ctx)).json();
+
+    expect(intentos[0].usuario).toBe("ana");
+    expect(intentos[0].eventos[0].usuario).toBeNull();
   });
 
   it("no pide ni devuelve payload, XML, token, sign ni certificados (select explícito)", async () => {
@@ -224,5 +246,65 @@ describe("GET /api/facturacion/electronica/[id]/intentos", () => {
 
     expect(res.status).toBe(403);
     expect(db.comprobante.findUnique).not.toHaveBeenCalled();
+  });
+
+  describe("decisión y fechas (SPEC-FISC-005)", () => {
+    const leer = async () => (await GET(req(), ctx)).json();
+    const comprobante = (FacturaElectronica: unknown, extra = {}) =>
+      db.comprobante.findUnique.mockResolvedValue({
+        Id: 1n, SucursalId: 5n, TipoComprobante: 6, Fecha: new Date(), FacturaElectronica, ...extra,
+      });
+    const AUTORIZADA = { Id: 10n, Estado: "AUTORIZADO", EstadoTecnico: "AUTORIZADO", CAE: "74", CbteNumero: 12 };
+    const recuperada = intento({
+      Eventos: [{ Id: 1n, Tipo: "RECUPERACION", Resultado: "AUTORIZADO", CreatedAt: fecha, UsuarioId: 7n }],
+    });
+
+    it("postergada: quién, cuándo y la fecha original, filtrada por comercio", async () => {
+      comprobante(null);
+      db.intentoFacturaElectronica.findMany.mockResolvedValue([]);
+      db.decisionAutorizacionFiscal.findFirst.mockResolvedValue({
+        Decision: "DELEGAR", UsuarioId: 7n, Usuario: { Nombre: "ana" },
+        FechaComprobante: new Date("2026-12-10T00:00:00Z"), CreatedAt: fecha,
+      });
+      const data = await leer();
+      expect(data).toMatchObject({
+        estadoVisible: "No",
+        avisoFecha: null,
+        decision: { decision: "DELEGAR", usuario: "ana", fechaComprobante: "2026-12-10" },
+      });
+      expect(db.decisionAutorizacionFiscal.findFirst.mock.calls[0][0].where).toEqual({ ComprobanteId: 1n, TenantId: 1n });
+    });
+
+    it("una falla técnica no figura como postergada", async () => {
+      comprobante({ Id: 10n, Estado: "PENDIENTE", EstadoTecnico: "ERROR_PREVALIDACION", CAE: null, CbteNumero: null });
+      expect(await leer()).toMatchObject({ estadoVisible: "No", decision: null });
+    });
+
+    it("avisa la fecha vencida solo en No y con ARCA", async () => {
+      comprobante(null, { Fecha: new Date("2026-01-02T15:00:00Z") });
+      expect((await leer()).avisoFecha).toMatch(/fecha nueva/);
+      vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
+      expect((await leer()).avisoFecha).toBeNull();
+    });
+
+    it("recuperada: las dos fechas por separado; si ARCA no informó la suya, no se inventa", async () => {
+      db.intentoFacturaElectronica.findMany.mockResolvedValue([recuperada]);
+      const deArca = new Date("2026-12-08T13:00:00Z");
+      comprobante({ ...AUTORIZADA, FechaAutorizacionArca: deArca });
+      expect(await leer()).toMatchObject({
+        fechaAutorizacionArca: deArca.toISOString(),
+        fechaRegistroRecuperacionArca: fecha.toISOString(),
+      });
+      comprobante({ ...AUTORIZADA, FechaAutorizacionArca: null });
+      expect(await leer()).toMatchObject({
+        fechaAutorizacionArca: null,
+        fechaRegistroRecuperacionArca: fecha.toISOString(),
+      });
+    });
+
+    it("autorizada sin recuperación: no hay fecha de recuperación", async () => {
+      comprobante({ ...AUTORIZADA, FechaAutorizacionArca: fecha });
+      expect((await leer()).fechaRegistroRecuperacionArca).toBeNull();
+    });
   });
 });

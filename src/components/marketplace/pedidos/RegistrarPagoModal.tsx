@@ -19,6 +19,7 @@ import {
   SelectItem,
   addToast,
 } from "@heroui/react";
+import { useMediosPago } from "@/hooks/useMediosPago";
 import { useRegistrarPagoPedido, type PagoPendienteDto } from "@/hooks/useRecepcionTienda";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { formatearPesos } from "@/lib/pedidos/numero";
@@ -49,7 +50,11 @@ function leerMonto(texto: string): number {
 export function RegistrarPagoModal({ pedidoId, proveedor, pago, onClose, onRegistrado }: Props) {
   const registrar = useRegistrarPagoPedido(pedidoId);
   const [monto, setMonto] = useState("");
-  const [medio, setMedio] = useState<number>(TIPO_PAGO.EFECTIVO);
+  const [elegido, setMedio] = useState<number>(TIPO_PAGO.EFECTIVO);
+  const { habilitados, refrescar } = useMediosPago();
+  // El medio con el que cobró el proveedor vale aunque esté deshabilitado (SPEC-PAGO-001 PD9)
+  const ofrecidos = MEDIOS.filter((m) => habilitados.includes(m.clave) || m.clave === pago?.tipoPago);
+  const medio = ofrecidos.some((m) => m.clave === elegido) ? elegido : null;
 
   // Cada vez que se abre, vuelve a lo sugerido
   useEffect(() => {
@@ -63,7 +68,7 @@ export function RegistrarPagoModal({ pedidoId, proveedor, pago, onClose, onRegis
   const montoValido = Number.isFinite(montoNumero) && montoNumero > 0;
 
   const confirmar = () => {
-    if (!pago || !montoValido) return;
+    if (!pago || !montoValido || medio === null) return;
     registrar.mutate(
       { monto: montoNumero, formasPago: [{ tipoPago: medio, monto: montoNumero }] },
       {
@@ -71,8 +76,10 @@ export function RegistrarPagoModal({ pedidoId, proveedor, pago, onClose, onRegis
           onRegistrado?.();
           onClose();
         },
-        onError: (error) =>
-          addToast({ title: "No se pudo registrar el pago", description: error.message, color: "danger" }),
+        onError: (error) => {
+          addToast({ title: "No se pudo registrar el pago", description: error.message, color: "danger" });
+          refrescar();
+        },
       },
     );
   };
@@ -109,7 +116,8 @@ export function RegistrarPagoModal({ pedidoId, proveedor, pago, onClose, onRegis
               />
               <Select
                 label="Medio de pago"
-                selectedKeys={[String(medio)]}
+                placeholder="Elegí el medio"
+                selectedKeys={medio === null ? [] : [String(medio)]}
                 disallowEmptySelection
                 variant="bordered"
                 onSelectionChange={(claves) => {
@@ -117,7 +125,7 @@ export function RegistrarPagoModal({ pedidoId, proveedor, pago, onClose, onRegis
                   if (Number.isInteger(elegido)) setMedio(elegido);
                 }}
               >
-                {MEDIOS.map((m) => (
+                {ofrecidos.map((m) => (
                   <SelectItem key={String(m.clave)}>{m.texto}</SelectItem>
                 ))}
               </Select>
@@ -130,7 +138,7 @@ export function RegistrarPagoModal({ pedidoId, proveedor, pago, onClose, onRegis
                 color="primary"
                 onPress={confirmar}
                 isLoading={registrar.isPending}
-                isDisabled={!montoValido}
+                isDisabled={!montoValido || medio === null}
               >
                 Registrar pago
               </Button>

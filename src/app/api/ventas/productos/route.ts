@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { handleError } from "@/lib/errors/handler";
 import { disponible } from "@/lib/stock/disponible";
+import { combosPosibles } from "@/lib/stock/cantidad";
 
 export async function GET(req: NextRequest) {
   try {
@@ -242,11 +243,11 @@ export async function GET(req: NextRequest) {
           const compDisponible = disponible(compFila);
           const req = Number(item.CantidadRequerida);
           if (req > 0) {
-            const possible = Math.floor(compStock / req);
+            const possible = combosPosibles(compStock, req);
             if (possible < minStock) {
               minStock = possible;
             }
-            const possibleLibre = Math.floor(compDisponible / req);
+            const possibleLibre = combosPosibles(compDisponible, req);
             if (possibleLibre < minDisponible) {
               minDisponible = possibleLibre;
             }

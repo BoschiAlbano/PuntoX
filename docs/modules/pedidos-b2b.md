@@ -95,7 +95,7 @@ Migración `20261216120000_pedidos_b2b` (aditiva; deja `CantidadReservada` en 0)
 
 | Modelo | Campos |
 |---|---|
-| `ArticuloStock` | Suma `CantidadReservada Decimal(18,2) @default(0)` |
+| `ArticuloStock` | Suma `CantidadReservada Decimal(18,3) @default(0)` (con 3 decimales desde SPEC-STOCK-002) |
 | `PerfilProveedor` | Suma `MontoMinimoPedido` (0), `AceptaContraEntrega` (sí), `AceptaAnticipado` (no), `DiasToleranciaDeudaVencida` (0), `RevisarTodosLosPedidos` (no), `PermiteRetiro` (no) y `UltimoNumeroPedido` (0) |
 | `PedidoB2B` | `ProveedorTenantId`, `PersonaClienteId` (el cliente en el proveedor), `TiendaTenantId?` (vacío si no usa PuntoX), `SucursalEntregaId?`, `NumeroPedido` (único por proveedor), `Origen`, `Estado`, `DepositoId`, `CondicionPago`, `FormaEntrega`, `Total` (con IVA, sin percepciones), `MontoMinimoAplicado`, `NotasTienda`, `NotasProveedor`, `MotivoRevision`, `DetalleRevision`, `MotivoRechazo`, `FechaReserva`, `FechaAceptacion`, `UsuarioAceptacionId`, `UsuarioCreadorId`, fechas. Índices `[ProveedorTenantId, Estado]`, `[TiendaTenantId, Estado]` y `[PersonaClienteId]` |
 | `DetallePedidoB2B` | Renglón con las fotos (`CodigoSnapshot`, `DescripcionSnapshot`, `CodigoBarraSnapshot`, `NombreUnidadVentaSnapshot`, `UnidadesPorBultoSnapshot`), `CantidadPedida`, `CantidadReservada`, `PrecioUnitario` (con IVA) y `Subtotal` |
@@ -108,7 +108,7 @@ Migración `20261216120000_pedidos_b2b` (aditiva; deja `CantidadReservada` en 0)
 | `EstadoPedidoB2B` | Suma `FACTURADO` |
 | `PerfilProveedor` | Suma `DiasVigenciaReserva Int @default(3)` (0 = no vence) |
 | `PedidoB2B` | Suma `ReservaVenceEn?`, `ReservaVencida` (no), `ComprobanteVentaId? @unique` (relación `ComprobanteVenta` con `Comprobante`, `RESTRICT`), `FechaFacturacion?`, `UsuarioFacturacionId?`, `AvisoFacturaPendiente` (no) y el índice `[Estado, ReservaVencida, ReservaVenceEn]` |
-| `DetallePedidoB2B` | Suma `CantidadFacturada Decimal(18,2) @default(0)` y `AgregadoAlFacturar` (no) |
+| `DetallePedidoB2B` | Suma `CantidadFacturada Decimal(18,3) @default(0)` (con 3 decimales desde SPEC-STOCK-002, como las demás cantidades del renglón) y `AgregadoAlFacturar` (no) |
 
 **SPEC-PROV-007** (migración `20261216200000_zonas_reparto`, aditiva, aplicada **solo en la base de prueba** con autorización de Albano el 16/12/2026): `PedidoB2B` suma `FechaEntregaEstimada DateTime? @db.Date` y `ZonaRepartoId BigInt?` (→ `ZonaReparto`, `RESTRICT`), con el índice `[ProveedorTenantId, ZonaRepartoId, FechaEntregaEstimada]`. Los pedidos anteriores quedan sin fecha. El resto del modelo (zonas, fechas sin reparto, perfil y sucursal) está en [reparto.md](reparto.md#3-datos-prisma).
 

@@ -14,6 +14,7 @@ import { z } from "zod";
 import { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
 import { CODIGO_PRODUCTOS_CON_RESERVAS, validarBajaArticulos } from "@/lib/productos/bajaArticulos";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { conLocksDeCategorias } from "@/lib/marketplace/categoriasLocks";
 import {
   detallesDeResolucion,
@@ -127,8 +128,8 @@ export async function leerImpactoRubro(
     codigo: a.Codigo,
     descripcion: a.Descripcion,
     visibilidad: a.Publicacion && !a.Publicacion.EstaEliminado ? a.Publicacion.Visibilidad : null,
-    stock: a.ArticuloStock.reduce((s, f) => s + Number(f.Stock), 0),
-    reservado: a.ArticuloStock.reduce((s, f) => s + Number(f.CantidadReservada), 0),
+    stock: redondearCantidad(a.ArticuloStock.reduce((s, f) => s + Number(f.Stock), 0)),
+    reservado: redondearCantidad(a.ArticuloStock.reduce((s, f) => s + Number(f.CantidadReservada), 0)),
     integraCombo: enCombo.has(String(a.Id)),
   }));
 

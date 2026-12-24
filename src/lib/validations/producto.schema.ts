@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { TiposVenta } from "../../../prisma/generated/prisma";
+import { redondearCantidad } from "../stock/cantidad";
+
+/**
+ * Cantidad de stock: se redondea a 3 decimales sin error (SPEC-STOCK-002, D8).
+ * `overwrite` no cambia el tipo del esquema, a diferencia de `transform`.
+ */
+const cantidadStock = () => z.number().overwrite(redondearCantidad);
 
 /**
  * Los productos vendidos por PESO admiten cantidades decimales en sus escalas
@@ -71,7 +78,7 @@ export const createProductoSchema = z.object({
 
   // Configuración de Venta
   ActivarLimiteVenta: z.boolean().default(false),
-  LimiteVenta: z.number().min(0).default(0),
+  LimiteVenta: cantidadStock().min(0).default(0),
   ActivarHoraVenta: z.boolean().default(false),
   // Las horas suelen venir como string "HH:mm" del input type="time" o ISO Dates
   HoraLimiteVentaDesde: z.string().optional().nullable(),
@@ -81,10 +88,10 @@ export const createProductoSchema = z.object({
   // Stock
   PermiteStockNegativo: z.boolean().default(false),
   DescuentaStock: z.boolean().default(true),
-  StockMinimo: z.number().min(0).default(0),
+  StockMinimo: cantidadStock().min(0).default(0),
   VencimientoDias: z.number().int().min(0).default(0),
 
-  Stock: z.number().min(0).default(0),
+  Stock: cantidadStock().min(0).default(0),
 
   // Estado
   EstaEliminado: z.boolean().default(false),
@@ -167,7 +174,7 @@ export const updateProductoSchemaBase = z.object({
   ).optional(),
   // Configuración de Venta
   ActivarLimiteVenta: z.boolean().optional(),
-  LimiteVenta: z.number().min(0).optional(),
+  LimiteVenta: cantidadStock().min(0).optional(),
   ActivarHoraVenta: z.boolean().optional(),
   // Las horas suelen venir como string "HH:mm" del input type="time" o ISO Dates
   HoraLimiteVentaDesde: z.string().optional().nullable(),
@@ -177,12 +184,12 @@ export const updateProductoSchemaBase = z.object({
   // Stock
   PermiteStockNegativo: z.boolean().optional(),
   DescuentaStock: z.boolean().optional(),
-  StockMinimo: z.number().min(0).optional(),
+  StockMinimo: cantidadStock().min(0).optional(),
   VencimientoDias: z.number().int().min(0).optional(),
 
-  Stock: z.number().optional(),
+  Stock: cantidadStock().optional(),
   // Stock con el que el navegador abrió el formulario: el servidor aplica solo la diferencia
-  StockAnterior: z.number().optional(),
+  StockAnterior: cantidadStock().optional(),
 
   // Estado
   EstaEliminado: z.boolean().optional(),

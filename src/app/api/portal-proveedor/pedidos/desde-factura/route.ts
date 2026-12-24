@@ -29,7 +29,7 @@ import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { OPCIONES_TX } from "@/lib/entregas/parada";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
-import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { crearPedidoConEstadoInicial } from "@/lib/pedidos/estado";
 import { formatearNumeroPedido, formatearPesos, tomarNumeroPedido } from "@/lib/pedidos/numero";
 import { fechaParaPedido } from "@/lib/reparto/contexto";
@@ -189,7 +189,7 @@ export async function POST(req: NextRequest) {
 
       const condicionPago = condicionDePago(comprobante.FormaPago);
       const detalles: Prisma.DetallePedidoB2BUncheckedCreateWithoutPedidoInput[] = renglones.map((r) => {
-        const cantidad = redondear2(Number(r.Cantidad));
+        const cantidad = redondearCantidad(Number(r.Cantidad));
         return {
           ArticuloId: r.ArticuloId as bigint,
           CodigoSnapshot: r.Articulo?.Codigo ?? 0,

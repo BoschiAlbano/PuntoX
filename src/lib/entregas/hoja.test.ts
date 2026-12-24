@@ -532,3 +532,18 @@ describe("datosHojaDeCarga: monto a cobrar", () => {
     expect(paradas[0].montoACobrar).toBe(0);
   });
 });
+
+describe("datosHojaDeCarga: cantidades con 3 decimales (SPEC-STOCK-002, A10)", () => {
+  it("suma el total por artículo y los bultos a 3 decimales", async () => {
+    const { db } = armarDb([
+      parada({ id: 1, orden: 1, pedidoId: 1, clienteId: 11, renglones: [renglon(COCA, "0.355"), renglon(SPRITE, "0.005")] }),
+      parada({ id: 2, orden: 2, pedidoId: 2, clienteId: 12, renglones: [renglon(COCA, "9.290")] }),
+    ]);
+
+    const { totalPorArticulo, paradas } = await datosHojaDeCarga(db, { tenantId: TENANT, repartoId: 500 });
+
+    const cantidades = Object.fromEntries(totalPorArticulo.map((a) => [a.articuloId, a.cantidad]));
+    expect(cantidades).toEqual({ 1: 9.645, 2: 0.005 });
+    expect(paradas.map((p) => p.bultos)).toEqual([0.36, 9.29]);
+  });
+});

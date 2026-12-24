@@ -58,7 +58,7 @@ export function rutaPermitida(tipo: unknown, ruta: string): boolean {
   });
 }
 
-/** Definiciones de permisos visibles para el tipo (los 16 módulos de hoy sirven a los dos). */
+/** Definiciones de permisos visibles para el tipo (los 17 módulos comunes sirven a los dos). */
 export function modulosDePermisos(
   tipo: unknown,
   definiciones?: Readonly<Record<string, DefinicionPermiso>>,

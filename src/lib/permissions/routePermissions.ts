@@ -6,11 +6,15 @@
  */
 
 /**
- * Cada ruta pide un permiso de página, o cualquiera de una lista (basta uno). La
+ * Cada ruta pide un permiso de página, o cualquiera de una lista (basta uno; vacía = libre). La
  * ruta más específica gana siempre (ver `getPermisosForRoute`).
  */
 export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = {
   "/ventas": "ventas:page",
+  // Listado general (SPEC-FISC-004). El detalle `/comprobantes/[id]` sigue libre: lo abren Ventas,
+  // Caja y Clientes, y la API valida su permiso.
+  "/comprobantes": "comprobantes:page",
+  "/comprobantes/": [],
   "/caja": "caja:page",
   // Supervisión de caja (CAJA-002 T13): se concede con su propio permiso, no con `caja:page`.
   "/caja/supervision": "caja_supervision:page",
@@ -38,6 +42,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/configuracion": "configuracion:page",
   "/empleados": "empleados:page",
   "/sucursales": "sucursales:page",
+  // Transferencias de stock (SPEC-STOCK-001 D11): gana a `/sucursales` por ser más específica.
+  "/sucursales/transferencias": "transferencias:page",
   "/reportes": "reportes:page",
   "/auditoria": "auditoria:page",
 };
@@ -45,6 +51,7 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
 // Nombres legibles para la UI (por clave :page)
 export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "ventas:page": "Ventas",
+  "comprobantes:page": "Comprobantes",
   "caja:page": "Caja",
   "caja_supervision:page": "Supervisión de caja",
   "clientes:page": "Clientes",
@@ -61,6 +68,7 @@ export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "configuracion:page": "Configuración",
   "empleados:page": "Empleados",
   "sucursales:page": "Sucursales",
+  "transferencias:page": "Transferencias",
   "reportes:page": "Reportes",
   "auditoria:page": "Auditoría",
 };
@@ -80,7 +88,8 @@ export function getPermisosForRoute(route: string): string[] | null {
 
   for (const [routePath, permisoKey] of RUTAS_POR_ESPECIFICIDAD) {
     if (normalizedRoute.startsWith(routePath)) {
-      return typeof permisoKey === "string" ? [permisoKey] : [...permisoKey];
+      if (typeof permisoKey === "string") return [permisoKey];
+      return permisoKey.length > 0 ? [...permisoKey] : null;
     }
   }
 

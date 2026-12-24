@@ -13,7 +13,12 @@ import {
   detalleDeArca,
   type RespuestaFiscal,
 } from "@/lib/facturacion/respuestaFiscal";
-import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
+import { estadoVisibleDe, type EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
+import { createError } from "@/lib/errors/types";
+import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
+import { motivoFechaNoAceptada } from "@/lib/facturacion/avisoFechaArca";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
+import { fechaArgentina } from "@/lib/utils/rangoFechas";
 import {
   cargarComprobanteConAcceso,
   parsearComprobanteId,
@@ -120,6 +125,24 @@ export async function POST(
         { error: "No se pudo determinar la sucursal" },
         { status: 400 },
       );
+    }
+
+    // En `No`, con una fecha que ARCA ya no acepta: se avisa antes de enviar y no se le
+    // cambia la fecha (SPEC-FISC-005 PD10). Una rechazada se reprocesa como siempre.
+    if (estadoVisibleDe(comprobante.FacturaElectronica) === "No") {
+      const ultimas = await ultimasFechasDeSerie(tenantIdBigInt, [
+        { Id: comprobante.Id, SucursalId: sucursalId, TipoComprobante: comprobante.TipoComprobante },
+      ]);
+      const motivo = motivoFechaNoAceptada({
+        dia: diaComprobante(comprobante.Fecha),
+        hoy: fechaArgentina(new Date()),
+        ultimaFechaSerie: ultimas.get(comprobante.Id.toString()),
+      });
+      if (motivo) {
+        throw createError.validation(
+          `${motivo}. Hacelo desde Ventas › Comprobantes, con "Autorizar en lote".`,
+        );
+      }
     }
 
     const resultado = await autorizarComprobante(

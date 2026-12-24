@@ -45,7 +45,7 @@ export interface ResultadoConteo {
  * - Estado `EN_REPARTO`, `ENTREGADO` o `ENTREGADO_PARCIAL` (409 si no) y sin confirmar (409).
  * - Hace falta un renglón por cada renglón facturado (400). Lo recibido va de 0 al tope y, si es
  *   menos, pide motivo (R8, D22).
- * - Un renglón con artículo lleva factor mayor que 0 con 2 decimales; el artículo es de la tienda,
+ * - Un renglón con artículo lleva factor mayor que 0 con hasta 3 decimales; el artículo es de la tienda,
  *   activo y no combo (R5). Un renglón sin artículo se puede guardar: queda "Sin asociar".
  * - Guarda `CantidadRecibida`, motivo y comentario por renglón, `RecepcionContada`, `FechaConteo`
  *   y `UsuarioConteoId`, y las asociaciones (un artículo del proveedor tiene una sola por tienda).

@@ -420,7 +420,7 @@ describe("resolverPendiente — cobro por registrar", () => {
       124630,
       [{ tipoPago: 1, monto: 124630 }],
       77,
-      { facturaImputadaId: 500n },
+      { operacion: "ENTREGA", mediosPermitidos: [1], facturaImputadaId: 500n },
     );
     expect(h.acreditar).not.toHaveBeenCalled();
     expect(h.tx.pendienteCaja.updateMany).toHaveBeenCalledWith({
@@ -449,12 +449,12 @@ describe("resolverPendiente — cobro por registrar", () => {
     expect(h.registrarPago).toHaveBeenNthCalledWith(
       1,
       h.tx, TENANT, USUARIO, 40n, SUCURSAL, 60n, 30, 124630,
-      [{ tipoPago: 1, monto: 124630 }], 77, { facturaImputadaId: 500n },
+      [{ tipoPago: 1, monto: 124630 }], 77, { operacion: "ENTREGA", mediosPermitidos: [1], facturaImputadaId: 500n },
     );
     expect(h.registrarPago).toHaveBeenNthCalledWith(
       2,
       h.tx, TENANT, USUARIO, 40n, SUCURSAL, 60n, 30, 5370,
-      [{ tipoPago: 1, monto: 5370 }], 77, undefined,
+      [{ tipoPago: 1, monto: 5370 }], 77, { operacion: "ENTREGA", mediosPermitidos: [1] },
     );
     expect(r.cobro).toEqual({ aplicadoId: 801, aplicado: 124630, excedenteId: 802, excedente: 5370 });
   });
@@ -465,7 +465,7 @@ describe("resolverPendiente — cobro por registrar", () => {
     expect(h.registrarPago).toHaveBeenCalledTimes(1);
     expect(h.registrarPago).toHaveBeenCalledWith(
       h.tx, TENANT, USUARIO, 40n, SUCURSAL, 60n, 30, 124630,
-      [{ tipoPago: 1, monto: 124630 }], 77, undefined,
+      [{ tipoPago: 1, monto: 124630 }], 77, { operacion: "ENTREGA", mediosPermitidos: [1] },
     );
     expect(r.cobro).toMatchObject({ aplicadoId: null, aplicado: 0, excedenteId: 801, excedente: 124630 });
   });
@@ -477,7 +477,7 @@ describe("resolverPendiente — cobro por registrar", () => {
     });
     expect(h.registrarPago).toHaveBeenCalledWith(
       h.tx, TENANT, USUARIO, 40n, SUCURSAL, 60n, 30, 100000,
-      [{ tipoPago: 5, monto: 100000 }], 77, { facturaImputadaId: 500n },
+      [{ tipoPago: 5, monto: 100000 }], 77, { operacion: "ENTREGA", mediosPermitidos: [1], facturaImputadaId: 500n },
     );
   });
 
@@ -691,5 +691,32 @@ describe("resolverPendiente — NC por emitir de una diferencia (SPEC-PROV-009 D
 
     expect(h.acreditar).not.toHaveBeenCalled();
     expect(h.tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("resolverPendiente — cantidades con 3 decimales (SPEC-STOCK-002)", () => {
+  it("la NC por emitir de 0,005 acredita y da de baja 0,005", async () => {
+    const nc = datosNc();
+    h.tx.pendienteCaja.findFirst.mockResolvedValue(
+      pendienteNc({
+        Datos: {
+          ...nc,
+          renglones: [{ ...nc.renglones[0], cantidadFacturada: 0.355, cantidadEntregada: 0.35, cantidad: 0.005 }],
+        },
+      }),
+    );
+    const o = origen();
+    h.tx.comprobante.findFirst.mockResolvedValue({
+      ...o,
+      DetalleComprobante: [{ ...o.DetalleComprobante[0], Cantidad: "0.355" }],
+    });
+
+    await resolverPendiente(base);
+
+    expect(h.acreditar).toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({ items: [{ detalleId: 900, cantidad: 0.005 }] }),
+    );
+    expect(h.registrarBaja).toHaveBeenCalledWith(h.tx, expect.objectContaining({ cantidad: 0.005 }));
   });
 });

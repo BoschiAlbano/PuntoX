@@ -269,6 +269,22 @@ describe("POST /api/portal-proveedor/pedidos/desde-factura: crear el pedido", ()
     ]);
   });
 
+  it("una venta por peso guarda la cantidad con sus 3 decimales (SPEC-STOCK-002)", async () => {
+    llamarConComprobante(
+      comprobante({
+        DetalleComprobante: [
+          { ArticuloId: 70n, Descripcion: "Queso", Cantidad: "0.355", Precio: "1000", SubTotal: "355", Articulo: { Codigo: 1002, CodigoBarra: "", CodigoBarraGenerado: false, Descripcion: "Queso" } },
+        ],
+      }),
+    );
+
+    expect((await POST(post({ comprobanteId: 500 }))).status).toBe(201);
+
+    const args = vi.mocked(crearPedidoConEstadoInicial).mock.calls[0][1];
+    const detalles = (args.datos.Detalles as { create: Array<Record<string, unknown>> }).create;
+    expect(detalles[0]).toMatchObject({ CantidadPedida: 0.355, CantidadFacturada: 0.355, Subtotal: 355 });
+  });
+
   it("el comercio y el usuario salen de la sesión (también el número de pedido y la fecha)", async () => {
     await POST(post({ comprobanteId: 500 }));
     expect(tomarNumeroPedido).toHaveBeenCalledWith(tx, BigInt(TENANT));

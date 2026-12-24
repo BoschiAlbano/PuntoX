@@ -19,7 +19,7 @@ import type { EstadoDiferenciaRecepcion, MotivoDiferenciaRecepcion, Prisma } fro
 import prisma from "@/DB/prisma";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
-import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import {
   MOTIVO_BAJA_ROTURA_REPARTO,
   MOTIVO_BAJA_VENCIDO_REPARTO,
@@ -151,7 +151,7 @@ export function filasDeLaDiferencia(detalles: DetalleConRecepcion[]): FilaDifere
     const facturada = Number(d.CantidadFacturada);
     const entregada = d.CantidadEntregada === null || d.CantidadEntregada === undefined ? facturada : Number(d.CantidadEntregada);
     const recibida = Number(d.CantidadRecibida);
-    const diferencia = redondear2(Math.max(entregada - recibida, 0));
+    const diferencia = redondearCantidad(Math.max(entregada - recibida, 0));
     if (diferencia <= TOLERANCIA) continue;
     filas.push({
       detalleId: d.Id,
@@ -183,7 +183,7 @@ export function itemsDeLaDiferencia(
   const porArticulo = new Map<string, number>();
   for (const f of filas) {
     const clave = f.articuloId.toString();
-    porArticulo.set(clave, redondear2((porArticulo.get(clave) ?? 0) + f.diferencia));
+    porArticulo.set(clave, redondearCantidad((porArticulo.get(clave) ?? 0) + f.diferencia));
   }
 
   const items: PedidoNotaCredito[] = [];
@@ -197,7 +197,7 @@ export function itemsDeLaDiferencia(
       const usar = Math.min(resto, disponible.get(Number(linea.Id)) ?? 0);
       if (usar <= TOLERANCIA) continue;
       items.push({ detalleId: Number(linea.Id), cantidad: usar });
-      resto = redondear2(resto - usar);
+      resto = redondearCantidad(resto - usar);
     }
     if (resto > TOLERANCIA) {
       throw createError.conflict(

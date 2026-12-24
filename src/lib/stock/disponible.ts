@@ -14,7 +14,7 @@
  */
 import { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
-import { redondear2 } from "@/lib/marketplace/importes";
+import { milesimas, redondearCantidad } from "@/lib/stock/cantidad";
 
 /** Id de la base: número o `bigint`. */
 type Id = number | bigint;
@@ -66,7 +66,7 @@ function cantidadValida(cantidad: number): number {
   if (!Number.isFinite(cantidad) || cantidad < 0) {
     throw createError.validation("La cantidad a reservar o liberar es inválida");
   }
-  return redondear2(cantidad);
+  return redondearCantidad(cantidad);
 }
 
 /**
@@ -75,7 +75,7 @@ function cantidadValida(cantidad: number): number {
  */
 export function disponible(fila: FilaStock | null | undefined): number {
   if (!fila) return 0;
-  return redondear2(aNumero(fila.Stock) - aNumero(fila.CantidadReservada));
+  return redondearCantidad(aNumero(fila.Stock) - aNumero(fila.CantidadReservada));
 }
 
 /**
@@ -121,7 +121,7 @@ export async function disponibleParaVenta(
       stock: aNumero(fila?.Stock),
       reservado: aNumero(fila?.CantidadReservada),
       disponible: articulo.DescuentaStock
-        ? redondear2(disponible(fila) + Math.max(propia, 0))
+        ? redondearCantidad(disponible(fila) + Math.max(propia, 0))
         : null,
       controlaStock: articulo.DescuentaStock,
       permiteStockNegativo: articulo.PermiteStockNegativo,
@@ -261,7 +261,7 @@ export async function reservarHasta(
     ) AS x
     WHERE s."Id" = x."Id"
     RETURNING x."Reservar" AS "Reservado"`;
-  return filas.length > 0 ? redondear2(aNumero(filas[0].Reservado)) : 0;
+  return filas.length > 0 ? redondearCantidad(aNumero(filas[0].Reservado)) : 0;
 }
 
 /**
@@ -309,4 +309,73 @@ export async function comprometido(
     resultado.set(Number(fila.ArticuloId), aNumero(fila.CantidadReservada));
   }
   return resultado;
+}
+
+/** Un artículo y cuánto hay que descontar, en su unidad de venta. */
+export type RenglonDescuento = { articuloId: Id; cantidad: number };
+
+/** Un renglón que no alcanza. */
+export type FaltanteStock = {
+  articuloId: number;
+  pedido: number;
+  /** Lo que hay disponible (0 si no hay fila o si está en negativo). */
+  disponible: number;
+};
+
+/**
+ * Descuenta del stock **todo o nada** y solo lo disponible (`STOCK-13`, SPEC-STOCK-001
+ * R2 y R3): nunca deja stock negativo ni se lleva lo reservado, aunque el artículo permita
+ * vender en negativo. Va dentro de la transacción de quien la llama.
+ *
+ * Bloquea las filas en orden de artículo, calcula el disponible con `disponible()` y, si
+ * alguno no alcanza, no escribe nada y devuelve **todos** los que faltan (lista vacía = se
+ * descontó). No mira `DescuentaStock`: eso lo valida quien llama. Un artículo por renglón.
+ */
+export async function descontarDisponible(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw" | "$executeRaw">,
+  params: { tenantId: Id; sucursalId: Id; renglones: RenglonDescuento[] },
+): Promise<FaltanteStock[]> {
+  const renglones = params.renglones
+    .map((r) => ({ id: BigInt(r.articuloId), cantidad: cantidadValida(r.cantidad) }))
+    .filter((r) => r.cantidad > 0)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (renglones.length === 0) return [];
+  const tenantId = BigInt(params.tenantId);
+  const sucursalId = BigInt(params.sucursalId);
+  const ids = renglones.map((r) => r.id);
+
+  const filas = await tx.$queryRaw<(FilaStock & { ArticuloId: bigint })[]>`
+    SELECT "ArticuloId", "Stock", "CantidadReservada"
+    FROM "ArticuloStock"
+    WHERE "TenantId" = ${tenantId}
+      AND "SucursalId" = ${sucursalId}
+      AND "ArticuloId" = ANY(${ids}::bigint[])
+    ORDER BY "ArticuloId"
+    FOR UPDATE`;
+  const porArticulo = new Map(filas.map((f) => [Number(f.ArticuloId), f]));
+
+  const faltantes: FaltanteStock[] = [];
+  for (const r of renglones) {
+    const hay = disponible(porArticulo.get(Number(r.id)));
+    if (milesimas(hay) < milesimas(r.cantidad)) {
+      faltantes.push({ articuloId: Number(r.id), pedido: r.cantidad, disponible: Math.max(hay, 0) });
+    }
+  }
+  if (faltantes.length > 0) return faltantes;
+
+  // Las cantidades van como texto: un arreglo de números viaja como coma flotante
+  const cantidades = renglones.map((r) => String(r.cantidad));
+  const descontadas = await tx.$executeRaw`
+    UPDATE "ArticuloStock" AS s
+    SET "Stock" = s."Stock" - r."Cantidad", "FechaActualizacion" = now()
+    FROM unnest(${ids}::bigint[], ${cantidades}::text[]::numeric[]) AS r("ArticuloId", "Cantidad")
+    WHERE s."TenantId" = ${tenantId}
+      AND s."SucursalId" = ${sucursalId}
+      AND s."ArticuloId" = r."ArticuloId"
+      AND s."Stock" - s."CantidadReservada" >= r."Cantidad"`;
+  if (descontadas !== renglones.length) {
+    // Con las filas bloqueadas no debería pasar; si pasa, se revierte todo
+    throw createError.conflict("El stock cambió mientras se guardaba. Volvé a intentar.");
+  }
+  return [];
 }

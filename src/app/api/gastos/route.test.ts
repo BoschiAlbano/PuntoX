@@ -97,10 +97,11 @@ function crearTx(
       }),
     },
     conceptoGastos: { findFirst: vi.fn().mockResolvedValue(concepto) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: {
       findMany: vi.fn().mockResolvedValue(pagos),
       updateMany: vi.fn().mockResolvedValue({ count: pagos.length }),
-      createMany: vi.fn().mockResolvedValue({ count: 0 }),
+      create: vi.fn().mockResolvedValue({ Id: BigInt(300) }),
     },
     caja: { updateMany: vi.fn().mockResolvedValue({ count: cajaCount }) },
     detalleCaja: {
@@ -113,6 +114,9 @@ function crearTx(
   };
 }
 type TxMock = ReturnType<typeof crearTx>;
+
+/** Lo que se guardó en `FormaPago`, una fila por línea. */
+const filasPago = (tx: TxMock) => tx.formaPago.create.mock.calls.map((c) => (c[0] as any).data);
 
 /** Hace que `prisma.$transaction` ejecute el callback con estos clientes (uno por llamada, el último se repite). */
 function usarTx(...txs: TxMock[]) {
@@ -143,7 +147,7 @@ function otrasOperaciones(tx: TxMock) {
     tx.conceptoGastos.findFirst,
     tx.formaPago.findMany,
     tx.formaPago.updateMany,
-    tx.formaPago.createMany,
+    tx.formaPago.create,
     tx.caja.updateMany,
     tx.detalleCaja.findFirst,
     tx.detalleCaja.update,
@@ -156,7 +160,7 @@ function sinEscrituras(tx: TxMock) {
   expect(tx.gasto.updateMany).not.toHaveBeenCalled();
   expect(tx.gasto.create).not.toHaveBeenCalled();
   expect(tx.caja.updateMany).not.toHaveBeenCalled();
-  expect(tx.formaPago.createMany).not.toHaveBeenCalled();
+  expect(tx.formaPago.create).not.toHaveBeenCalled();
   expect(tx.formaPago.updateMany).not.toHaveBeenCalled();
   expect(tx.detalleCaja.update).not.toHaveBeenCalled();
   expect(tx.detalleCaja.create).not.toHaveBeenCalled();
@@ -363,7 +367,7 @@ describe("POST /api/gastos: DetalleCaja y totales de Caja (A18)", () => {
     const tx = crearTx();
     usarTx(tx);
 
-    const res = await POST(reqPost([{ tipoPago: TIPO_PAGO.TARJETA, monto: 80 }]));
+    const res = await POST(reqPost([{ tipoPago: TIPO_PAGO.TARJETA, monto: 80, tipoTarjeta: "CREDITO" }]));
 
     expect(res.status).toBe(200);
     expect(tx.detalleCaja.update).not.toHaveBeenCalled();
@@ -417,7 +421,7 @@ describe("POST /api/gastos: DetalleCaja y totales de Caja (A18)", () => {
       data: { Monto: { decrement: 150 } },
     });
     // Las FormaPago sí quedan una por línea
-    expect((tx.formaPago.createMany.mock.calls[0][0] as any).data).toHaveLength(2);
+    expect(tx.formaPago.create).toHaveBeenCalledTimes(2);
   });
 
   it("dos líneas del mismo medio sin fila de DetalleCaja: se crea una sola fila por la suma", async () => {
@@ -612,7 +616,7 @@ describe("DELETE /api/gastos: DetalleCaja, reclamo y doble baja (A18, A19, D9)",
     expect(put.status).toBe(409);
     expect(txDelete.caja.updateMany).toHaveBeenCalledTimes(1);
     expect(txPut.caja.updateMany).not.toHaveBeenCalled();
-    expect(txPut.formaPago.createMany).not.toHaveBeenCalled();
+    expect(txPut.formaPago.create).not.toHaveBeenCalled();
   });
 });
 
@@ -626,7 +630,7 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
     });
     usarTx(tx);
 
-    const res = await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50 }]));
+    const res = await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" }]));
     const data = await res.json();
 
     expect(res.status).toBe(200);
@@ -665,17 +669,16 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
       where: { GastoId: BigInt(1), TenantId: BigInt(1), EstaEliminado: false },
       data: { EstaEliminado: true },
     });
-    expect(tx.formaPago.createMany).toHaveBeenCalledWith({
-      data: [
-        {
-          TenantId: BigInt(1),
-          GastoId: BigInt(5),
-          TipoPago: TIPO_PAGO.TARJETA,
-          Monto: 50,
-          EstaEliminado: false,
-        },
-      ],
-    });
+    expect(filasPago(tx)).toEqual([
+      {
+        TenantId: BigInt(1),
+        GastoId: BigInt(5),
+        TipoPago: TIPO_PAGO.TARJETA,
+        TipoTarjeta: "CREDITO",
+        Monto: 50,
+        EstaEliminado: false,
+      },
+    ]);
   });
 
   it("aplica concepto, descripción y monto total en el reclamo, sin tocar el autor ni la caja", async () => {
@@ -688,7 +691,7 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
         body: JSON.stringify({
           conceptoGastoId: 3,
           descripcion: "Nueva descripción",
-          pagos: [efectivo(20), { tipoPago: TIPO_PAGO.TARJETA, monto: 30 }],
+          pagos: [efectivo(20), { tipoPago: TIPO_PAGO.TARJETA, monto: 30, tipoTarjeta: "CREDITO" }],
           UsuarioId: 99,
           CajaId: 99,
         }),
@@ -715,7 +718,7 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
     const tx = crearTx({ pagos: [{ TipoPago: TIPO_PAGO.EFECTIVO, Monto: 100 }] });
     usarTx(tx);
 
-    await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50 }]));
+    await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" }]));
 
     expect(tx.detalleCaja.update).not.toHaveBeenCalled();
     expect(tx.detalleCaja.create).toHaveBeenCalledTimes(1);
@@ -772,7 +775,7 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
     expect(tx.detalleCaja.update).not.toHaveBeenCalled();
     expect(tx.detalleCaja.create).not.toHaveBeenCalled();
     expect(tx.formaPago.updateMany).not.toHaveBeenCalled();
-    expect(tx.formaPago.createMany).not.toHaveBeenCalled();
+    expect(tx.formaPago.create).not.toHaveBeenCalled();
     expect(tx.gasto.findFirstOrThrow).not.toHaveBeenCalled();
     expect(estadoTx.revertidas).toBe(1);
   });
@@ -784,7 +787,7 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
     });
     usarTx(tx);
 
-    await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50 }]));
+    await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" }]));
 
     const reclamo = orden(tx.gasto.updateMany);
     const posteriores = otrasOperaciones(tx).filter((fn) => fn.mock.calls.length > 0);
@@ -798,10 +801,10 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
     const tx = crearTx({ pagos: [{ TipoPago: TIPO_PAGO.EFECTIVO, Monto: 100 }] });
     usarTx(tx);
 
-    await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50 }]));
+    await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50, tipoTarjeta: "CREDITO" }]));
 
     expect(tx.formaPago.findMany).toHaveBeenCalledWith({
-      where: { GastoId: BigInt(1), TenantId: BigInt(1), EstaEliminado: false },
+      where: { GastoId: BigInt(1), TenantId: BigInt(1), EstaEliminado: false }, include: { FormaPago_Tarjeta: { select: { TarjetaId: true } } },
     });
     expect(orden(tx.formaPago.findMany)).toBeGreaterThan(orden(tx.gasto.updateMany));
     expect(tx.caja.updateMany.mock.calls[0][0]).toEqual({
@@ -840,7 +843,7 @@ describe("PUT /api/gastos: DetalleCaja, reclamo y doble modificación (A18, A19,
     expect(sinConcepto.status).toBe(404);
     expect((await sinConcepto.json()).error.message).toContain("Concepto");
     expect(estadoTx.revertidas).toBe(1);
-    expect(tx.formaPago.createMany).not.toHaveBeenCalled();
+    expect(tx.formaPago.create).not.toHaveBeenCalled();
     expect(tx.caja.updateMany).not.toHaveBeenCalled();
   });
 
@@ -1261,7 +1264,7 @@ describe("Gastos T11: caja cerrada y conflictos", () => {
 
     expect(put.status).toBe(409);
     expect(del.status).toBe(409);
-    expect(txPut.formaPago.createMany).not.toHaveBeenCalled();
+    expect(txPut.formaPago.create).not.toHaveBeenCalled();
     expect(txDelete.formaPago.updateMany).not.toHaveBeenCalled();
     expect(estadoTx.revertidas).toBe(2);
     expect(estadoTx.confirmadas).toBe(0);
@@ -1291,7 +1294,7 @@ describe("Gastos T11: medios de pago", () => {
     for (const tipoPago of [0, 6, 99, -1, 1.5]) {
       const post = await POST(reqPost([{ tipoPago, monto: 10 }]));
       expect(post.status).toBe(400);
-      expect((await post.json()).error).toBe("El medio de pago no es válido");
+      expect((await post.json()).error).toBe("Medio de pago inválido");
 
       const put = await PUT(reqPut([{ tipoPago, monto: 10 }]));
       expect(put.status).toBe(400);
@@ -1301,7 +1304,7 @@ describe("Gastos T11: medios de pago", () => {
 
   it("tipoPago 1, 2, 3 y 5 se aceptan", async () => {
     for (const tipoPago of [1, 2, 3, 5]) {
-      expect(createGastoSchema.safeParse(JSON.parse(bodyGasto([{ tipoPago, monto: 10 }]))).success).toBe(true);
+      expect(createGastoSchema.safeParse(JSON.parse(bodyGasto([{ tipoPago, monto: 10, ...(tipoPago === TIPO_PAGO.TARJETA ? { tipoTarjeta: "CREDITO" as const } : {}) }]))).success).toBe(true);
     }
   });
 
@@ -1312,7 +1315,7 @@ describe("Gastos T11: medios de pago", () => {
     const put = await PUT(reqPut([efectivo(10), { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 70 }]));
 
     expect(post.status).toBe(400);
-    expect((await post.json()).error).toBe("Los gastos a cuenta corriente no están disponibles");
+    expect((await post.json()).error).toBe("Cuenta Corriente no se puede usar en esta operación");
     expect(put.status).toBe(400);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
@@ -1330,7 +1333,7 @@ describe("Gastos T11: medios de pago", () => {
     });
   });
 
-  it("no hay Movimiento ni Comprobante: solo Gasto, FormaPago, Caja, DetalleCaja (y el concepto, de lectura)", async () => {
+  it("no hay Movimiento ni Comprobante: solo Gasto, FormaPago, Caja, DetalleCaja (y el concepto y la configuración, de lectura)", async () => {
     const tx = crearTx();
     usarTx(tx);
 
@@ -1339,11 +1342,12 @@ describe("Gastos T11: medios de pago", () => {
     expect(Object.keys(tx).sort()).toEqual([
       "caja",
       "conceptoGastos",
+      "configuracion",
       "detalleCaja",
       "formaPago",
       "gasto",
     ]);
-    expect((tx.formaPago.createMany.mock.calls[0][0] as any).data).toEqual([
+    expect(filasPago(tx)).toEqual([
       {
         TenantId: BigInt(1),
         GastoId: BigInt(10),
@@ -1359,7 +1363,7 @@ describe("Gastos T11: medios de pago", () => {
 
     const grande = await POST(reqPost([efectivo(1_000_000_000_000)]));
     expect(grande.status).toBe(400);
-    expect((await grande.json()).error).toBe("El monto de pago no puede exceder el límite");
+    expect((await grande.json()).error).toBe("El monto del pago no puede exceder el límite permitido");
 
     const cero = await POST(reqPost([efectivo(0)]));
     expect(cero.status).toBe(400);
@@ -1408,7 +1412,20 @@ describe("GET /api/gastos", () => {
       SucursalId: BigInt(1),
       EstaEliminado: false,
     });
-    expect(arg.include.FormaPago).toEqual({ where: { EstaEliminado: false } });
+    // Con el detalle de la tarjeta para poder editarlo, y sin el número (SPEC-PAGO-001)
+    expect(arg.include.FormaPago).toEqual({
+      where: { EstaEliminado: false },
+      include: {
+        FormaPago_Tarjeta: {
+          select: {
+            TarjetaId: true,
+            CuponPago: true,
+            CantidadCuotas: true,
+            Tarjeta: { select: { Descripcion: true } },
+          },
+        },
+      },
+    });
     expect(arg.include.Usuario).toEqual({ select: { Id: true, Nombre: true } });
     expect(data.gasto.UsuarioId).toBe(7);
     expect(data.gasto.Usuario).toEqual({ Id: 7, Nombre: "cajero1" });
@@ -1506,17 +1523,16 @@ describe("Gastos T11: matriz transversal de caja", () => {
     for (const [, opciones] of llamadas) expect(opciones).toEqual({ timeout: 30000 });
   });
 
-  it("dos líneas del mismo medio son dos FormaPago distintas (createMany), con el tenant y el gasto, aunque la salida de caja sume una vez", async () => {
+  it("dos líneas del mismo medio son dos FormaPago distintas , con el tenant y el gasto, aunque la salida de caja sume una vez", async () => {
     const tx = crearTx();
     usarTx(tx);
 
-    await POST(reqPost([efectivo(40), efectivo(60), { tipoPago: TIPO_PAGO.TARJETA, monto: 25 }]));
+    await POST(reqPost([efectivo(40), efectivo(60), { tipoPago: TIPO_PAGO.TARJETA, monto: 25, tipoTarjeta: "CREDITO" }]));
 
-    expect(tx.formaPago.createMany).toHaveBeenCalledTimes(1);
-    expect((tx.formaPago.createMany.mock.calls[0][0] as any).data).toEqual([
+    expect(filasPago(tx)).toEqual([
       { TenantId: BigInt(1), GastoId: BigInt(10), TipoPago: TIPO_PAGO.EFECTIVO, Monto: 40, EstaEliminado: false },
       { TenantId: BigInt(1), GastoId: BigInt(10), TipoPago: TIPO_PAGO.EFECTIVO, Monto: 60, EstaEliminado: false },
-      { TenantId: BigInt(1), GastoId: BigInt(10), TipoPago: TIPO_PAGO.TARJETA, Monto: 25, EstaEliminado: false },
+      { TenantId: BigInt(1), GastoId: BigInt(10), TipoPago: TIPO_PAGO.TARJETA, TipoTarjeta: "CREDITO", Monto: 25, EstaEliminado: false },
     ]);
     expect(tx.caja.updateMany).toHaveBeenCalledTimes(1);
     expect((tx.caja.updateMany.mock.calls[0][0] as any).data).toEqual({
@@ -1569,7 +1585,7 @@ describe("Gastos T11: matriz transversal de caja", () => {
     await POST(reqPost([efectivo(100), { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 50 }]));
 
     expect((tx.gasto.create.mock.calls[0][0] as any).data.TenantId).toBe(BigInt(1));
-    for (const fila of (tx.formaPago.createMany.mock.calls[0][0] as any).data) {
+    for (const fila of filasPago(tx)) {
       expect(fila.TenantId).toBe(BigInt(1));
     }
     for (const [llamada] of tx.detalleCaja.create.mock.calls as any[]) {
@@ -1612,5 +1628,53 @@ describe("Gastos T11: matriz transversal de caja", () => {
     expect(put.status).toBe(403);
     expect(del.status).toBe(403);
     sinEscrituras(tx);
+  });
+});
+
+describe("Gastos: detalle del pago (SPEC-PAGO-001)", () => {
+  beforeEach(prepararBase);
+
+  const soloEfectivo = { MediosPagoHabilitados: [TIPO_PAGO.EFECTIVO] };
+
+  it("POST: un medio deshabilitado da 400 y no escribe nada", async () => {
+    const tx = crearTx();
+    tx.configuracion.findFirst.mockResolvedValue(soloEfectivo);
+    usarTx(tx);
+
+    const res = await POST(reqPost([{ tipoPago: TIPO_PAGO.CHEQUE, monto: 10 }]));
+
+    expect(res.status).toBe(400);
+    expect(tx.gasto.create).not.toHaveBeenCalled();
+    expect(tx.formaPago.create).not.toHaveBeenCalled();
+    expect(tx.caja.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("POST: tarjeta sin crédito o débito da 400", async () => {
+    usarTx(crearTx());
+    const res = await POST(reqPost([{ tipoPago: TIPO_PAGO.TARJETA, monto: 10 }]));
+    expect(res.status).toBe(400);
+  });
+
+  it("PUT: un gasto anterior con tarjeta sin especificar y el medio deshabilitado se puede guardar igual", async () => {
+    const tx = crearTx({ pagos: [{ TipoPago: TIPO_PAGO.TARJETA, Monto: 50 }] });
+    tx.configuracion.findFirst.mockResolvedValue(soloEfectivo);
+    usarTx(tx);
+
+    const res = await PUT(reqPut([{ tipoPago: TIPO_PAGO.TARJETA, monto: 50 }]));
+
+    expect(res.status).toBe(200);
+    expect(filasPago(tx)[0]).not.toHaveProperty("TipoTarjeta");
+  });
+
+  it("PUT: agregar un medio deshabilitado que el gasto no tenía da 400 y no crea pagos", async () => {
+    const tx = crearTx({ pagos: [{ TipoPago: TIPO_PAGO.EFECTIVO, Monto: 50 }] });
+    tx.configuracion.findFirst.mockResolvedValue(soloEfectivo);
+    usarTx(tx);
+
+    const res = await PUT(reqPut([{ tipoPago: TIPO_PAGO.CHEQUE, monto: 50 }]));
+
+    expect(res.status).toBe(400);
+    expect(tx.formaPago.create).not.toHaveBeenCalled();
+    expect(estadoTx.revertidas).toBe(1);
   });
 });

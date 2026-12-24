@@ -3,8 +3,8 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PAGO-001` *(núcleo transversal)* |
-| **Versión** | `0.4.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (0.4.1); sin plan técnico ni `task.md`; no implementada |
+| **Versión** | `0.4.2` |
+| **Estado** | ✅ **APROBADA** por Albano el 10/12/2026 (0.4.1); [plan](plan.md) y [tareas](task.md) aprobados el 23/12/2026; 🟢 implementada y cerrada (24/12/2026) |
 | **Fecha** | 2026-12-10 |
 | **Clasificación** | Núcleo general de PuntoX; disponible sin dependencia de `Tenant.Tipo` ni del Portal de Proveedores |
 | **Ubicación** | `Specs/gestion-medios-pago/`; carpeta independiente del núcleo, conforme al nombre kebab-case del repositorio |
@@ -20,6 +20,7 @@
 | 0.3.0 | 2026-12-10 | CONSOLIDACION-FINAL-01: formaliza subtipo crédito/débito obligatorio por cada nuevo pago con Tarjeta, `TarjetaId` opcional y pago funcional sin catálogo; asigna SEC-TARJETA-01 como P0 al backlog de Seguridad; especifica ownership concreto CTA/Analytics de hallazgos; alinea defaults y riesgos legacy con CAJA T05/T05C. Conserva PAGO-D01…D09 y PAGO-P01…P07. |
 | 0.4.0 | 2026-12-10 | **Decisión de Albano:** `SUPERADMIN` tiene el mismo acceso que `ADMINISTRADOR`, igual que en caja (SPEC-CAJA-001 2.2.0). |
 | 0.4.1 | 2026-12-10 | **Decisión de Albano al aprobar el plan de caja:** la normalización de preferencias de medio de pago (ex SPEC-CAJA-001 T05C) pasa a esta spec; su plan la incluye como tarea propia. Sin cambio de reglas. |
+| 0.4.2 | 2026-12-23 | Se escriben el plan y las tareas, aprobados por Albano el mismo día. **Sin cambio de reglas ni de decisiones.** Lo que la spec describe como futuro en Caja, Cuenta Corriente e integridad fiscal ya está implementado: el contraste con el código actual está en el plan §2. |
 
 ## 1. Resumen ejecutivo
 

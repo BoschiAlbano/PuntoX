@@ -2,7 +2,7 @@
 
 Spec: [spec.md](spec.md) v1.1.0 · Plan: [plan.md](plan.md)
 
-**Estado:** 🔵 en curso; plan y tareas aprobados por Albano el 22/12/2026.
+**Estado:** ✅ cerrada el 23/12/2026; plan y tareas aprobados por Albano el 22/12/2026.
 **Fases E2E afectadas:** 4 Productos (`03-productos.spec.ts`), 8 Ventas (`07-ventas.spec.ts`), 9 Compras (`08-compras.spec.ts`), 13 Viaje completo (`12-viaje-completo.spec.ts`), 14 Portal (`13-portal-proveedores.spec.ts`)
 **Suite completa:** sí, al cierre: cambia el esquema y el stock de todos los módulos.
 **Migración:** una, `stock_tres_decimales`. Aplicarla en la base de prueba está autorizado por Albano (22/12/2026).
@@ -16,18 +16,18 @@ Spec: [spec.md](spec.md) v1.1.0 · Plan: [plan.md](plan.md)
 
 | ID | Tarea | Depende de | Estado |
 |---|---|---|---|
-| T01 | Tests del comportamiento actual | — | 🔵 |
+| T01 | Tests del comportamiento actual | — | ✅ |
 | T02 | Funciones de cantidad | — | ✅ |
 | T03 | Esquema y migración | Autorización | ✅ |
-| T04 | Núcleo: disponible, reservas y bajas | T01, T02 | ⬜ |
-| T05 | Venta y combos | T04 | ⬜ |
+| T04 | Núcleo: disponible, reservas y bajas | T01, T02 | ✅ |
+| T05 | Venta y combos | T04 | ✅ |
 | T06 | Artículos | T02 | ✅ |
-| T07 | Pedidos del Portal | T04 | ⬜ |
-| T08 | Entregas | T07 | ⬜ |
-| T09 | Recepción y factor | T08 | ⬜ |
-| T10 | Revisión final y concurrencia | T03, T05 a T09 | ⬜ |
-| T11 | E2E | T10 | ⬜ |
-| T12 | Documentación y cierre | T11 | ⬜ |
+| T07 | Pedidos del Portal | T04 | ✅ |
+| T08 | Entregas | T07 | ✅ |
+| T09 | Recepción y factor | T08 | ✅ |
+| T10 | Revisión final y concurrencia | T03, T05 a T09 | ✅ |
+| T11 | E2E | T10 | ✅ |
+| T12 | Documentación y cierre | T11 | ✅ |
 
 ---
 
@@ -61,9 +61,9 @@ Spec: [spec.md](spec.md) v1.1.0 · Plan: [plan.md](plan.md)
 
 ### T05 — Venta y combos
 
-- **Archivos:** `src/lib/ventas/crearVenta.ts`, `src/lib/services/comprobantes.ts`, `src/app/api/ventas/productos/route.ts` y sus tests.
+- **Archivos:** `src/lib/ventas/crearVenta.ts`, `src/lib/services/comprobantes.ts`, `src/app/api/ventas/productos/route.ts`, las pantallas del POS del inventario (`VentaProductoCard`, `VentaGrid`, avisos de `VentasScreen`) y sus tests.
 - **Qué:** R1 y R3, D4 y PD3.
-- **Aceptación:** A1, A3 y A5; el aviso de stock insuficiente no muestra números como 0,30000000000000004; la nota de crédito de un combo devuelve lo mismo que bajó.
+- **Aceptación:** A1, A3 y A5; el aviso de stock insuficiente no muestra números como 0,30000000000000004; la nota de crédito de un combo devuelve lo mismo que bajó. T01 no cubre esa devolución: agregar su test acá, primero con 2 decimales sobre el código sin cambios.
 - **Verificación:** `npx vitest run src/lib/ventas src/lib/services src/app/api/ventas src/app/api/comprobantes`
 
 ### T06 — Artículos

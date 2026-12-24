@@ -37,7 +37,7 @@ sequenceDiagram
 2. **Stock por sucursal**: lo comprado se suma en `ArticuloStock` de la sucursal activa (upsert si el artículo no tenía registro ahí).
 3. **Costo**: `Articulo.PrecioCosto` se actualiza siempre con el costo de la compra.
 4. **Precios de venta**: si la pantalla manda `preciosListaActualizados`, se guardan esos precios y porcentajes; si no, se recalculan con el porcentaje de ganancia que ya tenía cada lista (`costo × (1 + % / 100)`).
-5. **Formas de pago**: la suma debe coincidir con el total. Efectivo, tarjeta, cheque y transferencia mueven los totales de la caja; cuenta corriente genera deuda con el proveedor.
+5. **Formas de pago**: la suma debe coincidir con el total. Efectivo, tarjeta, cheque y transferencia mueven los totales de la caja; cuenta corriente genera deuda con el proveedor. Medios habilitados, crédito o débito, repetir un medio y el detalle funcionan como en Ventas ([ventas.md §2](ventas.md#2-formas-de-pago)). El pago al proveedor desde su cuenta corriente también admite Tarjeta (SPEC-PAGO-001).
 6. **Aviso de efectivo insuficiente** si el pago en efectivo supera lo que hay en la caja (deja confirmar).
 7. **Mismo producto en dos renglones**: permitido (precio especial o "unificar renglones" desactivado).
 8. **Método de pago al quitar un pago**: vuelve al del pago quitado (no salta a Tarjeta).

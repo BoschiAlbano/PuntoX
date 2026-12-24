@@ -30,6 +30,7 @@ import {
   TIPO_PAGO_TRANSFERENCIA,
 } from "./tipos";
 import { useMarcarParada } from "./useEntregas";
+import { useMediosPago } from "@/hooks/useMediosPago";
 
 type CobroRapido = "NO" | "EFECTIVO" | "TRANSFERENCIA" | "CHEQUE";
 
@@ -73,6 +74,8 @@ interface Props {
 
 export function CerrarCarga({ datos, puedeEscribir, cobros, onCargarDetalle, onCobro }: Props) {
   const marcar = useMarcarParada();
+  const { habilitados } = useMediosPago();
+  const seOfrece = (c: CobroRapido) => c === "NO" || habilitados.includes(TIPO_PAGO_RAPIDO[c]);
   const enCurso = datos.carga.estado === "EN_CURSO";
   const [filas, setFilas] = useState<Record<number, EstadoFila>>({});
   const [enviando, setEnviando] = useState<number | null>(null);
@@ -84,7 +87,7 @@ export function CerrarCarga({ datos, puedeEscribir, cobros, onCargarDetalle, onC
   const estadoDe = (p: ParadaHoja): EstadoFila =>
     filas[p.paradaId] ?? {
       resultado: hayMenosQueLoFacturado(p.recepcionTienda, p.renglones) ? "ENTREGADO_PARCIAL" : "ENTREGADO",
-      cobro: p.condicionPago === "CONTRA_ENTREGA" && seCobra(p) ? "EFECTIVO" : "NO",
+      cobro: p.condicionPago === "CONTRA_ENTREGA" && seCobra(p) && seOfrece("EFECTIVO") ? "EFECTIVO" : "NO",
     };
   const cambiar = (p: ParadaHoja, cambio: Partial<EstadoFila>) =>
     setFilas((prev) => ({ ...prev, [p.paradaId]: { ...estadoDe(p), ...cambio } }));
@@ -219,7 +222,7 @@ export function CerrarCarga({ datos, puedeEscribir, cobros, onCargarDetalle, onC
                           if (clave) cambiar(p, { cobro: String(clave) as CobroRapido });
                         }}
                       >
-                        {(Object.keys(TEXTO_COBRO_RAPIDO) as CobroRapido[]).map((c) => (
+                        {(Object.keys(TEXTO_COBRO_RAPIDO) as CobroRapido[]).filter(seOfrece).map((c) => (
                           <SelectItem key={c}>{TEXTO_COBRO_RAPIDO[c]}</SelectItem>
                         ))}
                       </Select>

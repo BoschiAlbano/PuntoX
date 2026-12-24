@@ -17,12 +17,12 @@ const createConceptoGastoSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: GET_PERMISSIONS.CAJA, // Mismo permiso que productos por coherencia
-  });
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.CAJA, // Mismo permiso que productos por coherencia
+    });
+
     const conceptos = await prisma.conceptoGastos.findMany({
       where: {
         TenantId: BigInt(tenantId),
@@ -53,12 +53,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: SET_PERMISSIONS.CAJA, // Mismo permiso que productos por coherencia
-  });
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.CAJA, // Mismo permiso que productos por coherencia
+    });
+
     const body = await req.json();
     const validatedData = createConceptoGastoSchema.parse(body);
 

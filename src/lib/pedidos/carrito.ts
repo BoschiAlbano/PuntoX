@@ -18,6 +18,7 @@ import type {
 } from "../../../prisma/generated/prisma";
 import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import { preciosDeLista, resolverListaCliente, type ListaTienda } from "@/lib/marketplace/precioTienda";
 import { pluralUnidad } from "@/lib/marketplace/stock";
 import { fechaParaPedido } from "@/lib/reparto/contexto";
@@ -165,7 +166,7 @@ export function evaluarRenglon(entrada: EntradaRenglon): EvaluacionRenglon {
   const hay = Math.max(entrada.disponible, 0);
   if (cantidad <= hay) return { error: null, reservable: cantidad, aReponer: 0 };
   if (entrada.permitePedirSinStock) {
-    return { error: null, reservable: hay, aReponer: redondear2(cantidad - hay) };
+    return { error: null, reservable: hay, aReponer: redondearCantidad(cantidad - hay) };
   }
   return sinReserva({
     codigo: "SIN_STOCK",

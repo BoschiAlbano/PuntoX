@@ -105,6 +105,7 @@ function crearTx() {
     detalleComprobante: { create: escribe("detalleComprobante.create", {}) },
     articuloStock: { upsert: escribe("stock.upsert", {}) },
     precioLista: { updateMany: escribe("precioLista.updateMany", {}), update: escribe("precioLista.update", {}) },
+    configuracion: { findFirst: vi.fn().mockResolvedValue(null) },
     formaPago: { create: escribe("formaPago.create", {}) },
     caja: { updateMany: escribe("caja.updateMany", { count: 1 }), count: vi.fn(async () => 1) },
     detalleCaja: {
@@ -208,6 +209,28 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("confirmarRecepcion — primera recepción con conversión (§6)", () => {
+  it("2 cajas con factor 4,535 suman 9,070 al stock (SPEC-STOCK-002, A13)", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(
+      lecturaLeida({
+        pedido: pedidoLeido({ renglones: [renglonPedido({ cantidadFacturada: 2, cantidadEntregada: 2 })] }),
+        factura: facturaLeida({
+          total: 24000,
+          renglones: [renglonFactura({ cantidad: 2, subtotal: 24000, subtotalConDescuento: 24000 })],
+        }),
+      }),
+    );
+
+    await confirmarRecepcion(
+      params({ renglones: [asociado({ factor: 4.535, cantidadRecibida: 2 })], formasPago: pagoCtaCte(24000) }),
+    );
+
+    expect(tx.articuloStock.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { Stock: { increment: 9.07 } } }),
+    );
+    // El importe sigue siendo el de la factura
+    expect(datosDe(tx.comprobante.create)).toMatchObject({ Total: 24000 });
+  });
+
   it("3 cajas a $12.000 con factor 12: entran 36 unidades, el costo queda en $1.000 y se guarda la asociación", async () => {
     const r = await confirmarRecepcion(params());
 

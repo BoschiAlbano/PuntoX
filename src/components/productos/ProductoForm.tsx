@@ -496,6 +496,9 @@ export default function ProductoForm({
     }
   }, [nextCodeData, initialData]);
 
+  // Un artículo por peso carga el stock en pasos de 1 g (SPEC-STOCK-002, PD6)
+  const pasoStock = formData.TipoVenta === TiposVenta.PESO ? "0.001" : "0.01";
+
   const handleSubmit = () => {
     const dataToSubmit = { ...formData, EsCombo: false, ComponentesCombo: [] };
     if (initialData && stockAlAbrirRef.current !== undefined) {
@@ -1326,7 +1329,7 @@ export default function ProductoForm({
                   classNames={inputClassNames}
                   placeholder="0"
                   type="number"
-                  step="0.01"
+                  step={pasoStock}
                   value={formData.Stock?.toString() || ""}
                   onChange={(e) =>
                     setFormData({
@@ -1345,7 +1348,7 @@ export default function ProductoForm({
                     classNames={inputClassNames}
                     placeholder="0"
                     type="number"
-                    step="0.01"
+                    step={pasoStock}
                     value={formData.StockMinimo?.toString() || ""}
                     onChange={(e) =>
                       setFormData({

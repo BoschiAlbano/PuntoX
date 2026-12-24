@@ -1,3 +1,7 @@
+import { PermisoError } from "@/lib/requirePermiso";
+import { alcanceComprobantes, consultarListado } from "@/lib/comprobantes/listado";
+import { listadoComprobantesSchema } from "@/lib/validations/listadoComprobantes.schema";
+import { DETALLE_TARJETA } from "@/lib/pagos/lineas";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma"; // Assuming this is the correct path for prisma client
 import { getAuthContext } from "@/lib/auth/getAuthUser";
@@ -11,6 +15,7 @@ import {
   resolverAutorizacionFiscal,
 } from "@/lib/facturacion/autorizacionFiscal";
 import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
+import { rechazarPostergacion } from "@/lib/facturacion/politicaAutorizacion.db";
 import { createComprobanteBaseSchema } from "@/lib/services/comprobantes";
 import { disponiblesPorLinea } from "@/lib/comprobantes/notaCredito";
 import { acreditadoDe, aLineaFactura } from "@/lib/comprobantes/notaCredito.db";
@@ -189,6 +194,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Una venta no se deja para autorizar después: se rechaza en lugar de ignorarlo (SPEC-FISC-005)
+    await rechazarPostergacion(
+      { tenantId: BigInt(tenantId), usuarioId: usuario.Id, sucursalId },
+      body,
+    );
+
     // Factura de un pedido B2B (SPEC-PROV-006 D4): el schema no es estricto y descartaría el campo
     const pedidoParseado = pedidoB2BIdSchema.safeParse(
       (body as { pedidoB2BId?: unknown } | null)?.pedidoB2BId,
@@ -274,20 +285,54 @@ export async function POST(req: NextRequest) {
   }
 }
 
+/** El detalle lo ve quien vende (`ventas:get`) o quien consulta comprobantes (SPEC-FISC-004 PD1). */
+async function sesionParaDetalle(req: NextRequest) {
+  try {
+    return await getAuthContext({ req, permission: GET_PERMISSIONS.VENTAS });
+  } catch (error) {
+    if (!(error instanceof PermisoError) || error.status !== 403) throw error;
+    return getAuthContext({ req, permission: GET_PERMISSIONS.COMPROBANTES });
+  }
+}
+
+/** Listado general paginado (SPEC-FISC-004): `comprobantes:get`, solo sucursales con acceso. */
+async function listar(req: NextRequest) {
+  const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await getAuthContext({
+    req,
+    permission: GET_PERMISSIONS.COMPROBANTES,
+  });
+  const filtros = listadoComprobantesSchema.parse(
+    Object.fromEntries(new URL(req.url).searchParams),
+  );
+  const [alcance, arcaActiva] = await Promise.all([
+    alcanceComprobantes(prisma, { tenantId, usuarioId, isAdministrador, isSuperAdmin }),
+    isFacturacionElectronicaHabilitada(BigInt(tenantId)),
+  ]);
+  const { data, total } = await consultarListado(prisma, alcance, filtros, {
+    arcaActiva,
+    ahora: new Date(),
+  });
+  return NextResponse.json({
+    data,
+    pagination: {
+      total,
+      page: filtros.page,
+      limit: filtros.limit,
+      totalPages: Math.ceil(total / filtros.limit),
+    },
+    arcaActiva,
+  });
+}
+
+/** Sin `id`, el listado; con `id`, un comprobante. */
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await getAuthContext({
-      req,
-      permission: GET_PERMISSIONS.VENTAS,
-    });
-
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
     const detalle = url.searchParams.get("detalle") === "true";
+    if (!id) return await listar(req);
 
-    if (!id) {
-      return NextResponse.json({ error: "ID requerido" }, { status: 400 });
-    }
+    const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await sesionParaDetalle(req);
 
     const tenantIdBigInt = BigInt(tenantId);
 
@@ -307,7 +352,7 @@ export async function GET(req: NextRequest) {
         // Include common relations if detalle is true
         ...(detalle && {
           DetalleComprobante: true,
-          FormaPago: true,
+          FormaPago: { include: { FormaPago_Tarjeta: DETALLE_TARJETA } },
           FacturaElectronica: true,
           Comprobante_Factura: {
             include: {
@@ -621,7 +666,12 @@ export async function PATCH(req: NextRequest) {
 
     // Solo se corrige con FE y en un estado que nunca tuvo (o ya perdió) un envío en vuelo
     const fe = comprobante.FacturaElectronica;
-    if (!fe) {
+    // Sin registro también se corrige si es una factura o nota que falta autorizar ("No")
+    const faltaAutorizar =
+      !fe &&
+      (TIPOS_COMPROBANTE_FISCAL as readonly number[]).includes(comprobante.TipoComprobante) &&
+      (await isFacturacionElectronicaHabilitada(tenantIdBigInt));
+    if (!fe && !faltaAutorizar) {
       return NextResponse.json(
         { error: "Este comprobante no tiene factura electrónica asociada" },
         { status: 400 },
@@ -629,8 +679,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     const corregible =
-      fe.Estado !== "AUTORIZADO" &&
-      (ESTADOS_CORREGIBLES as readonly string[]).includes(fe.EstadoTecnico);
+      !fe ||
+      (fe.Estado !== "AUTORIZADO" &&
+        (ESTADOS_CORREGIBLES as readonly string[]).includes(fe.EstadoTecnico));
     if (!corregible) {
       throw createError.conflict(
         `Solo se puede corregir un comprobante rechazado por ARCA, con error de validación o sin solicitar. Estado actual: ${estadoVisibleDe(fe)}.`,
@@ -674,9 +725,27 @@ export async function PATCH(req: NextRequest) {
       updateData.TipoComprobante = tipoComprobante;
     }
 
-    const eraRechazo = fe.EstadoTecnico === "RECHAZO_ARCA_CONFIRMADO";
+    const eraRechazo = fe?.EstadoTecnico === "RECHAZO_ARCA_CONFIRMADO";
 
     await prisma.$transaction(async (tx) => {
+      if (!fe) {
+        // Condicional: si entre medio se pidió la autorización, ya tiene registro y no se toca
+        const corregido = await tx.comprobante.updateMany({
+          where: {
+            Id: comprobanteIdBigInt,
+            TenantId: tenantIdBigInt,
+            FacturaElectronica: { is: null },
+          },
+          data: updateData,
+        });
+        if (corregido.count !== 1) {
+          throw createError.conflict(
+            "El comprobante cambió de estado mientras se corregía. Volvé a abrirlo y reintentá.",
+          );
+        }
+        return;
+      }
+
       // Condicional: si entre la lectura y acá otro proceso tomó la FE (reproceso,
       // lote), no se pisa nada
       const limpia = await tx.facturaElectronica.updateMany({

@@ -217,6 +217,21 @@ describe("FormularioEntregaModal", () => {
     });
   });
 
+  it("con 0,355 facturados, entregar 0,355 no marca diferencia y 0,350 sí (SPEC-STOCK-002, A7)", async () => {
+    const user = userEvent.setup();
+    renderForm({ renglones: [{ ...COCA, cantidadFacturada: 0.355 }] });
+
+    await user.click(screen.getByRole("radio", { name: "Entregado parcial" }));
+    const motivo = () => screen.queryByRole("button", { name: /motivo de la diferencia de coca-cola/i });
+    expect(screen.getByText(/Facturado: 0,355/)).toBeInTheDocument();
+    expect(motivo()).not.toBeInTheDocument();
+
+    const cantidad = screen.getByLabelText("Entregó de Coca-Cola");
+    await user.clear(cantidad);
+    await user.type(cantidad, "0,350");
+    expect(motivo()).toBeInTheDocument();
+  });
+
   it("muestra la NC con el resultado de ARCA y lo que quedó pendiente para la caja", async () => {
     fetchMock.mockImplementation(() =>
       respuesta({
@@ -336,5 +351,17 @@ describe("FormularioEntregaModal", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("No se pudieron cargar los renglones");
       expect(screen.getByRole("button", { name: "Confirmar la entrega" })).toBeDisabled();
     });
+  });
+});
+
+describe("medios deshabilitados (SPEC-PAGO-001)", () => {
+  it("no los ofrece ni cuenta su importe", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respuesta({ habilitados: [5], porDefecto: { venta: 5, compra: 5 }, tarjetas: [], plataformas: [] })));
+    renderForm();
+    await waitFor(() => expect(screen.queryByLabelText("Efectivo")).not.toBeInTheDocument());
+    expect(screen.queryByLabelText("Cheque")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Transferencia")).toHaveValue("");
+    expect(screen.getByText(/Total cobrado/)).toHaveTextContent("$0");
+    vi.unstubAllGlobals();
   });
 });

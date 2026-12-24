@@ -25,10 +25,10 @@ Estas specs pertenecen al núcleo general de PuntoX y se enlazan aquí sólo par
 |---|---|---|
 | [SPEC-CAJA-001 v2.2.1](caja-compartida/spec.md) · n.º 26 | ✅ Aprobada (10/12/2026) y 🟢 implementada en DEV (10–11/12/2026; T05C pasó a SPEC-PAGO-001); unicidad con locks de Postgres | Depende del contrato de operación de SPEC-VENT-001; precede a CAJA-002; Gate FISC-003 cumplido (14/12/2026): `COMPARTIDA` puede usarse con clientes (`TURNO_UNICO` es la predeterminada) |
 | [SPEC-CAJA-002 v1.4.2](caja-por-usuario/spec.md) · n.º 27 | ✅ Aprobada (10/12/2026) y 🟢 implementada en DEV (11/12/2026) | Depende de CAJA-001; gate FISC-003 cumplido (14/12/2026, regla de proceso): `POR_USUARIO` puede usarse con clientes |
-| [SPEC-PAGO-001 v0.4.0](../gestion-medios-pago/spec.md) | ✅ Aprobada (10/12/2026); sin plan/task ni implementación | Integración con Caja, Venta/Compra, CTA, Fiscalidad y Analytics; SEC-TARJETA-01 es backlog de Seguridad independiente |
+| [SPEC-PAGO-001 v0.4.2](../gestion-medios-pago/spec.md) | ✅ Aprobada (10/12/2026); plan y tareas aprobados (23/12/2026); 🟢 implementada y cerrada (24/12/2026) | Integración con Caja, Venta/Compra, CTA, Fiscalidad y Analytics; SEC-TARJETA-01 es backlog de Seguridad independiente |
 | [SPEC-FISC-003 v1.3.0](../integridad-concurrencia-fiscal/spec.md) | ✅ Aprobada (10/12/2026). 🟢 Implementada y ✅ cerrada (11–14/12/2026; E2E completa en verde) | Depende de COR/VENT/COMP; **gate fiscal productivo para COMPARTIDA/POR_USUARIO cumplido** (regla de proceso, sin flags) |
-| [SPEC-FISC-004 v1.2.1](../gestion-general-comprobantes/spec.md) | ✅ Aprobada (10/12/2026); sin plan/task ni implementación | Depende de FISC-003; no bloquea Caja |
-| [SPEC-FISC-005 v1.2.1](../politicas-autorizacion-fiscal/spec.md) | ✅ Aprobada (10/12/2026); `V1..V4` pendientes de validación contable; sin plan/task ni implementación | Depende de FISC-003/004 y VENT; no bloquea Caja |
+| [SPEC-FISC-004 v1.2.2](../gestion-general-comprobantes/spec.md) | ✅ Aprobada (10/12/2026); 🟢 implementada y cerrada (24/12/2026) | Depende de FISC-003; no bloquea Caja |
+| [SPEC-FISC-005 v1.3.0](../politicas-autorizacion-fiscal/spec.md) | ✅ Aprobada (10/12/2026); 🟢 implementada y cerrada (24/12/2026); `V1..V4` pendientes de validación contable | Depende de FISC-003/004 y VENT; no bloquea Caja |
 
 Specs SDD del Portal de Proveedores, el Marketplace B2B y el módulo de calle. Cada spec tiene su carpeta con `spec.md`; el `plan.md` y el `task.md` se escriben al empezar a implementarla.
 
@@ -134,7 +134,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | 22 | 22 · [autoventa](autoventa/spec.md) | Vender desde la carga y alta rápida de clientes. | Paso 21 | ⚪ |
 | 23 | 24 · [calle-sin-conexion](calle-sin-conexion/spec.md) | Trabajo sin señal. **Hito:** el día completo del ejemplo 7. | Paso 22 | ⚪ |
 | **Cuando haga falta** | | | | |
-| — | 21 · [transferencias-stock](transferencias-stock/spec.md) | Transferencias entre sucursales. No depende de nadie: entra cuando un comercio la necesite. | — | ⚪ |
+| — | 21 · [transferencias-stock](transferencias-stock/spec.md) | Transferencias entre sucursales. No depende de nadie: entra cuando un comercio la necesite. | — | ✅ Cerrada el 23/12/2026 ([plan](transferencias-stock/plan.md) y [tareas](transferencias-stock/task.md)) |
 | — | 4 · [percepciones-venta](percepciones-venta/spec.md) y 5 · [percepciones-compras-reporte](percepciones-compras-reporte/spec.md) | **Pospuestas** (decisión del usuario, 06/12/2026; `FISC-3`). Se retoman con el contador (V1 a V10 y V1 a V4) y después se suman a las specs 9 y 12. | El usuario | ⏸️ |
 
 En la última columna: ⚪ sin escribir · 🟡 plan o tareas para aprobar · 🔵 en implementación · 🟢 implementada.

@@ -5,7 +5,11 @@ import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { autorizarPostCommit } from "@/lib/facturacion/autorizarPostCommit";
-import { respuestaFiscalSinEnvio } from "@/lib/facturacion/respuestaFiscal";
+import { exigirOportunidad, registrarDecision } from "@/lib/facturacion/politicaAutorizacion.db";
+import {
+  respuestaFiscalPostergada,
+  respuestaFiscalSinEnvio,
+} from "@/lib/facturacion/respuestaFiscal";
 import { crearNotaCredito } from "@/lib/comprobantes/crearNotaCredito";
 import { crearNotaCreditoSchema } from "@/lib/validations/notaCredito.schema";
 
@@ -41,6 +45,18 @@ export async function POST(req: NextRequest) {
       : usuario.Sucursales[0]?.SucursalId;
     if (!sucursalId) throw createError.validation("No tenés una sucursal asignada");
 
+    // Autorizar ahora o después: se controla antes de escribir nada (403/400)
+    const decision = await exigirOportunidad(
+      {
+        tenantId,
+        usuarioId: usuario.Id,
+        sucursalId,
+        operacion: "nota-credito",
+        facturaId: BigInt(datos.facturaId),
+      },
+      datos.solicitarArca,
+    );
+
     const { comprobante: nota, arcaHabilitada } = await crearNotaCredito({
       tenantId,
       usuarioId: usuario.Id,
@@ -49,21 +65,25 @@ export async function POST(req: NextRequest) {
       comprobanteOrigenId: BigInt(datos.facturaId),
       renglones: datos.items,
       formaDevolucion: datos.tipoPago,
+      tipoTarjeta: datos.tipoTarjeta,
+      ...(decision && { alConfirmar: (tx, nota) => registrarDecision(tx, decision, nota) }),
     });
 
     // ARCA va después del commit y sin locks: si falla, la nota queda registrada y el
     // bloque `fiscal` dice el estado real (verificar o reprocesar desde Caja, según el caso)
-    const { fiscal, compat } = arcaHabilitada
-      ? await autorizarPostCommit({
-          comprobanteId: nota.Id,
-          tenantId,
-          sucursalId,
-          operacion: "nota-credito",
-          usuarioId: usuario.Id,
-        })
-      : respuestaFiscalSinEnvio("nota-credito", "No aplica", {
+    const { fiscal, compat } = !arcaHabilitada
+      ? respuestaFiscalSinEnvio("nota-credito", "No aplica", {
           mensaje: "La nota de crédito quedó registrada. El comercio no tiene ARCA habilitada.",
-        });
+        })
+      : decision?.decision === "DELEGAR"
+        ? respuestaFiscalPostergada("nota-credito")
+        : await autorizarPostCommit({
+            comprobanteId: nota.Id,
+            tenantId,
+            sucursalId,
+            operacion: "nota-credito",
+            usuarioId: usuario.Id,
+          });
 
     return NextResponse.json(
       {

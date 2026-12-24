@@ -26,14 +26,7 @@ describe("GET /api/configuracion/notificaciones", () => {
   it("retorna 403 si no tiene permiso CONFIGURACION", async () => {
     vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
     const req = new NextRequest("http://localhost:3000/api/configuracion/notificaciones");
-    let res: Response;
-    try {
-      res = await GET(req);
-    } catch (e) {
-      if (e instanceof PermisoError) {
-        res = new Response(JSON.stringify({ error: e.message }), { status: e.status });
-      } else throw e;
-    }
+    const res = await GET(req);
     expect(res.status).toBe(403);
   });
 
@@ -98,5 +91,17 @@ describe("PUT /api/configuracion/notificaciones", () => {
     const data = await res.json();
     expect(res.status).toBe(200);
     expect(data.notificaciones).toBeDefined();
+  });
+});
+
+describe("Sin permiso de configuración: notificaciones", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("PUT retorna 403 y no toca la base", async () => {
+    vi.mocked(getAuthContext).mockRejectedValue(new PermisoError("Permiso denegado", 403));
+    const req = new NextRequest("http://localhost:3000/api/configuracion/notificaciones", { method: "PUT", body: "{}" });
+    const res = await PUT(req);
+    expect(res.status).toBe(403);
+    expect(prisma.configuracion.findFirst).not.toHaveBeenCalled();
   });
 });

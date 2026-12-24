@@ -168,3 +168,16 @@ describe("esCompartible", () => {
     }
   });
 });
+
+describe("con el estado fiscal visible (SPEC-FISC-004 PD7)", () => {
+  it("una factura sin registro se comparte en No aplica y no en No", () => {
+    for (const tipoComprobante of FISCALES) {
+      expect(esCompartible({ tipoComprobante, estadoVisible: "No aplica" })).toBe(true);
+      expect(esCompartible({ tipoComprobante, estadoVisible: "No" })).toBe(false);
+    }
+  });
+
+  it("un documento sin valor fiscal se comparte siempre", () => {
+    expect(esCompartible({ tipoComprobante: PRESUPUESTO, estadoVisible: "No aplica" })).toBe(true);
+  });
+});

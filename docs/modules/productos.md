@@ -19,7 +19,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 | Modelo | Qué guarda |
 |---|---|
 | `Articulo` | Del comercio: código interno, código de barras (`CodigoBarraGenerado` si se generó), descripción, marca, rubro, IVA, unidad, `PrecioCosto`, foto, `StockMinimo`, `DescuentaStock`, `PermiteStockNegativo`, `TipoVenta` (`UNIDAD` / `PESO`), `EsCombo`, límite de venta por horario. `Articulo.Stock` está **deprecado**: usar `ArticuloStock` |
-| `ArticuloStock` | Cantidad por `(ArticuloId, SucursalId)`, y desde SPEC-PROV-005 `CantidadReservada` (lo reservado por pedidos B2B, 0 por defecto). **Disponible = Stock − CantidadReservada**, calculado solo en `src/lib/stock/disponible.ts` ([pedidos-b2b.md](pedidos-b2b.md)) |
+| `ArticuloStock` | Cantidad por `(ArticuloId, SucursalId)`, y desde SPEC-PROV-005 `CantidadReservada` (lo reservado por pedidos B2B, 0 por defecto). **Disponible = Stock − CantidadReservada**, calculado solo en `src/lib/stock/disponible.ts` ([pedidos-b2b.md](pedidos-b2b.md)) Stock, reservado y mínimo tienen 3 decimales (SPEC-STOCK-002); en un artículo por peso se cargan en pasos de 0,001. |
 | `ListaPrecio` / `PrecioLista` | Listas (minorista, mayorista…) y, por artículo, `% de ganancia` y `PrecioFinal` |
 | `ArticuloComboItem` | Componentes de un combo y su cantidad |
 | `PromocionCantidad` | Descuento por llevar cierta cantidad |

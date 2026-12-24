@@ -6,6 +6,11 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FiscalTab } from "./FiscalTab";
+import { useConfiguracion } from "@/hooks/useConfiguracion";
+
+vi.mock("./PoliticaAutorizacionSettings", () => ({
+  PoliticaAutorizacionSettings: () => <p>política de notas</p>,
+}));
 
 vi.mock("@heroui/react", async () => {
   const actual = await vi.importActual("@heroui/react");
@@ -55,5 +60,17 @@ describe("FiscalTab", () => {
   it("renderiza sin crash", () => {
     renderWithProviders(<FiscalTab />);
     expect(screen.getByText("Configuración regional")).toBeDefined();
+  });
+
+  it("la política de notas aparece solo con ARCA habilitada (SPEC-FISC-005)", () => {
+    const { unmount } = renderWithProviders(<FiscalTab />);
+    expect(screen.queryByText("política de notas")).toBeNull();
+    unmount();
+    const base = vi.mocked(useConfiguracion)();
+    const conArca = { ...base, fiscal: { ...base.fiscal, afipHabilitado: true } };
+    vi.mocked(useConfiguracion).mockReturnValue(conArca as never);
+    renderWithProviders(<FiscalTab />);
+    expect(screen.getByText("política de notas")).toBeInTheDocument();
+    vi.mocked(useConfiguracion).mockReturnValue(base);
   });
 });

@@ -15,6 +15,7 @@ import {
   FileText,
   UserCircle,
   Tag,
+  ArrowLeftRight,
   Building2,
   Box,
   History,
@@ -33,6 +34,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useUserStore } from "@/store/useUserStore";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -240,6 +242,14 @@ const STATIC_PAGES: SearchItem[] = [
     href: "/sucursales",
   },
   {
+    id: "p-transferencias",
+    type: "page",
+    title: "Transferencias",
+    subtitle: "Mover stock entre sucursales",
+    icon: ArrowLeftRight,
+    href: "/sucursales/transferencias",
+  },
+  {
     id: "p-config",
     type: "page",
     title: "Configuración",
@@ -367,7 +377,7 @@ export default function GlobalSearchModal({
         id: `prod-${p.Id}`,
         type: "product",
         title: p.Descripcion,
-        subtitle: `Cód: ${p.Codigo || p.CodigoBarra} • Stock: ${p.Stock}`,
+        subtitle: `Cód: ${p.Codigo || p.CodigoBarra} • Stock: ${textoCantidad(Number(p.Stock ?? 0))}`,
         icon: Package,
         data: p,
       }));

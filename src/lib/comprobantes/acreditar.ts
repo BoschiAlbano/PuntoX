@@ -20,6 +20,7 @@ import {
   createNotaCredito,
   type TransactionClient,
 } from "@/lib/services/comprobantes";
+import type { TipoTarjetaPago } from "@/lib/pagos/medios";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 import {
   calcularNotaCredito,
@@ -60,6 +61,8 @@ export interface ParamsAcreditar {
   items: PedidoNotaCredito[];
   /** Forma de devolución: efectivo, transferencia, tarjeta o cuenta corriente. */
   formaDevolucion: number;
+  /** Crédito o débito, si se devuelve en tarjeta (SPEC-PAGO-001). */
+  tipoTarjeta?: TipoTarjetaPago | null;
   tenantId: bigint;
   usuarioId: bigint;
   empleadoId: bigint;
@@ -158,6 +161,7 @@ export async function acreditarComprobante(tx: TransactionClient, p: ParamsAcred
       {
         tipoPago: p.formaDevolucion,
         monto: calculo.total,
+        ...(p.tipoTarjeta ? { tipoTarjeta: p.tipoTarjeta } : {}),
         ...(p.formaDevolucion === TIPO_PAGO.CUENTA_CORRIENTE ? { clienteId } : {}),
       },
     ],
@@ -209,6 +213,8 @@ export interface ParamsCrearAcreditacion {
   comprobanteOrigenId: bigint;
   renglones: PedidoNotaCredito[];
   formaDevolucion: number;
+  /** Crédito o débito, si se devuelve en tarjeta (SPEC-PAGO-001). */
+  tipoTarjeta?: TipoTarjetaPago | null;
   /**
    * Corre dentro de la misma transacción, al final: si falla, no queda nada (R4).
    * Los pedidos la usan para enganchar su propio paso (R7).
@@ -237,6 +243,7 @@ export async function acreditarEnTransaccion(
         ...acreditacion,
         items: p.renglones,
         formaDevolucion: p.formaDevolucion,
+        tipoTarjeta: p.tipoTarjeta,
         tenantId: p.tenantId,
         usuarioId: p.usuarioId,
         empleadoId: p.empleadoId,

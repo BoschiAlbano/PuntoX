@@ -162,7 +162,7 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
       )
       .map((d) => d.label);
     expect(modulosMostrados()).toEqual(esperados);
-    expect(esperados).toHaveLength(17);
+    expect(esperados).toHaveLength(18); // SPEC-STOCK-001 suma Transferencias
     expect(esperados).toContain("Marketplace");
     expect(screen.queryByText("Módulo ficticio")).not.toBeInTheDocument();
     expect(screen.queryByText("Vínculos comerciales")).not.toBeInTheDocument();

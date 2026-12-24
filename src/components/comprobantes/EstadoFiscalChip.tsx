@@ -21,7 +21,7 @@ const ESTADOS: Record<
     ayuda: "Todavía no se solicitó la autorización a ARCA.",
   },
   Pendiente: {
-    clases: "bg-[#FFF7ED] text-[#C2410C]",
+    clases: "bg-[#F0F9FF] text-[#0369A1]",
     ayuda: "La solicitud está aceptada y espera su turno de procesamiento.",
   },
   Procesando: {
@@ -34,7 +34,7 @@ const ESTADOS: Record<
     ayuda: "ARCA rechazó el comprobante. Revisá el motivo y reprocesalo.",
   },
   "Por verificar": {
-    clases: "bg-[#F5F3FF] text-[#6D28D9]",
+    clases: "bg-[#FFFBEB] text-[#B45309]",
     ayuda: "No se sabe si ARCA lo autorizó. Verificalo antes de reintentar.",
   },
   Inconsistente: {

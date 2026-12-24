@@ -171,15 +171,6 @@ describe("GET /api/comprobantes", () => {
     expect(data.error ?? data.message).toBeDefined();
   });
 
-  it("retorna 400 cuando no se envía id", async () => {
-    vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
-    const req = new NextRequest("http://localhost:3000/api/comprobantes");
-    const res = await GET(req);
-    const data = await res.json();
-    expect(res.status).toBe(400);
-    expect(data.error).toBe("ID requerido");
-  });
-
   it("retorna 404 cuando el comprobante no existe", async () => {
     vi.mocked(getAuthContext).mockResolvedValue(authOk as any);
     vi.mocked(prisma.comprobante.findUnique).mockResolvedValue(null);
@@ -2565,7 +2556,8 @@ describe("GET y PATCH /api/comprobantes: estado comercial vs fiscal, sucursal y 
       const data = await res.json();
 
       const include = (vi.mocked(prisma.comprobante.findUnique).mock.calls[0][0] as any).include;
-      expect(include.FormaPago).toBe(true);
+      expect(include.FormaPago).toBeTruthy();
+    expect(JSON.stringify(include.FormaPago)).not.toContain("NumeroTarjeta");
       expect(include.FacturaElectronica).toBe(true);
       expect(include.Comprobante_Factura).toBeDefined();
       expect(include.DetalleComprobante).toBe(true);

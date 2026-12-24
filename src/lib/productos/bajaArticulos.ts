@@ -36,6 +36,7 @@ import { Prisma } from "../../../prisma/generated/prisma";
 import { createError } from "@/lib/errors/types";
 import prisma from "@/DB/prisma";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 
 export const CODIGO_PRODUCTOS_CON_RESERVAS = "PRODUCTOS_CON_RESERVAS";
 
@@ -91,7 +92,7 @@ export async function validarBajaArticulos(
   const reservado = new Map<string, number>();
   for (const f of conStock) {
     const k = String(f.ArticuloId);
-    reservado.set(k, (reservado.get(k) ?? 0) + Number(f.CantidadReservada));
+    reservado.set(k, redondearCantidad((reservado.get(k) ?? 0) + Number(f.CantidadReservada)));
   }
   const pedidosPor = new Map<string, Set<string>>();
   for (const d of enPedidos) {

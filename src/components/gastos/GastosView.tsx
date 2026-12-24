@@ -30,8 +30,35 @@ import {
 } from "lucide-react";
 import React, { useState, useCallback, useMemo } from "react";
 import { handleNumberInput } from "@/lib/input/number";
-import { TIPO_PAGO, TIPO_PAGO_LABELS } from "@/lib/constants/comprobantes";
+import { AvisoSinMedios, DetallePago } from "@/components/pagos/DetallePago";
+import { lineaParaEnviar, type DetalleLinea } from "@/components/pagos/usePagoNuevo";
+import { useMediosPago, type OpcionCatalogo } from "@/hooks/useMediosPago";
+import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import {
+  MEDIOS_PAGO,
+  lineaDeFormaPago,
+  mediosElegibles,
+  textoLineaPago,
+  textoMedio,
+} from "@/lib/pagos/medios";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
 import GenericTable, { Column } from "@/components/shared/GenericTable";
+
+interface PagoGasto extends DetalleLinea {
+  tipoPago: number;
+  monto: string;
+  /** Lo que el pago ya tenía al editar: se puede conservar aunque hoy esté desactivado. */
+  original?: {
+    tipoPago: number;
+    sinSubtipo: boolean;
+    tarjeta?: OpcionCatalogo;
+    plataforma?: OpcionCatalogo;
+  };
+}
+
+/** Las opciones activas, más la que el pago ya tenía. */
+const conOriginal = (activas: OpcionCatalogo[], original?: OpcionCatalogo) =>
+  original && !activas.some((o) => o.id === original.id) ? [...activas, original] : activas;
 
 const gastosColumns: Column[] = [
   { uid: "descripcion", name: "Descripción", sortable: false },
@@ -114,8 +141,14 @@ export default function GastosView() {
   const [nuevoGasto, setNuevoGasto] = useState<{
     conceptoId: string;
     descripcion: string;
-    pagos: { tipoPago: number; monto: string }[];
+    pagos: PagoGasto[];
   }>({ conceptoId: "", descripcion: "", pagos: [] });
+
+  const medios = useMediosPago();
+  // Un gasto se paga con dinero: sin cuenta corriente (CAJA-PAY-01)
+  const ofrecidos = mediosElegibles("GASTO", medios.habilitados);
+  const reemplazarPago = (index: number, pago: PagoGasto) =>
+    setNuevoGasto((g) => ({ ...g, pagos: g.pagos.map((p, i) => (i === index ? pago : p)) }));
 
   const [editingGastoId, setEditingGastoId] = useState<number | null>(null);
   const [gastoToDelete, setGastoToDelete] = useState<number | null>(null);
@@ -192,10 +225,18 @@ export default function GastosView() {
 
   const handleAgregarGasto = async () => {
     try {
-      const pagosFormatted = nuevoGasto.pagos.map((p) => ({
-        tipoPago: p.tipoPago,
-        monto: parseFloat(p.monto.replace(",", ".")),
-      }));
+      const pagosFormatted = nuevoGasto.pagos.map((p) =>
+        lineaParaEnviar({ ...p, monto: parseFloat(p.monto.replace(",", ".")) }),
+      );
+      for (const [i, linea] of pagosFormatted.entries()) {
+        const { original } = nuevoGasto.pagos[i];
+        const conservaSinSubtipo = !!original?.sinSubtipo && original.tipoPago === linea.tipoPago;
+        const r = lineaPagoSchema("GASTO", { exigirSubtipo: !conservaSinSubtipo }).safeParse(linea);
+        if (!r.success) {
+          addToast({ title: "Atención", description: r.error.issues[0].message, color: "warning" });
+          return;
+        }
+      }
 
       if (editingGastoId) {
         await editarGasto({
@@ -218,6 +259,7 @@ export default function GastosView() {
       setNuevoGasto({ conceptoId: "", descripcion: "", pagos: [] });
       setEditingGastoId(null);
     } catch (error: any) {
+      medios.refrescar();
       addToast({
         title: "Error",
         description:
@@ -234,10 +276,21 @@ export default function GastosView() {
     (gasto: any) => {
       setEditingGastoId(gasto.Id);
       const pagos =
-        gasto.FormaPago?.map((fp: any) => ({
-          tipoPago: fp.TipoPago,
-          monto: fp.Monto.toString().replace(".", ","),
-        })) || [];
+        gasto.FormaPago?.map((fp: any): PagoGasto => {
+          const { tarjeta, plataforma, ...linea } = lineaDeFormaPago(fp);
+          return {
+            ...linea,
+            monto: fp.Monto.toString().replace(".", ","),
+            original: {
+              tipoPago: linea.tipoPago,
+              sinSubtipo: linea.tipoPago === TIPO_PAGO.TARJETA && !linea.tipoTarjeta,
+              ...(linea.tarjetaId ? { tarjeta: { id: linea.tarjetaId, nombre: tarjeta ?? "Tarjeta" } } : {}),
+              ...(linea.plataformaPagoId
+                ? { plataforma: { id: linea.plataformaPagoId, nombre: plataforma ?? "Plataforma" } }
+                : {}),
+            },
+          };
+        }) || [];
       setNuevoGasto({
         conceptoId: String(gasto.ConceptoGastoId),
         descripcion: gasto.Descripcion,
@@ -285,7 +338,7 @@ export default function GastosView() {
             <div className="">
               {gasto.FormaPago?.map((p: any) => (
                 <Chip key={p.Id} size="sm" variant="flat" className="text-xs">
-                  {TIPO_PAGO_LABELS[p.TipoPago]}
+                  {textoLineaPago(lineaDeFormaPago(p))}
                 </Chip>
               ))}
             </div>
@@ -480,13 +533,10 @@ export default function GastosView() {
                       startContent={<Plus size={14} />}
                       className="text-[#67afc3] hover:bg-[#67afc3]/10 font-medium"
                       onPress={() => {
-                        const usedTypes = new Set(
-                          nuevoGasto.pagos.map((p) => p.tipoPago),
-                        );
-                        const allTypes = Object.values(TIPO_PAGO);
-                        const nextType = allTypes.find(
-                          (t) => !usedTypes.has(t),
-                        );
+                        // El primero sin usar; si ya están todos, se puede repetir
+                        const nextType =
+                          ofrecidos.find((m) => !nuevoGasto.pagos.some((p) => p.tipoPago === m)) ??
+                          ofrecidos[0];
                         if (nextType) {
                           setNuevoGasto({
                             ...nuevoGasto,
@@ -497,77 +547,73 @@ export default function GastosView() {
                           });
                         }
                       }}
-                      isDisabled={
-                        nuevoGasto.pagos.length >= Object.keys(TIPO_PAGO).length
-                      }
+                      isDisabled={ofrecidos.length === 0}
                     >
                       Agregar Pago
                     </Button>
                   </div>
 
+                  {ofrecidos.length === 0 && <AvisoSinMedios />}
                   {nuevoGasto.pagos.map((pago, index) => (
-                    <div key={index} className="flex gap-2 items-center">
-                      <Select
-                        label="Tipo"
-                        className="w-1/3"
-                        size="sm"
-                        selectedKeys={[pago.tipoPago.toString()]}
-                        onChange={(e) => {
-                          const newPagos = [...nuevoGasto.pagos];
-                          newPagos[index].tipoPago = Number(e.target.value);
-                          setNuevoGasto({ ...nuevoGasto, pagos: newPagos });
-                        }}
-                      >
-                        {Object.entries(TIPO_PAGO_LABELS)
-                          // Un gasto se paga con dinero: sin cuenta corriente (CAJA-PAY-01).
-                          .filter(
-                            ([key]) =>
-                              Number(key) !== TIPO_PAGO.CUENTA_CORRIENTE,
-                          )
-                          .map(([key, label]) => {
-                            const value = Number(key);
-                            const isSelected = nuevoGasto.pagos.some(
-                              (p) => p.tipoPago === value,
-                            );
-                            const isCurrentValue = pago.tipoPago === value;
-                            return (
-                              <SelectItem
-                                key={key}
-                                isDisabled={isSelected && !isCurrentValue}
-                              >
-                                {label}
-                              </SelectItem>
-                            );
-                          })}
-                      </Select>
-                      <Input
-                        label="Monto"
-                        size="sm"
-                        placeholder="0.00"
-                        value={pago.monto}
-                        onValueChange={(val) => {
-                          const newPagos = [...nuevoGasto.pagos];
-                          handleNumberInput(val, (v) => {
-                            newPagos[index].monto = v;
-                            setNuevoGasto({ ...nuevoGasto, pagos: newPagos });
-                          });
-                        }}
-                        className="flex-1"
+                    <div key={index} className="flex flex-col gap-2">
+                      <div className="flex gap-2 items-center">
+                        <Select
+                          label="Tipo"
+                          className="w-1/3"
+                          size="sm"
+                          disallowEmptySelection
+                          selectedKeys={[String(pago.tipoPago)]}
+                          onChange={(e) => {
+                            // Al cambiar de medio, el detalle del anterior no sirve
+                            if (e.target.value) {
+                              reemplazarPago(index, {
+                                tipoPago: Number(e.target.value),
+                                monto: pago.monto,
+                                original: pago.original,
+                              });
+                            }
+                          }}
+                        >
+                          {MEDIOS_PAGO.filter(
+                            (m) => ofrecidos.includes(m) || m === pago.original?.tipoPago,
+                          ).map((m) => (
+                            <SelectItem key={m}>{textoMedio(m)}</SelectItem>
+                          ))}
+                        </Select>
+                        <Input
+                          label="Monto"
+                          size="sm"
+                          placeholder="0.00"
+                          value={pago.monto}
+                          onValueChange={(val) =>
+                            handleNumberInput(val, (monto) => reemplazarPago(index, { ...pago, monto }))
+                          }
+                          className="flex-1"
+                        />
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          color="danger"
+                          variant="light"
+                          aria-label={`Quitar pago ${index + 1}`}
+                          onPress={() =>
+                            setNuevoGasto({
+                              ...nuevoGasto,
+                              pagos: nuevoGasto.pagos.filter((_, i) => i !== index),
+                            })
+                          }
+                        >
+                          <TrendingDown size={16} />
+                        </Button>
+                      </div>
+                      <DetallePago
+                        key={pago.tipoPago}
+                        tipoPago={pago.tipoPago}
+                        detalle={pago}
+                        onCambio={(detalle) => reemplazarPago(index, { ...pago, ...detalle })}
+                        tarjetas={conOriginal(medios.tarjetas, pago.original?.tarjeta)}
+                        plataformas={conOriginal(medios.plataformas, pago.original?.plataforma)}
                       />
-                      <Button
-                        isIconOnly
-                        size="sm"
-                        color="danger"
-                        variant="light"
-                        onPress={() => {
-                          const newPagos = nuevoGasto.pagos.filter(
-                            (_, i) => i !== index,
-                          );
-                          setNuevoGasto({ ...nuevoGasto, pagos: newPagos });
-                        }}
-                      >
-                        <TrendingDown size={16} />
-                      </Button>
                     </div>
                   ))}
 

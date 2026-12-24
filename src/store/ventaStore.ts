@@ -4,6 +4,7 @@ import { Producto } from "@/lib/validations/producto.schema";
 import { Cliente } from "@/lib/validations/cliente.schema";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import { consumidorFinalSchema } from "@/lib/validations/consumidorFinal.schema";
+import type { LineaPago } from "@/lib/pagos/medios";
 import { redondearCantidad, redondearCentavos } from "@/lib/ventas/cantidadPos";
 
 export type OrigenPrecio = "normal" | "alternativo";
@@ -40,10 +41,8 @@ export interface Item extends Producto {
   ingresadoPorBalanza?: boolean;
 }
 
-export interface Pago {
-  tipoPago: number;
-  monto: number;
-}
+/** Una línea de pago con su detalle (SPEC-PAGO-001). */
+export type Pago = LineaPago;
 
 /** Condición de pago del pedido B2B que se está facturando. */
 export type CondicionPagoPedido = "CTA_CTE" | "CONTRA_ENTREGA" | "ANTICIPADO";

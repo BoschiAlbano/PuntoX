@@ -14,13 +14,15 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **5** — Clientes                | [README-fase-05.md](README-fase-05.md) | `04-clientes.spec.ts`         | 17      | ✅ Completada (16 + 1 salteado; el 5.12, 5.13 y 5.14 son de SPEC-CTA-001) |
 | **6** — Proveedores             | [README-fase-06.md](README-fase-06.md) | `05-proveedores.spec.ts`      | 10      | ✅ Completada (10/10) |
 | **7** — Caja                    | [README-fase-07.md](README-fase-07.md) | `06-caja.spec.ts`             | 26      | ✅ Completada (26/26; 11 + 15 de "Caja por usuario": SPEC-CAJA-002 y el 7.24b de SPEC-FISC-003) |
-| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 20      | ✅ Completada (20/20; el 8.21 a 8.23 son de SPEC-CTA-001 y el 8.30 a 8.32, de SPEC-VENT-002) |
+| **8** — Ventas                  | [README-fase-08.md](README-fase-08.md) | `07-ventas.spec.ts`           | 21      | ✅ Completada (21/21; el 8.21 a 8.23 son de SPEC-CTA-001 y el 8.30 a 8.34, de SPEC-VENT-002) |
 | **9** — Compras                 | [README-fase-09.md](README-fase-09.md) | `08-compras.spec.ts`          | 2       | ✅ Completada (2/2)   |
 | **10** — Empleados y Roles      | [README-fase-10.md](README-fase-10.md) | `09-empleados-roles.spec.ts` | 13      | ✅ Completada (13/13; el 10.17 es de SPEC-FISC-003 y el 10.18, de SPEC-PROV-002) |
-| **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 11      | ✅ Completada (11/11) |
+| **11** — Sucursales             | [README-fase-11.md](README-fase-11.md) | `10-sucursales.spec.ts`       | 12      | ✅ Completada (12/12; el 11.13 es de SPEC-STOCK-001) |
 | **12** — Analytics              | [README-fase-12.md](README-fase-12.md) | `11-analiticas.spec.ts`       | 14      | ✅ Completada (14/14) |
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 | **14** — Portal de proveedores  | [README-fase-14.md](README-fase-14.md) | `13-portal-proveedores.spec.ts` | 55 (con su preparación y limpieza) | ✅ Completada (55/55 en dos corridas el 22/12/2026; SPEC-PROV-003 a SPEC-PROV-009) |
+
+**Corrida de cierre de SPEC-FISC-004** (24/12/2026, Chromium, un worker, 59,8 min, base por el puerto 5432): **270 tests; 268 pasaron, 1 salteado (5.10) y 1 falló**. El 8.32 leía tarde una respuesta; corregido el test, la fase 8 completa pasó 26/26.
 
 **Corrida de cierre de la Etapa A de SPEC-VENT-002** (22/12/2026, Chromium, un worker, 56,2 min, base por el puerto 5432): **244 tests; 243 pasaron, 1 salteado (5.10) y 0 fallaron**.
 

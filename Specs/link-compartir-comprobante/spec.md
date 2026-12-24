@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-COMP-002` |
-| **Versión** | `1.6.0` |
+| **Versión** | `1.7.0` |
 | **Estado** | 🟢 **IMPLEMENTADA** (03/12/2026) |
-| **Fecha de actualización** | 2026-12-03 |
+| **Fecha de actualización** | 2026-12-24 |
 | **Módulos relacionados** | Ventas, Comprobantes, Facturación Electrónica (ARCA), Caja › Cobros |
 | **Plan y tareas** | [plan.md](plan.md) · [task.md](task.md) |
 | **Depende de** | [SPEC-COMP-001](../datos-impresion-comprobante/spec.md) (foto de los datos de impresión) |
@@ -22,6 +22,7 @@
 | 1.4.0 | 2026-12-03 | Punto de control de la tarea 5: el usuario aprobó el diseño del PDF, la "X" en el recuadro de presupuestos y remitos, y R10 (el logo solo se descarga del Storage de Supabase del proyecto). |
 | 1.5.0 | 2026-12-03 | Durante la tarea 9: `VentaFooter` no tiene botón "Imprimir" (el ticket se imprime solo y la pantalla se limpia). Decisión del usuario: al terminar la venta aparece una **barra de última venta** con "Reimprimir" y "Compartir", que se va al cargar el primer artículo de la venta siguiente (§5.5). |
 | 1.6.0 | 2026-12-03 | Implementada: las 10 tareas validadas, suite 1643/1643 y las 14 fases E2E en verde. |
+| 1.7.0 | 2026-12-24 | R4 cambia por [SPEC-FISC-004](../gestion-general-comprobantes/plan.md) PD7, aprobada por Albano el 24/12/2026 (reemplaza la decisión de la 1.3.0): si el comercio usa ARCA, una factura o nota **sin CAE** no admite links nuevos aunque no tenga registro de ARCA. Un comercio sin ARCA comparte como antes y los links existentes siguen andando. |
 
 ---
 
@@ -144,7 +145,7 @@ No se guarda la IP de quien abre el link.
 1. **R1 — Multi-tenant:** el comercio sale del link (`Token` → `TenantId`) y todas las lecturas filtran por ese `TenantId`. Al crearlo, el comprobante tiene que ser del comercio de la sesión (`TenantId` y sucursal).
 2. **R2 — Código:** `crypto.randomBytes(16)` en base64url. Nunca se arma con el Id ni con el número.
 3. **R3 — Link que no anda:** si el link está anulado, el comprobante no existe o está dado de baja, la página responde **404** con "Este link no está disponible". No dice si alguna vez existió.
-4. **R4 — Qué se puede compartir (Q1, Q2):** facturas A, B y C, Notas de Crédito y de Débito, presupuestos y remitos. Si la factura o nota **pasó por ARCA** (tiene registro de facturación electrónica), se comparte **solo con CAE**: pendiente o rechazada, no. Si **no pasó por ARCA** (el comercio no la usa, o la emitió antes de activarla), se comparte con la leyenda "Comprobante no válido como factura". Los presupuestos y remitos llevan "Documento no válido como factura". El link sigue andando aunque la suscripción del comercio venza o se bloquee (Q3).
+4. **R4 — Qué se puede compartir (Q1, Q2):** facturas A, B y C, Notas de Crédito y de Débito, presupuestos y remitos. Si la factura o nota **pasó por ARCA** (tiene registro de facturación electrónica), se comparte **solo con CAE**: pendiente o rechazada, no. Si **no pasó por ARCA**, depende del comercio: si no usa ARCA, se comparte con la leyenda "Comprobante no válido como factura"; si la usa, no se crean links nuevos hasta tener CAE (1.7.0). Un link que ya existía sigue andando y se puede anular. Los presupuestos y remitos llevan "Documento no válido como factura". El link sigue andando aunque la suscripción del comercio venza o se bloquee (Q3).
 5. **R5 — Límite por IP:** 30 pedidos por minuto por IP entre la página y el PDF, con una regla nueva en `rateLimit.ts`. Pasado el límite, 429.
 6. **R6 — Aperturas:** cada apertura de la página suma 1 a `Accesos` y actualiza `UltimoAcceso`. Si esa escritura falla, la página se muestra igual.
 7. **R7 — Datos:** los de D7. El link siempre muestra lo emitido, salvo el logo.

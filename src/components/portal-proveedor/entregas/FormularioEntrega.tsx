@@ -24,7 +24,9 @@ import {
 } from "@heroui/react";
 import { AlertTriangle, PackageCheck } from "lucide-react";
 import { modalMotionProps } from "@/lib/motionConfig";
+import { useMediosPago } from "@/hooks/useMediosPago";
 import { formatearPesos } from "@/lib/pedidos/numero";
+import { milesimas } from "@/lib/stock/cantidad";
 import { inputClassNames, modalClassNames } from "@/components/portal-proveedor/publicaciones/modalEstilos";
 import { formatearCantidad, formatearDiaMes } from "@/components/portal-proveedor/pedidos/tipos";
 import {
@@ -44,13 +46,15 @@ import {
   TEXTO_MOTIVO_DIFERENCIA,
   TEXTO_MOTIVO_NO_ENTREGA,
   TEXTO_NO_ENTREGADO_CON_RECEPCION,
-  aCentavos,
   avisoCobroMayor,
   hayMenosQueLoFacturado,
   recibioMenos,
   textoCobrar,
   textoTiendaConfirmo,
   textoTiendaConfirmoRenglon,
+  TIPO_PAGO_CHEQUE,
+  TIPO_PAGO_EFECTIVO,
+  TIPO_PAGO_TRANSFERENCIA,
   type CobroEnviado,
   type CondicionPago,
   type MotivoDiferencia,
@@ -138,9 +142,14 @@ function Contenido({
   // arranca en "No cobrado" y se carga a mano
   const cobraDeEntrada = porDefectoCobra && apertura === resultadoInicial;
   const [cobrar, setCobrar] = useState(cobraDeEntrada);
-  const [efectivo, setEfectivo] = useState(cobraDeEntrada ? String(destino.montoACobrar) : "");
-  const [transferencia, setTransferencia] = useState("");
-  const [cheque, setCheque] = useState("");
+  const [efectivoEscrito, setEfectivo] = useState(cobraDeEntrada ? String(destino.montoACobrar) : "");
+  const [transferenciaEscrito, setTransferencia] = useState("");
+  const [chequeEscrito, setCheque] = useState("");
+  // Un medio deshabilitado no se ofrece, y lo que tuviera escrito no cuenta (SPEC-PAGO-001)
+  const { habilitados } = useMediosPago();
+  const efectivo = habilitados.includes(TIPO_PAGO_EFECTIVO) ? efectivoEscrito : "";
+  const transferencia = habilitados.includes(TIPO_PAGO_TRANSFERENCIA) ? transferenciaEscrito : "";
+  const cheque = habilitados.includes(TIPO_PAGO_CHEQUE) ? chequeEscrito : "";
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [hecho, setHecho] = useState<ResultadoEntrega | null>(null);
 
@@ -299,7 +308,7 @@ function Contenido({
                   const linea = lineaDe(r, lineas);
                   const cantidad = cantidadEntregadaDe(r, lineas);
                   const hayDiferencia =
-                    cantidad !== null && cantidad >= 0 && aCentavos(cantidad) < aCentavos(r.cantidadFacturada);
+                    cantidad !== null && cantidad >= 0 && milesimas(cantidad) < milesimas(r.cantidadFacturada);
                   return (
                     <div
                       key={r.detalleId}
@@ -414,30 +423,36 @@ function Contenido({
                 {cobrar && (
                   <>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <Input
-                        label="Efectivo"
-                        inputMode="decimal"
-                        startContent={<span className="text-sm text-slate-400">$</span>}
-                        value={efectivo}
-                        onValueChange={setEfectivo}
-                        classNames={inputClassNames}
-                      />
-                      <Input
-                        label="Transferencia"
-                        inputMode="decimal"
-                        startContent={<span className="text-sm text-slate-400">$</span>}
-                        value={transferencia}
-                        onValueChange={setTransferencia}
-                        classNames={inputClassNames}
-                      />
-                      <Input
-                        label="Cheque"
-                        inputMode="decimal"
-                        startContent={<span className="text-sm text-slate-400">$</span>}
-                        value={cheque}
-                        onValueChange={setCheque}
-                        classNames={inputClassNames}
-                      />
+                      {habilitados.includes(TIPO_PAGO_EFECTIVO) && (
+                        <Input
+                          label="Efectivo"
+                          inputMode="decimal"
+                          startContent={<span className="text-sm text-slate-400">$</span>}
+                          value={efectivo}
+                          onValueChange={setEfectivo}
+                          classNames={inputClassNames}
+                        />
+                      )}
+                      {habilitados.includes(TIPO_PAGO_TRANSFERENCIA) && (
+                        <Input
+                          label="Transferencia"
+                          inputMode="decimal"
+                          startContent={<span className="text-sm text-slate-400">$</span>}
+                          value={transferencia}
+                          onValueChange={setTransferencia}
+                          classNames={inputClassNames}
+                        />
+                      )}
+                      {habilitados.includes(TIPO_PAGO_CHEQUE) && (
+                        <Input
+                          label="Cheque"
+                          inputMode="decimal"
+                          startContent={<span className="text-sm text-slate-400">$</span>}
+                          value={cheque}
+                          onValueChange={setCheque}
+                          classNames={inputClassNames}
+                        />
+                      )}
                     </div>
                     <p className="text-sm text-slate-600">
                       Total cobrado: <strong>{formatearPesos(cobrado)}</strong>

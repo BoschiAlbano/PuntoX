@@ -44,13 +44,12 @@ import {
   listarPedidosTiendaQuerySchema,
   modificarPedidoTiendaSchema,
 } from "@/lib/validations/pedido.schema";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 import type {
   AccionPedidoB2B,
   EstadoPedidoB2B,
   OrigenPedidoB2B,
 } from "../../../../../prisma/generated/prisma";
-
-const redondear = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** Renglón tal como lo guarda el pedido, con el artículo para saber si descuenta stock. */
 interface DetalleGuardado {
@@ -69,7 +68,7 @@ function reservaDelRenglon(estado: EstadoPedidoB2B, d: DetalleGuardado) {
   const reservada = estado === "PENDIENTE" ? Number(d.CantidadReservada) : 0;
   const aReponer =
     estado === "PENDIENTE" && d.Articulo.DescuentaStock
-      ? Math.max(redondear(cantidad - reservada), 0)
+      ? Math.max(redondearCantidad(cantidad - reservada), 0)
       : 0;
   return { cantidad, reservada, aReponer };
 }

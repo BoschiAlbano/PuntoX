@@ -9,6 +9,8 @@ import {
   TIPO_MOVIMIENTO,
   TIPO_PAGO,
 } from "@/lib/constants/comprobantes";
+import { guardarLineaDePago, validarLineasDePago } from "@/lib/pagos/lineas";
+import type { LineaPago, OperacionPago } from "@/lib/pagos/medios";
 import { getNextNumeroComprobante } from "@/lib/services/contadores";
 
 /** Acumulador de salidas de la caja por medio (la cuenta corriente no es plata). */
@@ -38,7 +40,11 @@ export interface RegistrarPagoProveedorParams {
   proveedorId: bigint | number;
   monto: number;
   /** Medios con los que se paga: efectivo, tarjeta, cheque o transferencia (nunca cuenta corriente). */
-  formasPago: { tipoPago: number; monto: number }[];
+  formasPago: LineaPago[];
+  /** Reglas de pago que se aplican (SPEC-PAGO-001). Por defecto, las del pago a proveedor. */
+  operacionPago?: Extract<OperacionPago, "PAGO_PROVEEDOR" | "PAGO_RECEPCION">;
+  /** Medios que valen aunque estén deshabilitados: el proveedor ya cobró con ellos (PD9). */
+  mediosPermitidos?: readonly number[];
   /** SPEC-PROV-009: pedido B2B de origen del pago (queda en `Comprobante_CtaCteProveedor`). */
   pedidoB2BId?: bigint | number;
   /** SPEC-PROV-009 R11: cobro del proveedor que registra este pago. */
@@ -92,6 +98,8 @@ async function registrar(
     proveedorId,
     monto,
     formasPago,
+    operacionPago = "PAGO_PROVEEDOR",
+    mediosPermitidos,
     pedidoB2BId,
     cobroProveedorId,
     fecha: fechaPago,
@@ -108,6 +116,12 @@ async function registrar(
     { tenantId: tenantIdBigInt, usuarioId, sucursalId },
     { permisoDominio: SET_PERMISSIONS.PROVEEDORES },
   );
+
+  const lineas = await validarLineasDePago(tx, formasPago, {
+    tenantId: tenantIdBigInt,
+    operacion: operacionPago,
+    mediosPermitidos,
+  });
 
   const numero = await getNextNumeroComprobante(
     tenantIdBigInt,
@@ -148,17 +162,12 @@ async function registrar(
   });
 
   // 3. Crear formas de pago y descontar caja
-  for (const fp of formasPago) {
+  for (const fp of lineas) {
     if (!fp.monto) continue;
 
-    await tx.formaPago.create({
-      data: {
-        TenantId: tenantIdBigInt,
-        ComprobanteId: comprobante.Id,
-        TipoPago: fp.tipoPago,
-        Monto: fp.monto,
-        EstaEliminado: false,
-      },
+    await guardarLineaDePago(tx, fp, {
+      tenantId: tenantIdBigInt,
+      comprobanteId: comprobante.Id,
     });
 
     // Acumulador de salida: solo si la caja sigue abierta (0 filas = 409)

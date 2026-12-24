@@ -17,6 +17,8 @@ import {
 } from "@heroui/react";
 import { addToast } from "@heroui/react";
 import Image from "next/image";
+import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { MEDIOS_PAGO, textoMedio } from "@/lib/pagos/medios";
 
 // Types
 type PerfilNegocioDTO = {
@@ -33,7 +35,8 @@ type PreferenciasVentaDTO = {
   existsConfiguracion: boolean;
   imprimir: boolean;
   unificarRenglonesProducto: boolean;
-  tipoFormaPagoDefault: number;
+  /** TIPO_PAGO 1 a 5; `null` si lo guardado no se reconoce. */
+  tipoFormaPagoPorDefectoVenta: number | null;
   facturaDescuentaStock: boolean;
   presupuestoDescuentaStock: boolean;
   remitoDescuentaStock: boolean;
@@ -89,7 +92,7 @@ async function fetchPreferenciasVenta(): Promise<PreferenciasVentaDTO> {
         existsConfiguracion: false,
         imprimir: false,
         unificarRenglonesProducto: true,
-        tipoFormaPagoDefault: 0,
+        tipoFormaPagoPorDefectoVenta: TIPO_PAGO.EFECTIVO,
         facturaDescuentaStock: true,
         presupuestoDescuentaStock: false,
         remitoDescuentaStock: true,
@@ -729,24 +732,30 @@ export default function AdminConfiguracionPage() {
                 </h4>
                 <Select
                   label="Forma de pago por defecto"
-                  selectedKeys={[preferencias.tipoFormaPagoDefault.toString()]}
+                  selectedKeys={
+                    preferencias.tipoFormaPagoPorDefectoVenta === null
+                      ? []
+                      : [preferencias.tipoFormaPagoPorDefectoVenta.toString()]
+                  }
+                  disallowEmptySelection
                   onSelectionChange={(keys) => {
                     const value = Array.from(keys)[0] as string;
                     setPreferencias((prev) =>
                       prev
                         ? {
                             ...prev,
-                            tipoFormaPagoDefault: parseInt(value) || 0,
+                            tipoFormaPagoPorDefectoVenta: Number(value),
                           }
                         : null
                     );
                   }}
                   aria-label="Forma de pago por defecto"
                 >
-                  <SelectItem key="0">Efectivo</SelectItem>
-                  <SelectItem key="1">Débito</SelectItem>
-                  <SelectItem key="2">Crédito</SelectItem>
-                  <SelectItem key="3">QR</SelectItem>
+                  {MEDIOS_PAGO.map((medio) => (
+                    <SelectItem key={String(medio)}>
+                      {textoMedio(medio)}
+                    </SelectItem>
+                  ))}
                 </Select>
               </div>
             </div>

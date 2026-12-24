@@ -149,3 +149,26 @@ describe("lo que confirmó la tienda (SPEC-PROV-009, D22)", () => {
     expect(recibioMenos(recepcion([12, 3]), COCA)).toBe(false);
   });
 });
+
+describe("lo que confirmó la tienda con 3 decimales (SPEC-STOCK-002)", () => {
+  const queso = (detalleId: number, cantidadFacturada: number) => ({
+    detalleId,
+    articuloId: detalleId,
+    descripcion: "Queso",
+    unidad: "Kilo",
+    cantidadFacturada,
+  });
+  const contado = (...r: [number, number][]) => ({
+    fecha: null,
+    renglones: r.map(([detalleId, cantidadRecibida]) => ({ detalleId, cantidadRecibida, motivo: null })),
+  });
+
+  it("muestra y suma a 3 decimales", () => {
+    const renglones = [queso(1, 0.355), queso(2, 9.29)];
+    const r = contado([1, 0.35], [2, 9.29]);
+    expect(textoTiendaConfirmoRenglon(r, renglones[0])).toBe("La tienda confirmó 0,35 de 0,355");
+    expect(textoTiendaConfirmo(r, renglones)).toBe("La tienda confirmó 9,64 de 9,645");
+    expect(recibioMenos(r, renglones[0])).toBe(true);
+    expect(recibioMenos(r, renglones[1])).toBe(false);
+  });
+});

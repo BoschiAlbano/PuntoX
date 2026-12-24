@@ -1555,7 +1555,7 @@ describe.skipIf(!ACTIVO)(
         const t0 = Date.now();
         const [a, b] = await Promise.all([
           vender(F.u.c1, F.suc.A, [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: 100 }], TIPO_COMPROBANTE_VENTA.FACTURA_B),
-          vender(F.u.c2, F.suc.B, [{ tipoPago: TIPO_PAGO.TARJETA, monto: 200 }], TIPO_COMPROBANTE_VENTA.FACTURA_C),
+          vender(F.u.c2, F.suc.B, [{ tipoPago: TIPO_PAGO.TARJETA, monto: 200, tipoTarjeta: "DEBITO" }], TIPO_COMPROBANTE_VENTA.FACTURA_C),
         ]);
         const total = Date.now() - t0;
         anotar(`5b ventas paralelas mismo rol: sola=${sola.ms} ms; A=${a.status} (${a.ms} ms), B=${b.status} (${b.ms} ms); total=${total} ms`);
@@ -2027,7 +2027,7 @@ describe.skipIf(!ACTIVO)(
 
         const v1 = await vender(F.u.c1, F.suc.C, [
           { tipoPago: TIPO_PAGO.EFECTIVO, monto: 400 },
-          { tipoPago: TIPO_PAGO.TARJETA, monto: 300 },
+          { tipoPago: TIPO_PAGO.TARJETA, monto: 300, tipoTarjeta: "DEBITO" },
           { tipoPago: TIPO_PAGO.TRANSFERENCIA, monto: 200 },
           { tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 100 },
         ]);

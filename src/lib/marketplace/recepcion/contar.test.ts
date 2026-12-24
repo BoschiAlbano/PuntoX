@@ -269,12 +269,22 @@ describe("guardarConteo — validaciones", () => {
     });
   });
 
-  it("el factor tiene que ser mayor que 0 y con hasta 2 decimales (D4)", async () => {
+  it("el factor tiene que ser mayor que 0 y con hasta 3 decimales (D4)", async () => {
     await expect(ejecutar([asociado({ factor: 0 })])).rejects.toMatchObject({ statusCode: 400 });
     await expect(ejecutar([asociado({ factor: -1 })])).rejects.toMatchObject({ statusCode: 400 });
-    await expect(ejecutar([asociado({ factor: 2.345 })])).rejects.toMatchObject({ statusCode: 400 });
+    await expect(ejecutar([asociado({ factor: 4.5355 })])).rejects.toMatchObject({ statusCode: 400 });
     await expect(ejecutar([asociado({ factor: 5 })])).resolves.toBeDefined();
     await expect(ejecutar([asociado({ factor: 2.5 })])).resolves.toBeDefined();
+  });
+
+  it("guarda el factor y lo recibido con 3 decimales, sin redondear (SPEC-STOCK-002, A13)", async () => {
+    await ejecutar([asociado({ factor: 4.535, cantidadRecibida: 0.355, motivo: "ROTURA" })]);
+    expect(tx.asociacionArticuloProveedor.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { ArticuloId: 50n, Factor: 4.535 } }),
+    );
+    expect(tx.detallePedidoB2B.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ CantidadRecibida: 0.355 }) }),
+    );
   });
 
   it("un artículo con artículo pero sin factor: 400", async () => {

@@ -77,18 +77,19 @@ describe("resolverAsociacion (D3)", () => {
 describe("factorSugerido (D4)", () => {
   it("usa el factor de la asociación guardada", () => {
     expect(factorSugerido({ factorAsociacion: 6, unidadesPorBulto: 12 })).toBe(6);
+    expect(factorSugerido({ factorAsociacion: 4.535 })).toBe(4.535);
   });
 
   it("sin asociación, las unidades por bulto de la foto", () => {
     expect(factorSugerido({ unidadesPorBulto: 12 })).toBe(12);
-    expect(factorSugerido({ factorAsociacion: null, unidadesPorBulto: 5.456 })).toBe(5.46);
+    expect(factorSugerido({ factorAsociacion: null, unidadesPorBulto: 5.4564 })).toBe(5.456);
   });
 
   it("sin nada válido, 1", () => {
     expect(factorSugerido({})).toBe(1);
     expect(factorSugerido({ unidadesPorBulto: 0 })).toBe(1);
     expect(factorSugerido({ unidadesPorBulto: -3 })).toBe(1);
-    expect(factorSugerido({ factorAsociacion: 0, unidadesPorBulto: 0.001 })).toBe(1);
+    expect(factorSugerido({ factorAsociacion: 0, unidadesPorBulto: 0.0004 })).toBe(1);
   });
 });
 
@@ -120,6 +121,22 @@ describe("costoPorUnidad (D5) y unidadesQueEntran (R2)", () => {
   it("las unidades con factor de 2 decimales no arrastran error de coma flotante", () => {
     expect(unidadesQueEntran(3, 0.1)).toBe(0.3);
     expect(unidadesQueEntran(4, 2.5)).toBe(10);
+  });
+});
+
+describe("cantidades a 3 decimales (SPEC-STOCK-002)", () => {
+  it("A13: 2 cajas con factor 4,535 entran 9,07", () => {
+    expect(unidadesQueEntran(2, 4.535)).toBe(9.07);
+    expect(unidadesQueEntran(0.355, 1)).toBe(0.355);
+  });
+
+  it("recibir 0,355 completo y una diferencia de 0,005", () => {
+    const base = { estadoPedido: "ENTREGADO", cantidadFacturada: 0.355, cantidadEntregada: 0.355 };
+    expect(validarRecibido({ ...base, recibido: 0.355 })).toEqual({ ok: true, tope: 0.355, faltante: 0, tipo: "COMPLETO" });
+    expect(validarRecibido({ ...base, recibido: 0.35, motivo: "FALTANTE" })).toMatchObject({ ok: true, faltante: 0.005 });
+    expect(
+      cantidadDiferencia({ estadoPedido: "ENTREGADO", cantidadFacturada: 0.355, cubiertoPorNc: 0, cantidadRecibida: 0.35 }),
+    ).toBe(0.005);
   });
 });
 
@@ -422,5 +439,25 @@ describe("diferencia = lo que no cubre una NC (D10)", () => {
         porEmitir: [{ anulacion: true, renglones: [] }],
       }),
     ).toBe(6);
+  });
+});
+
+describe("cantidadCubiertaPorNc a 3 decimales (SPEC-STOCK-002)", () => {
+  it("una NC de 0,355 cubre 0,355 y no deja diferencia", () => {
+    const cubierto = cantidadCubiertaPorNc({
+      articuloId: 1,
+      cantidadFacturada: 1,
+      notasCredito: [{ renglones: [{ articuloId: 1, cantidad: 0.355 }] }],
+      porEmitir: [],
+    });
+    expect(cubierto).toBe(0.355);
+    expect(
+      cantidadDiferencia({
+        estadoPedido: "ENTREGADO",
+        cantidadFacturada: 1,
+        cubiertoPorNc: cubierto,
+        cantidadRecibida: 0.645,
+      }),
+    ).toBe(0);
   });
 });

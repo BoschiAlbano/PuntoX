@@ -9,6 +9,7 @@ import {
   ToggleStatusButton,
   EditButton,
 } from "@/components/shared/TableActions";
+import { textoCantidad } from "@/lib/stock/cantidad";
 
 const PLACEHOLDER_IMG = "/producto-placeholder.svg";
 
@@ -89,7 +90,7 @@ export function ProductoCard({
                 isLowStock ? "text-red-600" : "text-slate-700"
               }`}
             >
-              Stock: {stock}
+              Stock: {textoCantidad(stock)}
               {item.SucursalNombre && (
                 <span className="text-xs text-slate-400 ml-1">
                   ({item.SucursalNombre})

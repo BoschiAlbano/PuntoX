@@ -1,3 +1,4 @@
+import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 import { useQuery } from "@tanstack/react-query";
 import { useUserStore } from "@/store/useUserStore";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
@@ -171,7 +172,7 @@ export type ArcaDashboard = {
   /** null cuando la facturación electrónica no está activa */
   pendientes: number | null;
   rechazadas: number | null;
-  dias: number;
+  porEstado: Record<EstadoVisibleFiscal, number> | null;
 };
 
 const fetchArca = async (signal?: AbortSignal): Promise<ArcaDashboard> => {

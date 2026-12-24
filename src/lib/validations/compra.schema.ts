@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { lineaPagoSchema } from "@/lib/validations/lineaPago.schema";
+import { redondearCantidad } from "@/lib/stock/cantidad";
 
 export const detalleCompraSchema = z.object({
   articuloId: z.number().int().positive(),
   codigo: z.string(),
   descripcion: z.string(),
-  cantidad: z.number().positive(),
+  cantidad: z.number().overwrite(redondearCantidad).positive(),
   costoUnitario: z.number().nonnegative(),
   subtotal: z.number().nonnegative(),
   preciosListaActualizados: z.array(z.object({
@@ -23,17 +25,7 @@ export const createCompraSchema = z.object({
     .array(detalleCompraSchema)
     .min(1, "Debe agregar al menos un producto"),
   formasPago: z
-    .array(
-      z.object({
-        // 1 efectivo, 2 tarjeta, 3 cheque, 4 cuenta corriente, 5 transferencia
-        tipoPago: z
-          .number()
-          .int()
-          .min(1, "Medio de pago inválido")
-          .max(5, "Medio de pago inválido"),
-        monto: z.number().positive(),
-      }),
-    )
+    .array(lineaPagoSchema("COMPRA"))
     .min(1, "Debe agregar al menos una forma de pago"),
   fecha: z.string(),
 });

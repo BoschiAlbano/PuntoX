@@ -1,10 +1,11 @@
 "use client";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
-import { TIPO_PAGO } from "@/lib/constants/comprobantes";
+import { textoMedio, textoMedioDeLinea } from "@/lib/pagos/medios";
 import React, { forwardRef, useMemo } from "react";
 import { QRCodeSVG } from "qrcode.react";
 // Solo el tipo: el módulo usa Prisma y no puede entrar en el bundle del cliente
 import type { DatosImpresionRespuesta } from "@/lib/comprobantes/datosImpresion";
+import type { EstadoVisibleFiscal } from "@/lib/facturacion/estadoVisible";
 import { armarUrlQrArca } from "@/lib/comprobantes/qrArca";
 import { discriminarIvaFacturaA } from "@/lib/comprobantes/discriminacionIva";
 
@@ -21,6 +22,8 @@ interface TicketProps {
     formasPago: any[];
     pie: string;
     arcaStatus?: string;
+    /** Estado fiscal visible; decide si se avisa que falta la autorización de ARCA. */
+    estadoFiscal?: EstadoVisibleFiscal | null;
     cae?: string;
     caeFchVto?: string;
     // Datos para QR AFIP
@@ -50,6 +53,24 @@ export const normalizeFormaPago = (formaPago: any = {}) => ({
   ),
   monto: Number(formaPago.monto ?? formaPago.Monto ?? 0),
 });
+
+/** "Tarjeta de crédito"; en los pagos anteriores, "Tarjeta" a secas. */
+const medioDelTicket = (p: { tipoPago: number; tipoTarjeta?: string | null }) =>
+  p.tipoTarjeta ? textoMedioDeLinea(p) : textoMedio(p.tipoPago);
+
+/** "Visa · 3 cuotas · Payway", o vacío. */
+const detalleDelTicket = (p: {
+  tarjeta?: string | null;
+  cantidadCuotas?: number | null;
+  plataforma?: string | null;
+}) =>
+  [
+    p.tarjeta,
+    p.cantidadCuotas ? `${p.cantidadCuotas} ${p.cantidadCuotas === 1 ? "cuota" : "cuotas"}` : null,
+    p.plataforma,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 // ════════════════════════════════════════════════════════════════════════
 //  Helpers de texto — réplica del TicketPrinter de C#
@@ -101,6 +122,25 @@ const wrapWords = (text: string, max = 25): string[] => {
   return lines;
 };
 
+/**
+ * Leyendas de una factura, NC o ND sin CAE (SPEC-FISC-004 PD8). Vacío si está autorizada o
+ * si el documento no es fiscal.
+ */
+export function leyendasSinCae(venta: {
+  tipoComprobante: string;
+  cae?: string | null;
+  arcaStatus?: string | null;
+  estadoFiscal?: EstadoVisibleFiscal | null;
+}): string[] {
+  const esFiscal = /^(Factura|Nota de (Crédito|Débito))/.test(venta.tipoComprobante);
+  if (!esFiscal || venta.cae) return [];
+  const usaArca = venta.estadoFiscal ? venta.estadoFiscal !== "No aplica" : !!venta.arcaStatus;
+  return [
+    "DOCUMENTO NO VÁLIDO COMO FACTURA",
+    ...(usaArca ? ["PENDIENTE DE AUTORIZACIÓN ARCA"] : []),
+  ];
+}
+
 /** Mapea el label del tipo de comprobante al código numérico AFIP */
 function getTipoCbteAfip(tipoComprobante: string): number {
   const map: Record<string, number> = {
@@ -122,13 +162,6 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
     const { configuracion } = useConfiguracion({
       enableConfiguracion: true,
     });
-
-    const getNombrePago = (tipo: number) => {
-      const entry = Object.entries(TIPO_PAGO).find(
-        ([, value]) => value === tipo,
-      );
-      return entry ? entry[0] : "OTRO";
-    };
 
     const calculatedData = useMemo(() => {
       if (!datosVenta) return null;
@@ -312,16 +345,9 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
       push(addLine("Pagos"));
       datosVenta.formasPago.forEach((p: any) => {
         const normalizedPayment = normalizeFormaPago(p);
-        push(
-          addCenter(
-            (() => {
-              const s = getNombrePago(normalizedPayment.tipoPago).toLowerCase();
-              return s.charAt(0).toUpperCase() + s.slice(1);
-            })() +
-              ": " +
-              fmt(normalizedPayment.monto),
-          ),
-        );
+        push(addCenter(`${medioDelTicket(normalizedPayment)}: ${fmt(normalizedPayment.monto)}`));
+        const detalle = detalleDelTicket(normalizedPayment);
+        if (detalle) push(addCenter(truncate(detalle)));
       });
 
       push(addSeparator());
@@ -383,6 +409,7 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
     }, [datosVenta]);
 
     if (!datosVenta || !calculatedData) return null;
+    const sinCae = leyendasSinCae(datosVenta);
 
     return (
       <div
@@ -416,6 +443,29 @@ export const TicketImpresion = forwardRef<HTMLDivElement, TicketProps>(
                 objectFit: "contain",
               }}
             />
+          </div>
+        )}
+
+        {sinCae.length > 0 && (
+          <div
+            data-testid="ticket-no-valido"
+            style={{
+              fontFamily: "Arial",
+              fontSize: "11px",
+              fontWeight: 700,
+              lineHeight: "1.3",
+              textAlign: "center",
+              color: "#000",
+              border: "1px solid #000",
+              padding: "4px",
+              margin: "4px 0",
+              width: "100%",
+              boxSizing: "border-box",
+            }}
+          >
+            {sinCae.map((leyenda) => (
+              <div key={leyenda}>{leyenda}</div>
+            ))}
           </div>
         )}
 

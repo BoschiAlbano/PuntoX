@@ -6,6 +6,7 @@
  */
 import { Button, Input } from "@heroui/react";
 import { Plus, Trash2 } from "lucide-react";
+import { useMediosPago } from "@/hooks/useMediosPago";
 import { formatearPesos } from "@/lib/pedidos/numero";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { MEDIOS_DE_PAGO, numeroATexto, textoMedioDePago, type ValidacionPago } from "./presentacion";
@@ -21,12 +22,16 @@ interface Props {
 }
 
 export function PagoRecepcion({ formas, total, validacion, editable, onChange }: Props) {
+  const { habilitados } = useMediosPago();
+  const ofrecidos = MEDIOS_DE_PAGO.filter((m) => habilitados.includes(m));
+
   const cambiar = (indice: number, cambios: Partial<FormaPagoEditable>) =>
     onChange(formas.map((f, i) => (i === indice ? { ...f, ...cambios } : f)));
 
   const agregar = () => {
     const falta = validacion.diferencia > 0 ? validacion.diferencia : 0;
-    const medio = MEDIOS_DE_PAGO.find((m) => !formas.some((f) => f.tipoPago === m)) ?? TIPO_PAGO.EFECTIVO;
+    const medio =
+      ofrecidos.find((m) => !formas.some((f) => f.tipoPago === m)) ?? ofrecidos[0] ?? TIPO_PAGO.EFECTIVO;
     onChange([...formas, { tipoPago: medio, monto: falta > 0 ? numeroATexto(falta) : "" }]);
   };
 
@@ -52,7 +57,7 @@ export function PagoRecepcion({ formas, total, validacion, editable, onChange }:
               disabled={!editable}
               className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800"
             >
-              {[...new Set<number>([...MEDIOS_DE_PAGO, f.tipoPago])].map((m) => (
+              {[...new Set<number>([...ofrecidos, f.tipoPago])].map((m) => (
                 <option key={m} value={m}>
                   {textoMedioDePago(m)}
                 </option>
@@ -60,10 +65,9 @@ export function PagoRecepcion({ formas, total, validacion, editable, onChange }:
             </select>
             <Input
               size="sm"
-              type="number"
+              // Texto y no "number": un campo numérico muestra vacío un valor con coma
+              type="text"
               inputMode="decimal"
-              min={0}
-              step="0.01"
               aria-label={`Monto del medio de pago ${i + 1}`}
               value={f.monto}
               onValueChange={(monto) => cambiar(i, { monto })}

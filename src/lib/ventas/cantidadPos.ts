@@ -2,6 +2,10 @@
  * Lectura del campo "Cantidad / Peso" del POS y redondeos de la venta (SPEC-VENT-002).
  * Funciones puras: se usan en el navegador, así que no importan nada de Prisma.
  */
+import { redondearDecimales } from "@/lib/stock/cantidad";
+
+// El redondeo de cantidades vive en stock; se sigue exportando desde acá para el POS.
+export { redondearCantidad } from "@/lib/stock/cantidad";
 
 /** Máximo que se puede cargar, tanto en unidades como en kilos (R2). */
 export const CANTIDAD_MAXIMA = 99_999;
@@ -48,21 +52,7 @@ export function leerCantidad(texto: string, tipoVenta: "UNIDAD" | "PESO"): Lectu
   return { tipo: "cantidad", valor };
 }
 
-/** Redondea alejándose del cero en la mitad. */
-function redondear(n: number, decimales: number): number {
-  const factor = 10 ** decimales;
-  // toPrecision(15) limpia el error de coma flotante (100.49999999999999 → 100.5).
-  const escalado = Number((Math.abs(n) * factor).toPrecision(15));
-  const resultado = Math.round(escalado) / factor;
-  return n < 0 && resultado !== 0 ? -resultado : resultado;
-}
-
-/** Cantidad o peso a 3 decimales (R7). */
-export function redondearCantidad(n: number): number {
-  return redondear(n, 3);
-}
-
 /** Importe a centavos (R7). */
 export function redondearCentavos(n: number): number {
-  return redondear(n, 2);
+  return redondearDecimales(n, 2);
 }

@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { after } from "next/server";
 import prisma from "@/DB/prisma";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
 import { autorizarComprobante } from "@/lib/services/facturacion.service";
 import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
 import {
@@ -63,6 +64,7 @@ vi.mock("@/lib/facturacion/autorizacionFiscal", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/facturacion/autorizacionFiscal")>()),
   resolverAutorizacionFiscal: vi.fn(),
 }));
+vi.mock("@/lib/facturacion/avisoFechaArca.db", () => ({ ultimasFechasDeSerie: vi.fn() }));
 // after() de Next sólo funciona dentro de un request real
 vi.mock("next/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/server")>()),
@@ -112,6 +114,7 @@ beforeEach(() => {
     comprobante: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
   };
   db.$transaction.mockImplementation(async (fn: (t: unknown) => unknown) => fn(tx));
+  vi.mocked(ultimasFechasDeSerie).mockResolvedValue(new Map());
   vi.mocked(resolverAutorizacionFiscal).mockImplementation((async (_db: unknown, p: any) => ({
     gestionarComprobantes: p.sucursalId !== 6n,
     consultarComprobantes: p.sucursalId !== 6n,
@@ -193,6 +196,7 @@ describe("calcularProgreso", () => {
       autorizados: 1,
       rechazados: 1,
       porVerificar: 1,
+      verificados: 0,
       omitidos: 2,
       cancelados: 1,
       pendientes: 2,
@@ -299,6 +303,10 @@ describe("resultadoDeItem", () => {
 // ---------------------------------------------------------------------------
 
 describe("crearLote", () => {
+  // Los comprobantes de prueba son del 2/12: dentro del plazo de ARCA (SPEC-FISC-004 PD12)
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-04T15:00:00Z") }));
+  afterEach(() => void vi.useRealTimers());
+
   const base = { tenantId: 1n, usuarioId: 7n };
   const itemsCreados = () => tx.loteAutorizacionFiscalItem.createMany.mock.calls[0][0].data;
 

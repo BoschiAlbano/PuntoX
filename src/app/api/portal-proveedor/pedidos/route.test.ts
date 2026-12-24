@@ -413,6 +413,18 @@ describe("GET /api/portal-proveedor/pedidos: facturados y reserva (SPEC-PROV-006
 });
 
 describe("GET /api/portal-proveedor/pedidos?Id=", () => {
+  it("lo que queda a reponer conserva los 3 decimales (SPEC-STOCK-002)", async () => {
+    const base = detalle();
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      detalle({ Detalles: [{ ...base.Detalles[0], CantidadPedida: "1.000", CantidadReservada: "0.645" }] }),
+    );
+    db.usuario.findMany.mockResolvedValue([]);
+
+    const b = await (await GET(get("?Id=11"))).json();
+
+    expect(b.renglones[0]).toMatchObject({ cantidad: 1, reservada: 0.645, aReponer: 0.355 });
+  });
+
   it("devuelve el detalle completo con renglones, reservas y línea de tiempo", async () => {
     db.pedidoB2B.findFirst.mockResolvedValue(detalle());
     db.usuario.findMany.mockResolvedValue([

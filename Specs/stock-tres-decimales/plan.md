@@ -1,6 +1,6 @@
 # SPEC-STOCK-002 — Plan de implementación
 
-> **Estado (22/12/2026):** ✅ **aprobado por Albano**. Cubre la [spec](spec.md) v1.1.0. Parte del código de `3cb714e`.
+> **Estado (22/12/2026):** ✅ **aprobado por Albano**; ejecutado y cerrado el 23/12/2026. Cubre la [spec](spec.md) v1.1.0. Parte del código de `3cb714e`.
 
 **Objetivo:** que toda cantidad de stock se calcule, compare y guarde con 3 decimales, sin mover un centavo en los importes.
 
@@ -29,7 +29,9 @@ Una migración. **Sin** rutas, permisos ni dependencias nuevas.
 | `src/lib/stock/disponible.ts` | 69, 78, 124, 221 |
 | `src/lib/stock/bajas.ts` | 85, 88, 155 |
 | `src/lib/ventas/crearVenta.ts` | Reserva propia más disponible; `reqQty` y el acumulado `required` |
-| `src/lib/services/comprobantes.ts` | `cantidadDescontar` de los combos |
+| `src/lib/services/comprobantes.ts` | `cantidadDescontar` de los combos; `cantidad` de `detalleComprobanteSchema`, que se redondea al validar (D8): así el control, el renglón y el descuento usan el mismo número *(agregada en T05)* |
+| `src/lib/validations/compra.schema.ts` | `cantidad` del renglón de compra: se redondea al validar (D8) *(agregada al cierre)* |
+| `src/components/ventas/VentasScreen.tsx` | Sumas que se comparan con el disponible: carrito más lo que se agrega, renglón editado más los otros del mismo artículo, y disponible más la reserva del pedido (R3) *(agregadas en T05)* |
 | `src/lib/pedidos/facturarPedido.ts` | 241, 245, 333 |
 | `src/lib/pedidos/crearPedido.ts` | 227, 677 |
 | `src/lib/pedidos/carrito.ts` | 168 |
@@ -40,11 +42,13 @@ Una migración. **Sin** rutas, permisos ni dependencias nuevas.
 | `src/app/api/portal-proveedor/pedidos/desde-factura/route.ts` | 192 |
 | `src/lib/entregas/parada.ts` | 328, 337, 598, 611, 671 |
 | `src/lib/entregas/hoja.ts` | 240, 259, 297 |
+| `src/lib/entregas/carga.ts` | `sumar`, 238: solo la usan los bultos de "Para entregar" *(agregada en T08)* |
 | `src/lib/entregas/pdf/textos.ts` | `cantidadAr`: pasa a 3 decimales y **conserva el separador de miles** (R7) |
 | `src/components/portal-proveedor/entregas/` | `cuerpoEntrega.ts` 76, 129, 132, 137; `FormularioEntrega.tsx` 302; `tipos.ts` 342, 355, 387 a 389 |
 | `src/components/portal-proveedor/pedidos/` | `entrega.ts` 155; `tipos.ts` 377 y `formatearCantidad` |
 | `src/lib/marketplace/recepcion/` | `calculos.ts` 104, 125, 371, 378, 387, 453; `comun.ts` 104, 170; `confirmar.ts` 195, 349; `pantalla.ts` 339, 375, 514; `pendientes.ts` 476; `asociaciones.ts` 223, 229 |
 | `src/components/marketplace/` | `recepcion/presentacion.ts` 164, 184, 186, 277; `asociaciones/EditarAsociacionModal.tsx` 36; `asociaciones/ArticulosAsociados.tsx` 32 |
+| Recepción, agregadas en T09 | `calculos.ts` 104 (`factorSugerido` guardado) y 435 (`cantidadCubiertaPorNc`); `comun.ts` 108 (lo que devuelve `validarFactor`); `presentacion.ts` 70, 104, 105 y 168 (`numeroATexto` no cambia: también es de importes); `RenglonRecepcion.tsx`: los campos Factor y Recibido pasan a texto con teclado decimal, porque un campo numérico muestra vacío un valor precargado con coma |
 | Muestran stock (D6) | `ProductoCard`, `CompraProductoCard`, `GlobalSearchModal`, panel de inicio, `notificaciones.ts`, `resumen/diario.ts`; en el POS, `VentaProductoCard`, `VentaGrid` y los avisos de `VentasScreen` |
 | Control al bajar el stock (R2) | `api/productos/route.ts`: `actual + delta` |
 | Combos | `api/productos/route.ts` 244; `api/ventas/productos/route.ts` 245, 249; `ComboCRUD.tsx` 469 |

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Progress, Skeleton, addToast } from "@heroui/react";
 import { AlertTriangle, Ban, RefreshCw } from "lucide-react";
@@ -29,6 +30,8 @@ export interface LoteFiscalRespuesta {
     autorizados: number;
     rechazados: number;
     porVerificar: number;
+    /** Consultados por una verificación masiva. */
+    verificados?: number;
     omitidos: number;
     cancelados: number;
     pendientes: number;
@@ -41,6 +44,7 @@ export interface LoteFiscalRespuesta {
     orden: number;
     estado: string;
     motivo: string | null;
+    resultadoVerificacion?: string | null;
   }[];
   retomado?: boolean;
   canceladas?: number;
@@ -72,12 +76,28 @@ const ESTADO_LOTE: Record<string, string> = {
 const ESTADO_ITEM: Record<string, { label: string; clases: string }> = {
   AUTORIZADO: { label: "Autorizado", clases: "bg-[#ECFDF5] text-[#047857]" },
   RECHAZADO: { label: "Rechazado", clases: "bg-[#FEF2F2] text-[#B91C1C]" },
-  POR_VERIFICAR: { label: "Por verificar", clases: "bg-[#F5F3FF] text-[#6D28D9]" },
+  POR_VERIFICAR: { label: "Por verificar", clases: "bg-[#FFFBEB] text-[#B45309]" },
   OMITIDO: { label: "Omitido", clases: "bg-[#F1F5F9] text-[#475569]" },
+  VERIFICADO: { label: "Verificado", clases: "bg-[#ECFDF5] text-[#047857]" },
   CANCELADO: { label: "Cancelado", clases: "bg-[#F8FAFC] text-[#64748B]" },
-  PENDIENTE: { label: "Pendiente", clases: "bg-[#FFF7ED] text-[#C2410C]" },
+  PENDIENTE: { label: "Pendiente", clases: "bg-[#F0F9FF] text-[#0369A1]" },
   PROCESANDO: { label: "Procesando", clases: "bg-[#EFF6FF] text-[#1D4ED8]" },
 };
+
+/** Qué respondió ARCA en una verificación masiva: no es un cambio de estado de la factura. */
+const RESULTADO_VERIFICACION: Record<string, { label: string; clases: string }> = {
+  VIGENTE: { label: "Vigente en ARCA", clases: "bg-[#ECFDF5] text-[#047857]" },
+  NO_FIGURA: { label: "No consta en ARCA", clases: "bg-[#FFFBEB] text-[#B45309]" },
+  DISTINTO_EN_ARCA: { label: "Figura con otros datos", clases: "bg-[#FFEDD5] text-[#9A3412]" },
+  NO_CONCLUYENTE: { label: "No concluyente", clases: "bg-[#FFFBEB] text-[#B45309]" },
+  ERROR_CONSULTA: { label: "Error temporal de consulta", clases: "bg-[#F1F5F9] text-[#475569]" },
+  // Coincide, pero acá todavía no está consolidado: hace falta Recuperar
+  AUTORIZADO_EN_ARCA_COINCIDE: { label: "Autorizado en ARCA, sin consolidar", clases: "bg-[#FFFBEB] text-[#B45309]" },
+};
+
+const etiquetaDeItem = (item: LoteFiscalRespuesta["items"][number]) =>
+  (item.resultadoVerificacion && RESULTADO_VERIFICACION[item.resultadoVerificacion]) ||
+  ESTADO_ITEM[item.estado];
 
 async function mensajeDeError(res: Response, porDefecto: string) {
   try {
@@ -109,6 +129,8 @@ export interface LoteFiscalProgresoProps {
   puedeCancelar: boolean;
   /** Se llama una sola vez cuando el lote cierra (finalizado o cancelado). */
   onCerrado?: (lote: LoteFiscalRespuesta) => void;
+  /** Muestra todos los comprobantes, no solo los que tienen una observación. */
+  detalleCompleto?: boolean;
   /** Intervalo del sondeo (para tests). */
   intervaloMs?: number;
 }
@@ -123,6 +145,7 @@ export default function LoteFiscalProgreso({
   creado,
   puedeCancelar,
   onCerrado,
+  detalleCompleto = false,
   intervaloMs = INTERVALO_SONDEO_LOTE_MS,
 }: LoteFiscalProgresoProps) {
   const queryClient = useQueryClient();
@@ -209,6 +232,8 @@ export default function LoteFiscalProgreso({
   const itemsConMotivo = (data?.items ?? []).filter(
     (i) => i.motivo && i.estado !== "AUTORIZADO",
   );
+  const itemsVisibles = detalleCompleto ? (data?.items ?? []) : itemsConMotivo;
+  const esVerificacion = data?.lote.tipoAccion === "VERIFICACION_MASIVA";
   const serieBloqueada = itemsConMotivo.some((i) => esSerieAguardandoVerificacion(i.motivo));
   const hayPendientes = (progreso?.pendientes ?? 0) > 0;
 
@@ -246,10 +271,16 @@ export default function LoteFiscalProgreso({
 
       {progreso && (
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          <Contador valor={progreso.autorizados} label="Autorizados" clases="bg-[#ECFDF5] text-[#047857]" />
-          <Contador valor={progreso.rechazados} label="Rechazados" clases="bg-[#FEF2F2] text-[#B91C1C]" />
-          <Contador valor={progreso.porVerificar} label="Por verificar" clases="bg-[#F5F3FF] text-[#6D28D9]" />
-          <Contador valor={progreso.pendientes} label="Pendientes" clases="bg-[#FFF7ED] text-[#C2410C]" />
+          {esVerificacion ? (
+            <Contador valor={progreso.verificados ?? 0} label="Verificados" clases="bg-[#ECFDF5] text-[#047857]" />
+          ) : (
+            <>
+              <Contador valor={progreso.autorizados} label="Autorizados" clases="bg-[#ECFDF5] text-[#047857]" />
+              <Contador valor={progreso.rechazados} label="Rechazados" clases="bg-[#FEF2F2] text-[#B91C1C]" />
+              <Contador valor={progreso.porVerificar} label="Por verificar" clases="bg-[#FFFBEB] text-[#B45309]" />
+            </>
+          )}
+          <Contador valor={progreso.pendientes} label="Pendientes" clases="bg-[#F0F9FF] text-[#0369A1]" />
           <Contador valor={progreso.omitidos} label="Omitidos" clases="bg-[#F1F5F9] text-[#475569]" />
           <Contador valor={progreso.cancelados} label="Cancelados" clases="bg-[#F8FAFC] text-[#64748B]" />
         </div>
@@ -271,14 +302,14 @@ export default function LoteFiscalProgreso({
         </div>
       )}
 
-      {itemsConMotivo.length > 0 && (
+      {itemsVisibles.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Excluidos y observaciones
+            {detalleCompleto ? "Comprobantes del lote" : "Excluidos y observaciones"}
           </p>
           <ul className="flex max-h-48 flex-col gap-1.5 overflow-auto">
-            {itemsConMotivo.map((item) => {
-              const estado = ESTADO_ITEM[item.estado];
+            {itemsVisibles.map((item) => {
+              const estado = etiquetaDeItem(item);
               return (
                 <li
                   key={item.comprobanteId}
@@ -286,19 +317,22 @@ export default function LoteFiscalProgreso({
                   className="flex flex-col gap-0.5 rounded-lg border border-slate-200 bg-white px-3 py-2"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-700">
+                    <Link
+                      href={`/comprobantes/${item.comprobanteId}`}
+                      className="text-xs font-bold text-slate-700 hover:underline"
+                    >
                       Comprobante{" "}
                       {item.numero != null
                         ? `#${String(item.numero).padStart(8, "0")}`
                         : `(id ${item.comprobanteId})`}
-                    </span>
+                    </Link>
                     {estado && (
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${estado.clases}`}>
                         {estado.label}
                       </span>
                     )}
                   </div>
-                  <span className="text-xs text-slate-600">{item.motivo}</span>
+                  {item.motivo && <span className="text-xs text-slate-600">{item.motivo}</span>}
                 </li>
               );
             })}

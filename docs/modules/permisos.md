@@ -19,7 +19,7 @@ Definidos en **un solo lugar**: `PERMISSION_DEFINITIONS` en `src/lib/constants/p
 
 | Módulo | page | get | set |
 |---|---|---|---|
-| `ventas`, `caja`, `productos`, `proveedores`, `compras`, `empleados`, `clientes`, `configuracion`, `sucursales` | ✅ | ✅ | ✅ |
+| `ventas`, `caja`, `productos`, `proveedores`, `compras`, `empleados`, `clientes`, `configuracion`, `sucursales`, `transferencias` | ✅ | ✅ | ✅ |
 | `comprobantes`, `facturacion`, `facturacion_supervision` (SPEC-FISC-003) | ✅ | ✅ | ✅ |
 | `reportes`, `auditoria`, `analiticas` | ✅ | ✅ | — (solo lectura) |
 
@@ -84,7 +84,7 @@ El permiso de cada operación está en [API.md](../API.md).
 
 ## 5. Permisos por tipo de comercio (SPEC-PROV-002)
 
-Un comercio es una **tienda** o un **proveedor** ([portal-proveedor.md](portal-proveedor.md)). Cada módulo de `PERMISSION_DEFINITIONS` puede declarar para qué tipos es con el campo opcional `tipos` (`readonly ("TIENDA" | "PROVEEDOR")[]`); **si no lo declara, sirve a los dos**. Desde SPEC-PROV-007 (17/12/2026) hay 21 módulos: `vinculos`, `publicaciones`, `pedidos_b2b` y `reparto` (`tipos: ["PROVEEDOR"]`) y `marketplace` (`tipos: ["TIENDA"]`) son de un solo tipo y los otros 16 sirven a los dos, así que el proveedor ve **20 módulos y 57 claves**, y la tienda **17 módulos y 48 claves** (`routePermissions.ts` mapea `/portal-proveedor/vinculos` a `vinculos:page`, `/portal-proveedor/publicaciones` a `publicaciones:page`, `/portal-proveedor/pedidos` a `pedidos_b2b:page`, `/portal-proveedor/reparto` a `reparto:page` y `/compras/marketplace` —con el carrito y "Mis pedidos"— a `marketplace:page`). La tienda pide y cancela con `marketplace:set`; validar el carrito y ver sus pedidos es `marketplace:get`. Las claves nuevas entran en la tabla `Permiso` al guardar un rol o con `scripts/sync-permisos.ts`.
+Un comercio es una **tienda** o un **proveedor** ([portal-proveedor.md](portal-proveedor.md)). Cada módulo de `PERMISSION_DEFINITIONS` puede declarar para qué tipos es con el campo opcional `tipos` (`readonly ("TIENDA" | "PROVEEDOR")[]`); **si no lo declara, sirve a los dos**. Desde SPEC-STOCK-001 (23/12/2026) hay 23 módulos: `vinculos`, `publicaciones`, `pedidos_b2b`, `entregas` y `reparto` (`tipos: ["PROVEEDOR"]`) y `marketplace` (`tipos: ["TIENDA"]`) son de un solo tipo y los otros 17 sirven a los dos, así que el proveedor ve **22 módulos y 63 claves**, y la tienda **18 módulos y 51 claves** (`routePermissions.ts` mapea `/portal-proveedor/vinculos` a `vinculos:page`, `/portal-proveedor/publicaciones` a `publicaciones:page`, `/portal-proveedor/pedidos` a `pedidos_b2b:page`, `/portal-proveedor/reparto` a `reparto:page` y `/compras/marketplace` —con el carrito y "Mis pedidos"— a `marketplace:page`). La tienda pide y cancela con `marketplace:set`; validar el carrito y ver sus pedidos es `marketplace:get`. Las claves nuevas entran en la tabla `Permiso` al guardar un rol o con `scripts/sync-permisos.ts`.
 
 - **Helpers** (`src/lib/constants/permissions.ts`): `modulosDePermisos(tipo)` (definiciones visibles para el tipo, en el orden de siempre), `clavesDeTipo(tipo)` (sus claves `page/get/set`) y `moduloDeClave(clave)` (a qué módulo pertenece una clave). `src/lib/tenant/modulos.ts` los expone al resto del frontend y trata un tipo vacío o desconocido como `TIENDA`.
 - **Editor de roles:** `RolForm` muestra solo los módulos de `modulosDePermisos(tipo del comercio)`.

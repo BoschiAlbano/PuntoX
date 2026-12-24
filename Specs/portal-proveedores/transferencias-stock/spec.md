@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-STOCK-001` *(núcleo)* |
-| **Versión** | `1.2.2` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-22 |
+| **Versión** | `1.3.0` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados por Albano el 23/12/2026, con los cambios de la 1.3.0. **Implementada y cerrada el 23/12/2026** |
+| **Fecha de actualización** | 2026-12-23 |
 | **Módulos relacionados** | Sucursales, Productos (stock por sucursal), Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md): spec 21, etapa 4 (núcleo compartido) |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `STOCK-13`; usa el disponible de `STOCK-1` (specs 8 y 19) |
@@ -16,13 +16,14 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.2.2 | 2026-12-22 | Las cantidades pasan a `Decimal(18, 3)`, por [SPEC-STOCK-002](../../stock-tres-decimales/spec.md) D7 (aprobada por Albano). Sin otros cambios. |
-| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-05 | Primera versión: estados, envío y recepción atómicos, diferencias, anulación, permiso propio y sugerencia por stock mínimo. Preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-05 | Spec aprobada por el usuario: D1 a D15 confirmadas y Q1 a Q6 resueltas con la propuesta (permiso propio `transferencias`; lo faltante se pierde y queda registrado, sin recibir de más; siempre dos pasos; sugerencia por stock mínimo; hoja para imprimir; solo el origen anula). |
 | 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones: la autoventa (spec 22) y el ticket por Bluetooth (spec 23) se descartaron, la calle no factura (spec 19, 1.3.0) y la "caja de calle" pasó a ser cobros a rendir (spec 20). |
 | 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)), por la decisión del usuario del 05/12/2026 sobre la **carga del preventista**: lo que lleva sale del disponible. Falta que el usuario apruebe el texto. Una transferencia envía solo lo disponible, sin lo reservado **ni lo que está en la calle** (`STOCK-13`), con la misma expresión que `src/lib/stock/disponible.ts`, para que la fórmula no quede repetida. Cambian E8, D5, R3, R7, §6, §7, §11 y §12 (nueva 12.2). |
+| 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
+| 1.2.2 | 2026-12-22 | Las cantidades pasan a `Decimal(18, 3)`, por [SPEC-STOCK-002](../../stock-tres-decimales/spec.md) D7 (aprobada por Albano). Sin otros cambios. |
+| 1.3.0 | 2026-12-23 | Cambios del [plan](plan.md#cambios-a-la-spec), aprobados por Albano: el número se guarda en `Tenant` (C1); la migración no carga permisos (C2); tres rutas de lectura más (C3); D13 vale también para dar de baja (C4); el reinicio del comercio borra las transferencias (C5); la sugerencia de D9 resta lo que está en camino (Q8). |
 
 ---
 
@@ -102,11 +103,11 @@ Relevado el 05/12/2026:
 | D6 | Recibir | En una transacción:<br>• por renglón, la **cantidad recibida**, entre 0 y la enviada (precargada con la enviada);<br>• suma lo recibido al destino (crea el `ArticuloStock` si no existía);<br>• pasa a `RECIBIDA`, con `ConDiferencias` si algún renglón llegó con menos, el usuario, la fecha y una observación opcional.<br>Una transferencia se recibe **una sola vez**. | ✅ Confirmada (05/12/2026) |
 | D7 | Diferencias | Lo que no llegó **no vuelve a ningún stock**: ya salió del origen y no entró al destino. Queda registrado en la transferencia (enviada, recibida y diferencia por renglón) y en el filtro "Con diferencias". Si la mercadería aparece después, se corrige como hoy, editando el stock del artículo. No se puede recibir **más** de lo enviado (Q2). | ✅ Confirmada (05/12/2026) |
 | D8 | Anular | • `BORRADOR`: se anula sin efecto en el stock.<br>• `ENVIADA`: solo desde el origen; **devuelve todo al stock del origen** en una transacción y avisa al destino.<br>• `RECIBIDA`: no se anula; para deshacerla se hace otra transferencia en sentido contrario. | ✅ Confirmada (05/12/2026) |
-| D9 | Completar con lo que falta | En el borrador, **"Completar con lo que le falta al destino"** agrega los artículos cuyo stock en el destino está **en o por debajo del mínimo** (`ArticuloStock.StockMinimo` o, si no tiene, el del artículo; mismo criterio que `isLowStock()`).<br>• Cantidad = mínimo − stock del destino (al menos 1 unidad), con tope en el disponible del origen.<br>• Los que el origen no tiene no se agregan, y se informan.<br>• Es solo una sugerencia: las cantidades se editan antes de enviar. | ✅ Confirmada (05/12/2026) |
+| D9 | Completar con lo que falta | En el borrador, **"Completar con lo que le falta al destino"** agrega los artículos cuyo stock en el destino está **en o por debajo del mínimo** (`ArticuloStock.StockMinimo` o, si no tiene, el del artículo; mismo criterio que `isLowStock()`).<br>• Cantidad = mínimo − stock del destino − lo que ya está en camino a ese destino, con tope en el disponible del origen. Si lo que está en camino alcanza a cubrir el mínimo, no se propone; si no, al menos 1 unidad (Q8).<br>• Los que el origen no tiene no se agregan, y se informan.<br>• Es solo una sugerencia: las cantidades se editan antes de enviar. | ✅ Confirmada (05/12/2026) |
 | D10 | Avisos | Con `notificarUsuarios()`:<br>• al **enviar**, a los usuarios asignados al destino con `transferencias:set` y a los administradores: "Transferencia N.º 12 en camino desde Depósito (6 artículos)";<br>• al **recibir con diferencias**, a quien envió: "El Local Centro recibió la N.º 12 con diferencias";<br>• al **anular** una enviada, al destino.<br>En el listado, una enviada sin recibir hace más de 2 días se marca "Pendiente hace 3 días", sin tarea programada. | ✅ Confirmada (05/12/2026) |
-| D11 | Permiso propio | Módulo nuevo **`transferencias`** (`page`, `get`, `set`) en `permissions.ts`, en lugar de `sucursales:set`, que también deja crear y editar sucursales. Así un encargado de local recibe sin poder tocar las sucursales. La migración lo da al perfil Administrador; a los demás roles los habilita cada comercio (Q1). | ✅ Confirmada (05/12/2026) |
+| D11 | Permiso propio | Módulo nuevo **`transferencias`** (`page`, `get`, `set`) en `permissions.ts`, en lugar de `sucursales:set`, que también deja crear y editar sucursales. Así un encargado de local recibe sin poder tocar las sucursales. El administrador ya accede a todo por su tipo de perfil, así que la migración no carga permisos (1.3.0); a los demás roles los habilita cada comercio (Q1). | ✅ Confirmada (05/12/2026) |
 | D12 | Hoja de transferencia | **"Imprimir"** una hoja A4 para el que lleva la mercadería: número, origen, destino, fecha, renglones (código, descripción, cantidad enviada y una columna en blanco para lo recibido) y firmas. Se imprime desde el navegador. | ✅ Confirmada (05/12/2026) |
-| D13 | Sucursales y transferencias pendientes | No se puede **desactivar** una sucursal que sea origen o destino de una transferencia `ENVIADA`: "Tiene transferencias en camino: recibilas o anulalas antes". Es la misma regla que existe para la caja abierta (E6). | ✅ Confirmada (05/12/2026) |
+| D13 | Sucursales y transferencias pendientes | No se puede **desactivar ni dar de baja** (1.3.0) una sucursal que sea origen o destino de una transferencia `ENVIADA`: "Tiene transferencias en camino: recibilas o anulalas antes". Es la misma regla que existe para la caja abierta (E6). | ✅ Confirmada (05/12/2026) |
 | D14 | Servicio reutilizable | La lógica vive en `src/lib/stock/transferencias.ts`: `crearTransferencia()`, `enviarTransferencia()`, `recibirTransferencia()` y `anularTransferencia()`, cada una con su transacción o dentro de una recibida (`tx`), como `crearVenta()` (spec 1). Las rutas solo validan y llaman. Otra funcionalidad las puede usar sin copiar código. | ✅ Confirmada (05/12/2026) |
 | D15 | Una sola sucursal | Con **una sola sucursal activa**, la pantalla muestra "Necesitás al menos dos sucursales para transferir stock" y el botón "Nueva" queda desactivado. Lo ven tiendas y proveedores: no depende del tipo de comercio. | ✅ Confirmada (05/12/2026) |
 
@@ -165,8 +166,9 @@ model DetalleTransferenciaStock {
 }
 ```
 
-- El número sale de `Configuracion.UltimoNumeroTransferencia` (campo nuevo, por comercio), incrementado en la misma transacción que crea el borrador, como el número de pedido de la spec 8 (D12).
+- El número sale de `Tenant.UltimoNumeroTransferencia` (campo nuevo; 1.3.0: `Configuracion` no es única por comercio y puede no existir), incrementado en la misma transacción que crea el borrador, como el número de pedido de la spec 8 (D12).
 - La diferencia de cada renglón se calcula (`CantidadEnviada − CantidadRecibida`); no se guarda.
+- Reiniciar el comercio (`resetearTienda`) borra las transferencias y vuelve el número a 0 (1.3.0).
 
 ### 5.2 Rutas
 
@@ -176,7 +178,10 @@ model DetalleTransferenciaStock {
 | `/api/sucursales/transferencias?Id=` | GET | `transferencias:get` | Una transferencia con sus renglones, el stock del origen y del destino de cada artículo. |
 | `/api/sucursales/transferencias/[id]` | PATCH | `transferencias:set` | `accion`: `EDITAR` (renglones, destino y observación, solo en borrador), `ENVIAR`, `RECIBIR { renglones: [{ articuloId, cantidadRecibida }], observacion? }` o `ANULAR`. |
 | `/api/sucursales/transferencias/sugerencia` | GET | `transferencias:get` | `?sucursalDestinoId=`: lo de D9. |
-| `/api/sucursales/[id]` (cambia) | PATCH | `sucursales:set` | D13 al desactivar. |
+| `/api/sucursales/transferencias/destinos` | GET | `transferencias:get` | Sucursales activas del comercio, menos la actual (1.3.0). |
+| `/api/sucursales/transferencias/articulos` | GET | `transferencias:get` | `?q=&sucursalDestinoId=`: artículos transferibles, con el disponible del origen y el stock del destino (1.3.0). |
+| `/api/sucursales/transferencias/[id]/imprimir` | GET | `transferencias:get` | La hoja de D12 en PDF A4 (1.3.0). |
+| `/api/sucursales/[id]` (cambia) | PATCH · DELETE | `sucursales:set` | D13 al desactivar o dar de baja. |
 
 Todas validan con Zod (`src/lib/validations/transferenciaStock.schema.ts`), toman el comercio de `getAuthContext` y comprueban que origen, destino y artículos son del comercio (`pertenencia.ts`). Van a [docs/API.md](../../../docs/API.md) y a `permisos-rutas.test.ts`.
 
@@ -271,6 +276,11 @@ Feature: Transferencias de stock entre sucursales
     When Marta toca "Completar con lo que le falta al destino"
     Then se agrega la yerba con 8 cajas
 
+  Scenario: Completar con mercadería en camino
+    Given el Local Centro tiene 2 cajas de yerba con mínimo 10, y 8 en camino
+    When Marta toca "Completar con lo que le falta al destino"
+    Then la yerba no se agrega
+
   Scenario: Combos y artículos sin stock
     When se intenta agregar un combo o un artículo que no descuenta stock
     Then responde 400 y la pantalla no los ofrece
@@ -319,7 +329,7 @@ pnpm prisma:migrate        # transferencias y permiso nuevo (la aplica el líder
 
 | Archivo | Qué |
 |---|---|
-| `prisma/schema.prisma` + migración `…_transferencias_stock` | §5.1 y `Configuracion.UltimoNumeroTransferencia`, con el permiso `transferencias` para el perfil Administrador. |
+| `prisma/schema.prisma` + migración `…_transferencias_stock` | §5.1 y `Tenant.UltimoNumeroTransferencia`. |
 | `src/lib/stock/transferencias.ts` (nuevo) | D5 a D9 y D14. |
 | `src/lib/validations/transferenciaStock.schema.ts` (nuevo) | Zod de las rutas. |
 | `src/lib/constants/permissions.ts` | Módulo `transferencias` (D11). |
@@ -367,3 +377,9 @@ El usuario la **aprobó el 06/12/2026**.
 | # | Pregunta | Decisión |
 |---|---|---|
 | Q7 | ¿Se puede transferir lo que lleva un preventista en su carga? | **No**: está en la calle y no es disponible (`STOCK-13`). Sigue a la decisión del usuario sobre la carga del preventista (spec 19, D16). |
+
+### 12.3 Del plan (23/12/2026)
+
+| # | Pregunta | Decisión |
+|---|---|---|
+| Q8 | ¿"Completar con lo que le falta al destino" resta lo que ya está en camino? | **Sí** (Albano, 23/12/2026), para no mandar dos veces lo mismo. |

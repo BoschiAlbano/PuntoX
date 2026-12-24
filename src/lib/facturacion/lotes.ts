@@ -27,18 +27,24 @@ import type {
   EstadoItemLoteFiscal,
   EstadoLoteFiscal,
   EstadoTecnicoFiscal,
+  Prisma,
   TipoLoteFiscal,
 } from "../../../prisma/generated/prisma";
-import { createError } from "@/lib/errors/types";
+import { AppErrorClass, createError } from "@/lib/errors/types";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { diaComprobante } from "@/lib/comprobantes/fechaComprobante";
 import { resolverAutorizacionFiscal } from "@/lib/facturacion/autorizacionFiscal";
+import { motivoFechaNoAceptada } from "@/lib/facturacion/avisoFechaArca";
+import { ultimasFechasDeSerie } from "@/lib/facturacion/avisoFechaArca.db";
 import { estadoVisibleDe } from "@/lib/facturacion/estadoVisible";
+import { estadoVisibleDeFila, SELECT_FE_ESTADO } from "@/lib/facturacion/estadoVisibleDb";
+import { verificarEnArca, type ResultadoVerificacion } from "@/lib/facturacion/recuperacion";
 import { detalleDeArca } from "@/lib/facturacion/respuestaFiscal";
 import {
   autorizarComprobante,
   type AutorizacionFiscalResultado,
 } from "@/lib/services/facturacion.service";
+import { fechaArgentina } from "@/lib/utils/rangoFechas";
 import { TIPOS_FACTURA_LOTE } from "@/lib/validations/loteFiscal.schema";
 
 // ---------------------------------------------------------------------------
@@ -110,6 +116,8 @@ export interface ComprobanteParaLote {
     EstadoTecnico: string | null;
     CAE: string | null;
     CbteNumero: number | null;
+    /** Turno del intento en curso: vencido, un "Procesando" pasa a "Por verificar". */
+    IntentoVigente?: { SerieFiscal: { LeaseExpiraEn: Date | null } | null } | null;
   } | null;
 }
 
@@ -156,6 +164,40 @@ export function esEditableFiscalmente(comprobante: ComprobanteParaLote): boolean
   return ESTADOS_TECNICOS_EDITABLES.includes(fe.EstadoTecnico as EstadoTecnicoFiscal);
 }
 
+/**
+ * Un comprobante en `No` con una fecha que ARCA ya no acepta solo entra con una fecha nueva:
+ * por antigüedad (SPEC-FISC-004 PD12: al activar ARCA, las viejas no se deben enviar por
+ * descuido) o porque su serie ya tiene uno posterior (SPEC-FISC-005 PD10).
+ */
+export function motivoFechaLote(
+  comprobante: ComprobanteParaLote,
+  dia: string,
+  ahora: Date,
+  ultimaFechaSerie?: string | null,
+): string | null {
+  if (comprobante.FacturaElectronica?.EstadoTecnico === "RECHAZO_ARCA_CONFIRMADO") return null;
+  return motivoFechaNoAceptada({ dia, hoy: fechaArgentina(ahora), ultimaFechaSerie });
+}
+
+/** Motivo por el que un comprobante no se puede consultar en ARCA, o `null` si se puede. */
+export function motivoNoVerificable(comprobante: ComprobanteParaLote, ahora: Date): string | null {
+  if (!requiereAutorizacionAfip(comprobante.TipoComprobante)) {
+    return "No requiere autorización de ARCA";
+  }
+  switch (estadoVisibleDeFila(comprobante, { arcaActiva: true, ahora })) {
+    case "Sí":
+    case "Por verificar":
+    case "Inconsistente":
+      return null;
+    case "Procesando":
+      return "Se está autorizando en ARCA en este momento";
+    case "No aplica":
+      return "No requiere autorización de ARCA";
+    default:
+      return "Todavía no tiene un número en ARCA para consultar";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Progreso (puro)
 // ---------------------------------------------------------------------------
@@ -176,6 +218,8 @@ export interface ProgresoLote {
   autorizados: number;
   rechazados: number;
   porVerificar: number;
+  /** Consultados por una verificación masiva (con respuesta de ARCA). */
+  verificados: number;
   /** Todos los `OMITIDO`: los excluidos al crear más los omitidos al procesar. */
   omitidos: number;
   cancelados: number;
@@ -195,6 +239,7 @@ export function calcularProgreso(items: ItemParaProgreso[]): ProgresoLote {
   let porVerificar = 0;
   let omitidos = 0;
   let omitidosAlProcesar = 0;
+  let verificados = 0;
   let cancelados = 0;
   let pendientes = 0;
 
@@ -213,6 +258,9 @@ export function calcularProgreso(items: ItemParaProgreso[]): ProgresoLote {
         omitidos++;
         if (item.FechaProcesado) omitidosAlProcesar++;
         break;
+      case "VERIFICADO":
+        verificados++;
+        break;
       case "CANCELADO":
         cancelados++;
         break;
@@ -224,7 +272,8 @@ export function calcularProgreso(items: ItemParaProgreso[]): ProgresoLote {
   const total = items.length;
   const excluidos = omitidos - omitidosAlProcesar;
   const elegibles = total - excluidos;
-  const procesados = autorizados + rechazados + porVerificar + omitidosAlProcesar;
+  const procesados =
+    autorizados + rechazados + porVerificar + verificados + omitidosAlProcesar;
   const porcentaje =
     elegibles > 0 ? Math.min(100, Math.round(((procesados + cancelados) / elegibles) * 100)) : 100;
 
@@ -236,6 +285,7 @@ export function calcularProgreso(items: ItemParaProgreso[]): ProgresoLote {
     autorizados,
     rechazados,
     porVerificar,
+    verificados,
     omitidos,
     cancelados,
     pendientes,
@@ -258,6 +308,10 @@ export function esLoteFrenado(
 // Alta del lote
 // ---------------------------------------------------------------------------
 
+export type AccionLote = "autorizar" | "verificar";
+
+const CAPACIDAD = { autorizar: "gestionarComprobantes", verificar: "verificarArca" } as const;
+
 export interface CrearLoteParams {
   tenantId: bigint;
   usuarioId: bigint;
@@ -272,6 +326,8 @@ export interface CrearLoteParams {
 export interface ItemExcluido {
   comprobanteId: bigint;
   motivo: string;
+  /** Entraría eligiendo una fecha nueva. */
+  fueraDePlazo?: boolean;
 }
 
 export interface ResultadoCreacionLote {
@@ -285,18 +341,26 @@ export interface ResultadoCreacionLote {
   noEncontrados: bigint[];
 }
 
+export interface SeleccionLote {
+  /** Ids pedidos, sin repetir. */
+  ids: bigint[];
+  /** En orden de procesamiento. */
+  elegibles: ComprobanteParaLote[];
+  excluidos: ItemExcluido[];
+  noEncontrados: bigint[];
+  fechaUniforme: Date | null;
+  tipoUniforme: number | null;
+}
+
 /**
- * Crea el lote y sus ítems en una TX corta (sin llamar a ARCA). Valida el acceso a la
- * sucursal de CADA comprobante con la autorización fiscal releída de la base: sin
- * `comprobantes:set` sobre esa sucursal el ítem queda excluido con su motivo y nunca se procesa.
- *
- * Orden de procesamiento: día del comprobante en hora Argentina (`CbteFch`), `Fecha` e `Id`.
- * La fecha y el tipo uniformes se escriben DENTRO de la misma TX, sólo a los elegibles que
- * todavía no tuvieron envío (si otro proceso les tomó la solicitud entre medio, el `where`
- * condicional no los toca).
+ * Qué comprobantes entrarían al lote y cuáles no, con su motivo. No escribe nada: es el
+ * pre-resumen (SPEC-FISC-004 PD10) y también el primer paso de crear el lote.
  */
-export async function crearLote(params: CrearLoteParams): Promise<ResultadoCreacionLote> {
-  const { tenantId, usuarioId } = params;
+export async function seleccionarParaLote(
+  params: CrearLoteParams & { accion: AccionLote },
+  ahora: Date = new Date(),
+): Promise<SeleccionLote> {
+  const { tenantId, usuarioId, accion } = params;
 
   // Ids únicos, en el orden en que llegaron
   const vistos = new Set<string>();
@@ -322,9 +386,7 @@ export async function crearLote(params: CrearLoteParams): Promise<ResultadoCreac
       SucursalId: true,
       TipoComprobante: true,
       Fecha: true,
-      FacturaElectronica: {
-        select: { Id: true, Estado: true, EstadoTecnico: true, CAE: true, CbteNumero: true },
-      },
+      FacturaElectronica: { select: { Id: true, ...SELECT_FE_ESTADO } },
     },
   })) as ComprobanteParaLote[];
 
@@ -341,8 +403,34 @@ export async function crearLote(params: CrearLoteParams): Promise<ResultadoCreac
       usuarioId,
       sucursalId,
     });
-    accesoPorSucursal.set(sucursalId.toString(), autorizacion.gestionarComprobantes);
+    accesoPorSucursal.set(sucursalId.toString(), autorizacion[CAPACIDAD[accion]]);
   }
+
+  // `CbteFch` efectivo = día (ART) de la fecha que va a quedar en el comprobante
+  const diaEfectivo = (c: ComprobanteParaLote) =>
+    fechaUniforme && esEditableFiscalmente(c)
+      ? diaComprobante(fechaUniforme)
+      : diaComprobante(c.Fecha);
+
+  // Última fecha autorizada de cada serie, solo para lo que se podría autorizar
+  const ultimasFechas =
+    accion === "autorizar"
+      ? await ultimasFechasDeSerie(
+          tenantId,
+          comprobantes
+            .filter((c) => motivoNoElegible(c) === null)
+            .map((c) => ({
+              Id: c.Id,
+              SucursalId: c.SucursalId,
+              TipoComprobante:
+                tipoUniforme &&
+                esEditableFiscalmente(c) &&
+                (TIPOS_FACTURA_LOTE as readonly number[]).includes(c.TipoComprobante)
+                  ? tipoUniforme
+                  : c.TipoComprobante,
+            })),
+        )
+      : new Map<string, string>();
 
   const elegibles: ComprobanteParaLote[] = [];
   const excluidos: ItemExcluido[] = [];
@@ -351,23 +439,36 @@ export async function crearLote(params: CrearLoteParams): Promise<ResultadoCreac
     if (!comprobante) continue;
 
     let motivo: string | null = null;
+    let porFecha: string | null = null;
     if (comprobante.SucursalId == null) {
-      motivo = "Sin sucursal asignada: reprocesalo de forma individual";
+      motivo = `Sin sucursal asignada: ${accion === "verificar" ? "verificalo" : "reprocesalo"} de forma individual`;
     } else if (!accesoPorSucursal.get(comprobante.SucursalId.toString())) {
-      motivo = "No tenés permiso para reprocesar comprobantes de la sucursal de este comprobante";
+      motivo = `No tenés permiso para ${accion === "verificar" ? "verificar" : "reprocesar"} comprobantes de la sucursal de este comprobante`;
     } else {
-      motivo = motivoNoElegible(comprobante);
+      motivo =
+        accion === "verificar"
+          ? motivoNoVerificable(comprobante, ahora)
+          : motivoNoElegible(comprobante);
     }
 
-    if (motivo) excluidos.push({ comprobanteId: comprobante.Id, motivo });
-    else elegibles.push(comprobante);
+    if (!motivo && accion === "autorizar") {
+      porFecha = motivoFechaLote(
+        comprobante,
+        diaEfectivo(comprobante),
+        ahora,
+        ultimasFechas.get(comprobante.Id.toString()),
+      );
+    }
+
+    if (motivo) {
+      excluidos.push({ comprobanteId: comprobante.Id, motivo });
+    } else if (porFecha) {
+      excluidos.push({ comprobanteId: comprobante.Id, motivo: porFecha, fueraDePlazo: true });
+    } else {
+      elegibles.push(comprobante);
+    }
   }
 
-  // `CbteFch` efectivo = día (ART) de la fecha que va a quedar en el comprobante
-  const diaEfectivo = (c: ComprobanteParaLote) =>
-    fechaUniforme && esEditableFiscalmente(c)
-      ? diaComprobante(fechaUniforme)
-      : diaComprobante(c.Fecha);
   elegibles.sort((a, b) => {
     const dia = diaEfectivo(a).localeCompare(diaEfectivo(b));
     if (dia !== 0) return dia;
@@ -376,43 +477,36 @@ export async function crearLote(params: CrearLoteParams): Promise<ResultadoCreac
     return a.Id < b.Id ? -1 : a.Id > b.Id ? 1 : 0;
   });
 
+  return { ids, elegibles, excluidos, noEncontrados, fechaUniforme, tipoUniforme };
+}
+
+/**
+ * Crea el lote y sus ítems en una TX corta (sin llamar a ARCA). Valida el acceso a la
+ * sucursal de CADA comprobante con la autorización fiscal releída de la base: sin
+ * `comprobantes:set` sobre esa sucursal el ítem queda excluido con su motivo y nunca se procesa.
+ *
+ * Orden de procesamiento: día del comprobante en hora Argentina (`CbteFch`), `Fecha` e `Id`.
+ * La fecha y el tipo uniformes se escriben DENTRO de la misma TX, sólo a los elegibles que
+ * todavía no tuvieron envío (si otro proceso les tomó la solicitud entre medio, el `where`
+ * condicional no los toca).
+ */
+export async function crearLote(params: CrearLoteParams): Promise<ResultadoCreacionLote> {
+  const { tenantId, usuarioId } = params;
+
+  const { ids, elegibles, excluidos, noEncontrados, fechaUniforme, tipoUniforme } =
+    await seleccionarParaLote({ ...params, accion: "autorizar" });
+
   const hayReproceso = elegibles.some((c) => c.FacturaElectronica != null);
   const tipoAccion: TipoLoteFiscal = hayReproceso ? "REPROCESO_MASIVO" : "SOLICITUD_MASIVA";
   const estadoGeneral: EstadoLoteFiscal = elegibles.length > 0 ? "PENDIENTE" : "FINALIZADO";
 
   const lote = await prisma.$transaction(async (tx) => {
     const creado = await tx.loteAutorizacionFiscal.create({
-      data: {
-        TenantId: tenantId,
-        UsuarioIniciadorId: usuarioId,
-        TipoAccion: tipoAccion,
-        EstadoGeneral: estadoGeneral,
-        TotalSeleccionados: ids.length,
-        CantidadElegibles: elegibles.length,
-        CantidadExcluidos: excluidos.length,
-        CantidadProcesada: 0,
-        Omitidos: excluidos.length,
-        Pendientes: elegibles.length,
-        FechaFinalizacion: estadoGeneral === "FINALIZADO" ? new Date() : null,
-      },
+      data: datosDeLoteNuevo(params, tipoAccion, { ids, elegibles, excluidos }),
       select: { Id: true },
     });
 
-    const items = [
-      ...elegibles.map((c, i) => ({
-        LoteId: creado.Id,
-        ComprobanteId: c.Id,
-        Orden: i + 1,
-        Estado: "PENDIENTE" as EstadoItemLoteFiscal,
-      })),
-      ...excluidos.map((e, i) => ({
-        LoteId: creado.Id,
-        ComprobanteId: e.comprobanteId,
-        Orden: elegibles.length + i + 1,
-        Estado: "OMITIDO" as EstadoItemLoteFiscal,
-        Motivo: acotar(e.motivo),
-      })),
-    ];
+    const items = itemsDeSeleccion(creado.Id, elegibles, excluidos);
     if (items.length > 0) await tx.loteAutorizacionFiscalItem.createMany({ data: items });
 
     // Fecha y tipo uniformes: dentro de la TX y sólo donde todavía se pueden cambiar
@@ -451,6 +545,79 @@ export async function crearLote(params: CrearLoteParams): Promise<ResultadoCreac
     loteId: lote.Id,
     estadoGeneral,
     tipoAccion,
+    totalSeleccionados: ids.length,
+    elegibles: elegibles.length,
+    excluidos,
+    noEncontrados,
+  };
+}
+
+/** Fila del lote recién creado. Sin nada para procesar nace `FINALIZADO`. */
+function datosDeLoteNuevo(
+  { tenantId, usuarioId }: Pick<CrearLoteParams, "tenantId" | "usuarioId">,
+  tipoAccion: TipoLoteFiscal,
+  { ids, elegibles, excluidos }: Pick<SeleccionLote, "ids" | "elegibles" | "excluidos">,
+) {
+  const vacio = elegibles.length === 0;
+  return {
+    TenantId: tenantId,
+    UsuarioIniciadorId: usuarioId,
+    TipoAccion: tipoAccion,
+    EstadoGeneral: (vacio ? "FINALIZADO" : "PENDIENTE") as EstadoLoteFiscal,
+    TotalSeleccionados: ids.length,
+    CantidadElegibles: elegibles.length,
+    CantidadExcluidos: excluidos.length,
+    CantidadProcesada: 0,
+    Omitidos: excluidos.length,
+    Pendientes: elegibles.length,
+    FechaFinalizacion: vacio ? new Date() : null,
+  };
+}
+
+function itemsDeSeleccion(
+  loteId: bigint,
+  elegibles: ComprobanteParaLote[],
+  excluidos: ItemExcluido[],
+) {
+  return [
+    ...elegibles.map((c, i) => ({
+      LoteId: loteId,
+      ComprobanteId: c.Id,
+      Orden: i + 1,
+      Estado: "PENDIENTE" as EstadoItemLoteFiscal,
+    })),
+    ...excluidos.map((e, i) => ({
+      LoteId: loteId,
+      ComprobanteId: e.comprobanteId,
+      Orden: elegibles.length + i + 1,
+      Estado: "OMITIDO" as EstadoItemLoteFiscal,
+      Motivo: acotar(e.motivo),
+    })),
+  ];
+}
+
+/**
+ * Crea una verificación masiva en ARCA (SPEC-FISC-004 PD9). Es solo de consulta: no cambia
+ * la fecha, el tipo ni el estado fiscal de ningún comprobante.
+ */
+export async function crearLoteVerificacion(
+  params: Pick<CrearLoteParams, "tenantId" | "usuarioId" | "comprobantesIds">,
+): Promise<ResultadoCreacionLote> {
+  const seleccion = await seleccionarParaLote({ ...params, accion: "verificar" });
+  const { ids, elegibles, excluidos, noEncontrados } = seleccion;
+  const data = datosDeLoteNuevo(params, "VERIFICACION_MASIVA", seleccion);
+
+  const lote = await prisma.$transaction(async (tx) => {
+    const creado = await tx.loteAutorizacionFiscal.create({ data, select: { Id: true } });
+    const items = itemsDeSeleccion(creado.Id, elegibles, excluidos);
+    if (items.length > 0) await tx.loteAutorizacionFiscalItem.createMany({ data: items });
+    return creado;
+  }, OPCIONES_TX_LOTE);
+
+  return {
+    loteId: lote.Id,
+    estadoGeneral: data.EstadoGeneral,
+    tipoAccion: "VERIFICACION_MASIVA",
     totalSeleccionados: ids.length,
     elegibles: elegibles.length,
     excluidos,
@@ -605,9 +772,14 @@ async function sincronizarProgreso(
 // ---------------------------------------------------------------------------
 
 export interface ResultadoItem {
-  estado: Extract<EstadoItemLoteFiscal, "AUTORIZADO" | "RECHAZADO" | "POR_VERIFICAR" | "OMITIDO">;
+  estado: Extract<
+    EstadoItemLoteFiscal,
+    "AUTORIZADO" | "RECHAZADO" | "POR_VERIFICAR" | "OMITIDO" | "VERIFICADO"
+  >;
   motivo: string | null;
   intentoId: bigint | null;
+  /** Qué respondió ARCA; solo en una verificación masiva. */
+  verificacion?: ResultadoVerificacion["estadoObservado"] | "VIGENTE";
 }
 
 /**
@@ -722,6 +894,7 @@ interface ContextoTramo {
   loteId: bigint;
   tenantId: bigint;
   usuarioIniciadorId: bigint | null;
+  accion: AccionLote;
   /** Acceso del iniciador a cada sucursal, releído al principio del tramo (una consulta por sucursal). */
   acceso: Map<string, boolean>;
   esperar: (ms: number) => Promise<void>;
@@ -738,8 +911,48 @@ async function iniciadorPuedeOperar(ctx: ContextoTramo, sucursalId: bigint): Pro
     usuarioId: ctx.usuarioIniciadorId,
     sucursalId,
   });
-  ctx.acceso.set(clave, autorizacion.gestionarComprobantes);
-  return autorizacion.gestionarComprobantes;
+  const puede = autorizacion[CAPACIDAD[ctx.accion]];
+  ctx.acceso.set(clave, puede);
+  return puede;
+}
+
+/**
+ * Consulta UN comprobante en ARCA. Nunca cambia la factura: solo guarda qué respondió. Un
+ * error de consulta queda como `OMITIDO` con su motivo, no como verificado.
+ */
+async function verificarItem(ctx: ContextoTramo, comprobanteId: bigint): Promise<ResultadoItem> {
+  try {
+    const r = await verificarEnArca(comprobanteId, ctx.tenantId, ctx.usuarioIniciadorId!);
+    if (r.eventoId != null) {
+      // Marca la consulta como parte del lote; si falla, solo se ve también como individual
+      await prisma.eventoIntentoFiscal
+        .updateMany({ where: { Id: r.eventoId, TenantId: ctx.tenantId }, data: { LoteId: ctx.loteId } })
+        .catch((error) =>
+          console.error(`[lotes-fiscales] No se pudo asociar la consulta al lote ${ctx.loteId}:`, error),
+        );
+    }
+    // Coincide y acá ya está autorizada: no hay nada que recuperar
+    const vigente =
+      r.estadoObservado === "AUTORIZADO_EN_ARCA_COINCIDE" && r.estadoVisible === "Sí";
+    return {
+      estado: r.estadoObservado === "ERROR_CONSULTA" ? "OMITIDO" : "VERIFICADO",
+      motivo: vigente ? "Confirmado vigente en ARCA" : acotar(r.mensaje),
+      intentoId: r.intentoId ?? null,
+      verificacion: vigente ? "VIGENTE" : r.estadoObservado,
+    };
+  } catch (error) {
+    // Un 404/409 (sin intento o sin identidad congelada) trae un mensaje para el usuario
+    const conocido = error instanceof AppErrorClass && error.statusCode < 500;
+    if (!conocido) {
+      console.error(`[lotes-fiscales] Falló la verificación del comprobante ${comprobanteId}:`, error);
+    }
+    return {
+      estado: "OMITIDO",
+      motivo: conocido ? acotar(error.message) : "No se pudo consultar ARCA: probá de nuevo más tarde",
+      intentoId: null,
+      verificacion: conocido ? undefined : "ERROR_CONSULTA",
+    };
+  }
 }
 
 /** Procesa UN ítem ya reclamado. Nunca lanza. */
@@ -764,6 +977,8 @@ async function procesarItem(ctx: ContextoTramo, comprobanteId: bigint): Promise<
       };
     }
 
+    if (ctx.accion === "verificar") return await verificarItem(ctx, comprobanteId);
+
     let resultado: AutorizacionFiscalResultado | undefined;
     for (let intento = 0; intento <= REINTENTOS_SERIE_OCUPADA; intento++) {
       resultado = await autorizarComprobante(comprobanteId, ctx.tenantId, comprobante.SucursalId, {
@@ -782,6 +997,15 @@ async function procesarItem(ctx: ContextoTramo, comprobanteId: bigint): Promise<
     }
     return resultadoDeItem(resultado!);
   } catch (error) {
+    if (ctx.accion === "verificar") {
+      console.error(`[lotes-fiscales] Falló la verificación del comprobante ${comprobanteId}:`, error);
+      return {
+        estado: "OMITIDO",
+        motivo: "No se pudo consultar ARCA: probá de nuevo más tarde",
+        intentoId: null,
+        verificacion: "ERROR_CONSULTA",
+      };
+    }
     return resultadoTrasExcepcion(comprobanteId, ctx.tenantId, error);
   }
 }
@@ -842,7 +1066,7 @@ export async function procesarTramo(
   try {
     const lote = await prisma.loteAutorizacionFiscal.findUnique({
       where: { Id: loteId },
-      select: { TenantId: true, UsuarioIniciadorId: true },
+      select: { TenantId: true, UsuarioIniciadorId: true, TipoAccion: true },
     });
     if (!lote) {
       return { estado: "LEASE_NO_TOMADO", procesados: 0 };
@@ -852,6 +1076,7 @@ export async function procesarTramo(
       loteId,
       tenantId: lote.TenantId,
       usuarioIniciadorId: lote.UsuarioIniciadorId,
+      accion: lote.TipoAccion === "VERIFICACION_MASIVA" ? "verificar" : "autorizar",
       acceso: new Map(),
       esperar: opciones.esperar ?? esperarReal,
     };
@@ -880,6 +1105,7 @@ export async function procesarTramo(
           Estado: resultado.estado,
           Motivo: acotar(resultado.motivo),
           IntentoId: resultado.intentoId,
+          ...(resultado.verificacion && { ResultadoVerificacion: resultado.verificacion }),
           FechaProcesado: new Date(ahoraMs()),
         },
       });
@@ -1011,6 +1237,7 @@ export interface ItemDeLote {
   orden: number;
   estado: string;
   motivo: string | null;
+  resultadoVerificacion: string | null;
   intentoId: bigint | null;
   fechaProcesado: Date | null;
 }
@@ -1021,6 +1248,7 @@ export interface LoteLeido {
     tipoAccion: string;
     estadoGeneral: string;
     usuarioIniciadorId: bigint | null;
+    usuario: string | null;
     fechaCreacion: Date;
     fechaFinalizacion: Date | null;
   };
@@ -1049,6 +1277,7 @@ export async function leerLote(
       TipoAccion: true,
       EstadoGeneral: true,
       UsuarioIniciadorId: true,
+      UsuarioIniciador: { select: { Nombre: true } },
       FechaCreacion: true,
       FechaFinalizacion: true,
       LeaseExpiraEn: true,
@@ -1064,6 +1293,7 @@ export async function leerLote(
       Orden: true,
       Estado: true,
       Motivo: true,
+      ResultadoVerificacion: true,
       IntentoId: true,
       FechaProcesado: true,
       Comprobante: { select: { Numero: true, TipoComprobante: true, SucursalId: true } },
@@ -1095,6 +1325,7 @@ export async function leerLote(
       tipoAccion: lote.TipoAccion,
       estadoGeneral: lote.EstadoGeneral,
       usuarioIniciadorId: lote.UsuarioIniciadorId,
+      usuario: lote.UsuarioIniciador?.Nombre ?? null,
       fechaCreacion: lote.FechaCreacion,
       fechaFinalizacion: lote.FechaFinalizacion,
     },
@@ -1107,6 +1338,7 @@ export async function leerLote(
       orden: f.Orden,
       estado: f.Estado,
       motivo: f.Motivo,
+      resultadoVerificacion: f.ResultadoVerificacion ?? null,
       intentoId: f.IntentoId,
       fechaProcesado: f.FechaProcesado,
     })),
@@ -1118,7 +1350,7 @@ export async function leerLote(
 async function accesosPorSucursal(
   sesion: SesionLote,
   sucursales: (bigint | null)[],
-  capacidad: "consultarComprobantes" | "gestionarComprobantes",
+  capacidad: "consultarComprobantes" | "gestionarComprobantes" | "verificarArca",
 ): Promise<{ porSucursal: Map<string, boolean>; sinSucursal: boolean }> {
   const porSucursal = new Map<string, boolean>();
   for (const sucursalId of new Set(sucursales.filter((s): s is bigint => s != null))) {
@@ -1133,6 +1365,71 @@ async function accesosPorSucursal(
   return { porSucursal, sinSucursal: sesion.isAdministrador || sesion.isSuperAdmin };
 }
 
+export interface LoteDeLista {
+  id: number;
+  tipoAccion: string;
+  estadoGeneral: string;
+  usuario: string | null;
+  fechaCreacion: string;
+  fechaFinalizacion: string | null;
+  progreso: ProgresoLote;
+}
+
+/**
+ * Lotes del comercio, del más nuevo al más viejo. Solo los que tienen algún comprobante de las
+ * sucursales del usuario (`visibles`), y con el progreso contado sobre esos comprobantes.
+ */
+export async function listarLotes(
+  tenantId: bigint,
+  visibles: Prisma.ComprobanteWhereInput,
+  { page, limit }: { page: number; limit: number },
+): Promise<{ data: LoteDeLista[]; total: number }> {
+  const comprobante = { is: visibles };
+  const where = { TenantId: tenantId, Items: { some: { Comprobante: comprobante } } };
+  const [lotes, total] = await Promise.all([
+    prisma.loteAutorizacionFiscal.findMany({
+      where,
+      orderBy: [{ FechaCreacion: "desc" }, { Id: "desc" }],
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        Id: true,
+        TipoAccion: true,
+        EstadoGeneral: true,
+        UsuarioIniciador: { select: { Nombre: true } },
+        FechaCreacion: true,
+        FechaFinalizacion: true,
+      },
+    }),
+    prisma.loteAutorizacionFiscal.count({ where }),
+  ]);
+  if (lotes.length === 0) return { data: [], total };
+
+  const items = await prisma.loteAutorizacionFiscalItem.findMany({
+    where: { LoteId: { in: lotes.map((l) => l.Id) }, Comprobante: comprobante },
+    select: { LoteId: true, Estado: true, FechaProcesado: true },
+  });
+  const porLote = new Map<bigint, ItemParaProgreso[]>();
+  for (const item of items) {
+    const lista = porLote.get(item.LoteId);
+    if (lista) lista.push(item);
+    else porLote.set(item.LoteId, [item]);
+  }
+
+  return {
+    total,
+    data: lotes.map((l) => ({
+      id: Number(l.Id),
+      tipoAccion: l.TipoAccion,
+      estadoGeneral: l.EstadoGeneral,
+      usuario: l.UsuarioIniciador?.Nombre ?? null,
+      fechaCreacion: l.FechaCreacion.toISOString(),
+      fechaFinalizacion: l.FechaFinalizacion?.toISOString() ?? null,
+      progreso: calcularProgreso(porLote.get(l.Id) ?? []),
+    })),
+  };
+}
+
 export interface ResultadoCancelacion {
   /** Ítems que pasaron de `PENDIENTE` a `CANCELADO`. */
   cancelados: number;
@@ -1142,7 +1439,7 @@ export interface ResultadoCancelacion {
 
 /**
  * Cancela los ítems todavía `PENDIENTE` de las sucursales que el usuario puede gestionar
- * (`comprobantes:set`). Los que ya se están procesando o ya tienen resultado no se tocan: la
+ * (`comprobantes:set`; `comprobantes:get` si es una verificación). Los que ya se están procesando o ya tienen resultado no se tocan: la
  * solicitud fiscal iniciada sigue su curso. Si no queda nada por procesar y no hay lease vivo,
  * el lote queda `CANCELADO` (si el tramo en curso lo cierra, lo hace él).
  */
@@ -1154,7 +1451,7 @@ export async function cancelarLote(
   const tenantId = BigInt(sesion.tenantId);
   const lote = await prisma.loteAutorizacionFiscal.findFirst({
     where: { Id: loteId, TenantId: tenantId },
-    select: { Id: true, EstadoGeneral: true },
+    select: { Id: true, EstadoGeneral: true, TipoAccion: true },
   });
   if (!lote) return { cancelados: 0, encontrado: false };
   if (lote.EstadoGeneral !== "PENDIENTE" && lote.EstadoGeneral !== "PROCESANDO") {
@@ -1168,7 +1465,7 @@ export async function cancelarLote(
   const acceso = await accesosPorSucursal(
     sesion,
     pendientes.map((p) => p.Comprobante?.SucursalId ?? null),
-    "gestionarComprobantes",
+    lote.TipoAccion === "VERIFICACION_MASIVA" ? "verificarArca" : "gestionarComprobantes",
   );
   const idsACancelar = pendientes
     .filter((p) => {

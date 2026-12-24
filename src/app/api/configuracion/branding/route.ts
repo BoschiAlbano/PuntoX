@@ -14,19 +14,19 @@ const ALLOWED_LOGO_TYPES = ["image/png", "image/jpeg", "image/jpg"] as const;
 const MAX_LOGO_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export async function GET(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: GET_PERMISSIONS.CONFIGURACION,
-  });
-
-  if (!tenantId) {
-    return NextResponse.json(
-      { error: "No se pudo determinar el tenant." },
-      { status: 401 },
-    );
-  }
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.CONFIGURACION,
+    });
+
+    if (!tenantId) {
+      return NextResponse.json(
+        { error: "No se pudo determinar el tenant." },
+        { status: 401 },
+      );
+    }
+
     const config = await prisma.configuracion.findFirst({
       where: {
         TenantId: BigInt(tenantId),
@@ -53,19 +53,19 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const { tenantId } = await getAuthContext({
-    req,
-    permission: SET_PERMISSIONS.CONFIGURACION,
-  });
-
-  if (!tenantId) {
-    return NextResponse.json(
-      { error: "No se pudo determinar el tenant." },
-      { status: 401 },
-    );
-  }
-
   try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: SET_PERMISSIONS.CONFIGURACION,
+    });
+
+    if (!tenantId) {
+      return NextResponse.json(
+        { error: "No se pudo determinar el tenant." },
+        { status: 401 },
+      );
+    }
+
     const formData = await req.formData();
     const file = formData.get("logo") as File | null;
     const slogan = formData.get("slogan") as string | null;

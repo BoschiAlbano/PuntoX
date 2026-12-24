@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
+import { PermisoError } from "@/lib/requirePermiso";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import {
@@ -31,6 +32,7 @@ function serializarLote({ lote, progreso, items }: LoteLeido) {
       tipoAccion: lote.tipoAccion,
       estadoGeneral: lote.estadoGeneral,
       usuarioIniciadorId: lote.usuarioIniciadorId != null ? Number(lote.usuarioIniciadorId) : null,
+      usuario: lote.usuario,
       fechaCreacion: lote.fechaCreacion.toISOString(),
       fechaFinalizacion: lote.fechaFinalizacion?.toISOString() ?? null,
     },
@@ -43,6 +45,7 @@ function serializarLote({ lote, progreso, items }: LoteLeido) {
       orden: item.orden,
       estado: item.estado,
       motivo: item.motivo,
+      resultadoVerificacion: item.resultadoVerificacion,
       intentoId: item.intentoId != null ? Number(item.intentoId) : null,
       fechaProcesado: item.fechaProcesado?.toISOString() ?? null,
     })),
@@ -87,8 +90,22 @@ export async function GET(
 }
 
 /**
+ * Sesión para cancelar: `comprobantes:set`. Quien solo tiene `comprobantes:get` puede cancelar
+ * una verificación masiva (es de consulta), pero no un lote de autorización.
+ */
+async function sesionParaCancelar(req: NextRequest) {
+  try {
+    return { ...(await getAuthContext({ req, permission: SET_PERMISSIONS.COMPROBANTES })), soloConsulta: false };
+  } catch (error) {
+    if (!(error instanceof PermisoError) || error.status !== 403) throw error;
+    return { ...(await getAuthContext({ req, permission: GET_PERMISSIONS.COMPROBANTES })), soloConsulta: true };
+  }
+}
+
+/**
  * PATCH /api/facturacion/lotes/[id] (`comprobantes:set`) — body `{ "accion": "cancelar" }`
  *
+ * Una verificación masiva también la puede cancelar quien tiene `comprobantes:get`.
  * Cancela los ítems todavía `PENDIENTE` de las sucursales que el usuario gestiona. Lo que ya
  * se está procesando o tiene resultado no se toca: una solicitud fiscal iniciada sigue su curso.
  */
@@ -97,15 +114,20 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const { tenantId, usuarioId, isAdministrador, isSuperAdmin } = await getAuthContext({
-      req,
-      permission: SET_PERMISSIONS.COMPROBANTES,
-    });
+    const { tenantId, usuarioId, isAdministrador, isSuperAdmin, soloConsulta } =
+      await sesionParaCancelar(req);
     const { id } = await params;
     const loteId = parsearLoteId(id);
     accionLoteFiscalSchema.parse(await req.json().catch(() => ({})));
 
     const sesion = { tenantId, usuarioId, isAdministrador, isSuperAdmin };
+    if (soloConsulta) {
+      const previo = await leerLote(sesion, loteId);
+      if (!previo) throw createError.notFound("Lote no encontrado");
+      if (previo.lote.tipoAccion !== "VERIFICACION_MASIVA") {
+        throw createError.forbidden("No tenés permiso para cancelar este lote");
+      }
+    }
     const cancelacion = await cancelarLote(sesion, loteId);
     if (!cancelacion.encontrado) throw createError.notFound("Lote no encontrado");
 

@@ -16,7 +16,8 @@ describe("crearDevolucionSchema", () => {
 
   it("acepta cada forma de devolución de la Nota de Crédito", () => {
     for (const tipoPago of FORMAS_DEVOLUCION_NOTA_CREDITO) {
-      expect(crearDevolucionSchema.safeParse({ ...valido, tipoPago }).success).toBe(true);
+      const tarjeta = tipoPago === 2 ? { tipoTarjeta: "CREDITO" } : {};
+      expect(crearDevolucionSchema.safeParse({ ...valido, tipoPago, ...tarjeta }).success).toBe(true);
     }
   });
 

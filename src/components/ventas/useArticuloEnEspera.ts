@@ -4,6 +4,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { esCodigoDeBarras, leerCantidad } from "@/lib/ventas/cantidadPos";
 import type { Producto } from "@/lib/validations/producto.schema";
 import type { OrigenPrecio } from "@/store/ventaStore";
+import type { BalanzaPos } from "@/lib/balanza/balanzaPos";
 
 export interface ArticuloEnEspera {
   producto: Producto;
@@ -23,10 +24,13 @@ export interface OpcionesEspera {
     cantidad: number,
     precioOverride?: number,
     origenPrecio?: OrigenPrecio,
+    ingresadoPorBalanza?: boolean,
   ) => boolean;
   onBuscarCodigo: (codigo: string) => void;
   onAviso: (mensaje: string) => void;
   onVolverAlBuscador: () => void;
+  /** Balanza de esta computadora; sin ella, el peso se escribe. */
+  balanza?: Pick<BalanzaPos, "tomarPeso" | "marcarUsado">;
 }
 
 interface Estado {
@@ -38,6 +42,8 @@ interface Estado {
   /** Se descartó con la búsqueda en curso: la respuesta se ignora. */
   cancelada: boolean;
   texto: string;
+  /** El cajero escribió: manda lo escrito y no la balanza (D9). */
+  manual: boolean;
   /** Cantidad del que ya esperaba, para recuperarla si la búsqueda no trae otro. */
   textoPrevio: string;
   /** Lo confirmado con Enter mientras se buscaba: cantidades o códigos, en orden (PD4). */
@@ -52,6 +58,7 @@ const INICIAL: Estado = {
   enVuelo: false,
   cancelada: false,
   texto: "",
+  manual: false,
   textoPrevio: "",
   cola: [],
   foco: { n: 0, seleccionar: false },
@@ -138,14 +145,45 @@ function crearEspera(iniciales: OpcionesEspera) {
   const agregar = (a: ArticuloEnEspera, cantidad: number) =>
     opciones.onAgregar(a.producto, cantidad, a.precioOverride, a.origenPrecio);
 
-  /** Aplica un Enter sobre el artículo en espera. `parcial` es lo que queda en el campo. */
-  const ejecutar = (entrada: string, parcial: string) => {
+  /** Enter siguiendo a la balanza. Devuelve `false` si no hay: se escribe a mano. */
+  const cargarDesdeBalanza = (a: ArticuloEnEspera, anticipado: boolean): boolean => {
+    const peso = opciones.balanza?.tomarPeso();
+    if (!peso) return false;
+    const seguirPesando = (motivo: string) => {
+      const codigos = estado.cola;
+      aplicar({ texto: "", manual: false, cola: [], foco: pedirFoco(true) });
+      avisarNoCargados(codigos, motivo);
+    };
+
+    if (anticipado) {
+      // El cajero todavía no vio el peso (R19)
+      seguirPesando("Revisá el peso y presioná Enter.");
+    } else if ("error" in peso) {
+      seguirPesando(peso.error);
+    } else if (
+      opciones.onAgregar(a.producto, peso.gramos / 1000, a.precioOverride, a.origenPrecio, true)
+    ) {
+      opciones.balanza?.marcarUsado();
+      quedarSinArticulo("");
+    } else {
+      seguirPesando("");
+    }
+    return true;
+  };
+
+  /**
+   * Aplica un Enter sobre el artículo en espera. `parcial` es lo que queda en el
+   * campo; `anticipado`, si se presionó antes de que apareciera el artículo.
+   */
+  const ejecutar = (entrada: string, parcial: string, anticipado = false) => {
     const a = estado.articulo;
     if (!a) return;
+    if (esPeso(a) && !entrada && !estado.manual && cargarDesdeBalanza(a, anticipado)) return;
 
     /** El artículo sigue en espera y la cola se descarta. */
     const seguirEsperando = (texto: string, codigos: string[], motivo?: string) => {
-      aplicar({ texto, cola: [], foco: pedirFoco(true) });
+      // Vacío después de un código: vuelve a seguir a la balanza (R20)
+      aplicar({ texto, manual: !!texto, cola: [], foco: pedirFoco(true) });
       avisarNoCargados(codigos, motivo);
     };
 
@@ -178,11 +216,14 @@ function crearEspera(iniciales: OpcionesEspera) {
     const [entrada, ...resto] = cola;
     aplicar({ cola: resto });
     // Un Enter con el campo vacío acepta el valor inicial.
-    ejecutar(entrada || valorInicial(articulo), parcial);
+    ejecutar(entrada || valorInicial(articulo), parcial, true);
   };
 
   const acciones = {
-    setTexto: (texto: string) => aplicar({ texto }),
+    setTexto: (texto: string) => aplicar({ texto, manual: true }),
+
+    /** Botón "Usar la balanza" (D9). */
+    usarBalanza: () => aplicar({ texto: "", manual: false, foco: pedirFoco(true) }),
 
     empezarBusqueda: () => {
       if (estado.buscando && estado.enVuelo) return;
@@ -209,6 +250,7 @@ function crearEspera(iniciales: OpcionesEspera) {
         buscando: false,
         enVuelo: false,
         texto: escrito || valorInicial(nuevo),
+        manual: !!escrito,
         textoPrevio: "",
         // Si ya venía escribiendo no se selecciona: se pisaría lo escrito.
         foco: pedirFoco(!escrito),
@@ -233,6 +275,7 @@ function crearEspera(iniciales: OpcionesEspera) {
           buscando: false,
           enVuelo: false,
           texto: parcial || estado.textoPrevio,
+          manual: !!(parcial || estado.textoPrevio),
           textoPrevio: "",
           cola,
           foco: pedirFoco(!parcial),
@@ -246,6 +289,7 @@ function crearEspera(iniciales: OpcionesEspera) {
         buscando: false,
         enVuelo: false,
         texto: estado.articulo ? estado.textoPrevio : "",
+        manual: !!estado.articulo && !!estado.textoPrevio,
         textoPrevio: "",
         cola: [],
       });
@@ -333,6 +377,7 @@ export function useArticuloEnEspera(opciones: OpcionesEspera) {
     fase,
     articulo: estado.articulo,
     texto: estado.texto,
+    manual: estado.manual,
     foco: estado.foco,
     ...espera.acciones,
   };

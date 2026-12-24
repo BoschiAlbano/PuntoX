@@ -8,6 +8,132 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ## Diciembre 2026
 
+### Autorizar las notas en ARCA al confirmar o después (24/12/2026)
+Spec [SPEC-FISC-005](../Specs/politicas-autorizacion-fiscal/spec.md) (v1.3.0; plan y tareas aprobados el 24/12/2026).
+- **Qué cambia para el usuario:**
+  - **Por defecto, nada:** todos los comercios siguen autorizando al confirmar.
+  - **Configuración › Fiscal:** con ARCA habilitada, se puede permitir que las Notas de Crédito y de Débito se autoricen después, en todo el comercio o por sucursal.
+  - **Al emitir la nota:** quien tiene permiso para modificar Facturación ve "Solicitar autorización en ARCA". Si lo desmarca, la nota queda en "No" y se autoriza desde Ventas › Comprobantes.
+  - **Historial fiscal:** dice quién la dejó para después, cuándo y con qué fecha original.
+  - **Fechas:** si ARCA ya no acepta la fecha de un comprobante (más de 5 días, o anterior a la última autorizada de su serie), PuntoX avisa y no lo envía. La fecha nueva la elige el usuario.
+  - **Ventas y cobros** se autorizan siempre al momento.
+- **Antes de activarlo en un comercio real:** falta que el contador responda cuánto se puede demorar una nota (`V4`). El código no lo impide; la pantalla lo avisa.
+- **Qué cambia por dentro:**
+  - Migración `20261224210000_politica_autorizacion_fiscal`, de solo agregado. Aplicada **solo en la base de prueba**, con autorización de Albano.
+  - Una única regla (`src/lib/facturacion/politicaAutorizacion.ts`) decide lo que ofrece la pantalla y lo que acepta el servidor.
+  - La decisión se guarda en la misma transacción que la nota.
+  - Rutas nuevas: `/api/configuracion/fiscal/politica` y `/api/facturacion/politica-autorizacion` ([API.md](API.md)).
+  - No se tocaron el coordinador de series, la recuperación ni la emisión.
+- **Pruebas:**
+  - Unitarios: 10677 pasaron, 170 salteados, 0 fallaron.
+  - E2E: suite completa con 269 en verde, 1 salteado (5.10) y 0 fallos (1,0 h; 270 tests).
+  - Revisión visual en computadora y teléfono, con respuestas de ARCA simuladas.
+  - Sin probar contra la base: una nota postergada de punta a punta, porque el comercio E2E no usa ARCA.
+
+### Gestión general de comprobantes (24/12/2026)
+Spec [SPEC-FISC-004](../Specs/gestion-general-comprobantes/spec.md) (v1.2.2; plan y tareas aprobados el 24/12/2026).
+- **Qué cambia para el usuario:**
+  - **Ventas › Comprobantes:** todos los comprobantes de las sucursales del usuario, también los de cajas cerradas, con búsqueda, filtros y contadores por estado. Los filtros quedan en la dirección.
+  - **Autorizar o verificar varios a la vez,** hasta 500. Antes de confirmar se ve cuántos entran, cuáles no y por qué. Una factura de más de 5 días pide una fecha nueva.
+  - **Actividad fiscal:** los lotes siguen ahí al recargar, con cada resultado por separado, y las últimas acciones individuales con quién las hizo.
+  - **Ticket:** una factura o nota sin CAE dice "DOCUMENTO NO VÁLIDO COMO FACTURA", también en un comercio sin ARCA.
+  - **Compartir:** no se crean links nuevos de una factura sin autorizar. Los que ya existían siguen abriendo.
+  - **Dashboard:** los contadores ya no se cortan a los 5 días y llevan al listado filtrado. Reemplazan a "Pendientes" y "Rechazadas".
+  - **Caja Actual** enlaza a los comprobantes de esa caja.
+  - En un comercio sin ARCA no aparece nada fiscal en el listado.
+  - **Permiso:** la pantalla pide `comprobantes:page`. El administrador ya lo tiene; a los demás roles hay que dárselo.
+- **Qué cambia por dentro:**
+  - Migración `20261224150000_gestion_comprobantes`, de solo agregado. Aplicada **solo en la base de prueba**, con autorización de Albano.
+  - Los 8 estados se calculan también en la base (`src/lib/facturacion/estadoVisibleDb.ts`): el listado, sus contadores y el Dashboard cuentan igual. Una solicitud abandonada figura `Por verificar`.
+  - Rutas nuevas: `GET /api/comprobantes` sin `id`, `/api/comprobantes/resumen`, `/api/facturacion/actividad` y `/api/facturacion/lotes` con `previa` y `verificar` ([API.md](API.md)). `/api/dashboard/arca` ya no devuelve `dias`.
+  - No se tocaron el coordinador de series, la recuperación ni la emisión.
+- **Pruebas:**
+  - Unitarios: 10584 pasaron, 170 salteados, 0 fallaron.
+  - Concurrencia fiscal contra PostgreSQL, con autorización de Albano: 41 de 41. Después se ajustó un resultado de la verificación masiva y se repitió ese caso.
+  - E2E: suite completa con 268 en verde, 1 salteado (5.10) y 1 fallo (59,8 min): el 8.32 leía tarde una respuesta. Corregido el test, la fase 8 completa pasó 26/26.
+  - El inicio de sesión de las pruebas fallaba si el clic llegaba antes de que la página se activara; ahora reintenta solo en ese caso.
+  - Revisión visual en computadora y teléfono; las vistas fiscales, con respuestas simuladas.
+
+### Medios, tarjetas y plataformas de pago (24/12/2026)
+Spec [SPEC-PAGO-001](../Specs/gestion-medios-pago/spec.md) (v0.4.2; plan y tareas aprobados el 23/12/2026).
+- **Qué cambia para el usuario:**
+  - **Configuración › Ventas:** se eligen los medios de pago que acepta el comercio y se cargan tarjetas y plataformas (Mercado Pago, Payway). Lo deshabilitado deja de ofrecerse.
+  - **Tarjeta pide crédito o débito.** Cuotas, cupón, tarjeta y plataforma son opcionales. Con efectivo no hay pasos nuevos.
+  - Un medio se puede repetir en la misma operación: dos transferencias, por ejemplo.
+  - El detalle, el ticket y los gastos muestran "Tarjeta de crédito · 3 cuotas · Payway". Los pagos anteriores, "Tarjeta (sin especificar)".
+  - El pago a un proveedor también admite Tarjeta.
+  - Sin Cuenta Corriente habilitada no se puede vender, comprar ni recibir un pedido a cuenta.
+- **Qué cambia por dentro:**
+  - Migración `20261223180000_medios_pago`, de solo agregado y compatible con el código anterior. Aplicada **solo en la base de prueba**, con autorización de Albano.
+  - Una sola validación para todas las operaciones: `validarLineasDePago()` (`src/lib/pagos/lineas.ts`). Un campo que la operación no usa se rechaza.
+  - Rutas nuevas `/api/medios-pago` y `/api/plataformas-pago`. `/api/tarjetas` pasa de `caja:get` a `configuracion:get` y suma alta, edición y baja.
+  - **Seguridad:** nada escribe, lee ni devuelve números de tarjeta. De SEC-TARJETA-01 queda revisar lo guardado y eliminar la columna.
+  - Se borró `PaymentModal`, sin uso.
+- **Pruebas:**
+  - Unitarios: 10446 pasaron, 169 salteados, 0 fallaron.
+  - E2E: suite completa con 245 en verde, 1 salteado (5.10), 1 fallo y 5 sin correr por ese fallo (57,3 min): el test de la fase 13 buscaba "EFECTIVO" en mayúsculas. Corregido el texto, la fase completa pasó 18/18. Seis pruebas nuevas en las fases 7, 8 y 9.
+  - Concurrencia de caja contra PostgreSQL, con autorización de Albano: 58 de 58 en 13,1 min, con los datos adaptados al crédito o débito obligatorio.
+
+### Peso en vivo desde la balanza (23/12/2026, pendiente de prueba con una balanza real)
+Etapa B de [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.3.1; plan, tareas y decisiones aprobados el 23/12/2026). Se construyó con una balanza simulada: **no se probó con ninguna real** y se cierra recién con una Systel Cuora Max (§7.6). Sin migraciones, rutas, permisos ni dependencias nuevas.
+- **Qué cambia para el usuario:**
+  - **Configuración › Ventas › "Balanza de esta computadora":** conectar, detectar el modelo, ver lo que manda y pasar una prueba de peso obligatoria. Solo en Chrome o Edge.
+  - **En la venta,** el campo Peso sigue a la balanza y Enter carga el peso estable. Escribir manda sobre la balanza y, sin conexión, se carga a mano.
+  - El mismo peso no se carga dos veces sin vaciar la balanza.
+  - Sin configurar una balanza, no cambia nada.
+- **Qué cambia por dentro:**
+  - `src/lib/balanza/`: perfiles y lectores separados de la conexión. Cinco protocolos de Systel y uno de texto configurable.
+  - Solo se envían pedidos de peso: la Cuora tiene órdenes que borran artículos o cierran ventas.
+  - Balanza simulada para desarrollar; en producción no existe.
+- **Pruebas:**
+  - Unitarios: 10309 pasaron, 150 salteados, 0 fallaron. Los lectores se prueban con dos mensajes del manual de Systel y uno de una Cuora real, publicado por terceros.
+  - E2E: suite completa con 244 en verde, 1 salteado (5.10) y 1 fallo (55,6 min): el 4.13 no pasó del inicio de sesión en 25 s, sin error en la pantalla ni relación con este cambio; repetida la fase 4 completa, 13/13. La fase 8 suma 8.33 y 8.34 en un test.
+  - Compilación de producción correcta; ahí la balanza simulada no se puede activar.
+
+### Transferencias de stock entre sucursales (23/12/2026)
+Spec [SPEC-STOCK-001](../Specs/portal-proveedores/transferencias-stock/spec.md) (v1.3.0; plan y tareas aprobados el 23/12/2026), implementada y cerrada el 23/12/2026. Es la spec 21 del [Portal de Proveedores](../Specs/portal-proveedores/README.md). Módulo: [sucursales.md](modules/sucursales.md#5-transferencias-de-stock-sucursalestransferencias).
+- **Qué cambia para el usuario:**
+  - **Sucursales › Transferencias:** el origen envía y su stock baja; el destino recibe lo que llegó y su stock sube. En el medio, la mercadería está en camino y no se vende en ninguna de las dos.
+  - **Diferencias:** si llegó menos, queda registrado por artículo. Lo que falta no vuelve a ningún stock.
+  - **Anular** una enviada devuelve todo al origen.
+  - **"Completar con lo que le falta al destino"** propone lo que está en el mínimo o por debajo, descontando lo que ya está en camino.
+  - El buscador funciona con lector de códigos. Hay hoja A4 para quien lleva la mercadería y avisos al destino y a quien envió.
+  - No se puede desactivar ni dar de baja una sucursal con transferencias en camino.
+  - **Permiso propio** `transferencias`: el administrador ya lo tiene; a los demás roles hay que habilitarlos.
+- **Qué cambia por dentro:**
+  - Migración `20261223120000_transferencias_stock`, aditiva: dos tablas y `Tenant.UltimoNumeroTransferencia`. Aplicada **solo en la base de prueba**, con autorización de Albano.
+  - Núcleo en `src/lib/stock/transferencias.ts`; `descontarDisponible()` en `disponible.ts`, única fórmula del disponible. Siete operaciones nuevas en seis rutas ([API.md](API.md)).
+  - Reiniciar un comercio borra sus transferencias.
+- **Pruebas:**
+  - Unitarios: 10238 pasaron, 150 salteados y 1 falló por el límite de 5 s con la máquina cargada (`BuscarProveedorModal`, de otra pantalla); repetido solo, pasó 3 de 3.
+  - Concurrencia contra PostgreSQL, con autorización: 9 de 9.
+  - E2E: 244 pasaron y 1 salteado (5.10), en dos corridas porque la primera se cortó en la fase 14. El 10.18 falló en la primera por contar 17 módulos; se actualizó a 18 y las fases 10 y 14 se repitieron enteras (68/68). La fase 11 suma el 11.13.
+  - Se corrigió un test intermitente de la edición de artículos (el aviso de stock reservado), ajeno a la spec.
+
+### Tres arreglos chicos (23/12/2026)
+Pendientes del ROADMAP vistos al cerrar SPEC-VENT-002 y SPEC-STOCK-002. Sin migraciones ni rutas nuevas.
+- **Recepción en la tienda:** "Monto del medio de pago", "Costo por unidad", "Ganancia en tus listas" y los porcentajes de ganancia por lista muestran los valores con coma ("1000,5"); antes se veían vacíos. Pasan a texto con teclado decimal, como "Recibido" y "Factor".
+- **"Sumar stock"** (artículos y combos): si el guardado falla, muestra el mensaje del servidor y deja el modal abierto. El aviso de lo reservado (D15) no aplica: solo sale cuando el stock baja.
+- **Sin permiso responde 403 y no 500** en `/api/configuracion/fiscal`, `branding`, `notificaciones` y `preferencias`, y en `/api/conceptos-gastos` (GET y PUT o POST): el control de la sesión estaba fuera del `try`. Los tests de esas rutas lo tapaban y ahora exigen el 403.
+
+### Stock con 3 decimales (23/12/2026)
+Spec [SPEC-STOCK-002](../Specs/stock-tres-decimales/spec.md) (v1.1.0; plan y tareas aprobados el 22/12/2026), implementada y cerrada el 23/12/2026. Sin rutas ni permisos nuevos.
+- **Qué cambia para el usuario:**
+  - **El stock baja los gramos exactos:** con 10 kg, vender 0,355 deja 9,645. Antes se guardaba con 2 decimales y cada venta por peso podía desviarlo hasta 5 g. Vale también para compras, combos, bajas, pedidos, entregas y recepción.
+  - **Con el stock justo se puede vender:** 0,1 + 0,2 kg con 0,3 en stock ya no avisa que falta.
+  - **Factor de conversión con 3 decimales** en la recepción: 2 cajas de 4,535 suman 9,070.
+  - Stock y stock mínimo de un artículo por peso se cargan en pasos de 0,001. Las cantidades se muestran sin ceros de más: `9,645`, `9,5`, `12`.
+  - **Corregido:** en la recepción, los campos de lo recibido y del factor se veían vacíos si el valor tenía decimales.
+- **Qué cambia por dentro:**
+  - Migración `20261222230000_stock_tres_decimales`: 13 columnas de cantidad a `Decimal(18, 3)`. Aplicada **solo en la base de prueba**, con autorización de Albano; 544 filas comparadas, ninguna cambió.
+  - Nuevo `src/lib/stock/cantidad.ts`: todas las cuentas de cantidades pasan por ahí. `redondear2` queda para importes.
+  - Las ventas y las compras redondean la cantidad a 3 decimales al validar el pedido a la API.
+- **Lo ya desviado no se corrige solo:** se arregla contando y cargando el stock.
+- **Pruebas:**
+  - Unitarios: 10110 pasaron, 141 salteados y 0 fallaron; `tsc` y ESLint sin errores. Ningún importe esperado cambió. Después de esa corrida se ajustó el orden de la validación de compras y se repitieron los tests de compras, validaciones y recepción (752/752).
+  - Concurrencia en la base de prueba: 42/43 en 21,7 min, con las 4 nuevas de 3 decimales en verde. La que falló (facturar el mismo pedido dos veces a la vez) recibía el 409 por espera del bloqueo y no el texto exacto; ella y su par aceptan ahora los dos avisos, como las de entregas, y repetidas pasan 2/2.
+  - E2E: suite completa **243 pasaron, 1 salteado (5.10) y 0 fallaron** (55,7 min). 8.31 y 8.32 controlan que el stock baje 355 g y 250 g. Después del ajuste de compras se repitió la fase 9 con el login: 12/12.
+
 ### Cantidad o peso en el POS, Etapa A (22/12/2026)
 Spec [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.2.1; plan y tareas aprobados el 22/12/2026), implementada y cerrada el 22/12/2026. Módulo: [ventas.md](modules/ventas.md#cantidad-y-peso). Sin migraciones ni rutas nuevas.
 - **Qué cambia para el usuario:**
@@ -23,7 +149,7 @@ Spec [SPEC-VENT-002](../Specs/cantidad-peso-balanza/spec.md) (v1.2.1; plan y tar
   - Unitarios: 9942 pasaron, 137 salteados y 0 fallaron en la última corrida completa en verde; en otra, con la máquina cargada, 3 tests de otras pantallas pasaron su límite de 5 s y, repetidos solos, sus tres archivos pasaron 78/78. Después del cambio a 30 s se corrieron los de esa ruta (45/45), no la suite completa; `tsc` y ESLint sin errores.
   - E2E: suite completa **243 pasaron, 1 salteado (5.10) y 0 fallaron** (56,2 min). La fase 8 suma 8.30 a 8.32 y su preparación. Después del cambio a 30 s se repitió la fase 7: 26/26.
   - La conexión local a la base pasó del puerto 6543 al 5432: de unos 300 a 65 ms por consulta ([TESTING](TESTING.md#base-de-datos-para-los-e2e)).
-  - **Sin probar:** un lector y una cámara reales.
+  - Albano la probó con un lector y una cámara reales el 23/12/2026.
 
 ### Recepción en la tienda (22/12/2026)
 Spec [SPEC-PROV-009](../Specs/portal-proveedores/recepcion-tienda/spec.md) (v1.4.3; plan aprobado el 21/12/2026), implementada el 21 y 22/12/2026 y cerrada el 22/12/2026. Es la spec 12 del [Portal de Proveedores](../Specs/portal-proveedores/README.md) (paso 12, etapa 2). Módulo: [recepcion-tienda.md](modules/recepcion-tienda.md).

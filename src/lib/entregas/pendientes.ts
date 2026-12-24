@@ -247,6 +247,8 @@ export interface ParamsCobroEnCaja {
   caja: CajaDelDeposito;
   facturaId: bigint;
   cobro: CobroEntrega;
+  /** Medios con los que ya se cobró en la entrega: valen aunque hoy estén deshabilitados. */
+  mediosPermitidos: readonly number[];
   ahora: Date;
 }
 
@@ -298,7 +300,11 @@ async function registrarCobroEnCaja(tx: Tx, p: ParamsCobroEnCaja): Promise<Cobro
       centavos / 100,
       formas,
       numero,
-      factura !== undefined ? { facturaImputadaId: factura } : undefined,
+      {
+        operacion: "ENTREGA",
+        mediosPermitidos: p.mediosPermitidos,
+        ...(factura !== undefined ? { facturaImputadaId: factura } : {}),
+      },
     );
   };
 
@@ -663,6 +669,7 @@ export async function resolverPendiente(params: ResolverPendienteParams): Promis
       caja,
       facturaId: pedido.ComprobanteVentaId,
       cobro,
+      mediosPermitidos: guardado.formasPago.map((f) => f.tipoPago),
       ahora,
     });
     const reciboId = registrado.aplicadoId ?? registrado.excedenteId;

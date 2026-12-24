@@ -57,6 +57,11 @@
  * queda sin artículos, usuarios, compras, cajas ni asociaciones, como antes. Un perdedor puede salir por
  * el mensaje de la regla ("Este pedido ya se recibió", "Ese pago ya está registrado") o, con la latencia
  * de la base remota, por el tiempo de espera de un lock (409 de concurrencia): las dos son válidas.
+ *
+ * SPEC-STOCK-002 T10 (A2, R1 a R3): la sección 11 comprueba que la base descuenta, reserva y
+ * libera cantidades de 3 decimales exactas, y que dos ventas a la vez por 0,355 con 0,355 en
+ * stock las gana una sola. Usa el mismo artículo propio y la misma limpieza. Necesita aplicada
+ * la migración `20261222230000_stock_tres_decimales`.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { appendFileSync } from "node:fs";
@@ -358,7 +363,7 @@ async function estadoStock() {
   const fila = await prisma.articuloStock.findUniqueOrThrow({ where: claveStock() });
   const stock = Number(fila.Stock);
   const reservada = Number(fila.CantidadReservada);
-  return { stock, reservada, disponible: Math.round((stock - reservada) * 100) / 100 };
+  return { stock, reservada, disponible: Math.round((stock - reservada) * 1000) / 1000 };
 }
 
 /** Suma de lo reservado en los renglones de los pedidos del proveedor propio. */
@@ -1315,8 +1320,7 @@ describe.skipIf(!ACTIVO)(
           const perdedoras = res.filter((r) => !r.ok);
           expect(ganadoras, JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
           expect(perdedoras).toHaveLength(1);
-          expect(perdedoras[0].status, JSON.stringify(perdedoras[0].body)).toBe(409);
-          expect(JSON.stringify(perdedoras[0].body)).toContain("Este pedido ya fue facturado");
+          verificarPerdedor(perdedoras[0], /Este pedido ya fue facturado/, `6a ronda ${ronda}`);
 
           // Una sola venta
           const venta = ganadoras[0].valor!.comprobante;
@@ -1348,8 +1352,7 @@ describe.skipIf(!ACTIVO)(
 
         expect(res.filter((r) => r.ok), JSON.stringify(res.map((r) => r.body))).toHaveLength(1);
         for (const r of res.filter((x) => !x.ok)) {
-          expect(r.status, JSON.stringify(r.body)).toBe(409);
-          expect(JSON.stringify(r.body)).toContain("Este pedido ya fue facturado");
+          verificarPerdedor(r, /Este pedido ya fue facturado/, "6b");
         }
         expect(await contarComprobantes()).toBe(1);
         expect(await estadoStock()).toEqual({ stock: 3, reservada: 0, disponible: 3 });
@@ -2597,6 +2600,80 @@ describe.skipIf(!ACTIVO)(
         verificarPerdedor(otro, /Ese pago ya est[áa] registrado/i, "10c (tercero)");
         expect(await pagosDelPedido(pedidoId)).toHaveLength(1);
         expect(await salidaEfectivoDeLaTienda()).toBe(total);
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    // SPEC-STOCK-002 T10
+    // -----------------------------------------------------------------------
+    describe("11. Cantidades con 3 decimales (SPEC-STOCK-002)", () => {
+      it("11a. dos ventas simultáneas por 0,355 con 0,355 en stock: gana una y el stock queda en 0", async () => {
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          await fijarStock(0.355);
+          await abrirCaja();
+
+          const ventas = await Promise.all([venderPOS(0.355), venderPOS(0.355)]);
+          anotar(`11a ronda ${ronda}: ${resumen(ventas)}`);
+
+          const detalle = JSON.stringify(ventas.map((v) => v.body));
+          expect(ventas.filter((v) => v.ok), detalle).toHaveLength(1);
+          expect([400, 409], detalle).toContain(ventas.find((v) => !v.ok)!.status);
+          expect(await estadoStock()).toEqual({ stock: 0, reservada: 0, disponible: 0 });
+          expect(await contarComprobantes()).toBe(1);
+        }
+      });
+
+      it("11b. con 0,354 en stock no se venden 0,355 (R3)", async () => {
+        await fijarStock(0.354);
+        await abrirCaja();
+        const venta = await venderPOS(0.355);
+        expect(venta.status).toBe(400);
+        expect(JSON.stringify(venta.body)).toMatch(/Requerido: 0\.355, Disponible: 0\.354/);
+        expect(await estadoStock()).toEqual({ stock: 0.354, reservada: 0, disponible: 0.354 });
+        expect(await contarComprobantes()).toBe(0);
+      });
+
+      it("11c. reservar y liberar 0,355 deja la reserva en 0 y el stock igual (R2)", async () => {
+        await fijarStock(1);
+        const params = {
+          tenantId: F.proveedorId,
+          articuloId: F.articuloId,
+          sucursalId: F.depositoId,
+          cantidad: 0.355,
+        };
+        // Todo en una transacción: la reserva sin pedido no queda visible para nadie
+        await prisma.$transaction(async (tx) => {
+          expect(await M.stock.reservar(tx, params)).toEqual({ alcanzo: true, reservado: 0.355 });
+          const fila = await tx.articuloStock.findUniqueOrThrow({ where: claveStock() });
+          expect(Number(fila.CantidadReservada)).toBe(0.355);
+          expect(M.stock.disponible(fila)).toBe(0.645);
+          await M.stock.liberar(tx, params);
+        }, { timeout: 60_000 });
+        expect(await estadoStock()).toEqual({ stock: 1, reservada: 0, disponible: 1 });
+      });
+
+      it("11d. mil descuentos de 0,355 sobre 1.000 kg dejan 645 kg exactos (A2)", async () => {
+        await fijarStock(1000);
+        // El mismo UPDATE condicional de la venta, mil veces. Mil ventas completas tardarían
+        // demasiado contra la base remota; la venta completa la cubre 11a.
+        const cantidad = 0.355;
+        let descontadas = 0;
+        for (let tanda = 0; tanda < 10; tanda++) {
+          const filas = await prisma.$transaction(
+            Array.from({ length: 100 }, () => prisma.$executeRaw`
+              UPDATE "ArticuloStock"
+              SET "Stock" = "Stock" - ${cantidad}::numeric, "FechaActualizacion" = now()
+              WHERE "TenantId" = ${F.proveedorId}
+                AND "ArticuloId" = ${F.articuloId}
+                AND "SucursalId" = ${F.depositoId}
+                AND "Stock" - "CantidadReservada" >= ${cantidad}::numeric`),
+          );
+          descontadas += filas.reduce((a, b) => a + b, 0);
+        }
+        expect(descontadas).toBe(1000);
+        const fila = await prisma.articuloStock.findUniqueOrThrow({ where: claveStock() });
+        expect(fila.Stock.toFixed(3)).toBe("645.000");
       });
     });
   },

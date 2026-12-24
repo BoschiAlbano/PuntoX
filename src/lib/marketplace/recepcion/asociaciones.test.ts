@@ -170,7 +170,9 @@ describe("listarAsociaciones", () => {
 // ---------------------------------------------------------------------------
 
 describe("validarFactor (D4)", () => {
-  it("acepta mayores que 0 con hasta 2 decimales", () => {
+  it("acepta mayores que 0 con hasta 3 decimales", () => {
+    expect(validarFactor(4.535)).toBe(4.535);
+    expect(validarFactor(0.001)).toBe(0.001);
     expect(validarFactor(12)).toBe(12);
     expect(validarFactor(0.5)).toBe(0.5);
     expect(validarFactor(0.01)).toBe(0.01);
@@ -178,8 +180,8 @@ describe("validarFactor (D4)", () => {
     expect(validarFactor(1.1)).toBe(1.1);
   });
 
-  it("rechaza 0, negativos, no numéricos, más de 2 decimales y desbordes", () => {
-    for (const factor of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.234, 0.001, 2_000_000]) {
+  it("rechaza 0, negativos, no numéricos, más de 3 decimales y desbordes", () => {
+    for (const factor of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 4.5355, 0.0001, 2_000_000]) {
       expect(() => validarFactor(factor)).toThrow();
     }
   });
@@ -231,7 +233,7 @@ describe("actualizarAsociacion", () => {
   });
 
   it("un factor inválido → 400 sin tocar la base", async () => {
-    for (const factor of [0, -2, 1.234]) {
+    for (const factor of [0, -2, 4.5355]) {
       const error = await falla(actualizarAsociacion({ tenantId: TIENDA, id: ASOCIACION, factor }));
       expect(error.statusCode).toBe(400);
     }

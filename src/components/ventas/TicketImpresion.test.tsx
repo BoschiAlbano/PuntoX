@@ -20,7 +20,7 @@ vi.mock("qrcode.react", () => ({
 }));
 
 import { useConfiguracion } from "@/hooks/useConfiguracion";
-import { TicketImpresion } from "./TicketImpresion";
+import { TicketImpresion, leyendasSinCae } from "./TicketImpresion";
 
 type DatosVenta = NonNullable<
   React.ComponentProps<typeof TicketImpresion>["datosVenta"]
@@ -784,5 +784,55 @@ describe("TicketImpresion: Factura A discrimina el IVA", () => {
     expect(texto).not.toContain("(Neto)");
     expect(texto).not.toContain("IVA ");
     expect(l).toContain("TOTAL: $217.80");
+  });
+});
+
+describe("detalle del pago (SPEC-PAGO-001, T9)", () => {
+  it("con tarjeta y plataforma suma un renglón; el cupón no se imprime", () => {
+    const { texto } = renderTicket(
+      datosVenta({
+        formasPago: [
+          { tipoPago: 2, monto: 60, tipoTarjeta: "CREDITO", tarjeta: "Visa", cantidadCuotas: 3, plataforma: "Payway", cuponPago: "A-12" },
+          { tipoPago: 5, monto: 40 },
+        ],
+      } as never),
+    );
+    expect(texto).toMatch(/Tarjeta de crédito: .*60/);
+    expect(texto).toContain("Visa · 3 cuotas · Payway");
+    expect(texto).toMatch(/Transferencia: .*40/);
+    expect(texto).not.toContain("A-12");
+  });
+
+  it("un pago anterior con tarjeta dice Tarjeta a secas", () => {
+    const { texto } = renderTicket(datosVenta({ formasPago: [{ tipoPago: 2, monto: 100 }] }));
+    expect(texto).toMatch(/Tarjeta: .*100/);
+    expect(texto).not.toMatch(/sin especificar/);
+  });
+});
+
+describe("leyenda de comprobante sin CAE (SPEC-FISC-004 PD8)", () => {
+  const NO_VALIDO = "DOCUMENTO NO VÁLIDO COMO FACTURA";
+  const PENDIENTE = "PENDIENTE DE AUTORIZACIÓN ARCA";
+
+  it.each([
+    ["Factura B", "No", [NO_VALIDO, PENDIENTE]],
+    ["Nota de Crédito", "Por verificar", [NO_VALIDO, PENDIENTE]],
+    ["Factura C", "No aplica", [NO_VALIDO]],
+    ["Presupuesto", "No aplica", []],
+    ["Remito", null, []],
+  ] as const)("%s en estado %s", (tipoComprobante, estadoFiscal, esperado) => {
+    expect(leyendasSinCae({ tipoComprobante, estadoFiscal })).toEqual(esperado);
+  });
+
+  it("con CAE no agrega nada", () => {
+    expect(leyendasSinCae({ tipoComprobante: "Factura B", estadoFiscal: "Sí", cae: "74123456789012" })).toEqual([]);
+  });
+
+  it("se imprime en el ticket solo si falta el CAE", () => {
+    const sinCae = renderTicket(datosVenta({ tipoComprobante: "Factura B", cae: undefined, estadoFiscal: "No" }));
+    expect(sinCae.container.querySelector('[data-testid="ticket-no-valido"]')?.textContent).toBe(NO_VALIDO + PENDIENTE);
+
+    const conCae = renderTicket(datosVenta({ tipoComprobante: "Factura B", cae: "74123456789012", estadoFiscal: "Sí" }));
+    expect(conCae.container.querySelector('[data-testid="ticket-no-valido"]')).toBeNull();
   });
 });

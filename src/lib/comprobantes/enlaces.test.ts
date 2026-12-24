@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { randomBytes } from "crypto";
 import prisma from "@/DB/prisma";
+import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import {
   anularEnlace,
   buscarEnlacePorToken,
@@ -43,6 +44,8 @@ vi.mock("crypto", async (importOriginal) => {
   const actual = await importOriginal<typeof import("crypto")>();
   return { ...actual, default: actual, randomBytes: vi.fn(actual.randomBytes) };
 });
+
+vi.mock("@/lib/services/facturacion.service", () => ({ isFacturacionElectronicaHabilitada: vi.fn() }));
 
 const TENANT = 7n;
 const USUARIO = 3n;
@@ -190,7 +193,32 @@ describe("crearOReutilizarEnlace", () => {
     expect(enlaceDb.create).not.toHaveBeenCalled();
   });
 
-  it("factura sin registro de ARCA (emitida antes de activarla) se comparte", async () => {
+  it("factura sin registro de ARCA en un comercio que la usa: 400, no crea el link (PD7)", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(comprobante(FACTURA_A, null) as never);
+    enlaceDb.findFirst.mockResolvedValue(null);
+
+    await expect(
+      crearOReutilizarEnlace(COMPROBANTE, TENANT, USUARIO),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(isFacturacionElectronicaHabilitada).toHaveBeenCalledWith(TENANT);
+    expect(enlaceDb.create).not.toHaveBeenCalled();
+  });
+
+  it("si ese comprobante ya tenía un link vigente, lo devuelve y sigue andando (PD7)", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(true);
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(comprobante(FACTURA_A, null) as never);
+    enlaceDb.findFirst.mockResolvedValue({ Token: TOKEN_OK });
+
+    expect(await crearOReutilizarEnlace(COMPROBANTE, TENANT, USUARIO)).toEqual({
+      token: TOKEN_OK,
+      creado: false,
+    });
+    expect(enlaceDb.create).not.toHaveBeenCalled();
+  });
+
+  it("factura de un comercio sin ARCA se comparte", async () => {
+    vi.mocked(isFacturacionElectronicaHabilitada).mockResolvedValue(false);
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(comprobante(FACTURA_A, null) as never);
     enlaceDb.findFirst.mockResolvedValue(null);
     enlaceDb.create.mockImplementation(async ({ data }: { data: { Token: string } }) => ({
