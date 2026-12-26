@@ -18,3 +18,15 @@ EL FUJO ES:
     1- SE BUSCA EL ARTICULO, PRESIONA ENTER.
     2- EL FOCO SE POSICIONA EN CANTIDAD. SE INGRESA LA CANTIDAD O EL PESO DE LA BALANZA, DEPENDIENDO EL TIPO DE PRODUCTOS SI ES POR PESO O UNIDAD, PRESIONA ENTER.
     3- SE INGRESA EL PRODUCTO A LA GRILLA Y SE LIMPIA PARA NUEVO PRODUCTO.
+
+------------------------------------------
+
+al parecer el contacto de las tiendas a los proveedores solo es por cuil.
+pero no aparecen una lista de proveedores, o productos de proveedores que no tienen relacion con proveedores.
+
+
+-----------------------------------------
+
+si todas las tiendas/proveedores tienen mas o menos los mismo articulos.
+hace falta que los vuelvan a crear? no podemos tener una base de datos de ellos.
+y que las tiendas tomenes esos datos buscando un artiuculo. (las fotos ya lo hacen).
