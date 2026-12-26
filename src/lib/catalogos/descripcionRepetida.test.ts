@@ -3,6 +3,7 @@ import prisma from "@/DB/prisma";
 import {
   assertDescripcionNoRepetida,
   assertEdicionNoRepetida,
+  obtenerOCrearReferencias,
 } from "./descripcionRepetida";
 
 vi.mock("@/DB/prisma", () => {
@@ -126,5 +127,58 @@ describe("assertEdicionNoRepetida", () => {
     await assertEdicionNoRepetida("rubro", 1n, 2n, { Descripcion: "Bebidas" });
     await assertEdicionNoRepetida("rubro", 1n, 2n, { EstaEliminado: true });
     expect(prisma.rubro.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("obtenerOCrearReferencias (SPEC-ART-001 T5)", () => {
+  const modelo = (filas: object[] = []) => ({
+    findMany: vi.fn().mockResolvedValue(filas),
+    create: vi.fn().mockResolvedValue({ Id: 99n }),
+  });
+  const montar = (marcas: object[] = []) => {
+    const tx = { $executeRaw: vi.fn(), marca: modelo(marcas), rubro: modelo(), unidadMedida: modelo() };
+    return { tx, correr: (nuevas: object) => obtenerOCrearReferencias(tx as never, 7n, nuevas) };
+  };
+
+  it("crea la que no existe, con el nombre limpio y en el comercio de la sesión", async () => {
+    const { tx, correr } = montar();
+    expect(await correr({ marca: "  La   Serenísima " })).toEqual({ marca: 99n });
+    expect(tx.marca.create.mock.calls[0][0].data).toEqual({
+      TenantId: 7n,
+      Descripcion: "La Serenísima",
+      EstaEliminado: false,
+    });
+    expect(tx.rubro.findMany).not.toHaveBeenCalled();
+  });
+
+  it("busca solo en su comercio, y recién después de tomar el lock", async () => {
+    const { tx, correr } = montar();
+    await correr({ marca: "Oreo" });
+    expect(tx.marca.findMany.mock.calls[0][0].where).toEqual({ TenantId: 7n });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$executeRaw.mock.invocationCallOrder[1]).toBeLessThan(tx.marca.findMany.mock.invocationCallOrder[0]);
+  });
+
+  it("si hay una activa con ese nombre, la usa, aunque también haya una desactivada", async () => {
+    const { tx, correr } = montar([
+      { Id: 1n, Descripcion: "OREO", EstaEliminado: true },
+      { Id: 2n, Descripcion: "Oreó", EstaEliminado: false },
+    ]);
+    expect(await correr({ marca: " oreo " })).toEqual({ marca: 2n });
+    expect(tx.marca.create).not.toHaveBeenCalled();
+  });
+
+  it("si solo hay una desactivada, 409 que sugiere reactivarla", async () => {
+    const { tx, correr } = montar([{ Id: 1n, Descripcion: "Oreo", EstaEliminado: true }]);
+    const r = await conflicto(correr({ marca: "oreo" }));
+    expect(r.status).toBe(409);
+    expect(r.message).toContain('La marca "Oreo" está desactivada: reactivala');
+    expect(tx.marca.create).not.toHaveBeenCalled();
+  });
+
+  it("sin nombres nuevos no toca la base", async () => {
+    const { tx, correr } = montar();
+    expect(await correr({ marca: undefined })).toEqual({});
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 });

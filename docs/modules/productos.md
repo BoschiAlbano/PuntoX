@@ -10,7 +10,8 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 
 | Documento | Qué cubre |
 |---|---|
-| [productos-cache-imagenes.md](productos-cache-imagenes.md) | Cache de fotos por código de barras compartido entre comercios (implementado 04/08/2026) |
+| [base-comun-articulos.md](base-comun-articulos.md) | Base común de artículos: copiar uno que ya cargó otro comercio, aporte automático y panel del superadmin (SPEC-ART-001) |
+| [productos-cache-imagenes.md](productos-cache-imagenes.md) | Diseño original del cache de fotos (04/08/2026), reemplazado por la base común |
 | [guias/imagenes.md](../guias/imagenes.md) | Redimensión y conversión a WebP en el navegador antes de subir a Supabase Storage (implementado 05/08/2026) |
 | [archivo/productos-stock-por-sucursal.md](../archivo/productos-stock-por-sucursal.md) | Bitácora de la migración a `ArticuloStock` (histórica; lo vigente está en este documento) |
 
@@ -26,7 +27,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 | `Marca`, `Rubro`, `UnidadMedida` | Catálogos del comercio |
 | `Iva` | Alícuotas: catálogo **global** de la plataforma (solo el superadmin las modifica) |
 | `BajaArticulo` | Bajas de stock con motivo, por sucursal, con quién la registró. La escribe `registrarBaja()` (`src/lib/stock/bajas.ts`, SPEC-PROV-008), hoy solo desde las entregas con rotura o vencido; no hay pantalla de bajas |
-| `ImagenProductoCache` | Foto por código de barras compartida entre comercios |
+| `ArticuloBase` (tabla `ImagenProductoCache`) | Base común de artículos, compartida entre comercios y sin datos comerciales |
 
 ## 3. Reglas
 
@@ -63,7 +64,8 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 | `/api/precios/actualizar-masivo` | PATCH | `productos:set` |
 | `/api/listas-precios`, `/api/marcas`, `/api/rubros`, `/api/unidades-medidas` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` |
 | `/api/ivas` | GET (· POST · PATCH · DELETE) | `productos:get` (escritura: superadmin) |
-| `/api/admin/imagenes-cache` (+ `[id]`) | GET · PATCH · DELETE | Superadmin |
+| `/api/articulos-base` | GET | `productos:set` (60 por minuto por usuario) |
+| `/api/admin/articulos-base` | GET · POST · PATCH · DELETE | Superadmin |
 
 ## 6. Tests
 

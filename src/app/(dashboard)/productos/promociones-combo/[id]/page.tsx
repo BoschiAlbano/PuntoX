@@ -1,11 +1,13 @@
 "use client";
 
+import { useMemo } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { Button, addToast } from "@heroui/react";
 import { ArrowLeft } from "lucide-react";
 import ComboForm from "@/components/productos/ComboForm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Producto } from "@/lib/validations/producto.schema";
+import { avisarSiFaltoLaFoto } from "@/lib/productos/avisarFoto";
 import { handleError } from "@/lib/auth/errorHandler";
 
 export default function EditarComboPage() {
@@ -13,6 +15,8 @@ export default function EditarComboPage() {
   const params = useParams();
   const id = params?.id as string;
   const queryClient = useQueryClient();
+  // Siempre el mismo objeto: uno nuevo en cada render reinicia el formulario y borra la foto elegida
+  const initialData = useMemo(() => ({ Id: Number(id) }) as Producto, [id]);
 
   const editMutation = useMutation({
     mutationFn: async (data: Partial<Producto>) => {
@@ -28,7 +32,8 @@ export default function EditarComboPage() {
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (respuesta) => {
+      avisarSiFaltoLaFoto(respuesta);
       addToast({
         title: "Éxito",
         description: "Combo actualizado correctamente",
@@ -61,7 +66,7 @@ export default function EditarComboPage() {
 
       <div className="flex-1 w-full">
         <ComboForm
-          initialData={{ Id: Number(id) } as any}
+          initialData={initialData}
           onSubmit={(data) => editMutation.mutate(data)}
           isSaving={editMutation.isPending}
           onCancel={() => router.back()}

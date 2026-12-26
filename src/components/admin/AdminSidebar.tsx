@@ -6,7 +6,7 @@ import {
   Building2,
   CreditCard,
   Shield,
-  ImageIcon,
+  PackageSearch,
   Tags,
 } from "lucide-react";
 import {
@@ -54,9 +54,9 @@ const menuSections: MenuSection[] = [
         href: "/admin/categorias-marketplace",
       },
       {
-        icon: <ImageIcon className="w-5 h-5" />,
-        label: "Imágenes (Caché)",
-        href: "/admin/imagenes-cache",
+        icon: <PackageSearch className="w-5 h-5" />,
+        label: "Base de artículos",
+        href: "/admin/articulos-base",
       },
     ],
   },

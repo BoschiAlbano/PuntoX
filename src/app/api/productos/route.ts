@@ -13,6 +13,7 @@ import {
   createPaginationResponse,
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
+import { obtenerOCrearReferencias } from "@/lib/catalogos/descripcionRepetida";
 import { assertCodigosLibres } from "@/lib/productos/codigos";
 import { darDeBajaArticulos, validarBajaArticulos } from "@/lib/productos/bajaArticulos";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
@@ -24,9 +25,9 @@ import { fotoDefault } from "@/utilities/fotoDefault";
 import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { resolveStockNotifications } from "@/lib/services/notificaciones";
 import { assertDentroDeLimite, notificarSiAlcanzoLimite } from "@/lib/planes/features";
-import { guardarEnCacheSiCorresponde } from "@/lib/services/imagenProductoCache";
-import { ImagenCacheFuente, type Prisma } from "../../../../prisma/generated/prisma";
-import { optimizeImageToWebp } from "@/lib/utils/imageOptimizer";
+import { edicionAporta, programarAporte } from "@/lib/articulosBase/aporte";
+import type { Prisma } from "../../../../prisma/generated/prisma";
+import { subirFotoArticulo } from "@/lib/productos/fotoArticulo";
 import {
   detallesDeResolucion,
   estadoCategoriaDeRubro,
@@ -326,7 +327,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { tenantId, sucursalId, isSuperAdmin, usuarioId } = await getAuthContext({
+    const { tenantId, sucursalId, usuarioId } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.PRODUCTOS, // Permiso de escritura
     });
@@ -349,49 +350,21 @@ export async function POST(req: NextRequest) {
       codigoBarra: validarProducto.CodigoBarra,
     });
 
-    // 1. Subir Foto a Supabase si existe
-    let fotoUrl: string | null = null;
-    if (typeof validarProducto.Foto === "string" && validarProducto.Foto.length > 0) {
-      try {
-        const b64Data = validarProducto.Foto.includes("base64,")
-          ? validarProducto.Foto.split("base64,")[1]
-          : validarProducto.Foto;
-        const rawBuffer = Buffer.from(b64Data, "base64");
-        const optimized = await optimizeImageToWebp(rawBuffer);
-        const supabase = getSupabaseServiceClient();
-        const fileName = `${tenantId}/art-${Date.now()}.${optimized.extension}`;
-
-        const { error } = await supabase.storage
-          .from("articulos")
-          .upload(fileName, optimized.buffer, {
-            contentType: optimized.contentType,
-            upsert: true,
-          });
-
-        if (!error) {
-          const { data } = supabase.storage.from("articulos").getPublicUrl(fileName);
-          fotoUrl = data.publicUrl;
-
-          await guardarEnCacheSiCorresponde({
-            codigoBarra: validarProducto.CodigoBarra,
-            codigoBarraGenerado: validarProducto.CodigoBarraGenerado ?? false,
-            descripcion: validarProducto.Descripcion,
-            imageBuffer: optimized.buffer,
-            fuente: ImagenCacheFuente.USUARIO,
-            isSuperAdmin,
-            tenantId: BigInt(tenantId),
-            userId: BigInt(usuarioId),
-          });
-        } else {
-          console.error("Supabase upload error (POST articulo):", error);
-        }
-      } catch (e) {
-        console.error("Error procesando foto (POST articulo):", e);
-      }
-    }
+    // 1. Subir la foto, si vino una. Se comparte en la base común recién cuando el artículo está
+    // guardado (SPEC-ART-001 PD5)
+    const foto = await subirFotoArticulo(tenantId, validarProducto.Foto);
 
     // Iniciar transacción para crear Precio y Artículo
-    const producto = await prisma.$transaction(async (tx) => {
+    const { MarcaNueva, RubroNuevo, UnidadNueva } = validarProducto;
+    const hayNuevas = Boolean(MarcaNueva || RubroNuevo || UnidadNueva);
+    const crear = async (tx: Prisma.TransactionClient) => {
+      // Marca, rubro o unidad que todavía no existen: se crean junto con el artículo (SPEC-ART-001 PD8)
+      const nuevas = await obtenerOCrearReferencias(tx, BigInt(tenantId), {
+        marca: MarcaNueva,
+        rubro: RubroNuevo,
+        unidadMedida: UnidadNueva,
+      });
+
       // Ya no creamos "Precio", todo va directo en Articulo y PrecioLista
       const nuevoArticulo = await tx.articulo.create({
         data: {
@@ -434,7 +407,7 @@ export async function POST(req: NextRequest) {
               CantidadRequerida: c.CantidadRequerida,
             })) : [],
           },
-          Foto: fotoUrl,
+          Foto: foto.estado === "GUARDADA" ? foto.url : null,
           Precios: {
             create: validarProducto.PreciosLista.map((pl) => ({
               TenantId: BigInt(tenantId),
@@ -453,17 +426,17 @@ export async function POST(req: NextRequest) {
           },
           Marca: {
             connect: {
-              Id: validarProducto.MarcaId,
+              Id: nuevas.marca ?? validarProducto.MarcaId,
             },
           },
           Rubro: {
             connect: {
-              Id: validarProducto.RubroId,
+              Id: nuevas.rubro ?? validarProducto.RubroId,
             },
           },
           UnidadMedida: {
             connect: {
-              Id: validarProducto.UnidadMedidaId,
+              Id: nuevas.unidadMedida ?? validarProducto.UnidadMedidaId,
             },
           },
         },
@@ -500,6 +473,16 @@ export async function POST(req: NextRequest) {
       }
 
       return nuevoArticulo;
+    };
+    const producto = hayNuevas
+      ? await prisma.$transaction(crear, { timeout: 15_000, maxWait: 10_000 })
+      : await prisma.$transaction(crear);
+
+    programarAporte({
+      tenantId,
+      usuarioId,
+      articuloId: producto.Id,
+      foto: foto.estado === "GUARDADA" ? foto.buffer : null,
     });
 
     await notificarSiAlcanzoLimite(tenantId, "articulos");
@@ -510,6 +493,7 @@ export async function POST(req: NextRequest) {
           ...producto,
           Id: Number(producto.Id),
         },
+        ...(foto.estado === "FALLO" && { avisoFoto: foto.aviso }),
       },
       { status: 201 },
     );
@@ -631,7 +615,7 @@ async function exigirCategoriaEnRubro(
 
 export async function PATCH(req: NextRequest) {
   try {
-    const { tenantId, sucursalId, isSuperAdmin, usuarioId } = await getAuthContext({
+    const { tenantId, sucursalId, usuarioId } = await getAuthContext({
       req,
       permission: SET_PERMISSIONS.PRODUCTOS, // Permiso de escritura
     });
@@ -712,6 +696,8 @@ export async function PATCH(req: NextRequest) {
 
     // Path de la foto anterior en el bucket: se borra después de que la base confirme (R6)
     let fotoViejaABorrar: string | null = null;
+    // Antes de la transacción: una subida lenta no la tiene que vencer
+    const foto = await subirFotoArticulo(tenantIdBigInt, validarProducto.Foto);
 
     const producto = await correrTx(async (tx) => {
       // Si la transacción se reintenta, no arrastramos un path de la corrida anterior
@@ -855,66 +841,14 @@ export async function PATCH(req: NextRequest) {
         articuloData.PrecioCosto = validarProducto.PrecioCosto;
       }
 
-      // Foto (base64 o URL actual)
-      const b64 = validarProducto.Foto;
-      if (typeof b64 === "string" && b64.length > 0) {
-        // Si no empieza con http, es un base64 nuevo
-        if (!b64.startsWith("http")) {
-          try {
-            const supabase = getSupabaseServiceClient();
-
-            const b64Data = b64.includes("base64,") ? b64.split("base64,")[1] : b64;
-            const rawBuffer = Buffer.from(b64Data, "base64");
-            const optimized = await optimizeImageToWebp(rawBuffer);
-            const fileName = `${tenantIdBigInt}/art-${Date.now()}.${optimized.extension}`;
-
-            const { error } = await supabase.storage
-              .from("articulos")
-              .upload(fileName, optimized.buffer, {
-                contentType: optimized.contentType,
-                upsert: true,
-              });
-
-            if (!error) {
-              const { data } = supabase.storage.from("articulos").getPublicUrl(fileName);
-              articuloData.Foto = data.publicUrl;
-
-              // La foto vieja se borra recién cuando la transacción termine bien
-              if (
-                articulo.Foto &&
-                typeof articulo.Foto === "string" &&
-                articulo.Foto.includes("/articulos/")
-              ) {
-                const urlParts = articulo.Foto.split("/articulos/");
-                if (urlParts.length > 1) {
-                  fotoViejaABorrar = urlParts[1];
-                }
-              }
-
-              await guardarEnCacheSiCorresponde({
-                codigoBarra: validarProducto.CodigoBarra ?? articulo.CodigoBarra,
-                codigoBarraGenerado:
-                  validarProducto.CodigoBarraGenerado ?? articulo.CodigoBarraGenerado,
-                descripcion: validarProducto.Descripcion ?? articulo.Descripcion,
-                imageBuffer: optimized.buffer,
-                fuente: ImagenCacheFuente.USUARIO,
-                isSuperAdmin,
-                tenantId: tenantIdBigInt,
-                userId: BigInt(usuarioId),
-              });
-            } else {
-              console.error("Supabase upload error (PATCH articulo):", error);
-            }
-          } catch (e) {
-            console.error("Error subiendo foto update (PATCH articulo):", e);
-          }
-        }
-        // Si empieza con http, significa que el usuario no cambió la foto en el form. No hacemos nada.
-      } else {
-        // Si enviaron vacío o nulo, podrían querer borrarla
-        if (b64 === "" || b64 === null) {
-          articuloData.Foto = null;
-        }
+      // Foto: una nueva reemplaza a la anterior; vacía la quita. Con la URL actual, o si la subida
+      // falló, queda la que estaba.
+      const quitaFoto = validarProducto.Foto === "" || validarProducto.Foto === null;
+      if (foto.estado === "GUARDADA") articuloData.Foto = foto.url;
+      else if (quitaFoto) articuloData.Foto = null;
+      if (foto.estado === "GUARDADA" || quitaFoto) {
+        // El archivo viejo se borra recién cuando la transacción termine bien
+        fotoViejaABorrar = articulo.Foto?.split("/articulos/")[1] ?? null;
       }
 
       // Relationships
@@ -999,6 +933,17 @@ export async function PATCH(req: NextRequest) {
       return articuloUpdate;
     });
 
+    // La foto se comparte en la base común después del commit (SPEC-ART-001 PD5)
+    const fotoAAportar = foto.estado === "GUARDADA" ? foto.buffer : null;
+    if (edicionAporta(validarProducto, articulo.EstaEliminado, fotoAAportar !== null)) {
+      programarAporte({
+        tenantId,
+        usuarioId,
+        articuloId: articulo.Id,
+        foto: fotoAAportar,
+      });
+    }
+
     // La base ya confirmó: recién ahora se borra la foto vieja del bucket.
     // Si falla, no rompe la respuesta (queda un archivo huérfano).
     const pathFotoVieja = fotoViejaABorrar as string | null;
@@ -1029,6 +974,7 @@ export async function PATCH(req: NextRequest) {
         producto: {
           ...producto,
         },
+        ...(foto.estado === "FALLO" && { avisoFoto: foto.aviso }),
       },
       { status: 201 },
     );

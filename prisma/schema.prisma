@@ -81,6 +81,7 @@ model CategoriaMarketplace {
   Orden         Int                         @default(0)
   EstaEliminado Boolean                     @default(false)
   Rubros        RubroCategoriaMarketplace[]
+  ArticulosBase ArticuloBase[]
 }
 
 /// Rubro del proveedor relacionado con una categoría común (SPEC-PROV-011 D8).
@@ -496,23 +497,44 @@ enum ImagenCacheFuente {
   USUARIO
 }
 
-/// Caché de imágenes de producto compartido entre todos los tenants, indexado por código de barra.
-/// Se alimenta automáticamente cuando un tenant carga la foto de un producto con código real
-/// (ver CodigoBarraGenerado en Articulo). No pertenece a ningún tenant en particular.
-model ImagenProductoCache {
-  Id                BigInt            @id @default(autoincrement())
-  CodigoBarra       String            @unique @db.VarChar(100)
-  /// Descripción del producto al momento de cachear, usada solo como índice de búsqueda por texto
-  Descripcion       String?           @db.VarChar(250)
-  /// URL pública en el bucket dedicado del caché (no el storage de ningún tenant)
-  ImageUrl          String            @db.VarChar(1000)
+/// Base de artículos común a todos los comercios, sin TenantId (SPEC-ART-001 D1). Se busca por
+/// código de barras o texto al crear un artículo, y se copia: nunca queda vinculada. La tabla
+/// conserva su nombre original, de cuando solo guardaba fotos.
+model ArticuloBase {
+  Id                BigInt                @id @default(autoincrement())
+  CodigoBarra       String                @unique @db.VarChar(100)
+  Descripcion       String?               @db.VarChar(250)
+  /// URL pública en el bucket dedicado (no el storage de ningún tenant); sin foto, null
+  ImageUrl          String?               @db.VarChar(1000)
   Fuente            ImagenCacheFuente
+  /// Origen: solo lo ve el superadmin (D6)
   CreadoPorTenantId BigInt?
   CreadoPorUserId   BigInt?
-  FechaCreacion     DateTime          @default(now())
-  ModificadoEn      DateTime          @updatedAt
+  FechaCreacion     DateTime              @default(now())
+  ModificadoEn      DateTime              @updatedAt
+  Marca             String?               @db.VarChar(250)
+  /// "118 g", "2,25 L": lo carga solo el superadmin (D5)
+  Contenido         String?               @db.VarChar(40)
+  CategoriaId       BigInt?
+  IvaPorcentaje     Decimal?              @db.Decimal(18, 2)
+  TipoVenta         TiposVenta?
+  UnidadMedida      String?               @db.VarChar(250)
+  Estado            EstadoArticuloBase    @default(SIN_REVISAR)
+  RevisadoEn        DateTime?
+  RevisadoPorUserId BigInt?
+  Categoria         CategoriaMarketplace? @relation(fields: [CategoriaId], references: [Id], onDelete: SetNull)
 
   @@index([Descripcion])
+  @@index([Estado, FechaCreacion])
+  @@index([CategoriaId])
+  @@map("ImagenProductoCache")
+}
+
+/// Revisión del superadmin. Un OCULTO no aparece en las búsquedas ni vuelve a entrar solo (D4)
+enum EstadoArticuloBase {
+  SIN_REVISAR
+  REVISADO
+  OCULTO
 }
 
 /// Promociones por cantidad para un artículo específico.

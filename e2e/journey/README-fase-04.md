@@ -1,7 +1,7 @@
 # Fase 4 — Productos ✅ Completada
 
 **Spec:** `e2e/journey/03-productos.spec.ts`  
-**Estado:** ✅ 13/13 tests pasando  
+**Estado:** ✅ 15/15 tests pasando  
 **Tiempo de ejecución:** ~4 minutos (incluye limpieza de duplicados)
 
 ---
@@ -23,6 +23,8 @@
 | 4.11 | Eliminar "Producto Reset Test" → confirmación → desaparece de tabla        | ✅     |
 | 4.12 | `/productos/actualizar-precios` carga la interfaz de precios               | ✅     |
 | 4.13 | `/productos/promociones-combo` carga la tabla de promociones               | ✅     |
+| 4.14 | Copiar un artículo de la base común, confirmando el IVA (SPEC-ART-001)      | ✅     |
+| 4.15 | Uno que no está en la base se carga a mano como siempre                    | ✅     |
 
 ---
 
@@ -41,6 +43,7 @@
 | Dato         | Valor                                                            | Para fase       |
 | ------------ | ---------------------------------------------------------------- | --------------- |
 | Producto E2E | Descripción: "Producto E2E", Código: 7790001110003, Costo: $1500 | Fase 8 (Ventas) |
+| Entrada de la base común | "Galletitas Base E2E", 7790001119001. El artículo se desactiva; la entrada queda, y 4.14 funciona igual si ya existe | 4.14 |
 
 ---
 

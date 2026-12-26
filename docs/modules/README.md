@@ -10,7 +10,7 @@ Un documento por módulo, con la misma estructura: reglas de negocio, datos (Pri
 | 👥 Clientes | [clientes.md](clientes.md) | Clientes, DNI/CUIT, cuenta corriente, plazo de pago y deuda vencida | `/api/clientes`, `/api/CtaCteCliente` |
 | 🚚 Proveedores | [proveedores.md](proveedores.md) | Proveedores, CUIT, cuenta corriente | `/api/proveedores`, `/api/proveedores/cta-cte` |
 | 📦 Compras | [compras.md](compras.md) | Ingreso de mercadería, costos y precios | `/api/compras` |
-| 🏷️ Catálogo y stock | [productos.md](productos.md) | Artículos, combos, catálogos, stock por sucursal, fotos (las compartidas por código de barras: [productos-cache-imagenes.md](productos-cache-imagenes.md)) | `/api/productos`, `/api/marcas`, `/api/rubros`, … |
+| 🏷️ Catálogo y stock | [productos.md](productos.md) | Artículos, combos, catálogos, stock por sucursal, fotos y [base común de artículos](base-comun-articulos.md) | `/api/productos`, `/api/marcas`, `/api/rubros`, … |
 | 🏢 Sucursales | [sucursales.md](sucursales.md) | Sucursal activa, asignación, punto de venta, transferencias de stock | `/api/sucursales` |
 | 👔 Empleados, roles y auditoría | [empleados-roles.md](empleados-roles.md) | Alta con contraseña o invitación, dueño, roles, bitácora | `/api/empleados`, `/api/roles`, `/api/auditoria-empleados` |
 | 🛡️ Permisos | [permisos.md](permisos.md) | `modulo:page/get/set`, verificación en API y en pantalla | `getAuthContext` |

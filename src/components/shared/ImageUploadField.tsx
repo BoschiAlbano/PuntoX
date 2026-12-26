@@ -39,10 +39,8 @@ export function ImageUploadField({
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) {
-      onChange(null, "");
-      return;
-    }
+    // Se cerró el selector sin elegir: queda la que estaba
+    if (!file) return;
     if (file.size > MAX_SIZE_BYTES) {
       alert(`El archivo es demasiado grande. Máximo ${MAX_SIZE_MB}MB`);
       return;

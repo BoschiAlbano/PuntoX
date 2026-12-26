@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
 
     // 1. Caché propio (compartido entre tenants), antes de ir a un tercero
     const cacheHit = await buscarCacheExacto(codigoBarra);
-    if (cacheHit) {
+    if (cacheHit?.ImageUrl) {
       const buffer = await descargarImagenComoBuffer(cacheHit.ImageUrl);
       if (buffer) {
         return NextResponse.json({

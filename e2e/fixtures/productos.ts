@@ -1,7 +1,7 @@
 /** Helpers del formulario de producto, compartidos entre fases. */
 import { expect, type Page } from "@playwright/test";
 
-async function fillAutocomplete(
+export async function fillAutocomplete(
   page: Page,
   placeholder: string,
   searchText: string,

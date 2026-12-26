@@ -1,5 +1,7 @@
 # Plan: Caché propio de imágenes de producto (compartido entre tenants)
 
+> **Reemplazado el 26/12/2026 por la [base común de artículos](base-comun-articulos.md) (SPEC-ART-001).** La tabla es la misma, con más datos. Ya no valen la escritura del superadmin al guardar un artículo (§3.1), la API `/api/admin/imagenes-cache` ni `guardarEnCacheSiCorresponde`. Queda como historia del diseño de las fotos.
+
 ## Estado: implementado (2026-08-04)
 
 Implementación completa según el plan de las secciones 4-6. Archivos clave:

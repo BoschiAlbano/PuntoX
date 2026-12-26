@@ -297,6 +297,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
     // alta/baja, cambio de rol y de acceso a sucursales, bloqueo por intentos fallidos).
     // PROV-011 T06: `categoriasLocks.ts` toma `catmkt:categorias` y `catmkt:tenant:<id>` (G→T).
     // SPEC-STOCK-001 (PD5): desactivar una sucursal toma `transferencias:` exclusivo (no es de caja).
+    // SPEC-ART-001 T5: el alta de un artículo con marca, rubro o unidad nuevos toma `catalogos:<tenant>`
+    // como primer lock de su transacción, y no toma ningún otro advisory.
     expect(llamadores).toEqual([
       "app/api/admin/tenants/[id]/usuarios/route.ts",
       "app/api/empleados/route.ts",
@@ -306,6 +308,7 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
       "lib/auth/intentosFallidos.ts",
       "lib/caja/configuracionModalidad.ts",
       "lib/caja/sesionCaja.ts",
+      "lib/catalogos/descripcionRepetida.ts",
       "lib/marketplace/categoriasLocks.ts",
       "lib/services/contadores.ts",
       "lib/stock/transferencias.ts",

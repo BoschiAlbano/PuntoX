@@ -178,6 +178,8 @@ export const LIMITES_API = {
   emailsComercio: { nombre: "api:emails:comercio", limite: 20, ventanaSeg: 60 * 60 },
   /** Búsqueda de fotos en OpenFoodFacts por usuario: 30 por minuto. */
   fotosUsuario: { nombre: "api:fotos:usuario", limite: 30, ventanaSeg: 60 },
+  /** Buscar en la base común de artículos (SPEC-ART-001, PD12) por usuario: 60 por minuto. */
+  articulosBaseUsuario: { nombre: "api:articulos-base:usuario", limite: 60, ventanaSeg: 60 },
   /** Llamadas a ARCA (reprocesar una factura, verificar conexión) por comercio: 30 por minuto. */
   arcaComercio: { nombre: "api:arca:comercio", limite: 30, ventanaSeg: 60 },
   /** Reprocesar facturas en lote por comercio: 5 cada 5 minutos. */

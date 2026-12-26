@@ -1,6 +1,6 @@
 import { expect, Page } from "@playwright/test";
 import { test } from "../fixtures/auth";
-import { fillProductForm } from "../fixtures/productos";
+import { fillAutocomplete, fillProductForm } from "../fixtures/productos";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FASE 4 — Gestion de Productos (Articulos)
@@ -357,4 +357,91 @@ test.describe.serial("Fase 4 — Productos", () => {
       ).toBeVisible({ timeout: 10000 });
     });
   }); // Submódulos
+
+  // ── SPEC-ART-001: copiar de la base común ──────────────────────────────────
+  // Repetible: la entrada de la base queda de una corrida a otra; los artículos se desactivan.
+  test.describe("Base común de artículos", () => {
+    const COMPARTIDO = { nombre: "Galletitas Base E2E", codigo: "7790001119001" };
+    // Empieza con 2 (uso interno): nunca entra a la base
+    const INTERNO = { nombre: "Producto Interno E2E", codigo: "2000001119004" };
+
+    /** Lo que hace un lector: escribe el código y termina con Enter. */
+    async function escanear(page: Page, codigo: string) {
+      const campo = page.getByPlaceholder("Ej: 7790001234567");
+      await campo.fill(codigo);
+      await campo.press("Enter");
+    }
+
+    async function guardar(page: Page) {
+      await page.getByRole("button", { name: "Guardar" }).click();
+      await expect(
+        page.getByText(/Producto creado correctamente/i).first(),
+      ).toBeVisible({ timeout: 15000 });
+    }
+
+    test("4.14 un artículo cargado a mano se puede copiar después, confirmando el IVA", async ({
+      e2ePage: page,
+    }) => {
+      test.setTimeout(180_000);
+      await limpiarProductos(page, COMPARTIDO.nombre);
+
+      await page.goto("/productos/new");
+      await page.waitForLoadState("networkidle");
+      await fillProductForm(page, {
+        descripcion: COMPARTIDO.nombre,
+        codigoBarras: COMPARTIDO.codigo,
+        precioCosto: "700",
+      });
+      await guardar(page);
+
+      // Mientras está activo, no se copia: se ofrece abrirlo
+      await page.goto("/productos/new");
+      await page.waitForLoadState("networkidle");
+      await escanear(page, COMPARTIDO.codigo);
+      await expect(page.getByText("Ya tenés este artículo")).toBeVisible({ timeout: 15000 });
+      await expect(page.getByPlaceholder("Nombre del producto")).toHaveValue("");
+
+      await limpiarProductos(page, COMPARTIDO.nombre);
+      await page.goto("/productos/new");
+      await page.waitForLoadState("networkidle");
+      await escanear(page, COMPARTIDO.codigo);
+      await expect(page.getByPlaceholder("Nombre del producto")).toHaveValue(COMPARTIDO.nombre, {
+        timeout: 15000,
+      });
+      await expect(page.getByPlaceholder("Seleccione una marca")).toHaveValue("Marca E2E");
+
+      // La base no sabe el rubro (el de prueba no tiene categoría) ni, nunca, el costo
+      const costo = page.locator('input[placeholder="0,00"]').first();
+      await expect(costo).toHaveValue("0");
+      await expect(costo).toBeFocused();
+      await fillAutocomplete(page, "Seleccione un rubro", "Rubro E2E");
+
+      const botonGuardar = page.getByRole("button", { name: "Guardar" });
+      await expect(botonGuardar).toBeDisabled();
+      await page.getByRole("button", { name: "Confirmar IVA" }).click();
+      await expect(botonGuardar).toBeEnabled();
+      await guardar(page);
+      expect(await limpiarProductos(page, COMPARTIDO.nombre)).toBe(1);
+    });
+
+    test("4.15 uno que no está en la base se carga a mano como siempre", async ({
+      e2ePage: page,
+    }) => {
+      test.setTimeout(120_000);
+      await limpiarProductos(page, INTERNO.nombre);
+      await page.goto("/productos/new");
+      await page.waitForLoadState("networkidle");
+      await escanear(page, INTERNO.codigo);
+      await expect(page.getByText(/Todavía no está en la base común/)).toBeVisible({
+        timeout: 15000,
+      });
+      await fillProductForm(page, {
+        descripcion: INTERNO.nombre,
+        codigoBarras: INTERNO.codigo,
+        precioCosto: "300",
+      });
+      await guardar(page);
+      expect(await limpiarProductos(page, INTERNO.nombre)).toBe(1);
+    });
+  }); // Base común de artículos
 }); // Fase 4 — Productos

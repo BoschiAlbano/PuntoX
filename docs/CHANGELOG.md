@@ -6,6 +6,24 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 26/12/2026 — Base común de artículos, etapa 1 (SPEC-ART-001)
+
+Spec [SPEC-ART-001](../Specs/base-comun-articulos/spec.md); [módulo](modules/base-comun-articulos.md).
+- **Nuevo artículo:** se busca por nombre, marca o código, o se escanea, y se copian los datos que ya cargó otro comercio, con la foto. El costo, el precio y el stock los pone cada uno.
+  - Si nadie revisó el artículo, hay que confirmar el IVA antes de guardar.
+  - Si ya lo tenés, ofrece abrirlo. Si ya habías escrito datos, pregunta antes de reemplazarlos.
+  - La marca, el rubro o la unidad que falten se crean recién al guardar.
+- **Aporte automático:** al guardar un artículo con código de fábrica, sus datos no comerciales completan la base. Nunca precio, costo, stock ni proveedor, ni quién lo cargó.
+- **Superadmin › Base de artículos** reemplaza a "Imágenes (Caché)": revisar, corregir, aprobar, ocultar y agregar, de a uno o en grupo.
+- **Base de prueba:** migración `20261226180000_base_comun_articulos` aplicada el 26/12/2026.
+
+## 26/12/2026 — Corrección: las fotos no se guardaban en Vercel
+
+- **Causa:** `sharp` 0.35.3, instalada el 05/08/2026 para convertir las fotos a WebP. Next 16 no incluye sus archivos de Linux al publicar, y la conversión fallaba siempre, aunque en la PC funcionara. Reproducido en Linux; se vuelve a la 0.34.5, la misma que usa Next. Alcanza también a logos, empleados y perfil.
+- **Aviso:** si la foto de un artículo no se puede guardar, el artículo se guarda igual y la pantalla lo dice. Antes mostraba solo "Éxito".
+- **Edición de artículos y combos:** la foto se sube antes de la transacción; un guardado que falla ya no borra la foto elegida ni los cambios; volver a la ventana no los pisa, y la X quita la foto guardada.
+- Un test falla si se instala una versión de `sharp` que Next no sabe empaquetar.
+
 ## 25/12/2026 — Marketplace: menú propio e insignia de verificado (SPEC-PROV-011 1.4.0)
 
 - El menú de la tienda tiene la sección `Marketplace`; sus ítems salieron de Artículos.
