@@ -2,7 +2,7 @@
 
 Spec [SPEC-PROV-011](../../Specs/portal-proveedores/directorio-verificacion/spec.md) · [plan](../../Specs/portal-proveedores/directorio-verificacion/plan.md) · [tareas](../../Specs/portal-proveedores/directorio-verificacion/task.md).
 
-> **Estado (26/12/2026):** implementado y validado en un entorno local aislado. La migración `20261223120000_directorio_verificacion` **no está aplicada en la base compartida**: sin ella, este módulo no funciona contra esa base. Procedimiento en [tareas](../../Specs/portal-proveedores/directorio-verificacion/task.md#cierre-26122026).
+> **Estado (26/12/2026):** implementado y en `master`; validado en un entorno local aislado y con los E2E contra la base de prueba, donde la migración `20261223120000_directorio_verificacion` ya está aplicada. Procedimiento para otra base en [tareas](../../Specs/portal-proveedores/directorio-verificacion/task.md#cierre-26122026).
 
 ## 1. Reglas de negocio
 

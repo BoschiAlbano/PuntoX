@@ -2,7 +2,7 @@
 
 Fase 3 SDD. Spec: [spec.md](spec.md) v1.4.1 · Plan técnico: [plan.md](plan.md) v4 (aprobado con condiciones por Agustín el 22/12/2026; F1 a F6, A1 a A5, R1 a R3).
 
-**Estado:** 🟢 **Implementada y validada en local (26/12/2026).** Despliegue pendiente: la migración en la base compartida (Albano). Resultados en [Cierre](#cierre-26122026).
+**Estado:** 🟢 **Implementada y validada en local (26/12/2026).** Migración aplicada en la base de prueba y E2E contra ella el 26/12/2026. Resultados en [Cierre](#cierre-26122026).
 **Base:** `Varela-features-v1` con `origin/master` en `748b851`.
 **Migración:** una (T01, solo se **redacta**). Se aplica (T19) únicamente en una base propia, aislada y verificada, con autorización de Albano. Nunca un reset.
 **Concurrencia:** `categorias.concurrent.test.ts` se escribe en T06 con su variable de activación (`CATMKT_DB_TESTS=1`, se saltea sola) y se corre en T19.
@@ -80,7 +80,7 @@ Fase 3 SDD. Spec: [spec.md](spec.md) v1.4.1 · Plan técnico: [plan.md](plan.md)
 | PROV-011-T17 | Pantallas de la tienda: pestañas, explorar y página del proveedor | T12 | — · ✅ 23/12/2026 |
 | PROV-011-T18 | Pantallas de la tienda: catálogo general e inicio | T13 | — · ✅ 23/12/2026 |
 | PROV-011-T22 | Baja de productos y transferencias en camino (spec 1.2.0) | T07B | ✅ 24/12/2026 (local) |
-| PROV-011-T19 | Migración en base propia y concurrencia | T01 a T13 | ✅ 24/12/2026 (local); base compartida pendiente |
+| PROV-011-T19 | Migración en base propia y concurrencia | T01 a T13 | ✅ 24/12/2026 (local) y 26/12/2026 (base de prueba) |
 | PROV-011-T20 | E2E: fase 14 y suite completa | T14 a T19 | ✅ 24/12/2026 (local), con la salvedad del 8.35 |
 | PROV-011-T21 | Documentación y cierre | T20 | — |
 
@@ -417,7 +417,7 @@ Entorno local aislado (PostgreSQL y Supabase Auth en Docker, datos sintéticos),
 
 **Otras corridas, también reales:** en `next dev` hubo una con 3 fallos porque el servidor dejó de reconocer rutas existentes (404 en `vincular/[token]`, `tenants/[id]/verificacion` y el PDF público; poca memoria libre). Contra el build de producción: 270 pasaron, 2 fallaron (8.33 necesita la balanza simulada, que no existe en producción; 7.31 escribió antes de que la pantalla respondiera), 1 salteado y 3 no corrieron. La suite se ejecuta en `next dev`.
 
-**Despliegue pendiente (no forma parte de la validación local):** la migración en la base compartida.
+**Base de prueba (26/12/2026):** migración aplicada con `migrate deploy` (sin perfiles con `DiasEntregaFueraZona = 0`). Resultados de los E2E en [TESTING.md](../../../docs/TESTING.md).
 
 ### Riesgos residuales y hallazgos ajenos a la spec
 
