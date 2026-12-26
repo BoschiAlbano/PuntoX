@@ -26,6 +26,11 @@ código de barra (`imagenProductoCache.ts`, ver
 Usa [`sharp`](https://sharp.pixelplumbing.com/) (dependencia nueva agregada con
 `pnpm add sharp` — **este proyecto usa `pnpm`, no `npm`**, tiene `pnpm-lock.yaml`).
 
+> **No subir `sharp` a la 0.35 o posterior sin probarlo en Linux** (26/12/2026). Next 16 empaqueta
+> sus archivos de Linux solo si existe `sharp/lib/index.js`, que la 0.35 mudó a `dist/`: en Windows
+> funciona y en Vercel falla con `libvips-cpp.so: cannot open shared object file`. Lo controla
+> `src/lib/productos/fotoArticulo.test.ts`.
+
 ```ts
 export async function optimizeImageToWebp(
   input: Buffer,

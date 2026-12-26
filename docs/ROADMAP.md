@@ -121,7 +121,8 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 - [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [x] ~~**SPEC-FISC-004 — Gestión general de comprobantes**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [x] ~~**SPEC-FISC-005 — Políticas de autorización fiscal**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
-- [ ] **SPEC-ART-001 — Base común de artículos:** [spec](../Specs/base-comun-articulos/spec.md) aprobada por Albano el 24/12/2026. Buscar y copiar artículos que ya cargó otro comercio. Plan y tareas, cuando la spec 14 del Portal (categorías comunes) esté en master. Pendiente aparte:
+- [ ] **Confirmar en Vercel que las fotos se guardan**, después de publicar la corrección del 26/12/2026 ([CHANGELOG](CHANGELOG.md)): crear y editar un artículo con foto. También logo, empleados y perfil, que usan la misma conversión.
+- [ ] **SPEC-ART-001 — Base común de artículos:** [spec](../Specs/base-comun-articulos/spec.md) aprobada por Albano el 24/12/2026. Buscar y copiar artículos que ya cargó otro comercio. [Plan](../Specs/base-comun-articulos/plan.md) y [tareas](../Specs/base-comun-articulos/task.md) de la etapa 1 aprobados el 26/12/2026, en implementación. La carga inicial la hace el superadmin desde su panel. Pendiente aparte:
   - revisar la licencia de Open Food Facts, también por las fotos que ya se guardan desde ahí;
   - avisar en los términos de uso que los datos no comerciales de los artículos se comparten.
 - [ ] **Consultas al contador de SPEC-FISC-005** ([spec](../Specs/politicas-autorizacion-fiscal/spec.md)). Hasta tener respuesta, V1 a V3 siguen en automático:

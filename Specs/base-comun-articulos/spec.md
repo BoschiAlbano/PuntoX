@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-ART-001` *(núcleo compartido)* |
-| **Versión** | `1.0.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 24/12/2026. El plan y las tareas se escriben cuando la spec 14 esté en master |
-| **Fecha de actualización** | 2026-12-24 |
+| **Versión** | `1.1.0` |
+| **Estado** | ✅ **APROBADA** por Albano el 24/12/2026. [Plan](plan.md) y [tareas](task.md) de la etapa 1 aprobados el 26/12/2026 |
+| **Fecha de actualización** | 2026-12-26 |
 | **Módulos relacionados** | Artículos (alta y edición), Superadmin (hoy "Caché de imágenes"), Marketplace (categorías comunes) |
 | **Depende de** | [SPEC-PROV-011](../portal-proveedores/directorio-verificacion/spec.md) (spec 14), por la lista común `CategoriaMarketplace` (su D8) |
 | **Habilita** | — |
@@ -16,6 +16,7 @@
 |---|---|---|
 | 0.1.0 | 2026-12-24 | Borrador a partir de una idea de Albano: relevamiento, decisiones D1 a D14 y preguntas Q1 a Q5. Albano ya definió que lo que carga un comercio aparece enseguida como "Sin revisar" (D3). |
 | 1.0.0 | 2026-12-24 | Spec aprobada por Albano: D1 a D14 confirmadas y Q1 a Q5 resueltas con la propuesta (aportan todos los comercios; avisar errores, más adelante; no se crean artículos sin precio; sin datos de Open Food Facts por ahora; primero la etapa 1). |
+| 1.1.0 | 2026-12-26 | Albano aprobó el plan y las tareas de la etapa 1. Se pasan a la spec: más códigos excluidos (D7, PD2), quién carga el contenido (D5, PD3), el superadmin aporta como cualquiera desde un comercio (D8, PD7), marca, rubro y unidad nuevos se crean junto con el artículo (D9, PD8), rubro sugerido por relación (D10, PD9) y requisitos para aprobar (D4, PD15). La carga inicial la hace el superadmin desde su panel. |
 
 ---
 
@@ -90,13 +91,13 @@ Relevado el 24/12/2026:
 | D1 | Una sola base | Se **amplía la tabla de fotos**; no se crea otra. Lo que ya está pasa a ser el contenido inicial. En el código pasa a llamarse `ArticuloBase`; en la base de datos conserva su nombre, para no mover datos. | ✅ Confirmada (24/12/2026) |
 | D2 | Se copia, no se vincula | El artículo creado es del comercio, que puede cambiar todo. Corregir la base **no** cambia artículos ya creados. Es lo mismo que hoy con la foto. | ✅ Confirmada (24/12/2026) |
 | D3 | Cuándo aparece | Lo que carga un comercio aparece **enseguida**, marcado **"Sin revisar"**. | ✅ Albano (24/12/2026) |
-| D4 | Estados | `SIN_REVISAR`, `REVISADO` y `OCULTO`. Un oculto no aparece en las búsquedas y su código no vuelve a entrar solo. Lo cargado hasta hoy queda `SIN_REVISAR`. | ✅ Confirmada (24/12/2026) |
-| D5 | Qué se comparte | Lista cerrada: código de barras, descripción, marca, contenido, categoría, IVA, tipo de venta, unidad de medida y foto. | ✅ Confirmada (24/12/2026) |
+| D4 | Estados | `SIN_REVISAR`, `REVISADO` y `OCULTO`. Un oculto no aparece en las búsquedas y su código no vuelve a entrar solo. Lo cargado hasta hoy queda `SIN_REVISAR`. Para aprobar hacen falta descripción, IVA y tipo de venta. | ✅ Confirmada (24/12/2026) |
+| D5 | Qué se comparte | Lista cerrada: código de barras, descripción, marca, contenido, categoría, IVA, tipo de venta, unidad de medida y foto. El contenido ("118 g") lo carga solo el superadmin, porque el artículo del comercio no tiene ese campo. | ✅ Confirmada (24/12/2026) |
 | D6 | Qué no se comparte nunca | Precios, costos, stock, proveedor, ubicación, código interno, `Detalle` (texto libre) y **qué comercio lo cargó**. El origen lo ve solo el superadmin, para detectar cargas malas. | ✅ Confirmada (24/12/2026) |
-| D7 | Qué códigos entran | Solo los de 8, 12, 13 o 14 dígitos con dígito verificador correcto. Quedan afuera los generados por PuntoX y los de uso interno, como los de balanza (20 a 29). Un código de 12 dígitos y el mismo con un 0 adelante son el mismo artículo. | ✅ Confirmada (24/12/2026) |
-| D8 | Quién escribe | El primer comercio crea la entrada. Los siguientes solo **completan lo que está vacío** mientras siga "Sin revisar"; nunca pisan un dato. Una entrada revisada la cambia solo el superadmin. | ✅ Confirmada (24/12/2026) |
-| D9 | Marca y unidad | Viajan como texto. Al copiar, se busca en el comercio una con el mismo nombre, sin distinguir mayúsculas, acentos ni espacios. Si no existe, se propone crearla y **se crea recién al guardar**. | ✅ Confirmada (24/12/2026) |
-| D10 | Rubro | El nombre del rubro de un comercio **no se comparte**: es suyo. Se comparte la **categoría común** de la spec 14. Al copiar, se propone el rubro del comercio con el mismo nombre que la categoría; si no hay, se ofrece crearlo o elegir otro. | ✅ Confirmada (24/12/2026) |
+| D7 | Qué códigos entran | Solo los de 8, 12, 13 o 14 dígitos con dígito verificador correcto. Quedan afuera los generados por PuntoX y los de uso interno: los de balanza (20 a 29), 02 y 04, y los de 8 dígitos que empiezan con 0 o 2. También los de 12 dígitos que empiezan con 100, el formato que genera PuntoX, aunque no estén marcados. Un código de 12 dígitos y el mismo con un 0 adelante son el mismo artículo. | ✅ Confirmada (24/12/2026) |
+| D8 | Quién escribe | El primer comercio crea la entrada. Los siguientes solo **completan lo que está vacío** mientras siga "Sin revisar"; nunca pisan un dato. Una entrada revisada la cambia solo el superadmin, desde su panel: si guarda un artículo desde un comercio, aporta como cualquiera. | ✅ Confirmada (24/12/2026) |
+| D9 | Marca y unidad | Viajan como texto. Al copiar, se busca en el comercio una con el mismo nombre, sin distinguir mayúsculas, acentos ni espacios. Si no existe, se propone crearla y **se crea recién al guardar**, junto con el artículo: si el alta falla, no queda nada suelto. Si está desactivada, se avisa para reactivarla o elegir otra. Vale igual para el rubro. | ✅ Confirmada (24/12/2026) |
+| D10 | Rubro | El nombre del rubro de un comercio **no se comparte**: es suyo. Se comparte la **categoría común** de la spec 14. Al copiar, se propone el único rubro del comercio relacionado con esa categoría; si no hay uno solo, el que tiene el mismo nombre; si tampoco, se ofrece crearlo o elegir otro. | ✅ Confirmada (24/12/2026) |
 | D11 | De dónde sale la categoría | Del rubro del comercio, si está relacionado con una categoría o se llama igual. Si no, queda vacía y la completa el superadmin, de a una o en grupo. | ✅ Confirmada (24/12/2026) |
 | D12 | IVA | Viene sugerido. En una entrada **"Sin revisar"**, el comercio tiene que confirmarlo antes de guardar: un error termina en sus facturas. En una revisada, no hace falta. | ✅ Confirmada (24/12/2026) |
 | D13 | Que no moleste | Buscar en la base es una ayuda, nunca un paso obligatorio. Si no encuentra nada o falla, el alta sigue igual que hoy. El aporte se hace después de guardar y **nunca** puede hacer fallar el alta. | ✅ Confirmada (24/12/2026) |

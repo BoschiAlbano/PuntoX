@@ -6,6 +6,13 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 26/12/2026 — Corrección: las fotos no se guardaban en Vercel
+
+- **Causa:** `sharp` 0.35.3, instalada el 05/08/2026 para convertir las fotos a WebP. Next 16 no incluye sus archivos de Linux al publicar, y la conversión fallaba siempre, aunque en la PC funcionara. Reproducido en Linux; se vuelve a la 0.34.5, la misma que usa Next. Alcanza también a logos, empleados y perfil.
+- **Aviso:** si la foto de un artículo no se puede guardar, el artículo se guarda igual y la pantalla lo dice. Antes mostraba solo "Éxito".
+- **Edición de artículos y combos:** la foto se sube antes de la transacción; un guardado que falla ya no borra la foto elegida ni los cambios; volver a la ventana no los pisa, y la X quita la foto guardada.
+- Un test falla si se instala una versión de `sharp` que Next no sabe empaquetar.
+
 ## 25/12/2026 — Marketplace: menú propio e insignia de verificado (SPEC-PROV-011 1.4.0)
 
 - El menú de la tienda tiene la sección `Marketplace`; sus ítems salieron de Artículos.

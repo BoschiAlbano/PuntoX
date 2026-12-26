@@ -39,6 +39,7 @@ import * as verificarLote from "./facturacion/lotes/verificar/route";
 import * as onboarding from "./onboarding/complete/route";
 import * as plataformasPago from "./plataformas-pago/route";
 import * as tarjetas from "./tarjetas/route";
+import * as articulosBase from "./articulos-base/route";
 import * as tenant from "./tenant/route";
 import * as roles from "./roles/route";
 import * as empleados from "./empleados/route";
@@ -193,6 +194,7 @@ const casos: [string, Handler, string, string][] = [
     SET_PERMISSIONS.COMPROBANTES,
   ],
   ["POST completar onboarding", onboarding.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
+  ["GET base común de artículos", articulosBase.GET, "GET", SET_PERMISSIONS.PRODUCTOS],
   ["PUT nombre del comercio", tenant.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
   // CAJA-001 T04: el cambio de permisos y la baja de un rol toman el lock auth-rol
   ["PATCH rol (cambio de permisos)", roles.PATCH, "PATCH", SET_PERMISSIONS.EMPLEADOS],

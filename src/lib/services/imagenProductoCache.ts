@@ -1,5 +1,6 @@
 import prisma from "@/DB/prisma";
 import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { variantesCodigo } from "@/lib/articulosBase/codigo";
 import { ImagenCacheFuente } from "../../../prisma/generated/prisma";
 
 export const CACHE_BUCKET = "articulos-cache";
@@ -9,24 +10,34 @@ function sanitizeCodigoBarra(codigoBarra: string): string {
 }
 
 /** Extrae el path dentro del bucket a partir de una URL pública de Supabase Storage */
-function extractStoragePath(url: string): string | null {
+function extractStoragePath(url: string | null): string | null {
+  if (!url) return null;
   const marker = `/${CACHE_BUCKET}/`;
   const idx = url.indexOf(marker);
   if (idx === -1) return null;
   return url.slice(idx + marker.length);
 }
 
+/** Solo entradas con foto y no ocultas (SPEC-ART-001 §5.2). */
+const CON_FOTO_VISIBLE = {
+  ImageUrl: { not: null },
+  Estado: { not: "OCULTO" },
+} as const;
+
+/** Busca el código en todas sus formas (12, 13 o 14 dígitos), con preferencia por la única. */
 export async function buscarCacheExacto(codigoBarra: string) {
-  if (!codigoBarra) return null;
-  return prisma.imagenProductoCache.findUnique({
-    where: { CodigoBarra: codigoBarra },
+  const formas = variantesCodigo(codigoBarra);
+  if (formas.length === 0) return null;
+  const entradas = await prisma.articuloBase.findMany({
+    where: { CodigoBarra: { in: formas }, ...CON_FOTO_VISIBLE },
   });
+  return entradas.find((e) => e.CodigoBarra === formas[0]) ?? entradas[0] ?? null;
 }
 
 export async function buscarCacheTexto(texto: string, limit = 4) {
   if (!texto) return [];
-  return prisma.imagenProductoCache.findMany({
-    where: { Descripcion: { contains: texto, mode: "insensitive" } },
+  return prisma.articuloBase.findMany({
+    where: { Descripcion: { contains: texto, mode: "insensitive" }, ...CON_FOTO_VISIBLE },
     take: limit,
     orderBy: { FechaCreacion: "desc" },
   });
@@ -62,7 +73,8 @@ interface GuardarEnCacheParams {
 }
 
 /**
- * Puebla el caché compartido de imágenes, respetando las reglas de negocio:
+ * Hoy solo la usa el panel del superadmin para reemplazar una foto; los comercios aportan con
+ * `src/lib/articulosBase/aporte.ts` (SPEC-ART-001). Reglas:
  * - Nunca escribe si el código de barra es autogenerado (no es único entre tenants).
  * - Si no es SUPERADMIN, es write-once: no pisa una entrada que ya existe
  *   (best-effort, no atómico entre requests concurrentes de dos tenants distintos).
@@ -86,7 +98,7 @@ export async function guardarEnCacheSiCorresponde(
   if (!codigoBarra || !imageBuffer || imageBuffer.length === 0) return;
 
   try {
-    const existente = await prisma.imagenProductoCache.findUnique({
+    const existente = await prisma.articuloBase.findUnique({
       where: { CodigoBarra: codigoBarra },
     });
 
@@ -108,7 +120,7 @@ export async function guardarEnCacheSiCorresponde(
 
     const { data } = supabase.storage.from(CACHE_BUCKET).getPublicUrl(fileName);
 
-    await prisma.imagenProductoCache.upsert({
+    await prisma.articuloBase.upsert({
       where: { CodigoBarra: codigoBarra },
       create: {
         CodigoBarra: codigoBarra,
@@ -138,7 +150,7 @@ export async function guardarEnCacheSiCorresponde(
 }
 
 export async function eliminarDeCache(id: bigint): Promise<void> {
-  const entry = await prisma.imagenProductoCache.findUnique({ where: { Id: id } });
+  const entry = await prisma.articuloBase.findUnique({ where: { Id: id } });
   if (!entry) return;
 
   const supabase = getSupabaseServiceClient();
@@ -146,5 +158,5 @@ export async function eliminarDeCache(id: bigint): Promise<void> {
   if (path) {
     await supabase.storage.from(CACHE_BUCKET).remove([path]);
   }
-  await prisma.imagenProductoCache.delete({ where: { Id: id } });
+  await prisma.articuloBase.delete({ where: { Id: id } });
 }

@@ -32,8 +32,8 @@ export async function GET(req: NextRequest) {
       : {};
 
     const [total, entradas] = await Promise.all([
-      prisma.imagenProductoCache.count({ where }),
-      prisma.imagenProductoCache.findMany({
+      prisma.articuloBase.count({ where }),
+      prisma.articuloBase.findMany({
         where,
         skip: pagination.skip,
         take: pagination.limit,

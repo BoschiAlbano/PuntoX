@@ -6,6 +6,7 @@ import { ArrowLeft, AlertTriangle } from "lucide-react";
 import ProductoForm from "@/components/productos/ProductoForm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Producto } from "@/lib/validations/producto.schema";
+import { avisarSiFaltoLaFoto } from "@/lib/productos/avisarFoto";
 import { handleError } from "@/lib/auth/errorHandler";
 import { useState } from "react";
 import { usePlanFeatures } from "@/hooks/usePlanFeatures";
@@ -31,7 +32,8 @@ export default function NuevoProductoPage() {
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (respuesta) => {
+      avisarSiFaltoLaFoto(respuesta);
       addToast({
         title: "Éxito",
         description:

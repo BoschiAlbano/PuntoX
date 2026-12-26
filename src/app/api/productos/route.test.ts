@@ -11,6 +11,7 @@ import { PermisoError } from "@/lib/requirePermiso";
 import { AppErrorClass, createError } from "@/lib/errors/types";
 import { bloquearArticulos, conLocksDeCategorias } from "@/lib/marketplace/categoriasLocks";
 import { darDeBajaArticulos, validarBajaArticulos } from "@/lib/productos/bajaArticulos";
+import { programarAporte } from "@/lib/articulosBase/aporte";
 import { MENSAJE_CAMBIO_EN_CURSO, RUTA_CATEGORIAS } from "@/lib/marketplace/categorias";
 // Los locks se prueban en categoriasLocks.test.ts: acá el wrapper se reemplaza por un mock
 vi.mock("@/lib/marketplace/categoriasLocks", () => ({
@@ -84,8 +85,10 @@ vi.mock("@/lib/utils/imageOptimizer", () => ({
     contentType: "image/webp",
   })),
 }));
-vi.mock("@/lib/services/imagenProductoCache", () => ({
-  guardarEnCacheSiCorresponde: vi.fn(async () => undefined),
+// El aporte a la base común se prueba en src/lib/articulosBase/aporte.test.ts; acá, cuándo se agenda
+vi.mock("@/lib/articulosBase/aporte", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/articulosBase/aporte")>()),
+  programarAporte: vi.fn(),
 }));
 vi.mock("@/lib/services/notificaciones", () => ({
   resolveStockNotifications: vi.fn(async () => undefined),
@@ -750,6 +753,24 @@ describe("PATCH /api/productos: foto vieja después de la transacción (R6, A24)
     const res = await patchFoto();
     expect(res.status).toBe(201);
     expect(storageMocks.remove).not.toHaveBeenCalled();
+    // Se guardó el resto, pero la respuesta lo dice
+    expect((await res.json()).avisoFoto).toMatch(/foto no se pudo guardar/);
+  });
+
+  it("la foto se sube antes de abrir la transacción, y si salió bien no hay aviso", async () => {
+    const res = await patchFoto();
+    expect(orden).toEqual(["upload", "transaction-ok", "remove"]);
+    expect(await res.json()).not.toHaveProperty("avisoFoto");
+  });
+
+  it("quitar la foto la vacía y borra el archivo", async () => {
+    const update = vi.fn().mockResolvedValue({ Id: 1 });
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
+      cb({ articulo: { update }, articuloStock: { upsert: vi.fn() } }),
+    );
+    expect((await patchFoto({ Foto: "" })).status).toBe(201);
+    expect(update.mock.calls[0][0].data).toEqual({ Foto: null });
+    expect(storageMocks.remove).toHaveBeenCalledExactlyOnceWith(["1/art-1.webp"]);
   });
 
   it("si el remove devuelve error, la respuesta sigue siendo OK", async () => {
@@ -1151,5 +1172,88 @@ describe("PATCH /api/productos: desactivar tiene el mismo control que el DELETE 
     expect(res.status).toBe(201);
     expect(validarBajaArticulos).not.toHaveBeenCalled();
     expect(articuloUpdate.mock.calls[0][0].data).toEqual({ Descripcion: "Nuevo" });
+  });
+});
+
+describe("aporte a la base común de artículos (SPEC-ART-001 T3)", () => {
+  const auth = { tenantId: 1, sucursalId: 3, usuarioId: 7, isSuperAdmin: false };
+  const pedido = (method: string, body: unknown) =>
+    new NextRequest("http://localhost:3000/api/productos", { method, body: JSON.stringify(body) });
+  const articulo = { Id: 1n, Codigo: 100, CodigoBarra: "111", EstaEliminado: false, Foto: null };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getAuthContext).mockResolvedValue(auth as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({ Plan: { Caracteristicas: null } } as any);
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue(null);
+    storageMocks.from.mockReturnValue(storageMocks);
+    storageMocks.upload.mockResolvedValue({ error: null });
+    storageMocks.getPublicUrl.mockReturnValue({ data: { publicUrl: "https://x/articulos/1/a.webp" } });
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
+      // Todavía sin confirmar: nada se comparte desde adentro de la transacción
+      const r = await cb({
+        $executeRaw: vi.fn(),
+        $executeRawUnsafe: vi.fn(),
+        articulo: { create: vi.fn().mockResolvedValue({ Id: 10n }), update: vi.fn().mockResolvedValue({ Id: 1 }) },
+        articuloStock: { upsert: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
+        precioLista: { deleteMany: vi.fn(), createMany: vi.fn() },
+      });
+      expect(programarAporte).not.toHaveBeenCalled();
+      return r;
+    });
+  });
+
+  it("el alta aporta después de confirmar, con la foto si se cargó una", async () => {
+    const res = await POST(pedido("POST", { ...productoValidoPost, Foto: "data:image/png;base64,AAAA" }));
+    expect(res.status).toBe(201);
+    expect(programarAporte).toHaveBeenCalledExactlyOnceWith({
+      tenantId: 1,
+      usuarioId: 7,
+      articuloId: 10n,
+      foto: Buffer.from("x"),
+    });
+  });
+
+  it("el alta sin foto también aporta", async () => {
+    await POST(pedido("POST", productoValidoPost));
+    expect(programarAporte).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ foto: null }));
+  });
+
+  it("si la foto falla, el alta se guarda sin ella y avisa", async () => {
+    storageMocks.upload.mockResolvedValue({ error: { message: "bucket caído" } });
+    const res = await POST(pedido("POST", { ...productoValidoPost, Foto: "data:image/png;base64,AAAA" }));
+    expect(res.status).toBe(201);
+    expect((await res.json()).avisoFoto).toMatch(/foto no se pudo guardar/);
+    expect(programarAporte).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ foto: null }));
+  });
+
+  it("un alta que falla no aporta, aunque la foto ya se haya subido", async () => {
+    vi.mocked(prisma.$transaction).mockRejectedValue(new Error("sin base"));
+    const res = await POST(pedido("POST", { ...productoValidoPost, Foto: "data:image/png;base64,AAAA" }));
+    expect(res.status).toBe(500);
+    expect(programarAporte).not.toHaveBeenCalled();
+  });
+
+  it("editar un dato compartido aporta; una foto nueva, también", async () => {
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue(articulo as any);
+    expect((await PATCH(pedido("PATCH", { Id: 1, Descripcion: "Oreo" }))).status).toBe(201);
+    expect(programarAporte).toHaveBeenLastCalledWith({ tenantId: 1, usuarioId: 7, articuloId: 1n, foto: null });
+
+    vi.mocked(programarAporte).mockClear();
+    await PATCH(pedido("PATCH", { Id: 1, Foto: "data:image/png;base64,AAAA" }));
+    expect(programarAporte).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ articuloId: 1n, foto: Buffer.from("x") }),
+    );
+  });
+
+  it.each([
+    ["solo el precio", { PrecioCosto: 5, PreciosLista: [{ ListaPrecioId: 1, PorcentajeGanancia: 1, PrecioFinal: 6 }] }],
+    ["solo el stock", { Stock: 5 }],
+    ["desactivar", { EstaEliminado: true, Descripcion: "Oreo" }],
+  ])("editar %s no aporta", async (_, cambios) => {
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue(articulo as any);
+    expect((await PATCH(pedido("PATCH", { Id: 1, ...cambios }))).status).toBe(201);
+    expect(programarAporte).not.toHaveBeenCalled();
   });
 });

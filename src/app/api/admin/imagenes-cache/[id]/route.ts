@@ -25,7 +25,7 @@ export async function PATCH(
     }
 
     const { id } = await params;
-    const entrada = await prisma.imagenProductoCache.findUnique({
+    const entrada = await prisma.articuloBase.findUnique({
       where: { Id: BigInt(id) },
     });
     if (!entrada) {
@@ -54,7 +54,7 @@ export async function PATCH(
       userId: BigInt(usuarioId),
     });
 
-    const actualizado = await prisma.imagenProductoCache.findUnique({
+    const actualizado = await prisma.articuloBase.findUnique({
       where: { Id: BigInt(id) },
     });
 

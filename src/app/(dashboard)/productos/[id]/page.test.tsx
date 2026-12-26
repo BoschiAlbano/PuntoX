@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({
   back: vi.fn(),
+  initialData: vi.fn(),
   addToast: vi.fn(),
   handleError: vi.fn(),
 }));
@@ -25,7 +26,8 @@ vi.mock("@heroui/react", async () => {
 vi.mock("@/lib/auth/errorHandler", () => ({ handleError: mocks.handleError }));
 // El formulario real es enorme: se simula que el usuario baja el stock de 10 a 5
 vi.mock("@/components/productos/ProductoForm", () => ({
-  default: ({ onSubmit }: any) => (
+  default: ({ onSubmit, initialData }: any) => (
+    mocks.initialData(initialData),
     <button type="button" onClick={() => onSubmit({ Stock: 5, StockAnterior: 10 })}>
       guardar-form
     </button>
@@ -144,5 +146,32 @@ describe("EditarProductoPage: D15 stock por debajo de lo reservado", () => {
     await waitFor(() => expect(mocks.back).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Confirmar" })).not.toBeInTheDocument();
     expect(cuerpos(fetchMock as any)[0]).not.toHaveProperty("confirmarBajoComprometido");
+  });
+});
+
+describe("EditarProductoPage: foto", () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.unstubAllGlobals());
+  const responder = (ok: boolean, cuerpo: unknown) =>
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok, json: async () => cuerpo }));
+
+  it("si el guardado falla, el formulario no se reinicia (recibe siempre el mismo objeto)", async () => {
+    responder(false, { error: "sin conexión" });
+    montar();
+    fireEvent.click(screen.getByText("guardar-form"));
+    await waitFor(() => expect(mocks.handleError).toHaveBeenCalled());
+    expect(mocks.initialData.mock.calls.length).toBeGreaterThan(1);
+    expect(new Set(mocks.initialData.mock.calls.map((c) => c[0])).size).toBe(1);
+  });
+
+  it("si se guardó sin la foto, lo avisa", async () => {
+    responder(true, { producto: { Id: 42 }, avisoFoto: "La foto no se pudo guardar." });
+    montar();
+    fireEvent.click(screen.getByText("guardar-form"));
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ color: "warning", description: "La foto no se pudo guardar." }),
+      ),
+    );
   });
 });

@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { Button, addToast } from "@heroui/react";
 import { ArrowLeft } from "lucide-react";
 import ProductoForm from "@/components/productos/ProductoForm";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Producto } from "@/lib/validations/producto.schema";
+import { avisarSiFaltoLaFoto } from "@/lib/productos/avisarFoto";
 import { handleError } from "@/lib/auth/errorHandler";
 import ConfirmarStockBajoModal, {
   leerStockBajoComprometido,
@@ -20,6 +21,8 @@ export default function EditarProductoPage() {
   const params = useParams();
   const id = params?.id as string;
   const queryClient = useQueryClient();
+  // Siempre el mismo objeto: uno nuevo en cada render reinicia el formulario y borra la foto elegida
+  const initialData = useMemo(() => ({ Id: Number(id) }) as Producto, [id]);
   // D15: el guardado que el servidor frenó por dejar el stock debajo de lo reservado
   const [pendiente, setPendiente] = useState<{
     data: DatosEdicion;
@@ -40,7 +43,8 @@ export default function EditarProductoPage() {
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (respuesta) => {
+      avisarSiFaltoLaFoto(respuesta);
       setPendiente(null);
       addToast({
         title: "Éxito",
@@ -81,7 +85,7 @@ export default function EditarProductoPage() {
 
       <div className="flex-1 w-full">
         <ProductoForm
-          initialData={{ Id: Number(id) } as any}
+          initialData={initialData}
           onSubmit={(data) => editMutation.mutate(data)}
           isSaving={editMutation.isPending}
           onCancel={() => router.back()}

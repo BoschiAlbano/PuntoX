@@ -52,13 +52,19 @@ export async function GET(req: NextRequest) {
 
     // 1. Caché propio primero (más rápido, sin depender de un tercero)
     const cacheHits = await buscarCacheTexto(q, MAX_RESULTS_CACHE);
-    const cacheResults: FotoCandidato[] = cacheHits.map((hit) => ({
-      code: hit.CodigoBarra,
-      productName: hit.Descripcion,
-      brands: null,
-      imageUrl: hit.ImageUrl,
-      fuente: "PUNTO_X",
-    }));
+    const cacheResults: FotoCandidato[] = cacheHits.flatMap((hit) =>
+      hit.ImageUrl
+        ? [
+            {
+              code: hit.CodigoBarra,
+              productName: hit.Descripcion,
+              brands: null,
+              imageUrl: hit.ImageUrl,
+              fuente: "PUNTO_X" as const,
+            },
+          ]
+        : [],
+    );
 
     const restantes = Math.max(0, MAX_RESULTS - cacheResults.length);
     let offResults: FotoCandidato[] = [];

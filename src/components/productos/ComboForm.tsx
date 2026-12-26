@@ -335,6 +335,8 @@ export default function ComboForm({
     },
     enabled: !!initialData?.Id,
     refetchOnMount: "always",
+    // Volver a la ventana no tiene que pisar lo que se está editando
+    refetchOnWindowFocus: false,
   });
 
   const pathname = usePathname();
@@ -1141,6 +1143,8 @@ export default function ComboForm({
                   existingImageUrl={formData.Foto || null}
                   previewUrl={fotoPreview}
                   onChange={(file, base64) => {
+                    // Quitar: primero la recién elegida; si no hay, la que tenía guardada
+                    if (!file && !fotoPreview) setFormData((prev) => ({ ...prev, Foto: "" }));
                     setFotoFile(file);
                     setFotoPreview(base64);
                   }}

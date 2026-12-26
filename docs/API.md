@@ -197,12 +197,13 @@ Sólo `GET`, de lectura: no toman locks, no escriben y no operan (la supervisió
 
 | Ruta | Métodos | Acceso | Para qué |
 |---|---|---|---|
-| `/api/productos` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | CRUD de artículos y combos (filtros, bajo stock). PATCH con `StockAnterior` aplica la diferencia de stock. **Lo reservado** ([SPEC-PROV-005](../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md)): el GET suma `CantidadReservada` de la sucursal (0 en un combo); si el PATCH baja el stock de la sucursal por debajo de lo reservado, responde **400 `STOCK_BAJO_COMPROMETIDO`** ("Hay N reservadas para pedidos: el stock quedaría por debajo", `details.reservado`) sin escribir nada, salvo que llegue `confirmarBajoComprometido: true` (D15; los pedidos conservan su reserva). Sin reservas, igual que antes |
+| `/api/productos` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | CRUD de artículos y combos (filtros, bajo stock). PATCH con `StockAnterior` aplica la diferencia de stock. **Lo reservado** ([SPEC-PROV-005](../Specs/portal-proveedores/pedidos-b2b-reserva/spec.md)): el GET suma `CantidadReservada` de la sucursal (0 en un combo); si el PATCH baja el stock de la sucursal por debajo de lo reservado, responde **400 `STOCK_BAJO_COMPROMETIDO`** ("Hay N reservadas para pedidos: el stock quedaría por debajo", `details.reservado`) sin escribir nada, salvo que llegue `confirmarBajoComprometido: true` (D15; los pedidos conservan su reserva). Sin reservas, igual que antes. Si la foto no se pudo guardar, POST y PATCH guardan el resto y suman `avisoFoto` |
 | `/api/productos/[id]` | GET | `productos:get` | Un artículo con stock y precios |
 | `/api/productos/con-precios` | GET | `productos:get` | Artículos con sus precios por lista |
 | `/api/productos/ultimo-codigo` | GET | `productos:get` | Próximo código interno libre |
-| `/api/productos/buscar-foto` | GET | `productos:get` | Foto por código de barras (cache propio u OpenFoodFacts) |
-| `/api/productos/buscar-foto-texto` | GET | `productos:get` | Foto por descripción (OpenFoodFacts) |
+| `/api/articulos-base` | GET | `productos:set` | Base común de artículos ([SPEC-ART-001](../Specs/base-comun-articulos/spec.md)): `?codigoBarra=` exacto o `?q=` desde 3 letras, hasta 20. Devuelve solo datos no comerciales, si está revisado y `ArticuloPropio` si el comercio ya tiene ese código. 60 búsquedas por minuto por usuario |
+| `/api/productos/buscar-foto` | GET | `productos:get` | Foto por código de barras (base común, sin las ocultas, u OpenFoodFacts) |
+| `/api/productos/buscar-foto-texto` | GET | `productos:get` | Foto por descripción (base común, sin las ocultas, y OpenFoodFacts) |
 | `/api/precios/actualizar-masivo` | PATCH | `productos:set` | Actualización masiva de costos o del % de ganancia de las listas (sin costo, el artículo se omite) |
 | `/api/listas-precios` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Listas de precios |
 | `/api/marcas` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Marcas (sin nombres repetidos) |

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Producto } from "@/lib/validations/producto.schema";
+import { avisarSiFaltoLaFoto } from "@/lib/productos/avisarFoto";
 import { handleError } from "@/lib/auth/errorHandler";
 import { useState } from "react";
 import { Button, addToast } from "@heroui/react";
@@ -31,7 +32,8 @@ export default function NuevoComboPage() {
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (respuesta) => {
+      avisarSiFaltoLaFoto(respuesta);
       addToast({
         title: "Éxito",
         description: "Combo creado correctamente. Puedes cargar el siguiente.",
