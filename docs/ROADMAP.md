@@ -122,9 +122,14 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 - [x] ~~**SPEC-FISC-004 — Gestión general de comprobantes**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [x] ~~**SPEC-FISC-005 — Políticas de autorización fiscal**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [ ] **Confirmar en Vercel que las fotos se guardan**, después de publicar la corrección del 26/12/2026 ([CHANGELOG](CHANGELOG.md)): crear y editar un artículo con foto. También logo, empleados y perfil, que usan la misma conversión.
-- [ ] **SPEC-ART-001 — Base común de artículos:** [spec](../Specs/base-comun-articulos/spec.md) aprobada por Albano el 24/12/2026. Buscar y copiar artículos que ya cargó otro comercio. [Plan](../Specs/base-comun-articulos/plan.md) y [tareas](../Specs/base-comun-articulos/task.md) de la etapa 1 aprobados el 26/12/2026, en implementación. La carga inicial la hace el superadmin desde su panel. Pendiente aparte:
+- [x] ~~**SPEC-ART-001 — Base común de artículos, etapa 1**~~: implementada el 26/12/2026 ([CHANGELOG](CHANGELOG.md), [módulo](modules/base-comun-articulos.md)).
+- [ ] **Base común de artículos, lo que falta** ([SPEC-ART-001](../Specs/base-comun-articulos/spec.md)):
+  - **carga inicial:** el superadmin suma los artículos más vendidos desde su panel, escaneando los envases;
+  - antes de abrir a clientes reales, borrar las entradas de prueba (la E2E deja "Galletitas Base E2E", 7790001119001);
+  - revisar la entrada vieja con código inválido (7790580010035, "Aceite de Girasol 1.5L"): corregirla o eliminarla;
+  - decidir la **etapa 2** (carga masiva), según cuántos artículos junte la base;
   - revisar la licencia de Open Food Facts, también por las fotos que ya se guardan desde ahí;
-  - avisar en los términos de uso que los datos no comerciales de los artículos se comparten.
+  - **antes de tener clientes reales**, avisar en los términos de uso que los datos no comerciales de los artículos se comparten (hoy lo dice solo el formulario; la página de términos no existe).
 - [ ] **Consultas al contador de SPEC-FISC-005** ([spec](../Specs/politicas-autorizacion-fiscal/spec.md)). Hasta tener respuesta, V1 a V3 siguen en automático:
   - **V4 — la que frena el uso:** cuánto se puede demorar una Nota de Crédito o de Débito dentro de los 15 días de la RG 4540. **No activar `DELEGADA_CONTROLADA` en un comercio real antes de esto** (regla de proceso: el código no lo impide);
   - V1: venta de mostrador con entrega a un Responsable Inscripto o monotributista;

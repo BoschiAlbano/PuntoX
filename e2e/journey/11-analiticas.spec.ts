@@ -648,7 +648,9 @@ test.describe.serial("Fase 12 — Dashboard y Analíticas", () => {
             tickets: sumar(d, (x) => x.todos) - k.tickets.valor,
             facturasDentroDeTickets: sumar(d, (x) => x.facturas) <= k.tickets.valor,
             topDentroDeVendidos:
-              sumar(productos.datos, (p) => p.cantidad) <= k.productosVendidos.valor,
+              // En milésimas: al sumar cantidades por peso quedan restos como 661,0600000000001
+              Math.round(sumar(productos.datos, (p) => p.cantidad) * 1000) <=
+              Math.round(k.productosVendidos.valor * 1000),
           };
         },
         { timeout: 90_000, intervals: [2_000, 5_000, 10_000] },

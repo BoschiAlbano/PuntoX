@@ -51,7 +51,7 @@ e2e/journey/          🎭 Estado y checklists de las 14 fases E2E (en la raíz 
 | 👥 Clientes y cuenta corriente | [modules/clientes.md](modules/clientes.md) |
 | 🚚 Proveedores y cuenta corriente | [modules/proveedores.md](modules/proveedores.md) |
 | 📦 Compras | [modules/compras.md](modules/compras.md) |
-| 🏷️ Catálogo y stock por sucursal | [modules/productos.md](modules/productos.md) · fotos compartidas por código de barras: [modules/productos-cache-imagenes.md](modules/productos-cache-imagenes.md) |
+| 🏷️ Catálogo y stock por sucursal | [modules/productos.md](modules/productos.md) · base común de artículos: [modules/base-comun-articulos.md](modules/base-comun-articulos.md) |
 | 🏢 Sucursales | [modules/sucursales.md](modules/sucursales.md) |
 | 👔 Empleados, roles y auditoría | [modules/empleados-roles.md](modules/empleados-roles.md) |
 | 🛡️ Permisos | [modules/permisos.md](modules/permisos.md) |

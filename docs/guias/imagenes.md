@@ -60,7 +60,8 @@ usar `optimized.buffer` / `optimized.contentType` / `optimized.extension` en el
 `.upload(...)` y en el nombre de archivo.
 
 - `src/app/api/productos/route.ts` — POST y PATCH. El buffer optimizado se reusa tal
-  cual para `guardarEnCacheSiCorresponde(...)` (caché por código de barra) — **una sola
+  cual para el aporte a la base común de artículos (`src/lib/articulosBase/aporte.ts`; hasta el
+  26/12/2026, `guardarEnCacheSiCorresponde(...)`) — **una sola
   conversión**, no dos.
 - `src/lib/services/imagenProductoCache.ts` — como siempre recibe el buffer ya
   optimizado desde `productos/route.ts`, solo se corrigió el hardcode de
@@ -102,7 +103,7 @@ Todas sirven `content-type: image/webp` correctamente. Se confirmó también que
 
 - `src/lib/utils/imageOptimizer.ts` (nuevo)
 - `src/app/api/productos/route.ts`
-- `src/lib/services/imagenProductoCache.ts`
+- `src/lib/services/imagenProductoCache.ts` (lectura) y `src/lib/articulosBase/foto.ts` (subir y borrar)
 - `src/app/api/empleados/route.ts`
 - `src/app/api/perfil/foto/route.ts`
 - `src/app/api/configuracion/branding/route.ts`

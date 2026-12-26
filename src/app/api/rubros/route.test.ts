@@ -65,6 +65,17 @@ describe("GET /api/rubros", () => {
     expect(data.data).toBeDefined();
     expect(data.pagination).toBeDefined();
   });
+
+  it("sin límite trae la categoría común relacionada, o null (SPEC-ART-001)", async () => {
+    vi.mocked(prisma.rubro.findMany).mockResolvedValue([
+      { Id: 1n, Descripcion: "A", EstaEliminado: false, _count: { Articulo: 3 }, CategoriaMarketplace: [{ CategoriaMarketplaceId: 7n }] },
+      { Id: 2n, Descripcion: "B", EstaEliminado: false, _count: { Articulo: 0 }, CategoriaMarketplace: [] },
+    ] as any);
+    const { data } = await (await GET(new NextRequest("http://localhost:3000/api/rubros"))).json();
+    expect(data.map((r: any) => r.CategoriaId)).toEqual([7, null]);
+    const { select } = vi.mocked(prisma.rubro.findMany).mock.calls[0][0] as any;
+    expect(select.CategoriaMarketplace.where).toEqual({ TenantId: 1n });
+  });
 });
 
 describe("POST /api/rubros", () => {

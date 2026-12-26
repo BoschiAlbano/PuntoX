@@ -18,6 +18,8 @@ const MAX_LEIDOS = 60;
 export interface ArticuloPropio {
   Id: number;
   Descripcion: string;
+  /** Un combo se abre en otra pantalla. */
+  EsCombo: boolean;
 }
 
 export interface ResultadoArticuloBase {
@@ -65,12 +67,12 @@ async function articulosPropios(
       EstaEliminado: false,
       CodigoBarra: { in: [...unicoDe.keys()] },
     },
-    select: { Id: true, CodigoBarra: true, Descripcion: true },
+    select: { Id: true, CodigoBarra: true, Descripcion: true, EsCombo: true },
   });
   return new Map(
     filas.map((f) => [
       unicoDe.get(f.CodigoBarra)!,
-      { Id: Number(f.Id), Descripcion: f.Descripcion },
+      { Id: Number(f.Id), Descripcion: f.Descripcion, EsCombo: f.EsCombo },
     ]),
   );
 }
@@ -150,11 +152,14 @@ export async function buscarPorTexto(
   const palabras = [...new Set(normalizarTexto(q).split(" ").filter(Boolean))];
   if (palabras.length === 0) return [];
 
-  const ids = await prisma.$queryRaw<{ Id: bigint }[]>`
-    SELECT "Id" FROM "ImagenProductoCache"
-    WHERE "Estado" <> 'OCULTO' AND ${condicionTexto(palabras)}
-    ORDER BY ("Estado" = 'REVISADO') DESC, "Descripcion", "Id"
-    LIMIT ${MAX_LEIDOS}`;
+  // Toda la consulta en un solo `Prisma.sql`: si el servidor recargó el módulo, el cliente no
+  // reconoce un fragmento suelto y lo manda como si fuera un dato
+  const ids = await prisma.$queryRaw<{ Id: bigint }[]>(
+    Prisma.sql`SELECT "Id" FROM "ImagenProductoCache"
+      WHERE "Estado" <> 'OCULTO' AND ${condicionTexto(palabras)}
+      ORDER BY ("Estado" = 'REVISADO') DESC, "Descripcion", "Id"
+      LIMIT ${MAX_LEIDOS}`,
+  );
   if (ids.length === 0) return [];
 
   const filas = await prisma.articuloBase.findMany({

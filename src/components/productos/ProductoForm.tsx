@@ -49,6 +49,8 @@ import {
 } from "lucide-react";
 import CameraScannerModal from "@/components/ventas/CameraScannerModal";
 import { ImageUploadField } from "@/components/shared/ImageUploadField";
+import BuscadorArticuloBase from "@/components/productos/BuscadorArticuloBase";
+import { useCopiaArticuloBase } from "@/hooks/useArticuloBase";
 import SeleccionarFotoModal, {
   FotoCandidato,
 } from "@/components/productos/SeleccionarFotoModal";
@@ -300,6 +302,7 @@ export default function ProductoForm({
   });
 
   const handleBuscarFoto = () => {
+    copia.fotoManual();
     // Un código autogenerado no identifica al producto real: no tiene sentido
     // buscarlo por código exacto, vamos directo a la búsqueda por descripción.
     if (formData.CodigoBarraGenerado) {
@@ -338,7 +341,7 @@ export default function ProductoForm({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["marcas-generic"] });
-      setFormData((prev) => ({ ...prev, MarcaId: data.Id }));
+      setFormData((prev) => ({ ...prev, MarcaId: data.Id, MarcaNueva: undefined }));
       setIsMarcaModalOpen(false);
       addToast({
         title: "Éxito",
@@ -372,7 +375,7 @@ export default function ProductoForm({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["rubros-generic"] });
-      setFormData((prev) => ({ ...prev, RubroId: data.Id }));
+      setFormData((prev) => ({ ...prev, RubroId: data.Id, RubroNuevo: undefined }));
       setIsRubroModalOpen(false);
       addToast({
         title: "Éxito",
@@ -406,7 +409,7 @@ export default function ProductoForm({
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["unidades-medidas-generic"] });
-      setFormData((prev) => ({ ...prev, UnidadMedidaId: data.Id }));
+      setFormData((prev) => ({ ...prev, UnidadMedidaId: data.Id, UnidadNueva: undefined }));
       setIsUnidadModalOpen(false);
       addToast({
         title: "Éxito",
@@ -501,8 +504,41 @@ export default function ProductoForm({
   // Un artículo por peso carga el stock en pasos de 1 g (SPEC-STOCK-002, PD6)
   const pasoStock = formData.TipoVenta === TiposVenta.PESO ? "0.001" : "0.01";
 
+  const costoRef = useRef<HTMLDivElement>(null);
+  // Solo en el alta: copiar de la base común (SPEC-ART-001)
+  const copia = useCopiaArticuloBase({
+    datos: formData,
+    setDatos: setFormData,
+    foto: fotoPreview,
+    setFoto: (base64) => {
+      setFotoFile(null);
+      setFotoPreview(base64);
+    },
+    catalogos: { marcas, rubros, unidades, ivas },
+    // Se espera a que se cierre la cámara o la confirmación, que al cerrarse devuelven el foco
+    onCopiado: () => {
+      setTimeout(
+        () => costoRef.current?.querySelector<HTMLInputElement>("input:not([type=hidden])")?.focus(),
+        400,
+      );
+    },
+  });
+
+  const leerCodigo = (codigo: string) => {
+    setFormData((prev) => ({ ...prev, CodigoBarra: codigo, CodigoBarraGenerado: false }));
+    if (!initialData) void copia.leerCodigo(codigo);
+  };
+
   const handleSubmit = () => {
-    const dataToSubmit = { ...formData, EsCombo: false, ComponentesCombo: [] };
+    const dataToSubmit: Partial<Producto> = {
+      ...formData,
+      EsCombo: false,
+      ComponentesCombo: [],
+    };
+    // Lo que se crea al guardar viaja por nombre, sin el Id
+    if (dataToSubmit.MarcaNueva) delete dataToSubmit.MarcaId;
+    if (dataToSubmit.RubroNuevo) delete dataToSubmit.RubroId;
+    if (dataToSubmit.UnidadNueva) delete dataToSubmit.UnidadMedidaId;
     if (initialData && stockAlAbrirRef.current !== undefined) {
       dataToSubmit.StockAnterior = stockAlAbrirRef.current;
     }
@@ -617,9 +653,10 @@ export default function ProductoForm({
             isDisabled={
               !formData.Codigo ||
               !formData.Descripcion ||
-              !formData.MarcaId ||
-              !formData.RubroId ||
-              !formData.UnidadMedidaId
+              (!formData.MarcaId && !formData.MarcaNueva) ||
+              (!formData.RubroId && !formData.RubroNuevo) ||
+              (!formData.UnidadMedidaId && !formData.UnidadNueva) ||
+              copia.bloqueaGuardar
             }
             className="flex-1 sm:flex-none bg-[#0F2233] hover:bg-[#1a364d] text-white font-semibold shadow-md shadow-[#0F2233]/20"
           >
@@ -627,6 +664,16 @@ export default function ProductoForm({
           </Button>
         </div>
       </div>
+
+      {!isEdit && (
+        <BuscadorArticuloBase
+          copia={copia}
+          datos={formData}
+          onEscanear={() => setIsScannerOpen(true)}
+          onCodigo={leerCodigo}
+          isDisabled={isSaving}
+        />
+      )}
 
       {/* ── Grid Layout ───────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -694,13 +741,20 @@ export default function ProductoForm({
                   label="Código de Barras"
                   placeholder="Ej: 7790001234567"
                   value={formData.CodigoBarra || ""}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    copia.descartar();
                     setFormData({
                       ...formData,
                       CodigoBarra: e.target.value,
                       CodigoBarraGenerado: false,
-                    })
-                  }
+                    });
+                  }}
+                  // El lector de código de barras termina con Enter
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || !formData.CodigoBarra?.trim()) return;
+                    e.preventDefault();
+                    if (!formData.CodigoBarraGenerado) leerCodigo(formData.CodigoBarra.trim());
+                  }}
                   type="text"
                   isRequired
                   isDisabled={isSaving}
@@ -724,6 +778,7 @@ export default function ProductoForm({
                         <button
                           type="button"
                           onClick={() => {
+                            copia.descartar();
                             // Generamos un código de 12 dígitos comenzando con '100'
                             // para evitar choques con balanzas (que usan 13 dígitos y empiezan con 20-29).
                             const randomCode =
@@ -797,6 +852,11 @@ export default function ProductoForm({
                   classNames={inputClassNames}
                 />
               </div>
+              <p className="mt-4 text-xs text-slate-500">
+                Si el código es de fábrica, la descripción, marca, rubro, IVA y foto ayudan a
+                completar la base común que usan otros comercios. Tu costo, precio, stock y
+                proveedores nunca se comparten.
+              </p>
             </CardBody>
           </Card>
 
@@ -807,18 +867,24 @@ export default function ProductoForm({
                 <Tags size={18} className="text-[#67afc3]" /> Categorización
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Autocomplete
                     label="Marca"
-                    placeholder="Seleccione una marca"
+                    placeholder={formData.MarcaNueva || "Seleccione una marca"}
+                    description={
+                      formData.MarcaNueva
+                        ? `Se va a crear «${formData.MarcaNueva}» al guardar. Si no, elegí otra opción.`
+                        : undefined
+                    }
                     selectedKey={
                       formData.MarcaId ? formData.MarcaId.toString() : null
                     }
                     onSelectionChange={(key) =>
-                      setFormData({
-                        ...formData,
+                      setFormData((prev) => ({
+                        ...prev,
                         MarcaId: key ? parseInt(key.toString()) : 0,
-                      })
+                        MarcaNueva: key ? undefined : prev.MarcaNueva,
+                      }))
                     }
                     isRequired
                     isDisabled={isSaving}
@@ -848,18 +914,24 @@ export default function ProductoForm({
                   </Button>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Autocomplete
                     label="Rubro"
-                    placeholder="Seleccione un rubro"
+                    placeholder={formData.RubroNuevo || "Seleccione un rubro"}
+                    description={
+                      formData.RubroNuevo
+                        ? `Se va a crear «${formData.RubroNuevo}» al guardar. Si no, elegí otra opción.`
+                        : undefined
+                    }
                     selectedKey={
                       formData.RubroId ? formData.RubroId.toString() : null
                     }
                     onSelectionChange={(key) =>
-                      setFormData({
-                        ...formData,
+                      setFormData((prev) => ({
+                        ...prev,
                         RubroId: key ? parseInt(key.toString()) : 0,
-                      })
+                        RubroNuevo: key ? undefined : prev.RubroNuevo,
+                      }))
                     }
                     isRequired
                     isDisabled={isSaving}
@@ -889,20 +961,26 @@ export default function ProductoForm({
                   </Button>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Autocomplete
                     label="Unidad de Medida"
-                    placeholder="Seleccione unidad"
+                    placeholder={formData.UnidadNueva || "Seleccione unidad"}
+                    description={
+                      formData.UnidadNueva
+                        ? `Se va a crear «${formData.UnidadNueva}» al guardar. Si no, elegí otra opción.`
+                        : undefined
+                    }
                     selectedKey={
                       formData.UnidadMedidaId
                         ? formData.UnidadMedidaId.toString()
                         : null
                     }
                     onSelectionChange={(key) =>
-                      setFormData({
-                        ...formData,
+                      setFormData((prev) => ({
+                        ...prev,
                         UnidadMedidaId: key ? parseInt(key.toString()) : 0,
-                      })
+                        UnidadNueva: key ? undefined : prev.UnidadNueva,
+                      }))
                     }
                     isRequired
                     isDisabled={isSaving}
@@ -973,12 +1051,13 @@ export default function ProductoForm({
                   selectedKeys={
                     formData.IvaId ? [formData.IvaId.toString()] : []
                   }
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    copia.confirmarIva();
                     setFormData({
                       ...formData,
                       IvaId: parseInt(e.target.value),
-                    })
-                  }
+                    });
+                  }}
                   isRequired
                   isDisabled={isSaving}
                   classNames={{
@@ -1000,9 +1079,31 @@ export default function ProductoForm({
                     ))
                   )}
                 </Select>
+                {copia.ivaPorConfirmar && (
+                  <div
+                    role="alert"
+                    className="mt-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+                  >
+                    <p>
+                      Este IVA lo cargó otro comercio y nadie lo revisó. Confirmalo o elegí otro
+                      para poder guardar.
+                    </p>
+                    <Button
+                      size="sm"
+                      onPress={copia.confirmarIva}
+                      isDisabled={isSaving}
+                      className="bg-amber-600 text-white font-semibold self-start sm:self-auto shrink-0"
+                    >
+                      Confirmar IVA
+                    </Button>
+                  </div>
+                )}
               </div>
 
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/80 mb-5">
+              <div
+                ref={costoRef}
+                className="p-4 rounded-xl border border-slate-200 bg-slate-50/80 mb-5"
+              >
                 <p className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">
                   Costo Base
                 </p>
@@ -1297,6 +1398,7 @@ export default function ProductoForm({
                   existingImageUrl={formData.Foto || null}
                   previewUrl={fotoPreview}
                   onChange={(file, base64) => {
+                    copia.fotoManual();
                     // Quitar: primero la recién elegida; si no hay, la que tenía guardada
                     if (!file && !fotoPreview) setFormData((prev) => ({ ...prev, Foto: "" }));
                     setFotoFile(file);
@@ -1568,12 +1670,8 @@ export default function ProductoForm({
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         onScanSuccess={(code) => {
-          setFormData((prev) => ({
-            ...prev,
-            CodigoBarra: code,
-            CodigoBarraGenerado: false,
-          }));
           setIsScannerOpen(false);
+          leerCodigo(code);
         }}
       />
 

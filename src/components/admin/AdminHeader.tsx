@@ -17,7 +17,7 @@ const routeNames: Record<string, string> = {
   "/admin/tenants": "Tiendas",
   "/admin/tenants/new": "Nueva Tienda",
   "/admin/planes": "Planes SaaS",
-  "/admin/imagenes-cache": "Imágenes (Caché)",
+  "/admin/articulos-base": "Base de artículos",
   "/admin/auditoria": "Auditoría",
   "/admin/configuracion": "Configuración",
 };

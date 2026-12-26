@@ -77,19 +77,19 @@ describe("buscarPorCodigo", () => {
   });
 
   it("un código que no entra a la base no la consulta, pero avisa si el comercio ya lo tiene", async () => {
-    conPropios({ Id: 5n, CodigoBarra: "2000001005004", Descripcion: "Queso" });
+    conPropios({ Id: 5n, CodigoBarra: "2000001005004", Descripcion: "Queso", EsCombo: false });
     expect(await buscarPorCodigo(1, "2000001005004")).toEqual({
       data: [],
-      articuloPropio: { Id: 5, Descripcion: "Queso" },
+      articuloPropio: { Id: 5, Descripcion: "Queso", EsCombo: false },
     });
     expect(prisma.articuloBase.findMany).not.toHaveBeenCalled();
   });
 
   it("«ya lo tenés» mira los activos del comercio de la sesión, en todas las formas", async () => {
     conFilas(fila({ CodigoBarra: `0${UPC}` }));
-    conPropios({ Id: 5n, CodigoBarra: UPC, Descripcion: "Mío" });
+    conPropios({ Id: 5n, CodigoBarra: UPC, Descripcion: "Mío", EsCombo: false });
     const r = await buscarPorCodigo(7, `0${UPC}`);
-    expect(r.data[0].ArticuloPropio).toEqual({ Id: 5, Descripcion: "Mío" });
+    expect(r.data[0].ArticuloPropio).toEqual({ Id: 5, Descripcion: "Mío", EsCombo: false });
     expect(vi.mocked(prisma.articulo.findMany).mock.calls[0][0]!.where).toEqual({
       TenantId: 7n,
       EstaEliminado: false,
@@ -125,6 +125,13 @@ describe("buscarPorTexto", () => {
     expect(sql.match(/strpos/g)).toHaveLength(2);
     expect(sql).toContain(" AND ");
     expect(values).toEqual(expect.arrayContaining(["cafe", "100%_'"]));
+  });
+
+  it("la consulta va entera en un solo Prisma.sql, sin fragmentos sueltos como datos", async () => {
+    await buscarPorTexto(1, "oreo");
+    const [consulta] = vi.mocked(prisma.$queryRaw).mock.calls[0] as unknown as [{ sql: string; values: unknown[] }];
+    expect(consulta.sql).toContain("strpos");
+    expect(consulta.values.every((v) => ["string", "number"].includes(typeof v))).toBe(true);
   });
 
   it("sin coincidencias no hace más consultas", async () => {

@@ -1257,3 +1257,76 @@ describe("aporte a la base común de artículos (SPEC-ART-001 T3)", () => {
     expect(programarAporte).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /api/productos: marca, rubro y unidad nuevos (SPEC-ART-001 T5)", () => {
+  const catalogo = () => ({ findMany: vi.fn().mockResolvedValue([]), create: vi.fn() });
+  let tx: any;
+  const { MarcaId: _m, RubroId: _r, UnidadMedidaId: _u, ...sinReferencias } = productoValidoPost;
+  const crear = (body: object) =>
+    POST(new NextRequest("http://localhost:3000/api/productos", { method: "POST", body: JSON.stringify(body) }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, sucursalId: 3, usuarioId: 7 } as any);
+    vi.mocked(prisma.tenant.findUnique).mockResolvedValue({ Plan: { Caracteristicas: null } } as any);
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue(null);
+    tx = {
+      $executeRaw: vi.fn(),
+      marca: catalogo(),
+      rubro: catalogo(),
+      unidadMedida: catalogo(),
+      articulo: { create: vi.fn().mockResolvedValue({ Id: 10n }) },
+      articuloStock: { upsert: vi.fn() },
+    };
+    tx.marca.create.mockResolvedValue({ Id: 21n });
+    tx.rubro.create.mockResolvedValue({ Id: 22n });
+    tx.unidadMedida.create.mockResolvedValue({ Id: 23n });
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => cb(tx));
+  });
+
+  it("crea las tres y el artículo en la misma transacción", async () => {
+    const res = await crear({ ...sinReferencias, MarcaNueva: "Oreo", RubroNuevo: "Golosinas", UnidadNueva: "Un" });
+    expect(res.status).toBe(201);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.articulo.create.mock.calls[0][0].data).toMatchObject({
+      Marca: { connect: { Id: 21n } },
+      Rubro: { connect: { Id: 22n } },
+      UnidadMedida: { connect: { Id: 23n } },
+    });
+    expect(tx.marca.create.mock.calls[0][0].data.TenantId).toBe(1n);
+  });
+
+  it("se puede mezclar una nueva con las que ya existen", async () => {
+    expect((await crear({ ...sinReferencias, MarcaNueva: "Oreo", RubroId: 5, UnidadMedidaId: 6 })).status).toBe(201);
+    expect(tx.articulo.create.mock.calls[0][0].data).toMatchObject({
+      Marca: { connect: { Id: 21n } },
+      Rubro: { connect: { Id: 5 } },
+      UnidadMedida: { connect: { Id: 6 } },
+    });
+  });
+
+  it("una marca desactivada responde 409 y no crea el artículo", async () => {
+    tx.marca.findMany.mockResolvedValue([{ Id: 1n, Descripcion: "Oreo", EstaEliminado: true }]);
+    const res = await crear({ ...productoValidoPost, MarcaId: undefined, MarcaNueva: "Oreo" });
+    expect(res.status).toBe(409);
+    expect(tx.articulo.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["las dos", { MarcaId: 1, MarcaNueva: "Oreo" }],
+    ["ninguna", { MarcaId: undefined }],
+    ["un nombre vacío", { MarcaId: undefined, MarcaNueva: "   " }],
+  ])("con %s responde 400 y no escribe", async (_, cambios) => {
+    const res = await crear({ ...productoValidoPost, ...cambios });
+    expect(res.status).toBe(400);
+    expect((await res.json()).details[0].field).toMatch(/^Marca/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("sin nombres nuevos no busca, no bloquea ni cambia la transacción", async () => {
+    expect((await crear(productoValidoPost)).status).toBe(201);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.$transaction).mock.calls[0]).toHaveLength(1);
+  });
+});

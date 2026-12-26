@@ -2,7 +2,7 @@
 
 Spec: [spec.md](spec.md) v1.1.0 · Tareas: [task.md](task.md)
 
-**Estado:** ✅ Aprobado por Albano el 26/12/2026, con PD1 a PD16. En implementación.
+**Estado:** ✅ Aprobado por Albano el 26/12/2026, con PD1 a PD16. 🟢 Implementado el 26/12/2026.
 
 ## 1. Objetivo
 

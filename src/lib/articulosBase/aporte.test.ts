@@ -58,7 +58,7 @@ beforeEach(() => {
   bucket.from.mockReturnValue(bucket);
   bucket.upload.mockResolvedValue({ error: null });
   bucket.remove.mockResolvedValue({ error: null });
-  bucket.getPublicUrl.mockImplementation((n: string) => ({ data: { publicUrl: `https://x/${n}` } }));
+  bucket.getPublicUrl.mockImplementation((n: string) => ({ data: { publicUrl: `https://x/articulos-cache/${n}` } }));
 });
 
 describe("aportar", () => {
@@ -168,7 +168,7 @@ describe("aportar", () => {
       expect(archivo).toMatch(/^4006381333931-\d+-[0-9a-f]{8}\.webp$/);
       expect(prisma.articuloBase.updateMany).toHaveBeenCalledWith({
         where: { Id: 50n, Estado: "SIN_REVISAR", ImageUrl: null },
-        data: { ImageUrl: `https://x/${archivo}` },
+        data: { ImageUrl: `https://x/articulos-cache/${archivo}` },
       });
       expect(bucket.remove).not.toHaveBeenCalled();
     });

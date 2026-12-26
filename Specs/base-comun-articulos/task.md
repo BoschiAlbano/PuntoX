@@ -2,7 +2,7 @@
 
 Spec: [spec.md](spec.md) v1.1.0 · Plan: [plan.md](plan.md)
 
-**Estado:** ✅ Aprobadas por Albano el 26/12/2026. En implementación.
+**Estado:** ✅ Aprobadas por Albano el 26/12/2026. 🟢 Implementadas el 26/12/2026.
 **Fases E2E afectadas:** 4 Productos (`03-productos.spec.ts`).
 **Suite completa:** sí, al cierre.
 **Migración:** una, `…_base_comun_articulos`, solo de agregado. Se aplica con autorización explícita.
@@ -21,11 +21,11 @@ Spec: [spec.md](spec.md) v1.1.0 · Plan: [plan.md](plan.md)
 | T2 | Migración | Autorización | ✅ (26/12/2026, `20261226180000_base_comun_articulos`) |
 | T3 | Aporte automático | T1, T2 | ✅ (concurrencia en PostgreSQL 3/3) |
 | T4 | Búsqueda | T1, T2 | ✅ |
-| T5 | Marca, rubro y unidad nuevos en el alta | T1 | ⬜ |
-| T6 | Buscador en Nuevo artículo | T4, T5 | ⬜ |
-| T7 | Panel del superadmin | T1, T2 | ⬜ |
-| T8 | E2E | T3 a T7 | ⬜ |
-| T9 | Documentación y cierre | T8 | ⬜ |
+| T5 | Marca, rubro y unidad nuevos en el alta | T1 | ✅ |
+| T6 | Buscador en Nuevo artículo | T4, T5 | ✅ |
+| T7 | Panel del superadmin | T1, T2 | ✅ |
+| T8 | E2E | T3 a T7 | ✅ (277 en verde, 1 salteado, 0 fallos) |
+| T9 | Documentación y cierre | T8 | ✅ |
 
 ---
 

@@ -69,7 +69,7 @@ Detalle en [avisos-vencimiento.md](saas-avisos-vencimiento.md).
 | `/admin/tenants/[id]` | Detalle: tipo de comercio (solo lectura: no se cambia), usuarios (contraseña, bloqueo, "Hacer dueño"), renovación, cambio de plan (solo los del tipo o sin tipo) y **reset de tienda** (zona de peligro) |
 | `/admin/planes` | Planes, límites con campos validados y para qué tipo de comercio es cada uno (**Para**: Tiendas / Proveedores / Ambos; ver [saas-planes.md](saas-planes.md#8-planes-por-tipo-de-comercio-spec-prov-002)) |
 | `/admin/auditoria` | Auditoría de la plataforma |
-| `/admin/imagenes-cache` | Cache compartido de fotos por código de barras |
+| `/admin/articulos-base` | Base común de artículos: revisar, corregir, aprobar, ocultar y agregar ([base-comun-articulos.md](base-comun-articulos.md)). `/admin/imagenes-cache` redirige acá |
 | `/admin/configuracion` | Perfil y preferencias de venta de la plataforma |
 
 **Reset de tienda** (`src/lib/tenant/reset.ts`): borra todos los movimientos (comprobantes, facturas electrónicas, cajas, gastos, cheques, cuentas corrientes, bajas, numeración) en una sola transacción y deja el stock en cero; conserva productos, clientes, proveedores, empleados, sucursales y configuración. Hay que confirmar con el nombre exacto del comercio; tiene modo `simular` (`GET .../reset`), se audita como `RESET_TIENDA` y avisa a los administradores del comercio.

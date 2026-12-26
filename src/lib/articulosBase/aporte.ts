@@ -8,16 +8,12 @@
  * - Se comparte una lista cerrada de datos (D5): la consulta de abajo es la única puerta de
  *   salida. No sumar precio, costo, stock, proveedor, ubicación, código interno ni detalle.
  */
-import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import prisma from "@/DB/prisma";
-import { getSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { normalizarTexto } from "@/lib/utils/normalizarTexto";
 import type { UpdateProductoInput } from "@/lib/validations/producto.schema";
 import { codigoCompartible, variantesCodigo } from "./codigo";
-
-/** Bucket público de las fotos de la base (no el de ningún comercio). */
-const BUCKET = "articulos-cache";
+import { borrarFotoBase, subirFotoBase } from "./foto";
 
 export interface Aporte {
   tenantId: number | bigint;
@@ -125,20 +121,16 @@ async function buscarEntrada(codigo: string) {
  * el archivo recién subido.
  */
 async function sumarFoto(entradaId: bigint, codigo: string, foto: Buffer): Promise<void> {
-  const bucket = getSupabaseServiceClient().storage.from(BUCKET);
-  const archivo = `${codigo}-${Date.now()}-${randomUUID().slice(0, 8)}.webp`;
-  const { error } = await bucket.upload(archivo, foto, { contentType: "image/webp" });
-  if (error) throw error;
-
+  const url = await subirFotoBase(codigo, foto);
   let guardada = false;
   try {
     const { count } = await prisma.articuloBase.updateMany({
       where: { Id: entradaId, Estado: "SIN_REVISAR", ImageUrl: null },
-      data: { ImageUrl: bucket.getPublicUrl(archivo).data.publicUrl },
+      data: { ImageUrl: url },
     });
     guardada = count > 0;
   } finally {
-    if (!guardada) await bucket.remove([archivo]);
+    if (!guardada) await borrarFotoBase(url);
   }
 }
 

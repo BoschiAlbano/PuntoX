@@ -3,10 +3,10 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-ART-001` *(núcleo compartido)* |
-| **Versión** | `1.1.0` |
-| **Estado** | ✅ **APROBADA** por Albano el 24/12/2026. [Plan](plan.md) y [tareas](task.md) de la etapa 1 aprobados el 26/12/2026 |
+| **Versión** | `1.2.0` |
+| **Estado** | ✅ **APROBADA** por Albano el 24/12/2026. 🟢 Etapa 1 implementada el 26/12/2026 ([plan](plan.md), [tareas](task.md)). Etapa 2, por decidir |
 | **Fecha de actualización** | 2026-12-26 |
-| **Módulos relacionados** | Artículos (alta y edición), Superadmin (hoy "Caché de imágenes"), Marketplace (categorías comunes) |
+| **Módulos relacionados** | Artículos (alta y edición), Superadmin ("Base de artículos"), Marketplace (categorías comunes) |
 | **Depende de** | [SPEC-PROV-011](../portal-proveedores/directorio-verificacion/spec.md) (spec 14), por la lista común `CategoriaMarketplace` (su D8) |
 | **Habilita** | — |
 
@@ -17,6 +17,7 @@
 | 0.1.0 | 2026-12-24 | Borrador a partir de una idea de Albano: relevamiento, decisiones D1 a D14 y preguntas Q1 a Q5. Albano ya definió que lo que carga un comercio aparece enseguida como "Sin revisar" (D3). |
 | 1.0.0 | 2026-12-24 | Spec aprobada por Albano: D1 a D14 confirmadas y Q1 a Q5 resueltas con la propuesta (aportan todos los comercios; avisar errores, más adelante; no se crean artículos sin precio; sin datos de Open Food Facts por ahora; primero la etapa 1). |
 | 1.1.0 | 2026-12-26 | Albano aprobó el plan y las tareas de la etapa 1. Se pasan a la spec: más códigos excluidos (D7, PD2), quién carga el contenido (D5, PD3), el superadmin aporta como cualquiera desde un comercio (D8, PD7), marca, rubro y unidad nuevos se crean junto con el artículo (D9, PD8), rubro sugerido por relación (D10, PD9) y requisitos para aprobar (D4, PD15). La carga inicial la hace el superadmin desde su panel. |
+| 1.2.0 | 2026-12-26 | Cierre de la etapa 1. Precisiones de la implementación: al escanear se conserva el código tal como se leyó, para que lo encuentre la caja; "Con datos faltantes" no cuenta las ocultas; una entrada con código inválido no se puede aprobar; el IVA de una entrada tiene que ser uno activo del sistema. |
 
 ---
 
@@ -182,8 +183,8 @@ Las rutas nuevas van a [docs/API.md](../../docs/API.md) y a `permisos-rutas.test
 - Si el comercio **ya tiene** ese código, en lugar de copiarlo ofrece abrir su artículo.
 - Escanear en el campo "Código de Barras", como hoy, también busca en la base. Si ya hay datos escritos, pregunta antes de reemplazarlos.
 
-**Superadmin › Base de artículos** (hoy "Caché de imágenes")
-- Contadores: Sin revisar, Revisados, Ocultos y Con datos faltantes.
+**Superadmin › Base de artículos** (antes "Caché de imágenes")
+- Contadores: Sin revisar, Revisados, Ocultos, Con datos faltantes y Código inválido.
 - Edición de todos los campos, y acciones en grupo: aprobar, ocultar y asignar categoría.
 
 **Carga masiva (etapa 2)**

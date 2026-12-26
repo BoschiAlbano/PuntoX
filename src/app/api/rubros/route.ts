@@ -64,6 +64,10 @@ export async function GET(req: NextRequest) {
           Descripcion: true,
           EstaEliminado: true,
           _count: { select: { Articulo: true } },
+          CategoriaMarketplace: {
+            where: { TenantId: BigInt(tenantId) },
+            select: { CategoriaMarketplaceId: true },
+          },
         },
         orderBy: {
           Descripcion: "asc",
@@ -75,6 +79,9 @@ export async function GET(req: NextRequest) {
         Descripcion: r.Descripcion,
         EstaEliminado: r.EstaEliminado,
         CantidadProductos: r._count.Articulo,
+        CategoriaId: r.CategoriaMarketplace[0]
+          ? Number(r.CategoriaMarketplace[0].CategoriaMarketplaceId)
+          : null,
       }));
 
       return NextResponse.json(

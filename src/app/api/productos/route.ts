@@ -13,6 +13,7 @@ import {
   createPaginationResponse,
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
+import { obtenerOCrearReferencias } from "@/lib/catalogos/descripcionRepetida";
 import { assertCodigosLibres } from "@/lib/productos/codigos";
 import { darDeBajaArticulos, validarBajaArticulos } from "@/lib/productos/bajaArticulos";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
@@ -354,7 +355,16 @@ export async function POST(req: NextRequest) {
     const foto = await subirFotoArticulo(tenantId, validarProducto.Foto);
 
     // Iniciar transacción para crear Precio y Artículo
-    const producto = await prisma.$transaction(async (tx) => {
+    const { MarcaNueva, RubroNuevo, UnidadNueva } = validarProducto;
+    const hayNuevas = Boolean(MarcaNueva || RubroNuevo || UnidadNueva);
+    const crear = async (tx: Prisma.TransactionClient) => {
+      // Marca, rubro o unidad que todavía no existen: se crean junto con el artículo (SPEC-ART-001 PD8)
+      const nuevas = await obtenerOCrearReferencias(tx, BigInt(tenantId), {
+        marca: MarcaNueva,
+        rubro: RubroNuevo,
+        unidadMedida: UnidadNueva,
+      });
+
       // Ya no creamos "Precio", todo va directo en Articulo y PrecioLista
       const nuevoArticulo = await tx.articulo.create({
         data: {
@@ -416,17 +426,17 @@ export async function POST(req: NextRequest) {
           },
           Marca: {
             connect: {
-              Id: validarProducto.MarcaId,
+              Id: nuevas.marca ?? validarProducto.MarcaId,
             },
           },
           Rubro: {
             connect: {
-              Id: validarProducto.RubroId,
+              Id: nuevas.rubro ?? validarProducto.RubroId,
             },
           },
           UnidadMedida: {
             connect: {
-              Id: validarProducto.UnidadMedidaId,
+              Id: nuevas.unidadMedida ?? validarProducto.UnidadMedidaId,
             },
           },
         },
@@ -463,7 +473,10 @@ export async function POST(req: NextRequest) {
       }
 
       return nuevoArticulo;
-    });
+    };
+    const producto = hayNuevas
+      ? await prisma.$transaction(crear, { timeout: 15_000, maxWait: 10_000 })
+      : await prisma.$transaction(crear);
 
     programarAporte({
       tenantId,

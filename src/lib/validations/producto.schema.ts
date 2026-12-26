@@ -35,24 +35,47 @@ function validarPromocionesCantidad(
   });
 }
 
+/** Nombre de una marca, rubro o unidad que se crea junto con el artículo (SPEC-ART-001 D9). */
+const nombreNuevo = () =>
+  z
+    .string()
+    .trim()
+    .min(1, { message: "El nombre no puede estar vacío" })
+    .max(250, { message: "El nombre no puede superar los 250 caracteres" })
+    .optional();
+
+/** Cada referencia del alta: el id de una existente o el nombre de una nueva, nunca las dos. */
+const REFERENCIAS_ALTA = [
+  { id: "MarcaId", nueva: "MarcaNueva", falta: "Seleccione una marca" },
+  { id: "RubroId", nueva: "RubroNuevo", falta: "Seleccione un rubro" },
+  { id: "UnidadMedidaId", nueva: "UnidadNueva", falta: "Seleccione una unidad de medida" },
+] as const;
+
 export const createProductoSchema = z.object({
   // Relaciones (IDs) - Se esperan números mayores a 0
   MarcaId: z
     .number()
     .int({ message: "MarcaId debe ser un entero" })
-    .min(1, { message: "Seleccione una marca" }),
+    .min(1, { message: "Seleccione una marca" })
+    .optional(),
   RubroId: z
     .number()
     .int({ message: "RubroId debe ser un entero" })
-    .min(1, { message: "Seleccione un rubro" }),
+    .min(1, { message: "Seleccione un rubro" })
+    .optional(),
   UnidadMedidaId: z
     .number()
     .int({ message: "UnidadMedidaId debe ser un entero" })
-    .min(1, { message: "Seleccione una unidad de medida" }),
+    .min(1, { message: "Seleccione una unidad de medida" })
+    .optional(),
   IvaId: z
     .number()
     .int({ message: "IvaId debe ser un entero" })
     .min(1, { message: "Seleccione un IVA" }),
+  // En lugar del Id, si todavía no existe en el comercio
+  MarcaNueva: nombreNuevo(),
+  RubroNuevo: nombreNuevo(),
+  UnidadNueva: nombreNuevo(),
 
   // Identificación
   Codigo: z.number().int({ message: "El código debe ser un número entero" }),
@@ -124,7 +147,17 @@ export const createProductoSchema = z.object({
       EstaActiva: z.boolean().default(true),
     })
   ).optional().default([]),
-}).superRefine(validarPromocionesCantidad);
+}).superRefine((data, ctx) => {
+  validarPromocionesCantidad(data, ctx);
+  for (const { id, nueva, falta } of REFERENCIAS_ALTA) {
+    if ((data[id] === undefined) !== (data[nueva] === undefined)) continue;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: data[id] === undefined ? falta : "Elegí una existente o escribí una nueva, no las dos",
+      path: [id],
+    });
+  }
+});
 
 export const updateProductoSchemaBase = z.object({
   Id: z.number().int({ message: "Id debe ser un entero" }),
@@ -226,6 +259,10 @@ export interface Producto {
   MarcaId: number;
   RubroId: number;
   UnidadMedidaId: number;
+  /** Solo al crear, en lugar del Id: lo que se crea junto con el artículo (SPEC-ART-001). */
+  MarcaNueva?: string;
+  RubroNuevo?: string;
+  UnidadNueva?: string;
   IvaId: number;
   Codigo: number;
   CodigoBarra: string;
