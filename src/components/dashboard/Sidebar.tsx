@@ -28,6 +28,21 @@ interface SidebarProps {
   onClose?: () => void;
 }
 
+const MARKETPLACE = "/compras/marketplace";
+
+/** Subpantallas del Marketplace que no tienen ítem propio en el menú → el ítem del que dependen. */
+const SUBPANTALLAS: [string, string][] = [
+  [`${MARKETPLACE}/proveedores`, `${MARKETPLACE}/proveedores`],
+  [`${MARKETPLACE}/vincular`, `${MARKETPLACE}/proveedores`],
+  [`${MARKETPLACE}/pedidos`, `${MARKETPLACE}/pedidos`],
+  [`${MARKETPLACE}/asociaciones`, `${MARKETPLACE}/pedidos`],
+  [`${MARKETPLACE}/productos`, MARKETPLACE],
+  [`${MARKETPLACE}/carrito`, MARKETPLACE],
+];
+
+const itemActivo = (pathname: string): string =>
+  SUBPANTALLAS.find(([ruta]) => pathname === ruta || pathname.startsWith(`${ruta}/`))?.[1] ?? pathname;
+
 const menuSections: MenuSection[] = [
   {
     title: "Principal",
@@ -479,6 +494,11 @@ const menuSections: MenuSection[] = [
         label: "Compras",
         href: "/compras",
       },
+    ],
+  },
+  {
+    title: "Marketplace",
+    items: [
       {
         // Solo tiendas (SPEC-PROV-004): catálogo de los proveedores vinculados.
         // `/compras/marketplace` pide `marketplace:page`; rutaPermitida lo oculta a los proveedores
@@ -498,7 +518,7 @@ const menuSections: MenuSection[] = [
             />
           </svg>
         ),
-        label: "Marketplace",
+        label: "Explorar marketplace",
         href: "/compras/marketplace",
       },
       {
@@ -960,7 +980,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   // Auto-expandir la sección que contiene la ruta activa al navegar
   useEffect(() => {
     const activeSection = menuSectionsFiltradas.find((section) =>
-      section.items.some((item) => pathname === item.href),
+      section.items.some((item) => item.href === itemActivo(pathname)),
     );
     if (activeSection && openSection !== activeSection.title) {
       setOpenSection(activeSection.title);
@@ -1052,7 +1072,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
         isCollapsed={isCollapsed}
         openSection={openSection}
         onToggleSection={toggleSection}
-        isActive={(href) => pathname === href}
+        isActive={(href) => href === itemActivo(pathname)}
         disabled={!isOnboardingComplete}
         onNavigate={() => {
           if (window.innerWidth < 768 && onClose) onClose();

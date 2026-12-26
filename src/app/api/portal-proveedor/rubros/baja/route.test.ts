@@ -26,6 +26,7 @@ vi.mock("@/DB/prisma", () => {
     articuloComboItem: { findMany: vi.fn() },
     articuloStock: { findMany: vi.fn() },
     detallePedidoB2B: { findMany: vi.fn() },
+    detalleTransferenciaStock: { findMany: vi.fn() },
     publicacionArticulo: { updateMany: vi.fn() },
     rubroCategoriaMarketplace: { findMany: vi.fn() },
     $queryRaw: vi.fn(),
@@ -78,6 +79,7 @@ beforeEach(() => {
   db.$queryRaw.mockResolvedValue([{ Id: 1n, Descripcion: "Alfajor" }]);
   db.articuloStock.findMany.mockResolvedValue([]);
   db.detallePedidoB2B.findMany.mockResolvedValue([]);
+  db.detalleTransferenciaStock.findMany.mockResolvedValue([]);
   db.publicacionArticulo.updateMany.mockResolvedValue({ count: 1 });
   db.rubro.updateMany.mockResolvedValue({ count: 1 });
 });

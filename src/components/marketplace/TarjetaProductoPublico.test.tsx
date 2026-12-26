@@ -2,8 +2,8 @@
  * Tarjeta de un producto de un proveedor sin vínculo (SPEC-PROV-011, D12, R3).
  * @vitest-environment jsdom
  */
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { TarjetaProductoPublico } from "./TarjetaProductoPublico";
 import type { ItemGeneralNoClienteDto } from "./useCatalogoGeneral";
 
@@ -23,8 +23,15 @@ const item = (extra: Partial<ItemGeneralNoClienteDto> = {}): ItemGeneralNoClient
 });
 
 describe("TarjetaProductoPublico", () => {
-  it("sin precio de referencia dice 'Precio no disponible', no muestra importes y conserva la acción", () => {
-    render(<TarjetaProductoPublico item={item()} />);
+  it("con precios ocultos pide ser cliente, sin mostrar importes", () => {
+    render(<TarjetaProductoPublico item={item({ motivoSinReferencia: "OCULTOS" })} />);
+    expect(screen.getByText("Pedí ser cliente para ver precios")).toBeInTheDocument();
+    expect(screen.queryByText("Precio no disponible")).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
+  it("sin precio cargado dice 'Precio no disponible', no muestra importes y conserva la acción", () => {
+    render(<TarjetaProductoPublico item={item({ motivoSinReferencia: "NO_CARGADO" })} />);
     expect(screen.getByText("Precio no disponible")).toBeInTheDocument();
     expect(screen.getByLabelText(/Solicitar ser cliente/)).toBeInTheDocument();
     expect(screen.queryByTestId("precio-referencia")).not.toBeInTheDocument();
@@ -52,7 +59,21 @@ describe("TarjetaProductoPublico", () => {
     expect(screen.queryByRole("button", { name: /carrito/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /solicitar ser cliente/i })).toHaveAttribute(
       "href",
-      "/compras/marketplace/proveedores/300",
+      "/compras/marketplace/proveedores/300?desde=catalogo",
     );
+  });
+
+  it("en la página del proveedor abre la solicitud en vez de navegar", () => {
+    const onSolicitar = vi.fn();
+    render(<TarjetaProductoPublico item={item()} onSolicitar={onSolicitar} />);
+    const boton = screen.getByRole("button", { name: /solicitar ser cliente/i });
+    expect(boton).not.toHaveAttribute("href");
+    fireEvent.click(boton);
+    expect(onSolicitar).toHaveBeenCalledTimes(1);
+  });
+
+  it("con `onSolicitar` null no ofrece solicitar", () => {
+    render(<TarjetaProductoPublico item={item()} onSolicitar={null} />);
+    expect(screen.queryByRole("button", { name: /solicitar ser cliente/i })).not.toBeInTheDocument();
   });
 });

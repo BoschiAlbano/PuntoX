@@ -1,8 +1,8 @@
 /**
  * Baja lógica de productos con control de reservas y pedidos abiertos (SPEC-PROV-011 T08).
  *
- * Única implementación de la regla "no se da de baja un producto con stock reservado ni con
- * pedidos B2B sin facturar". La usan la baja de un rubro (`proveedor/bajaRubro.ts`) y la baja
+ * Única implementación de la regla "no se da de baja un producto con stock reservado, con
+ * pedidos B2B sin facturar ni en una transferencia en camino". La usan la baja de un rubro (`proveedor/bajaRubro.ts`) y la baja
  * individual (`DELETE /api/productos`). El otro lado, "no se reserva un producto dado de baja",
  * está en `stock/disponible.ts` (`bloquearArticulosParaReserva`).
  *
@@ -15,8 +15,8 @@
  *    `reservarRenglones`, `aceptarPedido` y `volverAReservar` recorren los renglones por
  *    `ArticuloId` ascendente.
  *  - Baja (este helper): UNA sola sentencia `SELECT ... FROM "Articulo" ... ORDER BY "Id" FOR NO
- *    KEY UPDATE`. No toma NINGÚN otro lock de fila mientras espera (ni `ArticuloStock` ni
- *    pedidos: las lecturas posteriores no bloquean). Como solo pide filas de `Articulo` en
+ *    KEY UPDATE`. No toma NINGÚN otro lock de fila mientras espera (ni `ArticuloStock`, ni
+ *    pedidos ni transferencias: las lecturas posteriores no bloquean). Como solo pide filas de `Articulo` en
  *    ascendente y no retiene nada más, nunca puede cerrar un ciclo: si espera a alguien, ese
  *    alguien avanza en la misma jerarquía y termina.
  *  - Se usa `FOR NO KEY UPDATE` (no `FOR UPDATE`): choca con el `FOR SHARE` de los reservadores
@@ -29,6 +29,9 @@
  *    el pedido y la reserva confirmados y responde 409. Si la baja gana, el reservador espera,
  *    relee `EstaEliminado = true` y responde 409. No queda un pedido abierto sobre un producto
  *    dado de baja.
+ *  - El envío de una transferencia (`stock/transferencias.ts`) también toma `Articulo` en
+ *    `FOR SHARE` antes del stock: o la baja ve la transferencia `ENVIADA`, o el envío ve el
+ *    artículo dado de baja.
  *  - Los locks duran hasta el commit/rollback (`SET LOCAL lock_timeout = '5s'` los corta con
  *    `55P03`/`40P01`, que `handleError` responde como 409 de concurrencia).
  */
@@ -39,6 +42,7 @@ import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 
 export const CODIGO_PRODUCTOS_CON_RESERVAS = "PRODUCTOS_CON_RESERVAS";
+export const CODIGO_PRODUCTOS_CON_TRANSFERENCIAS = "PRODUCTOS_CON_TRANSFERENCIAS";
 
 /** Estados de un pedido B2B que todavía no se facturó (con o sin reserva). */
 const ESTADOS_ABIERTOS = ["EN_REVISION", "PENDIENTE"] as const;
@@ -50,8 +54,8 @@ const asc = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Bloquea los artículos (ascendente, una sola sentencia) y verifica que ninguno tenga stock
- * reservado ni pedidos abiertos sin facturar. Va DENTRO de una transacción (la del llamador).
- * Si hay alguno lanza 409 `PRODUCTOS_CON_RESERVAS` sin escribir nada. Devuelve los ids de los
+ * reservado, pedidos abiertos sin facturar ni transferencias en camino. Va DENTRO de una transacción (la del llamador).
+ * Si hay alguno lanza 409 `PRODUCTOS_CON_RESERVAS` o `PRODUCTOS_CON_TRANSFERENCIAS` sin escribir nada. Devuelve los ids de los
  * artículos del comercio que encontró, ordenados.
  */
 export async function validarBajaArticulos(
@@ -75,7 +79,7 @@ export async function validarBajaArticulos(
   if (propios.length === 0) return [];
 
   // 2. Sentencias nuevas, sin lock: ven lo que los reservadores ya confirmaron
-  const [conStock, enPedidos] = await Promise.all([
+  const [conStock, enPedidos, enCamino] = await Promise.all([
     tx.articuloStock.findMany({
       where: { TenantId, ArticuloId: { in: propios }, CantidadReservada: { gt: 0 } },
       select: { ArticuloId: true, CantidadReservada: true },
@@ -86,6 +90,20 @@ export async function validarBajaArticulos(
         Pedido: { ProveedorTenantId: TenantId, Estado: { in: [...ESTADOS_ABIERTOS] } },
       },
       select: { ArticuloId: true, PedidoId: true },
+    }),
+    // Solo ENVIADA: el borrador se controla al enviarlo; recibida y anulada ya cerraron
+    tx.detalleTransferenciaStock.findMany({
+      where: { TenantId, ArticuloId: { in: propios }, Transferencia: { Estado: "ENVIADA" } },
+      select: {
+        ArticuloId: true,
+        Transferencia: {
+          select: {
+            Numero: true,
+            SucursalOrigen: { select: { Nombre: true } },
+            SucursalDestino: { select: { Nombre: true } },
+          },
+        },
+      },
     }),
   ]);
 
@@ -117,6 +135,30 @@ export async function validarBajaArticulos(
       `${n === 1 ? "1 producto tiene" : `${n} productos tienen`} stock reservado o pedidos sin facturar. ` +
         "Resolvé esos pedidos antes de darlo de baja; no se cambió nada.",
       { codigo: CODIGO_PRODUCTOS_CON_RESERVAS, motivo: CODIGO_PRODUCTOS_CON_RESERVAS, productos, pedidos },
+    );
+  }
+
+  if (enCamino.length > 0) {
+    const ids = [...new Set(enCamino.map((d) => String(d.ArticuloId)))].map((id) => BigInt(id)).sort(asc);
+    const productos = ids.map((id) => ({ id: Number(id), descripcion: descripcion.get(String(id)) ?? "" }));
+    const porNumero = new Map(
+      enCamino.map(({ Transferencia: t }) => [
+        t.Numero,
+        { numero: t.Numero, origen: t.SucursalOrigen.Nombre, destino: t.SucursalDestino.Nombre },
+      ]),
+    );
+    const transferencias = [...porNumero.values()].sort((a, b) => a.numero - b.numero);
+    const lista = transferencias.map((t) => `N° ${t.numero} (${t.origen} → ${t.destino})`).join(", ");
+    const n = productos.length;
+    throw createError.conflict(
+      `${n === 1 ? "1 producto está" : `${n} productos están`} en transferencias en camino: ${lista}. ` +
+        "Recibilas o anulalas antes de dar de baja; no se cambió nada.",
+      {
+        codigo: CODIGO_PRODUCTOS_CON_TRANSFERENCIAS,
+        motivo: CODIGO_PRODUCTOS_CON_TRANSFERENCIAS,
+        productos,
+        transferencias,
+      },
     );
   }
   return propios;

@@ -17,11 +17,12 @@ import {
   Skeleton,
   Switch,
 } from "@heroui/react";
-import { AlertTriangle, MapPin, Search, Store, Truck } from "lucide-react";
+import { MapPin, Search, Store, Truck } from "lucide-react";
 import { useDebounce } from "@/hooks/useDebounce";
 import type { ErrorApi } from "@/hooks/useMarketplace";
+import { InsigniaVerificado } from "./InsigniaVerificado";
 import { LogoProveedor } from "./PerfilProveedorCard";
-import { colorEstado, textoEstado } from "./presentacion";
+import { colorEstado, textoEstado, formatoPesos } from "./presentacion";
 import {
   MIN_TEXTO_DIRECTORIO,
   useCategoriasMarketplace,
@@ -29,6 +30,7 @@ import {
   type ProveedorDirectorioDto,
   type RespuestaDirectorio,
 } from "./useExplorarProveedores";
+import { AvisoError, EstadoVacio } from "./estados";
 
 const POR_PAGINA = 12;
 const TODAS = "todas";
@@ -36,13 +38,6 @@ const TODAS = "todas";
 /** Aviso cuando la tienda no tiene localidad cargada (F4). */
 export const AVISO_SIN_LOCALIDAD =
   "Para filtrar por tu zona, cargá la localidad de tu comercio (en Configuración) o de tu sucursal.";
-
-const formatoPesos = (valor: number) =>
-  new Intl.NumberFormat("es-AR", {
-    style: "currency",
-    currency: "ARS",
-    maximumFractionDigits: 0,
-  }).format(valor);
 
 /** Tarjeta de un proveedor del directorio. */
 export function TarjetaProveedorDirectorio({ proveedor }: { proveedor: ProveedorDirectorioDto }) {
@@ -70,6 +65,7 @@ export function TarjetaProveedorDirectorio({ proveedor }: { proveedor: Proveedor
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {proveedor.verificado && <InsigniaVerificado />}
         {proveedor.repartoEnTuZona === true && (
           <Chip
             size="sm"
@@ -209,23 +205,15 @@ export default function ExplorarProveedores() {
       )}
 
       {limitado && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-800"
-        >
-          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
-          <span>Hiciste muchas consultas seguidas. Esperá un momento y volvé a intentar.</span>
-        </div>
+        <AvisoError tono="aviso">
+          Hiciste muchas consultas seguidas. Esperá un momento y volvé a intentar.
+        </AvisoError>
       )}
 
       {consulta.isError && !limitado && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-700"
-        >
-          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
-          <span>{error?.message ?? "No se pudo cargar el directorio de proveedores"}</span>
-        </div>
+        <AvisoError onReintentar={() => void consulta.refetch()}>
+          {error?.message ?? "No se pudo cargar el directorio de proveedores"}
+        </AvisoError>
       )}
 
       {!respuesta && consulta.isLoading && (
@@ -237,9 +225,7 @@ export default function ExplorarProveedores() {
       )}
 
       {respuesta && respuesta.data.length === 0 && (
-        <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-600">
-          No encontramos proveedores con esos filtros.
-        </p>
+        <EstadoVacio icono={Store}>No encontramos proveedores con esos filtros.</EstadoVacio>
       )}
 
       {respuesta && respuesta.data.length > 0 && (

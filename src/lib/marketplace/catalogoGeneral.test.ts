@@ -160,6 +160,7 @@ describe("armarCatalogoGeneral: forma de los ítems (R3)", () => {
         "descripcionLarga",
         "foto",
         "marca",
+        "motivoSinReferencia",
         "proveedor",
         "publicacionId",
         "relacion",
@@ -193,6 +194,29 @@ describe("armarCatalogoGeneral: forma de los ítems (R3)", () => {
     expect(explora).toMatchObject({ precioReferencia: 9000 });
     const claves = Object.keys(explora).filter((k) => /precio/i.test(k));
     expect(claves).toEqual(["precioReferencia"]);
+  });
+
+  it("sin precio de referencia informa el motivo: ocultos, o sin precio cargado en la lista", async () => {
+    const delNoCliente = async (db: ReturnType<typeof crearDb>) =>
+      (await armar(db)).data.find((i) => i.relacion === "NO_CLIENTE")!;
+
+    expect(await delNoCliente(crearDb({ preciosPublicos: "OCULTOS" }))).toMatchObject({
+      motivoSinReferencia: "OCULTOS",
+    });
+
+    const sinPrecio = crearDb({ preciosPublicos: "LISTA_POR_DEFECTO" });
+    sinPrecio.precioLista.findMany.mockResolvedValue([]);
+    const item = await delNoCliente(sinPrecio);
+    expect(item).toMatchObject({ motivoSinReferencia: "NO_CARGADO" });
+    expect(item).not.toHaveProperty("precioReferencia");
+  });
+
+  it("el cliente vinculado ve el precio de su lista aunque el proveedor oculte los precios", async () => {
+    const r = await armar(crearDb({ preciosPublicos: "OCULTOS" }));
+    const cliente = r.data.find((i) => i.relacion === "CLIENTE")!;
+    expect(cliente).toMatchObject({ precio: 14400 });
+    expect(cliente).not.toHaveProperty("precioReferencia");
+    expect(cliente).not.toHaveProperty("motivoSinReferencia");
   });
 
   it("el stock del no cliente es binario: pocas = Disponible, sin stock = Sin stock", async () => {

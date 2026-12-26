@@ -17,20 +17,16 @@ import {
 } from "@/hooks/useMarketplace";
 import { textoEntregaFueraZona } from "@/lib/reparto/fechaEntrega";
 import Catalogo from "./Catalogo";
+import { InsigniaVerificado } from "./InsigniaVerificado";
 import { LogoProveedor } from "./PerfilProveedorCard";
-import { colorEstado, sePuedeSolicitar, textoEstado } from "./presentacion";
+import { ProductosPublicosProveedor } from "./ProductosPublicosProveedor";
+import { colorEstado, formatoPesos, sePuedeSolicitar, textoEstado } from "./presentacion";
 import { SolicitarSerClienteModal } from "./SolicitarSerClienteModal";
 import type { CondicionesProveedorDto, DatosDirectorioProveedor } from "./useExplorarProveedores";
 
 const URL_MIS_PROVEEDORES = "/compras/marketplace/proveedores";
 const URL_EXPLORAR = `${URL_MIS_PROVEEDORES}?tab=explorar`;
-
-const formatoPesos = (valor: number) =>
-  new Intl.NumberFormat("es-AR", {
-    style: "currency",
-    currency: "ARS",
-    maximumFractionDigits: 0,
-  }).format(valor);
+const URL_CATALOGO = "/compras/marketplace/productos";
 
 function VolverAExplorar() {
   return (
@@ -105,31 +101,58 @@ function CondicionesProveedor({ condiciones }: { condiciones: CondicionesProveed
   );
 }
 
-/** "Solicitar ser cliente" (flujo de solicitud existente) o el estado si ya hay un vínculo. */
-function SolicitarSerCliente({
+/**
+ * Lo que ve quien no es cliente además del perfil (D11): condiciones, "Solicitar ser cliente" (flujo
+ * de solicitud existente, o el estado si ya hay un vínculo) y los productos públicos.
+ */
+function SeccionNoCliente({
   estadoVinculo,
+  condiciones,
   proveedor,
 }: {
   estadoVinculo: EstadoVinculo | null;
+  condiciones: CondicionesProveedorDto | null | undefined;
   proveedor: PerfilProveedorDto;
 }) {
   const [abierto, setAbierto] = useState(false);
-  if (!sePuedeSolicitar(estadoVinculo)) {
-    return (
-      <p role="status" className="text-sm text-slate-600">
-        {estadoVinculo === "PENDIENTE"
-          ? "Tu solicitud está pendiente: el proveedor todavía no respondió."
-          : "Ya tenés un vínculo con este proveedor: lo ves en Mis proveedores."}
-      </p>
-    );
-  }
+  const puedeSolicitar = sePuedeSolicitar(estadoVinculo);
   return (
-    <div className="flex justify-end">
-      <Button color="primary" onPress={() => setAbierto(true)}>
-        Solicitar ser cliente
-      </Button>
-      <SolicitarSerClienteModal isOpen={abierto} onOpenChange={setAbierto} proveedor={proveedor} />
-    </div>
+    <>
+      {condiciones && <CondicionesProveedor condiciones={condiciones} />}
+      {puedeSolicitar ? (
+        <div className="flex justify-end">
+          <Button color="primary" onPress={() => setAbierto(true)}>
+            Solicitar ser cliente
+          </Button>
+          <SolicitarSerClienteModal isOpen={abierto} onOpenChange={setAbierto} proveedor={proveedor} />
+        </div>
+      ) : (
+        <p role="status" className="text-sm text-slate-600">
+          {estadoVinculo === "PENDIENTE"
+            ? "Tu solicitud está pendiente: el proveedor todavía no respondió."
+            : "Ya tenés un vínculo con este proveedor: lo ves en Mis proveedores."}
+        </p>
+      )}
+      <ProductosPublicosProveedor
+        proveedorId={proveedor.tenantId}
+        onSolicitar={puedeSolicitar ? () => setAbierto(true) : null}
+      />
+    </>
+  );
+}
+
+function VolverAlCatalogo() {
+  return (
+    <Button
+      as={Link}
+      href={URL_CATALOGO}
+      variant="light"
+      size="sm"
+      className="self-start"
+      startContent={<ArrowLeft size={14} aria-hidden />}
+    >
+      Volver a Todos los productos
+    </Button>
   );
 }
 
@@ -148,7 +171,14 @@ function VolverAMisProveedores() {
   );
 }
 
-export default function PaginaProveedor({ id }: { id: number }) {
+export default function PaginaProveedor({
+  id,
+  desdeCatalogo = false,
+}: {
+  id: number;
+  /** Se llegó desde una tarjeta del catálogo general: el regreso vuelve ahí. */
+  desdeCatalogo?: boolean;
+}) {
   const { data, isLoading, isError, error } = usePerfilProveedorMarketplace(id);
 
   if (isLoading) {
@@ -200,13 +230,14 @@ export default function PaginaProveedor({ id }: { id: number }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {noCliente ? <VolverAExplorar /> : <VolverAMisProveedores />}
+      {desdeCatalogo ? <VolverAlCatalogo /> : noCliente ? <VolverAExplorar /> : <VolverAMisProveedores />}
 
       <section className="flex gap-4 rounded-2xl border border-slate-200 bg-white p-4">
         <LogoProveedor logo={perfil?.logo} nombre={data.nombre} className="h-16 w-16" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="break-words text-lg font-extrabold text-slate-800">{data.nombre}</h2>
+            {data.verificado && <InsigniaVerificado />}
             {estadoVinculo && (
               <Chip size="sm" variant="flat" color={colorEstado(estadoVinculo)}>
                 {textoEstado(estadoVinculo, suspendido ? data.motivoEstado : null)}
@@ -246,20 +277,18 @@ export default function PaginaProveedor({ id }: { id: number }) {
       )}
 
       {noCliente && (
-        <>
-          {extra.condiciones && <CondicionesProveedor condiciones={extra.condiciones} />}
-          <SolicitarSerCliente
-            estadoVinculo={estadoVinculo}
-            proveedor={{
-              tenantId: data.id,
-              razonSocial: perfil?.razonSocial ?? data.nombre,
-              nombreFantasia: perfil?.nombreFantasia ?? null,
-              logo: perfil?.logo ?? null,
-              localidad: perfil?.localidad ?? null,
-              descripcion: perfil?.descripcion ?? null,
-            }}
-          />
-        </>
+        <SeccionNoCliente
+          estadoVinculo={estadoVinculo}
+          condiciones={extra.condiciones}
+          proveedor={{
+            tenantId: data.id,
+            razonSocial: perfil?.razonSocial ?? data.nombre,
+            nombreFantasia: perfil?.nombreFantasia ?? null,
+            logo: perfil?.logo ?? null,
+            localidad: perfil?.localidad ?? null,
+            descripcion: perfil?.descripcion ?? null,
+          }}
+        />
       )}
 
       {noCliente ? null : data.disponible ? (

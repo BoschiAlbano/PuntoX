@@ -111,7 +111,7 @@ export function Breadcrumbs({
           const isFirst = idx === 0;
 
           return (
-            <li key={crumb.path} className="flex items-center gap-0.5">
+            <li key={crumb.path} className="flex items-center gap-0.5 min-w-0">
               {idx > 0 && (
                 <ChevronRight
                   size={12}

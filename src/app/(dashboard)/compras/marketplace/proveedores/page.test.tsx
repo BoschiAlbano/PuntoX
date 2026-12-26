@@ -47,7 +47,7 @@ describe("/compras/marketplace/proveedores", () => {
   it("muestra el título y, por defecto, la tabla de vínculos", () => {
     render(<MisProveedoresPage />);
     expect(
-      screen.getByRole("heading", { level: 1, name: /mis proveedores/i }),
+      screen.getByRole("heading", { level: 1, name: /proveedores del marketplace/i }),
     ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Mis proveedores" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Explorar proveedores" })).toBeInTheDocument();

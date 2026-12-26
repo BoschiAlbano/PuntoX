@@ -14,6 +14,7 @@ export interface ProveedorDirectorioDto {
   logo: string | null;
   localidad: string | null;
   descripcion: string | null;
+  verificado?: boolean;
   /** Estado del vínculo de la tienda con él; `null` si nunca hubo uno. */
   estadoVinculo: EstadoVinculo | null;
   montoMinimo: number;
@@ -54,6 +55,7 @@ export interface CondicionesProveedorDto {
 /** Lo que suma SPEC-PROV-011 a `GET /api/marketplace/proveedores/[id]`. */
 export interface DatosDirectorioProveedor {
   relacion?: "CLIENTE" | "NO_CLIENTE";
+  verificado?: boolean;
   condiciones?: CondicionesProveedorDto | null;
 }
 

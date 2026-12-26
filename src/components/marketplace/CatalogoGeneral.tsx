@@ -30,6 +30,7 @@ import {
   useCatalogoGeneral,
   type RespuestaCatalogoGeneral,
 } from "./useCatalogoGeneral";
+import { AvisoError, EstadoVacio } from "./estados";
 
 const POR_PAGINA = 24;
 const TODOS = "todos";
@@ -205,23 +206,15 @@ export default function CatalogoGeneral() {
       )}
 
       {limitado && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-800"
-        >
-          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
-          <span>Hiciste muchas consultas seguidas. Esperá un momento y volvé a intentar.</span>
-        </div>
+        <AvisoError tono="aviso">
+          Hiciste muchas consultas seguidas. Esperá un momento y volvé a intentar.
+        </AvisoError>
       )}
 
       {consulta.isError && !limitado && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-700"
-        >
-          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
-          <span>{error?.message ?? "No se pudo cargar el catálogo general"}</span>
-        </div>
+        <AvisoError onReintentar={() => void consulta.refetch()}>
+          {error?.message ?? "No se pudo cargar el catálogo general"}
+        </AvisoError>
       )}
 
       {!respuesta && consulta.isLoading && (
@@ -237,10 +230,7 @@ export default function CatalogoGeneral() {
       )}
 
       {respuesta && items.length === 0 && (
-        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-          <PackageSearch size={32} className="text-slate-300" aria-hidden />
-          <p className="text-sm text-slate-600">No encontramos productos con esos filtros</p>
-        </div>
+        <EstadoVacio icono={PackageSearch}>No encontramos productos con esos filtros</EstadoVacio>
       )}
 
       {respuesta && items.length > 0 && (

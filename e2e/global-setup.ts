@@ -145,7 +145,7 @@ async function asegurarComercio(browser: Browser, comercio: DatosComercio) {
     await page.waitForTimeout(800);
     // Options render in a dialog portal — click "Plan Básico"
     const planBasico = page
-      .locator('dialog [role="option"]')
+      .locator('[role="dialog"] [role="option"], dialog [role="option"]')
       .filter({ hasText: "Plan Básico" });
     const planVisible = await planBasico.isVisible().catch(() => false);
     if (planVisible) {
@@ -153,7 +153,7 @@ async function asegurarComercio(browser: Browser, comercio: DatosComercio) {
     } else {
       // Fallback: click the first option available (los planes de un proveedor
       // pueden llamarse distinto)
-      const firstOption = page.locator('dialog [role="option"]').first();
+      const firstOption = page.locator('[role="dialog"] [role="option"], dialog [role="option"]').first();
       await firstOption.waitFor({ timeout: 5000 });
       await firstOption.click();
     }

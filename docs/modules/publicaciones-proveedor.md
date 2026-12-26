@@ -25,7 +25,7 @@ Es la vidriera. Desde la spec 8 ([pedidos-b2b.md](pedidos-b2b.md), 16/12/2026) c
 
    El catálogo muestra "Caja x 12", el precio de la caja y el precio por unidad.
 4. **Mínimo y múltiplo** (D4, R5): son enteros de 1 a 100.000, y el mínimo tiene que ser múltiplo del múltiplo ("La cantidad mínima tiene que ser múltiplo de 2"). El nombre de la unidad lleva de 1 a 30 caracteres. La tarjeta arranca la cantidad en el mínimo y avanza de a múltiplo; el carrito y el envío los controlan en el servidor (spec 8, "Se vende de a 2 cajas").
-5. **Visibilidad** (D2): `SOLO_CLIENTES` o `PAUSADA`. Una publicación pausada no se ve y conserva la configuración. "Quitar" es la baja lógica (`EstaEliminado`). Volver a publicar reutiliza la fila y renueva la fecha de publicación. `PUBLICA` llega con la spec 14.
+5. **Visibilidad** (D2): `SOLO_CLIENTES` o `PAUSADA`. Una publicación pausada no se ve y conserva la configuración. "Quitar" es la baja lógica (`EstaEliminado`). Volver a publicar reutiliza la fila y renueva la fecha de publicación. `PUBLICA` (spec 14) la suma: ver [directorio-verificacion.md](directorio-verificacion.md).
 6. **Quién ve el catálogo** (D7, D17):
    - Lo ve la tienda con vínculo `APROBADO` o `SUSPENDIDO`. Un vínculo suspendido muestra el catálogo con el aviso "Podés ver el catálogo y pedir: tus pedidos van a revisión del proveedor antes de reservar" (decisión de Albano del 16/12/2026, spec 8: con el vínculo suspendido el pedido entra en revisión, `VINCULO_SUSPENDIDO`).
    - Con el vínculo en cualquier otro estado, la tienda no ve nada y la página del proveedor responde 404.

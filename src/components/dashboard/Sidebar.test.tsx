@@ -6,8 +6,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import Sidebar from "./Sidebar";
 
+const ruta = vi.hoisted(() => ({ actual: "/ventas" }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/ventas",
+  usePathname: () => ruta.actual,
   useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }),
 }));
 vi.mock("@tanstack/react-query", () => ({
@@ -211,6 +212,7 @@ describe("Sidebar", () => {
             "Principal",
             "Ventas",
             "Artículos",
+            "Marketplace",
             "Clientes",
             "Proveedores",
             "Analíticas",
@@ -222,12 +224,29 @@ describe("Sidebar", () => {
         "Principal",
         "Ventas",
         "Artículos",
+        "Marketplace",
         "Clientes",
         "Proveedores",
         "Analíticas",
         "Gestión",
         "Sistema",
       ]);
+    });
+
+    it("Marketplace es una sección propia y Artículos no repite sus ítems (PROV-011 1.4.0)", async () => {
+      estado.tipo = "TIENDA";
+      estado.permisos = null; // administrador
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      // Las secciones plegadas siguen en el DOM: se comprueba que cada ítem está una sola vez y dónde
+      const seccion = screen.getByRole("button", { name: /^marketplace$/i });
+      const siguiente = screen.getByRole("button", { name: /^clientes$/i });
+      const despues = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      for (const name of [/^explorar marketplace$/i, /mis proveedores/i, /^mis pedidos$/i]) {
+        const items = screen.getAllByRole("link", { name });
+        expect(items).toHaveLength(1);
+        expect(despues(seccion, items[0])).toBe(true);
+        expect(despues(items[0], siguiente)).toBe(true);
+      }
     });
 
     it("el administrador de un proveedor ve 'Perfil comercial' y el menú de una tienda", async () => {
@@ -264,11 +283,11 @@ describe("Sidebar", () => {
       expect(screen.queryByRole("link", { name: /mis proveedores/i })).toBeNull();
     }, 20_000);
 
-    it("una tienda ve 'Mis proveedores' bajo Compras y no 'Tiendas vinculadas' (PROV-003)", async () => {
+    it("una tienda ve 'Mis proveedores' en Marketplace y no 'Tiendas vinculadas' (PROV-003)", async () => {
       estado.tipo = "TIENDA";
       estado.permisos = null; // administrador
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
-      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
       expect(
         await screen.findByRole("link", { name: /mis proveedores/i }),
       ).toHaveAttribute("href", "/compras/marketplace/proveedores");
@@ -294,6 +313,7 @@ describe("Sidebar", () => {
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
       // `ventas:page` no abre `/compras/marketplace` en el mapeo (aquí simulado por permiso)
       expect(screen.queryByText(/mis proveedores/i)).toBeNull();
+      expect(screen.queryByRole("link", { name: /^explorar marketplace$/i })).toBeNull();
     });
 
     it("un proveedor ve 'Publicaciones' después de 'Tiendas vinculadas' y no 'Marketplace' (PROV-004)", async () => {
@@ -310,15 +330,15 @@ describe("Sidebar", () => {
       ).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
       expect(await screen.findByRole("link", { name: /^compras$/i })).toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: /^marketplace$/i })).toBeNull();
+      expect(screen.queryByRole("link", { name: /^explorar marketplace$/i })).toBeNull();
     }, 20_000);
 
     it("una tienda ve 'Marketplace' antes de 'Mis proveedores' y no 'Publicaciones' (PROV-004)", async () => {
       estado.tipo = "TIENDA";
       estado.permisos = null; // administrador
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
-      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
-      const marketplace = await screen.findByRole("link", { name: /^marketplace$/i });
+      fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
+      const marketplace = await screen.findByRole("link", { name: /^explorar marketplace$/i });
       expect(marketplace).toHaveAttribute("href", "/compras/marketplace");
       const misProveedores = screen.getByRole("link", { name: /mis proveedores/i });
       expect(
@@ -361,7 +381,7 @@ describe("Sidebar", () => {
       estado.tipo = "TIENDA";
       estado.permisos = null; // administrador
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
-      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
       const misPedidos = await screen.findByRole("link", { name: /^mis pedidos$/i });
       expect(misPedidos).toHaveAttribute("href", "/compras/marketplace/pedidos");
       const misProveedores = screen.getByRole("link", { name: /mis proveedores/i });
@@ -416,7 +436,7 @@ describe("Sidebar", () => {
       estado.tipo = "TIENDA";
       estado.permisos = null; // administrador
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
-      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
       expect(await screen.findByRole("link", { name: /^mis pedidos$/i })).toBeInTheDocument();
       expect(screen.queryByText(/^entregas$/i)).toBeNull();
     });
@@ -435,7 +455,7 @@ describe("Sidebar", () => {
       estado.tipo = "TIENDA";
       estado.permisos = null; // administrador
       render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
-      fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+      fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
       expect(await screen.findByRole("link", { name: /^mis pedidos$/i })).toBeInTheDocument();
       expect(screen.queryByText(/^reparto$/i)).toBeNull();
     });
@@ -515,7 +535,7 @@ describe("Sidebar", () => {
         resumenPedidos.valor = { enRevision: 5 };
         render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
 
-        fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+        fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
         const misPedidos = await screen.findByRole("link", { name: /^mis pedidos$/i });
         expect(misPedidos.textContent).toBe("Mis pedidos");
         expect(consultasPedidos.every((enabled) => enabled === false)).toBe(true);
@@ -525,7 +545,7 @@ describe("Sidebar", () => {
     describe("pedidos sin confirmar junto a 'Mis pedidos' (PROV-009, D12)", () => {
       /** El link "Mis pedidos" del menú (con el número, si lo hay). */
       const linkMisPedidos = async () => {
-        fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+        fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
         return screen.findByRole("link", { name: /^(\d+\+?\s*)?mis pedidos$/i });
       };
 
@@ -592,5 +612,24 @@ describe("Sidebar", () => {
       expect(seccionProveedor()).toBeNull();
       expect(screen.queryByText(/perfil comercial/i)).toBeNull();
     });
+  });
+
+  describe("ítem marcado en las subpantallas del Marketplace (SPEC-PROV-011)", () => {
+    it.each([
+      ["/compras/marketplace/proveedores/12", "Mis proveedores"],
+      ["/compras/marketplace/productos", "Explorar marketplace"],
+      ["/compras/marketplace/pedidos/5/recepcion", "Mis pedidos"],
+      ["/compras/marketplace/asociaciones", "Mis pedidos"],
+    ])("%s marca solo %s", async (pathname, etiqueta) => {
+      ruta.actual = pathname;
+      estado.tipo = "TIENDA";
+      estado.permisos = null;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      await screen.findByRole("link", { name: new RegExp(etiqueta, "i") });
+      const marcados = document.querySelectorAll("a[aria-current=\"page\"]");
+      expect(marcados).toHaveLength(1);
+      expect(marcados[0]).toHaveTextContent(etiqueta);
+      ruta.actual = "/ventas";
+    }, 20_000);
   });
 });

@@ -10,7 +10,9 @@ vi.mock("@/components/dashboard/PageHeader", () => ({
   PageHeader: ({ title, accentTitle }: any) => <h1>{`${title} ${accentTitle}`}</h1>,
 }));
 vi.mock("@/components/marketplace/PaginaProveedor", () => ({
-  default: ({ id }: { id: number }) => <div>{`pagina-proveedor-${id}`}</div>,
+  default: ({ id, desdeCatalogo }: { id: number; desdeCatalogo?: boolean }) => (
+    <div>{`pagina-proveedor-${id}${desdeCatalogo ? "-desde-catalogo" : ""}`}</div>
+  ),
 }));
 
 describe("/compras/marketplace/proveedores/[id]", () => {
@@ -19,5 +21,15 @@ describe("/compras/marketplace/proveedores/[id]", () => {
     render(pagina);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/proveedor/i);
     expect(screen.getByText("pagina-proveedor-100")).toBeInTheDocument();
+  });
+
+  it("avisa que se llegó desde el catálogo", async () => {
+    render(
+      await ProveedorMarketplacePage({
+        params: Promise.resolve({ id: "100" }),
+        searchParams: Promise.resolve({ desde: "catalogo" }),
+      }),
+    );
+    expect(screen.getByText("pagina-proveedor-100-desde-catalogo")).toBeInTheDocument();
   });
 });

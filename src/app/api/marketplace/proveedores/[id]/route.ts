@@ -84,6 +84,7 @@ export async function GET(req: NextRequest, { params }: Params) {
           AceptaAnticipado: true,
           DiasEntregaFueraZona: true,
           PreciosPublicos: true,
+          EstadoVerificacion: true,
         },
       }),
       prisma.zonaReparto.findMany({
@@ -109,6 +110,8 @@ export async function GET(req: NextRequest, { params }: Params) {
           zonaTienda,
         })
       : null;
+
+    const verificado = perfilCondiciones?.EstadoVerificacion === "VERIFICADO";
 
     if (cliente) {
       // D14: la localidad sale del vínculo de la tienda de la sesión con este proveedor (D3)
@@ -141,6 +144,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         disponible: cliente.disponible,
         repartoEnTuZona,
         relacion: "CLIENTE",
+        verificado,
         condiciones,
       });
     }
@@ -169,6 +173,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       disponible: false,
       repartoEnTuZona,
       relacion: "NO_CLIENTE",
+      verificado,
       condiciones,
     });
   } catch (error) {

@@ -34,6 +34,11 @@ const routeNames: Record<string, string> = {
   "/productos/unidades": "Unidades",
   "/productos/listas-precios": "Listas de Precios",
   "/compras": "Compras",
+  "/compras/marketplace/proveedores": "Proveedores",
+  "/compras/marketplace/productos": "Todos los productos",
+  "/compras/marketplace/pedidos": "Mis pedidos",
+  "/compras/marketplace/asociaciones": "Artículos asociados",
+  "/compras/marketplace/carrito": "Carrito",
   "/clientes": "Clientes",
   "/clientes/cuentas-corrientes": "Cuentas Corrientes",
   "/proveedores/cuentas-corrientes": "Cuentas Cte. Prov.",
@@ -101,12 +106,19 @@ function DashboardHeaderComponent({
       currentPath += `/${segment}`;
       // Evitar duplicar "/dashboard" que ya está como primer elemento (Inicio)
       if (currentPath === "/dashboard") return;
+      // El Marketplace es una sección propia del menú: su ruta no pasa por Compras
+      if (currentPath === "/compras" && pathname.startsWith("/compras/marketplace")) return;
 
       let label = routeNames[currentPath] || overrides[currentPath];
 
       if (!label) {
         if (!isNaN(Number(segment))) {
-          label = "Editar";
+          // En el Marketplace un id es una ficha o un detalle, no una edición
+          label = !currentPath.startsWith("/compras/marketplace/")
+            ? "Editar"
+            : currentPath.includes("/pedidos/")
+              ? "Detalle"
+              : "Ficha";
         } else {
           label = segment.charAt(0).toUpperCase() + segment.slice(1);
         }
@@ -132,7 +144,7 @@ function DashboardHeaderComponent({
       {/* ── Barra principal ── */}
       <div className="relative flex items-center h-(--shell-header-height) px-3 sm:px-4 lg:px-5 gap-1.5 sm:gap-2">
         {/* ── Izquierda: toggles + breadcrumbs ── */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-1 lg:flex-initial min-w-0">
           {/* Mobile toggle */}
           <MobileMenuButton
             show={show}
@@ -165,15 +177,12 @@ function DashboardHeaderComponent({
           </div>
         </div>
 
-        {/* ── Centro: Búsqueda grande centrada (lg+ only, posición absoluta) ── */}
-        <div
-          className="hidden lg:flex absolute inset-x-0 justify-center pointer-events-none"
-          aria-hidden="false"
-        >
+        {/* ── Centro: búsqueda (lg+), centrada en el espacio libre para no pisar la ruta ── */}
+        <div className="hidden lg:flex flex-1 min-w-36 justify-center">
           <button
             aria-label="Buscar en el sistema"
             onClick={() => setIsSearchOpen(true)}
-            className="pointer-events-auto flex items-center gap-2.5 h-9 w-72 xl:w-96 px-4 rounded-xl cursor-pointer
+            className="flex items-center gap-2.5 h-9 w-full max-w-72 xl:max-w-96 px-4 rounded-xl cursor-pointer
                        text-(--header-search-text) hover:text-(--header-btn-hover-text)
                        bg-(--header-search-bg) hover:bg-(--header-search-hover-bg)
                        border border-(--header-search-border) hover:border-(--header-search-hover-border)
@@ -186,7 +195,7 @@ function DashboardHeaderComponent({
               strokeWidth={2}
               className="shrink-0 text-(--header-search-placeholder) group-hover:text-(--header-btn-hover-text) transition-colors"
             />
-            <span className="flex-1 text-left text-(--header-search-placeholder) group-hover:text-(--header-btn-hover-text) transition-colors">
+            <span className="flex-1 truncate text-left text-(--header-search-placeholder) group-hover:text-(--header-btn-hover-text) transition-colors">
               Buscar...
             </span>
             <kbd

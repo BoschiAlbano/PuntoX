@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-011` |
-| **Versión** | `1.1.0` |
+| **Versión** | `1.4.1` |
 | **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Fecha de actualización** | 2026-12-25 |
 | **Módulos relacionados** | Superadmin (comercios), Perfil del proveedor, Publicaciones, Marketplace (tienda), Vínculos comerciales, Zonas de reparto |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 14, etapa 3 (Marketplace abierto) |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §2.3 (verificación), §2.6.2 (`/admin/tenants`), §2.6.4 (`/compras/marketplace`, `proveedores`, `proveedores/[id]`, `productos`), §3.1 (`PUBLICA`), §3.2 (directorio y catálogo general), §3.2.2 (cobertura), §8.2 (`PerfilProveedor.Verificado`), §8.3 regla 3, §10.2 y §10.3, §12 ("Proveedor sin verificar") · `PROV-D4` |
@@ -18,6 +18,11 @@
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D13 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D13 confirmadas y Q1 a Q6 resueltas con la propuesta (aparecer en el directorio lo elige el proveedor; precios públicos ocultos por defecto; categorías comunes; verificación manual con la constancia de ARCA; los proveedores no ven el Marketplace; sin posiciones pagas). |
+| 1.2.0 | 2026-12-24 | Regla aprobada por Agustín: [baja de productos con transferencias en camino](#baja-de-productos-y-transferencias). Afecta a [SPEC-STOCK-001](../transferencias-stock/spec.md). Para comunicar a Albano. |
+| 1.3.0 | 2026-12-24 | Aclaración de D7, aprobada por Agustín: con precios `OCULTOS`, "Pedí ser cliente para ver precios"; con `LISTA_POR_DEFECTO` y sin precio cargado en esa lista, "Precio no disponible". Reemplaza la lectura amplia de la decisión 4 del plan. |
+| 1.3.1 | 2026-12-25 | Precisión de D11, pedida por Agustín (la lista de públicas faltaba en la pantalla): paginada; en ella "Solicitar ser cliente" abre la solicitud, y no se ofrece si ya hay una pendiente; quien llega desde una tarjeta del catálogo puede volver a él. |
+| 1.4.0 | 2026-12-25 | Pedido por Agustín. **Extensión visual:** insignia "Proveedor verificado" en Explorar, en la ficha y en Mis proveedores, solo si `EstadoVerificacion` es `VERIFICADO`; las tres respuestas suman `verificado`. No es una garantía comercial ni financiera de PuntoX, y la insignia lo dice. Sin campos, estados ni migraciones nuevas. **Menú:** sección propia `Marketplace` (Explorar marketplace, Mis proveedores, Mis pedidos), que deja de estar dentro de Artículos; mismas rutas y permisos. |
+| 1.4.1 | 2026-12-25 | Pedido por Agustín: la ruta superior del Marketplace es `Inicio > Marketplace > …`, sin pasar por Compras. Solo visual. |
 
 ---
 
@@ -90,11 +95,11 @@ Relevado el 04/12/2026:
 | D4 | Aparecer en el directorio | `PerfilProveedor.MostrarEnDirectorio` (**apagado por defecto**, Q1). Se muestra en el directorio y en el catálogo público si está **verificado y con la opción prendida** y la suscripción está activa. El proveedor la puede apagar cuando quiera, sin perder la verificación. | ✅ Confirmada (04/12/2026) |
 | D5 | Visibilidad `PUBLICA` | La publicación suma `PUBLICA`: la ve **cualquier tienda** en el catálogo general y en la página del proveedor, si el proveedor se muestra (D4). Si no se muestra, una publicación `PUBLICA` se comporta como `SOLO_CLIENTES`, con el aviso "Visible solo para clientes hasta que aparezcas en el directorio". Acción masiva "Hacer pública". | ✅ Confirmada (04/12/2026) |
 | D6 | Qué ve una tienda que no es cliente | Los campos de `catalogo.ts` (spec 7, D8), con estas diferencias:<br>• **precio** según D7;<br>• **stock**: solo "Disponible" o "Sin stock", nunca cantidades;<br>• **no puede agregar al carrito**: en su lugar ve "Solicitar ser cliente".<br>Una tienda con vínculo aprobado o suspendido ve lo de siempre (spec 7), públicas y para clientes. | ✅ Confirmada (04/12/2026) |
-| D7 | Precios públicos | `PerfilProveedor.PreciosPublicos`: `OCULTOS` (por defecto, "Pedí ser cliente para ver precios") o `LISTA_POR_DEFECTO`, que muestra el precio de esa lista con la leyenda "Precio de referencia" (Q2). | ✅ Confirmada (04/12/2026) |
+| D7 | Precios públicos | `PerfilProveedor.PreciosPublicos`: `OCULTOS` (por defecto, "Pedí ser cliente para ver precios") o `LISTA_POR_DEFECTO`, que muestra el precio de esa lista con la leyenda "Precio de referencia" (Q2); si el artículo no tiene precio en esa lista, "Precio no disponible", sin inventar uno. Los clientes ven siempre su lista, como en la spec 7. | ✅ Confirmada (04/12/2026) |
 | D8 | Categorías del Marketplace | Una lista **común** `CategoriaMarketplace`, que administra el superadmin. Viene cargada con: Almacén, Bebidas, Golosinas y kiosco, Lácteos y frescos, Fiambres y quesos, Congelados, Panificados, Limpieza, Perfumería e higiene, Cigarrillos, Mascotas, Bazar y Otros. El proveedor relaciona **cada rubro suyo con una categoría** (`RubroCategoriaMarketplace`); el artículo hereda la categoría de su rubro. Para publicar en `PUBLICA`, el rubro tiene que tener categoría (Q3). | ✅ Confirmada (04/12/2026) |
 | D9 | Directorio | `/compras/marketplace/proveedores`: tarjetas con:<br>• logo, nombre de fantasía (o razón social), localidad y descripción corta;<br>• las **categorías** (las de sus artículos públicos);<br>• **"Reparte en tu zona"** con los días, o "Entrega fuera de zona: 5 días", o "No reparte en tu zona";<br>• el pedido mínimo;<br>• el estado del vínculo ("Sos cliente", "Solicitud enviada").<br>Filtros: texto, categoría y "Solo los que reparten en mi zona". Orden: primero los que reparten en la zona de la tienda, después por nombre. Sin posiciones pagas. | ✅ Confirmada (04/12/2026) |
 | D10 | Zona de la tienda | Se usa la localidad de la **sucursal activa** (o la del comercio si la sucursal no tiene, spec 10). "Reparte en tu zona" = la localidad está en una zona del proveedor (spec 10). Si el proveedor tiene entrega fuera de zona, se muestra con sus días. | ✅ Confirmada (04/12/2026) |
-| D11 | Página del proveedor | `/compras/marketplace/proveedores/[id]` (amplía la de la spec 7): perfil, condiciones (mínimo, días de reparto en tu zona, condiciones de pago que acepta) y catálogo. Una tienda que no es cliente ve las públicas (D6) y el botón **"Solicitar ser cliente"**, que abre la solicitud de la spec 6. | ✅ Confirmada (04/12/2026) |
+| D11 | Página del proveedor | `/compras/marketplace/proveedores/[id]` (amplía la de la spec 7): perfil, condiciones (mínimo, días de reparto en tu zona, condiciones de pago que acepta) y catálogo. Una tienda que no es cliente ve las públicas (D6) y el botón **"Solicitar ser cliente"**, que abre la solicitud de la spec 6. Las públicas van paginadas, con las tarjetas y las reglas de precio y stock del catálogo general; sin ninguna, se avisa. Desde la tarjeta del catálogo se llega a esta página y se puede volver. | ✅ Confirmada (04/12/2026) |
 | D12 | Catálogo general | `/compras/marketplace/productos`: busca por texto o código de barras en lo que la tienda puede ver:<br>• las publicaciones de sus proveedores (públicas y para clientes);<br>• las públicas de los proveedores que se muestran.<br>Filtros: categoría, proveedor, marca (por nombre), "Solo mis proveedores" y "Solo los que reparten en mi zona". Cada resultado muestra el proveedor y, si no es cliente, D6. Paginado de a 24, sin poder pedir más de 100 por página. | ✅ Confirmada (04/12/2026) |
 | D13 | Inicio del Marketplace | `/compras/marketplace`: el buscador del catálogo general, "Mis proveedores", "Proveedores que reparten en tu zona" (hasta 8) y el acceso al directorio. Las novedades y las promociones se suman con las specs 15 y 16. | ✅ Confirmada (04/12/2026) |
 
@@ -210,6 +215,10 @@ Todo lo que ve la tienda sale de `src/lib/marketplace/catalogo.ts` (artículos) 
 - En los artículos de proveedores que no son suyos: "Pedí ser cliente para ver precios" o "Precio de referencia", "Disponible" y "Solicitar ser cliente".
 
 ---
+
+### Baja de productos y transferencias
+
+No se da de baja un producto que está en una transferencia `ENVIADA` (en camino): 409 `PRODUCTOS_CON_TRANSFERENCIAS` con el número, el origen y el destino, para que se reciba o se anule. No se escribe nada ni se toca la transferencia. Un borrador no impide la baja: al enviarlo se rechaza el producto dado de baja. Las recibidas y anuladas no impiden la baja y conservan su historial. Vale para la baja individual y para la baja desde un rubro. Para que un envío y una baja simultáneos no se crucen, el envío toma `FOR SHARE` sobre las filas de `Articulo` (ascendente, antes del stock) y recién después controla que estén activos.
 
 ## 6. Criterios de aceptación
 

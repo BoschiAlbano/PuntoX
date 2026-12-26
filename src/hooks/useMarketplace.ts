@@ -56,6 +56,8 @@ export interface VinculoTiendaDto {
   fechaSolicitud: string;
   fechaEstado: string;
   proveedor: PerfilProveedorDto | null;
+  /** El proveedor tiene hoy la verificación de PuntoX. */
+  verificado?: boolean;
   sucursalEntrega: { id: number; nombre: string };
   proveedorLocal: { id: number; razonSocial: string } | null;
 }
@@ -417,6 +419,7 @@ export function useCatalogo(consulta: ConsultaCatalogo) {
 export interface PerfilProveedorMarketplaceDto {
   id: number;
   nombre: string;
+  verificado?: boolean;
   perfil: {
     logo: string | null;
     razonSocial: string;

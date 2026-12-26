@@ -3,8 +3,8 @@
 /**
  * Tarjeta de un producto de un proveedor del que la tienda todavía no es cliente (SPEC-PROV-011,
  * D12, R3). Es de solo lectura: sin cantidad ni carrito. Nunca muestra un precio propio: solo el
- * "Precio de referencia" si el proveedor lo publica; si no, "Precio no disponible" (sin inventar uno).
- * El DTO no distingue por qué falta, así que no se aclara el motivo.
+ * "Precio de referencia" si el proveedor lo publica. Si oculta sus precios, "Pedí ser cliente para ver
+ * precios"; si los muestra pero no cargó el de este producto, "Precio no disponible" (D7).
  */
 import Link from "next/link";
 import { Button } from "@heroui/react";
@@ -14,9 +14,14 @@ import type { ItemGeneralNoClienteDto } from "./useCatalogoGeneral";
 
 interface Props {
   item: ItemGeneralNoClienteDto;
+  /**
+   * Sin definir: la acción lleva a la página del proveedor (catálogo general). En esa página se pasa
+   * la función que abre la solicitud, o `null` para no ofrecerla.
+   */
+  onSolicitar?: (() => void) | null;
 }
 
-export function TarjetaProductoPublico({ item }: Props) {
+export function TarjetaProductoPublico({ item, onSolicitar }: Props) {
   const disponible = item.stock.tipo === "DISPONIBLE";
   return (
     <article
@@ -68,7 +73,9 @@ export function TarjetaProductoPublico({ item }: Props) {
           </div>
         ) : (
           <p data-testid="sin-precio" className="text-xs font-medium text-slate-600">
-            Precio no disponible
+            {item.motivoSinReferencia === "OCULTOS"
+              ? "Pedí ser cliente para ver precios"
+              : "Precio no disponible"}
           </p>
         )}
 
@@ -79,9 +86,11 @@ export function TarjetaProductoPublico({ item }: Props) {
           {disponible ? "Disponible" : "Sin stock"}
         </p>
 
+        {onSolicitar !== null && (
         <Button
-          as={Link}
-          href={`/compras/marketplace/proveedores/${item.proveedor.id}`}
+          {...(onSolicitar
+            ? { onPress: onSolicitar }
+            : { as: Link, href: `/compras/marketplace/proveedores/${item.proveedor.id}?desde=catalogo` })}
           size="sm"
           color="primary"
           variant="flat"
@@ -90,6 +99,7 @@ export function TarjetaProductoPublico({ item }: Props) {
         >
           Solicitar ser cliente
         </Button>
+        )}
       </div>
     </article>
   );

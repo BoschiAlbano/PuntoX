@@ -25,6 +25,8 @@ export interface ItemGeneralNoClienteDto {
   unidadVenta: { nombre: string; unidades: number };
   /** Solo si el proveedor muestra su lista por defecto. */
   precioReferencia?: number;
+  /** Por qué no hay precio de referencia. */
+  motivoSinReferencia?: "OCULTOS" | "NO_CARGADO";
   stock: { tipo: "DISPONIBLE" | "SIN_STOCK"; texto: string };
 }
 

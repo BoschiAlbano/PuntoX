@@ -300,6 +300,11 @@ export function BajaRubroModal({ isOpen, onClose, rubro, onSuccess, modoHeredado
         setAviso("Los productos del rubro cambiaron mientras decidías. Revisá la lista y confirmá de nuevo.");
         return;
       }
+      if (res.status === 409 && det.codigo === "PRODUCTOS_CON_TRANSFERENCIAS") {
+        // El mensaje ya dice qué transferencias recibir o anular
+        setAviso(extractErrorMessage(body, "Hay productos en transferencias en camino."));
+        return;
+      }
       if (res.status === 409 && det.codigo === "PRODUCTOS_CON_RESERVAS") {
         const productos = (det.productos as { descripcion: string; reservado: number }[] | undefined) ?? [];
         await cargar();

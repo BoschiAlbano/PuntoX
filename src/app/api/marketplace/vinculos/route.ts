@@ -80,7 +80,7 @@ export async function GET(req: NextRequest) {
 
     // El proveedor local de la tienda (sus propios datos) y el perfil público del otro lado
     const proveedorTenantIds = filas.map((f) => f.ProveedorTenantId);
-    const [locales, perfiles] = await Promise.all([
+    const [locales, verificados, perfiles] = await Promise.all([
       proveedorTenantIds.length === 0
         ? []
         : prisma.proveedor.findMany({
@@ -91,6 +91,12 @@ export async function GET(req: NextRequest) {
             },
             select: { Id: true, RazonSocial: true, ProveedorTenantId: true },
           }),
+      proveedorTenantIds.length === 0
+        ? []
+        : prisma.perfilProveedor.findMany({
+            where: { TenantId: { in: proveedorTenantIds }, EstadoVerificacion: "VERIFICADO" },
+            select: { TenantId: true },
+          }),
       Promise.all(
         filas.map((f) => perfilPublicoProveedor(prisma, f.ProveedorTenantId)),
       ),
@@ -98,6 +104,8 @@ export async function GET(req: NextRequest) {
     const localDe = new Map(
       locales.map((p) => [String(p.ProveedorTenantId), p] as const),
     );
+
+    const esVerificado = new Set(verificados.map((p) => String(p.TenantId)));
 
     const data = filas.map((f, i) => {
       const local = localDe.get(String(f.ProveedorTenantId));
@@ -110,6 +118,7 @@ export async function GET(req: NextRequest) {
         fechaSolicitud: f.FechaSolicitud,
         fechaEstado: f.FechaEstado,
         proveedor: perfiles[i],
+        verificado: esVerificado.has(String(f.ProveedorTenantId)),
         sucursalEntrega: {
           id: Number(f.SucursalEntrega.Id),
           nombre: f.SucursalEntrega.Nombre,

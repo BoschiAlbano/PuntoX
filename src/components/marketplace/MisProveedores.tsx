@@ -15,6 +15,7 @@ import { useUserStore } from "@/store/useUserStore";
 import { BuscarProveedorModal } from "./BuscarProveedorModal";
 import { CambiarSucursalModal } from "./CambiarSucursalModal";
 import { CancelarVinculoModal } from "./CancelarVinculoModal";
+import { InsigniaVerificado } from "./InsigniaVerificado";
 import { LogoProveedor } from "./PerfilProveedorCard";
 import {
   colorEstado,
@@ -199,6 +200,7 @@ export default function MisProveedores() {
         {v.proveedor?.localidad && (
           <span className="text-xs text-slate-400 truncate">{v.proveedor.localidad}</span>
         )}
+        {v.verificado && <InsigniaVerificado className="mt-1" />}
       </div>
     </div>
   );

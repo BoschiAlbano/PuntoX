@@ -150,6 +150,7 @@ export function SidebarNav({
                       <Link
                         key={item.href}
                         href={disabled ? "#" : item.href}
+                        aria-current={active ? "page" : undefined}
                         onClick={(e) => {
                           if (disabled) {
                             e.preventDefault();

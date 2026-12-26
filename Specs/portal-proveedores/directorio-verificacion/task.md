@@ -79,8 +79,9 @@ Fase 3 SDD. Spec: [spec.md](spec.md) v1.1.0 · Plan técnico: [plan.md](plan.md)
 | PROV-011-T16 | Pantallas del superadmin | T09, T10 | — · ✅ 23/12/2026 |
 | PROV-011-T17 | Pantallas de la tienda: pestañas, explorar y página del proveedor | T12 | — · ✅ 23/12/2026 |
 | PROV-011-T18 | Pantallas de la tienda: catálogo general e inicio | T13 | — · ✅ 23/12/2026 |
-| PROV-011-T19 | Migración en base propia y concurrencia | T01 a T13 | **G2** |
-| PROV-011-T20 | E2E: fase 14 y suite completa | T14 a T19 | **G2** |
+| PROV-011-T22 | Baja de productos y transferencias en camino (spec 1.2.0) | T07B | ✅ 24/12/2026 (local) |
+| PROV-011-T19 | Migración en base propia y concurrencia | T01 a T13 | ✅ 24/12/2026 (local); base compartida pendiente |
+| PROV-011-T20 | E2E: fase 14 y suite completa | T14 a T19 | ✅ 24/12/2026 (local), con la salvedad del 8.35 |
 | PROV-011-T21 | Documentación y cierre | T20 | — |
 
 ## Registro de avance (23/12/2026)
@@ -161,6 +162,27 @@ Pruebas con el protocolo seguro (URL falsa, sin `*_DB_TESTS`); sin migración ap
 | Directorio ordena antes de paginar | **Seguimiento de rendimiento** (sin infraestructura): se traen en memoria el id y el nombre de todos los verificados visibles para ordenar y luego paginar. Costo lineal en la cantidad de proveedores verificados; aceptable mientras la verificación sea manual. Revisar si superan algunos miles (mover el orden a SQL). El orden es estable (`orderBy Id asc` + desempate por nombre; test de páginas sin repetir ni omitir). |
 | Migración, concurrencia real y E2E | **Siguen pendientes** (T19, T20): requieren destino verificado y coordinar con Albano. Nada se aplicó ni se corrió. |
 | Suite completa de Vitest | **No se declara verde.** Última corrida completa: 10245 OK y **1 fallo** (`BuscarProveedorModal.test.tsx` por timeout bajo carga; pasa solo 11/11; causa no demostrada). |
+
+---
+
+### Integración con master (24/12/2026)
+
+Merge de `origin/master` (`dba2db5`): commits `15b653c` (resguardo) y `83ceef8` (merge), sin push. `tsc` y ESLint OK. Vitest: 11241 OK, 182 salteados y 2 fallos por timeout de 5 s en `Sidebar.test.tsx` y `BuscarProveedorModal.test.tsx`, que pasan aislados (52/52); la suite completa **no se declara verde**. Sin base ni E2E.
+
+**Baja de un producto con transferencias (SPEC-STOCK-001): decidida por Agustín el 24/12/2026** ([spec 1.2.0](spec.md#baja-de-productos-y-transferencias), tarea T22). Lo que sigue es la situación anterior al cambio, leída del código.
+
+- La baja (`productos/bajaArticulos.ts`) no mira transferencias.
+- **Borrador:** al enviar se rechaza el producto desactivado.
+- **En camino:** recibir suma stock en el destino, y anular lo devuelve al origen, aunque el producto esté dado de baja. El stock no se pierde, pero queda en un producto inactivo.
+- **Carrera:** el envío lee `EstaEliminado` sin lock sobre `Articulo`; una baja simultánea puede dejar en camino un producto dado de baja. No se ve un ciclo de locks entre ambos.
+
+---
+
+## T22 — Baja de productos y transferencias en camino
+
+- **Archivos:** `src/lib/productos/bajaArticulos.ts`, `src/lib/stock/transferencias.ts`, `src/components/rubros/BajaRubroModal.tsx` y sus tests.
+- **Aceptación:** `ENVIADA` impide la baja individual y la de rubro sin escribir nada; borrador, recibida y anulada no; enviar un producto dado de baja se rechaza; el envío bloquea los artículos antes de controlarlos.
+- **Verificación:** pruebas focalizadas y, pendiente en PostgreSQL, `STOCK_DB_TESTS=1 npx vitest run src/lib/stock/transferencias.concurrent.test.ts` (ambos órdenes).
 
 ---
 
@@ -336,3 +358,44 @@ Pruebas con el protocolo seguro (URL falsa, sin `*_DB_TESTS`); sin migración ap
 - **Qué:** las rutas nuevas y sus permisos; el ítem del roadmap pasa al CHANGELOG; el documento del portal; el estado de la spec a 🟢 Implementada **después** de las verificaciones de abajo y de que Albano incorpore a la spec lo que se le comunicó.
 - **Aceptación:** `pnpm test` (con el protocolo; si reaparecen los tests de interfaz inestables, se informan aparte y no se declara la suite aprobada sin explicarlos), `npx tsc --noEmit`, `npx eslint src --quiet`, la fase 14 y la suite E2E completa.
 - **Verificación:** las de la aceptación.
+
+## Cierre en entorno local aislado (24/12/2026)
+
+Base y servicios de Supabase locales, datos sintéticos, copia del árbol sin las credenciales compartidas. **Nada se aplicó ni se probó contra la base compartida.**
+
+| Verificación | Resultado |
+|---|---|
+| Vitest, `tsc`, `eslint` | 11247 pasaron, 184 salteados, 0 fallaron (`--maxWorkers=4`; con los procesos por defecto, en este equipo se cerraron 11 y hubo 3 demoras de más de 5 s). `tsc` y `eslint` sin errores |
+| Migraciones | 19 pendientes aplicadas con `migrate deploy` sobre la base local; estado al día (46) |
+| Concurrencia real | 165/165 (categorías 4, baja de artículos 8, transferencias 11, pedidos 43, caja 58, fiscal 41) |
+| E2E SPEC 14 (`e2e/journey/14-directorio-verificacion.spec.ts`, 14.41–14.46) | 6/6, dos corridas seguidas |
+| E2E suite completa | 266 pasaron, 3 fallaron, 1 salteado, 6 no corrieron. Repetidas las fases 8 y 13: la 13 pasó entera; la 8 falla en el 8.35 |
+| Fase 8 con ajuste solo local en `e2e/fixtures/pagos.ts` | 26/26 |
+
+**8.35, preexistente:** `cajaAbierta` lee el cuerpo de una respuesta que el navegador ya descartó (`Network.getResponseBody`). El archivo es el de master y no se cambió.
+
+**Desvío de T20:** la fase quedó en un archivo propio y no dentro de `13-portal-proveedores.spec.ts`. Usa los dos comercios existentes; no crea una tercera tienda (explora la tienda E2E después de cancelar su vínculo).
+
+**Pendiente antes de 🟢:**
+- Aplicar `20261223120000_directorio_verificacion` en la base compartida (Albano) y el pre-chequeo de `DiasEntregaFueraZona = 0`.
+- Comunicar a Albano la regla de transferencias y el `FOR SHARE` agregado en `enviarTransferencia`.
+- ~~Texto de precios ocultos~~ resuelto el 24/12/2026 (spec 1.3.0): `motivoSinReferencia` en el catálogo general. Tests de `marketplace` 1329 pasaron, 4 salteados; `tsc` y `eslint` sin errores; E2E 14.41–14.46 6/6. La suite completa y Vitest completo no se repitieron después de este cambio.
+- ~~Página del proveedor sin las publicaciones públicas (D11)~~ resuelto el 25/12/2026 (T23, spec 1.3.1).
+
+## T23 — Productos públicos en la página del proveedor (25/12/2026)
+
+`ProductosPublicosProveedor` usa el catálogo general filtrado por proveedor (`/api/marketplace/productos?proveedorId=`): sin consulta ni reglas nuevas. La tarjeta abre ahí la solicitud; desde el catálogo se puede volver.
+
+Verificado en local: tests de `marketplace` (incluidos los de la pantalla), `tsc` y `eslint` sin errores; E2E 14.41–14.46 6/6 en dos corridas. **Pendiente al final, después de las mejoras visuales:** suite E2E completa y Vitest completo.
+
+## T24 — UX y navegación del Marketplace (25/12/2026)
+
+Sin cambios de reglas ni de rutas. Inicio: cada acceso junto a lo que abre (D13); estado vacío que lleva a explorar. Título "Proveedores del Marketplace" y "Ficha del proveedor". Las subpantallas marcan su ítem del menú y la ruta superior las nombra. `estados.tsx` (vacío y error) compartido; botón "Agregar" sin recorte. La etiqueta del menú "Mis proveedores" no cambió (T17).
+
+Verificado en local: tests focalizados, `tsc`, `eslint`, E2E 14.41–14.46 y capturas en 1366 y 390 px. **Pendiente al final, con la aprobación visual:** suite E2E completa (la fase del portal usa estas pantallas) y Vitest completo.
+
+## T25 — Sección Marketplace, insignia de verificado y encabezado (25/12/2026)
+
+Spec 1.4.0. Aceptación: (1) el menú muestra `Marketplace` con sus tres ítems y Artículos ya no los tiene; (2) la insignia aparece solo con `VERIFICADO`; (3) a 1366 px la ruta superior no se pisa con el buscador.
+
+Verificado en local: tests de navegación, permisos, verificación y marketplace; `tsc`, `eslint`, E2E 14.41–14.46 (6/6) y el encabezado medido a 1024, 1280, 1366 y 1920 px sin superposición (la ruta se acorta si no entra; `HeaderParts.tsx`). **Pendiente al final:** suite E2E completa y Vitest completo.

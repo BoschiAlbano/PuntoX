@@ -27,9 +27,9 @@ export default function MisProveedoresPage() {
   return (
     <div className="flex flex-col items-stretch min-h-full relative space-y-4 sm:space-y-6">
       <PageHeader
-        title="Mis"
-        accentTitle="Proveedores"
-        description="Los proveedores de PuntoX a los que les comprás, y los que podés explorar para pedirles ser cliente."
+        title="Proveedores"
+        accentTitle="del Marketplace"
+        description="Comercios de PuntoX a los que podés hacerles pedidos."
       />
 
       <motion.div

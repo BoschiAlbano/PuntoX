@@ -560,6 +560,8 @@ export interface ItemCatalogoNoCliente {
   unidadVenta: { nombre: string; unidades: number };
   /** Solo con `PreciosPublicos = LISTA_POR_DEFECTO` y precio en esa lista: precio de la unidad de venta. */
   precioReferencia?: number;
+  /** Solo sin `precioReferencia`: el proveedor oculta sus precios, o no cargó el de este producto. */
+  motivoSinReferencia?: "OCULTOS" | "NO_CARGADO";
   /** Binario: "poca cantidad" se muestra como disponible y nunca hay cantidad. */
   stock: { tipo: "DISPONIBLE" | "SIN_STOCK"; texto: string };
 }
@@ -922,7 +924,9 @@ export async function armarCatalogoGeneral(
       rubro: articulo.Rubro.Descripcion,
       categoria: categoria ? { id: Number(categoria.Id), nombre: categoria.Nombre } : null,
       unidadVenta: { nombre: pub.NombreUnidadVenta, unidades: pub.UnidadesPorBulto },
-      ...(precioFila ? { precioReferencia: precioDeFila(precioFila) } : {}),
+      ...(precioFila
+        ? { precioReferencia: precioDeFila(precioFila) }
+        : { motivoSinReferencia: proveedor.preciosPublicos === "OCULTOS" ? "OCULTOS" : "NO_CARGADO" }),
       stock: {
         tipo: disponible ? "DISPONIBLE" : "SIN_STOCK",
         texto: disponible ? "Disponible" : "Sin stock",

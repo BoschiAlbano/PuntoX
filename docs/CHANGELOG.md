@@ -6,7 +6,21 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 25/12/2026 — Marketplace: menú propio e insignia de verificado (SPEC-PROV-011 1.4.0)
+
+- El menú de la tienda tiene la sección `Marketplace`; sus ítems salieron de Artículos.
+- Insignia "Proveedor verificado" en Explorar, la ficha y Mis proveedores (no es una garantía comercial ni financiera).
+- El buscador del encabezado ya no pisa la ruta superior.
+
 ## Diciembre 2026
+
+### Verificación, directorio y catálogo público (24/12/2026, sin desplegar)
+Spec [SPEC-PROV-011](../Specs/portal-proveedores/directorio-verificacion/spec.md); [módulo](modules/directorio-verificacion.md).
+- **Proveedor:** pide la verificación, elige aparecer en el directorio, categoriza sus rubros y publica para todas las tiendas. La baja de un rubro con productos permite moverlos o darlos de baja en el mismo paso.
+- **Tienda:** explora proveedores, busca en el catálogo general y pide ser cliente.
+- **SuperAdmin:** verifica proveedores y administra las categorías comunes.
+- **Stock:** no se da de baja un producto con reservas o con una transferencia en camino.
+- **Falta:** la migración `20261223120000_directorio_verificacion` en la base compartida. Probado solo en local ([TESTING.md](TESTING.md)).
 
 ### Autorizar las notas en ARCA al confirmar o después (24/12/2026)
 Spec [SPEC-FISC-005](../Specs/politicas-autorizacion-fiscal/spec.md) (v1.3.0; plan y tareas aprobados el 24/12/2026).

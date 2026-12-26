@@ -97,6 +97,11 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
     expect(proveedoresVisibles).toHaveBeenCalledWith(prisma, 7);
   });
 
+  it("verificado: true solo con EstadoVerificacion VERIFICADO (PROV-011 1.4.0)", async () => {
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({ ...PERFIL_DB, EstadoVerificacion: "VERIFICADO" } as never);
+    expect((await (await GET(req(), ctx("5"))).json()).verificado).toBe(true);
+  });
+
   it("devuelve la página del proveedor con su perfil y estado del vínculo", async () => {
     const res = await GET(req(), ctx("5"));
 
@@ -116,6 +121,7 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
       disponible: true,
       repartoEnTuZona: null,
       relacion: "CLIENTE",
+      verificado: false,
       condiciones: {
         montoMinimo: 15000,
         aceptaContraEntrega: true,
@@ -317,6 +323,7 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
         disponible: false,
         repartoEnTuZona: null,
         relacion: "NO_CLIENTE",
+        verificado: false,
         condiciones: {
           montoMinimo: 15000,
           aceptaContraEntrega: true,

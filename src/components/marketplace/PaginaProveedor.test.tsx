@@ -29,8 +29,36 @@ const proveedor = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const ruta = (respuesta: () => Promise<unknown>) => (url: string) =>
-  url.startsWith("/api/marketplace/proveedores/100") ? respuesta() : undefined;
+const producto = (extra: Record<string, unknown> = {}) => ({
+  relacion: "NO_CLIENTE",
+  publicacionId: 9,
+  proveedor: { id: 100, nombre: "Distribuidora Norte" },
+  descripcion: "Yerba 1 kg",
+  descripcionLarga: null,
+  foto: null,
+  marca: "Taragüí",
+  rubro: "Almacén",
+  categoria: null,
+  unidadVenta: { nombre: "Caja", unidades: 10 },
+  motivoSinReferencia: "OCULTOS",
+  stock: { tipo: "DISPONIBLE", texto: "Disponible" },
+  ...extra,
+});
+
+const catalogo = (data: unknown[] = []) => ({
+  data,
+  pagination: { total: data.length, page: 1, limit: 24, totalPages: data.length ? 1 : 0 },
+  filtros: { proveedores: [], categorias: [] },
+  zonaDisponible: true,
+});
+
+const ruta =
+  (respuesta: () => Promise<unknown>, productos: () => Promise<unknown> = () => respuestaJson(catalogo())) =>
+  (url: string) => {
+    if (url.startsWith("/api/marketplace/proveedores/100")) return respuesta();
+    if (url.startsWith("/api/marketplace/productos")) return productos();
+    return undefined;
+  };
 
 describe("PaginaProveedor", () => {
   it("muestra el perfil, el estado 'Vinculado' y el catálogo del proveedor", async () => {
@@ -46,6 +74,19 @@ describe("PaginaProveedor", () => {
       "href",
       "/compras/marketplace/proveedores",
     );
+  });
+
+  it("muestra la insignia de verificado solo si el servidor lo marca (PROV-011 1.4.0)", async () => {
+    simularApi(ruta(() => respuestaJson(proveedor({ verificado: true }))));
+    renderConQuery(<PaginaProveedor id={100} />);
+    expect(await screen.findByText("Proveedor verificado")).toBeInTheDocument();
+  });
+
+  it("sin verificación no muestra la insignia", async () => {
+    simularApi(ruta(() => respuestaJson(proveedor({ verificado: false }))));
+    renderConQuery(<PaginaProveedor id={100} />);
+    await screen.findByText("Distribuidora Norte");
+    expect(screen.queryByText("Proveedor verificado")).toBeNull();
   });
 
   it("muestra 'Reparte en tu zona' cuando el servidor lo manda (SPEC-PROV-007, D14)", async () => {
@@ -231,6 +272,93 @@ describe("PaginaProveedor", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Solicitar ser cliente" }));
       expect(await screen.findByText("Mensaje para el proveedor (opcional)")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Enviar solicitud" })).toBeInTheDocument();
+    });
+  });
+
+  describe("productos públicos para quien no es cliente (D11)", () => {
+    const explorado = (extra: Record<string, unknown> = {}) =>
+      proveedor({ relacion: "NO_CLIENTE", estadoVinculo: null, disponible: false, ...extra });
+
+    it("pide solo los de este proveedor y muestra cada forma de precio, sin carrito", async () => {
+      const fetchMock = simularApi(
+        ruta(
+          () => respuestaJson(explorado()),
+          () =>
+            respuestaJson(
+              catalogo([
+                producto(),
+                producto({ publicacionId: 10, motivoSinReferencia: undefined, precioReferencia: 9000 }),
+                producto({ publicacionId: 11, motivoSinReferencia: "NO_CARGADO" }),
+                // de otro proveedor o de un vínculo que cambió: no se muestran
+                producto({ publicacionId: 12, proveedor: { id: 200, nombre: "Otro" } }),
+                producto({ publicacionId: 13, relacion: "CLIENTE" }),
+              ]),
+            ),
+        ),
+      );
+      renderConQuery(<PaginaProveedor id={100} />);
+      expect(await screen.findAllByTestId("tarjeta-producto-publico")).toHaveLength(3);
+      expect(screen.getByText("Pedí ser cliente para ver precios")).toBeInTheDocument();
+      expect(screen.getByTestId("precio-referencia")).toHaveTextContent("9.000");
+      expect(screen.getByText("Precio no disponible")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /agregar|carrito/i })).toBeNull();
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes("/api/marketplace/productos?proveedorId=100&")),
+      ).toBe(true);
+    });
+
+    it("desde la tarjeta se abre la solicitud", async () => {
+      simularApi(ruta(() => respuestaJson(explorado()), () => respuestaJson(catalogo([producto()]))));
+      renderConQuery(<PaginaProveedor id={100} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Solicitar ser cliente de Distribuidora Norte" }));
+      expect(await screen.findByRole("button", { name: "Enviar solicitud" })).toBeInTheDocument();
+    });
+
+    it("con la solicitud pendiente se ven los productos sin volver a ofrecerla", async () => {
+      simularApi(
+        ruta(
+          () => respuestaJson(explorado({ estadoVinculo: "PENDIENTE" })),
+          () => respuestaJson(catalogo([producto()])),
+        ),
+      );
+      renderConQuery(<PaginaProveedor id={100} />);
+      expect(await screen.findByTestId("tarjeta-producto-publico")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /solicitar ser cliente/i })).toBeNull();
+    });
+
+    it("sin productos públicos lo dice", async () => {
+      simularApi(ruta(() => respuestaJson(explorado())));
+      renderConQuery(<PaginaProveedor id={100} />);
+      expect(await screen.findByText("Este proveedor todavía no tiene productos públicos")).toBeInTheDocument();
+    });
+
+    it("si la lista falla, muestra el error y deja solicitar", async () => {
+      simularApi(
+        ruta(
+          () => respuestaJson(explorado()),
+          () => respuestaError(429, "Demasiadas búsquedas, esperá unos segundos", undefined, "RATE_LIMIT"),
+        ),
+      );
+      renderConQuery(<PaginaProveedor id={100} />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Demasiadas búsquedas");
+      expect(screen.getByRole("button", { name: "Solicitar ser cliente" })).toBeInTheDocument();
+    });
+
+    it("llegando desde el catálogo, vuelve al catálogo", async () => {
+      simularApi(ruta(() => respuestaJson(explorado())));
+      renderConQuery(<PaginaProveedor id={100} desdeCatalogo />);
+      expect(await screen.findByRole("button", { name: /volver a todos los productos/i })).toHaveAttribute(
+        "href",
+        "/compras/marketplace/productos",
+      );
+    });
+
+    it("un cliente no pide la lista pública: sigue con su catálogo", async () => {
+      const fetchMock = simularApi(ruta(() => respuestaJson(proveedor({ relacion: "CLIENTE" }))));
+      renderConQuery(<PaginaProveedor id={100} />);
+      expect(await screen.findByText("catalogo-del-proveedor-100")).toBeInTheDocument();
+      expect(screen.queryByText("Productos públicos")).toBeNull();
+      expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/api/marketplace/productos"))).toBe(false);
     });
   });
 

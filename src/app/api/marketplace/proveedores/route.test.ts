@@ -43,6 +43,7 @@ const detalle = (id: number) => ({
     AceptaAnticipado: false,
     DiasEntregaFueraZona: null,
     PreciosPublicos: "OCULTOS",
+    EstadoVerificacion: id === 5 ? "VERIFICADO" : "PENDIENTE",
     DepositoPedidosId: 99n,
   },
 });
@@ -135,6 +136,7 @@ describe("GET /api/marketplace/proveedores (directorio, SPEC-PROV-011)", () => {
       "montoMinimo",
       "nombre",
       "repartoEnTuZona",
+      "verificado",
     ]);
     expect(body.data[0]).toMatchObject({
       id: 6,
@@ -143,6 +145,7 @@ describe("GET /api/marketplace/proveedores (directorio, SPEC-PROV-011)", () => {
       localidad: "Rosario",
       montoMinimo: 10000,
       estadoVinculo: null,
+      verificado: false,
     });
     expect(JSON.stringify(body)).not.toContain("DepositoPedidosId");
   });

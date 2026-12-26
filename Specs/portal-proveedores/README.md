@@ -122,7 +122,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | 12 | 12 · [recepcion-tienda](recepcion-tienda/spec.md) | La tienda cuenta, confirma y la compra entra sola. | Pasos 10 y 11 | 🟢 implementada y cerrada el 22/12/2026 ([plan](recepcion-tienda/plan.md), [tareas](recepcion-tienda/task.md); [módulo](../../docs/modules/recepcion-tienda.md)) |
 | 13 | 13 · [devoluciones-cambios](devoluciones-cambios/spec.md) | Devoluciones y cambios entre tienda y proveedor. **Hito:** de punta a punta, del pedido a la recepción y la devolución. | Pasos 11 y 12 | ⚪ |
 | **Etapa 3 — Marketplace abierto** | | | | |
-| 14 | 14 · [directorio-verificacion](directorio-verificacion/spec.md) | Verificación, directorio y catálogo público. | Paso 6 | ⚪ |
+| 14 | 14 · [directorio-verificacion](directorio-verificacion/spec.md) | Verificación, directorio y catálogo público. | Paso 6 | 🔵 [plan](directorio-verificacion/plan.md) y [tareas](directorio-verificacion/task.md); implementada y probada en local (24/12/2026); migración pendiente en la base compartida; [módulo](../../docs/modules/directorio-verificacion.md) |
 | 15 | 15 · [seguir-comunicados](seguir-comunicados/spec.md) | Seguir proveedores y comunicados. | Paso 14 | ⚪ |
 | 16 | 16 · [promociones-proveedor](promociones-proveedor/spec.md) | Promociones en el carrito, el pedido y la factura. | Pasos 7 y 15 | ⚪ |
 | 17 | 17 · [precios-programados](precios-programados/spec.md) | Cambios de precio con fecha y su comunicado. | Paso 15 | ⚪ |

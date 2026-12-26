@@ -92,7 +92,7 @@ describe("CatalogoGeneral", () => {
     expect(screen.getByText("Precio no disponible")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /solicitar ser cliente de mayorista centro/i })).toHaveAttribute(
       "href",
-      "/compras/marketplace/proveedores/300",
+      "/compras/marketplace/proveedores/300?desde=catalogo",
     );
   });
 

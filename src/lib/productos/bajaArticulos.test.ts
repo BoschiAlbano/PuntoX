@@ -16,6 +16,7 @@ vi.mock("@/DB/prisma", () => {
     articulo: { updateMany: vi.fn() },
     articuloStock: { findMany: vi.fn() },
     detallePedidoB2B: { findMany: vi.fn() },
+    detalleTransferenciaStock: { findMany: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   };
@@ -38,6 +39,7 @@ beforeEach(() => {
   db.$queryRaw.mockResolvedValue(LOCK);
   db.articuloStock.findMany.mockResolvedValue([]);
   db.detallePedidoB2B.findMany.mockResolvedValue([]);
+  db.detalleTransferenciaStock.findMany.mockResolvedValue([]);
   db.articulo.updateMany.mockResolvedValue({ count: 3 });
 });
 
@@ -136,6 +138,35 @@ describe("validarBajaArticulos", () => {
   it("sin ids no consulta nada", async () => {
     expect(await validarBajaArticulos(db as never, TENANT, [])).toEqual([]);
     expect(db.$queryRaw).not.toHaveBeenCalled();
+  });
+});
+
+describe("transferencias en camino (SPEC-PROV-011 T22)", () => {
+  const renglon = (ArticuloId: bigint, Numero: number) => ({
+    ArticuloId,
+    Transferencia: { Numero, SucursalOrigen: { Nombre: "Depósito" }, SucursalDestino: { Nombre: "Centro" } },
+  });
+
+  it("consulta solo las ENVIADA del comercio: borrador, recibida y anulada no bloquean", async () => {
+    await validarBajaArticulos(db as never, TENANT, [1, 2, 3]);
+    expect(db.detalleTransferenciaStock.findMany.mock.calls[0][0].where).toEqual({
+      TenantId: 7n,
+      ArticuloId: { in: [1n, 2n, 3n] },
+      Transferencia: { Estado: "ENVIADA" },
+    });
+  });
+
+  it("409 con los productos y las transferencias a resolver, sin escribir nada", async () => {
+    db.detalleTransferenciaStock.findMany.mockResolvedValue([renglon(2n, 14), renglon(1n, 12), renglon(2n, 12)]);
+    const e = await fallo(darDeBajaArticulosEnTx(db as never, TENANT, [1, 2, 3]));
+    expect(e.statusCode).toBe(409);
+    expect(e.message).toContain("N° 12 (Depósito → Centro), N° 14 (Depósito → Centro)");
+    expect(e.details).toMatchObject({
+      codigo: "PRODUCTOS_CON_TRANSFERENCIAS",
+      productos: [{ id: 1, descripcion: "Alfajor" }, { id: 2, descripcion: "Galleta" }],
+      transferencias: [{ numero: 12 }, { numero: 14 }],
+    });
+    expect(db.articulo.updateMany).not.toHaveBeenCalled();
   });
 });
 
