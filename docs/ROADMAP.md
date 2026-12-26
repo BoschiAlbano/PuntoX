@@ -121,6 +121,9 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 - [x] ~~**SPEC-PAGO-001 — Gestión de medios, plataformas y canales**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [x] ~~**SPEC-FISC-004 — Gestión general de comprobantes**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
 - [x] ~~**SPEC-FISC-005 — Políticas de autorización fiscal**~~: cerrada el 24/12/2026 ([CHANGELOG](CHANGELOG.md)).
+- [ ] **SPEC-ART-001 — Base común de artículos:** [spec](../Specs/base-comun-articulos/spec.md) aprobada por Albano el 24/12/2026. Buscar y copiar artículos que ya cargó otro comercio. Plan y tareas, cuando la spec 14 del Portal (categorías comunes) esté en master. Pendiente aparte:
+  - revisar la licencia de Open Food Facts, también por las fotos que ya se guardan desde ahí;
+  - avisar en los términos de uso que los datos no comerciales de los artículos se comparten.
 - [ ] **Consultas al contador de SPEC-FISC-005** ([spec](../Specs/politicas-autorizacion-fiscal/spec.md)). Hasta tener respuesta, V1 a V3 siguen en automático:
   - **V4 — la que frena el uso:** cuánto se puede demorar una Nota de Crédito o de Débito dentro de los 15 días de la RG 4540. **No activar `DELEGADA_CONTROLADA` en un comercio real antes de esto** (regla de proceso: el código no lo impide);
   - V1: venta de mostrador con entrega a un Responsable Inscripto o monotributista;
