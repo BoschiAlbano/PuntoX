@@ -169,11 +169,11 @@ export const configuracionRepartoSchema = z
       .int({ message: "Los días de preparación tienen que ser un número entero" })
       .min(0, { message: "Los días de preparación no pueden ser negativos" })
       .max(30, { message: "Los días de preparación no pueden superar 30" }),
-    /** null = fuera de zona no se estima. */
+    /** 0 = entrega en el día; 1..60 = plazo estimado; null = fuera de zona no se estima. */
     diasEntregaFueraZona: z
       .number({ message: "Los días fuera de zona tienen que ser un número" })
       .int({ message: "Los días fuera de zona tienen que ser un número entero" })
-      .min(1, { message: "Los días fuera de zona tienen que ser al menos 1" })
+      .min(0, { message: "Los días fuera de zona no pueden ser negativos (0 es entrega en el día)" })
       .max(60, { message: "Los días fuera de zona no pueden superar 60" })
       .nullish()
       .transform((valor) => valor ?? null),

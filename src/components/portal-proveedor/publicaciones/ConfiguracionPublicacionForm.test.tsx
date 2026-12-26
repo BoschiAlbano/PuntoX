@@ -77,6 +77,20 @@ describe("ConfiguracionPublicacionForm", () => {
     });
   });
 
+  it("ofrece la visibilidad Pública con su explicación y el enlace a categorías al elegirla", async () => {
+    render(<Anfitrion />);
+    expect(screen.queryByRole("link", { name: /completar categorías/i })).not.toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("radio", { name: /pública \(visible para tiendas que exploran\)/i }));
+
+    expect(valores()).toMatchObject({ visibilidad: "PUBLICA" });
+    expect(screen.getByText(/explorar proveedores y en el catálogo general/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /completar categorías/i })).toHaveAttribute(
+      "href",
+      "/portal-proveedor/categorias",
+    );
+  });
+
   it("solo muestra los bloques pedidos y la descripción larga si se pide", () => {
     const { unmount } = render(<Anfitrion campos={["cantidades"]} />);
     expect(screen.getByLabelText(/cantidad mínima/i)).toBeInTheDocument();

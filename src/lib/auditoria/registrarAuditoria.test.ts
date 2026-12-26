@@ -101,4 +101,50 @@ describe("registrarAuditoria", () => {
       }),
     });
   });
+
+  it("QUITAR_VERIFICACION infiere WARNING", async () => {
+    await registrarAuditoria({ tenantId: 1, usuarioId: 1, accion: "QUITAR_VERIFICACION" });
+    expect(prisma.auditoriaEmpleado.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ Accion: "QUITAR_VERIFICACION", Severidad: "WARNING" }),
+    });
+  });
+
+  it.each([
+    "VERIFICAR_PROVEEDOR",
+    "RECHAZAR_VERIFICACION",
+    "DESHABILITAR_CATEGORIA_MKT",
+    "REASIGNAR_CATEGORIA_MKT",
+    "REHABILITAR_CATEGORIA_MKT",
+  ] as const)("%s se registra con la acción y severidad INFO", async (accion) => {
+    await registrarAuditoria({ tenantId: 1, usuarioId: 1, accion });
+    expect(prisma.auditoriaEmpleado.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ Accion: accion, Severidad: "INFO" }),
+    });
+  });
+
+  it("BAJA_RUBRO infiere WARNING y guarda actor, detalle y valores", async () => {
+    await registrarAuditoria({
+      tenantId: 1,
+      usuarioId: 9,
+      accion: "BAJA_RUBRO",
+      detalle: "Baja del rubro 5",
+      valorNuevo: { rubroId: 5 },
+    });
+    expect(prisma.auditoriaEmpleado.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        Accion: "BAJA_RUBRO",
+        Severidad: "WARNING",
+        UsuarioId: 9n,
+        Detalle: "Baja del rubro 5",
+        ValorNuevo: JSON.stringify({ rubroId: 5 }),
+      }),
+    });
+  });
+
+  it("una severidad explícita pisa la inferida", async () => {
+    await registrarAuditoria({ tenantId: 1, usuarioId: 1, accion: "QUITAR_VERIFICACION", severidad: "CRITICAL" });
+    expect(prisma.auditoriaEmpleado.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ Severidad: "CRITICAL" }),
+    });
+  });
 });

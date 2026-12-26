@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo, memo, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { PackageCheck } from "lucide-react";
+import { PackageCheck, Tags } from "lucide-react";
 import { SucursalSelector } from "@/components/sucursal";
 import {
   SidebarBrand,
@@ -27,6 +27,21 @@ interface SidebarProps {
   isCollapsed: boolean;
   onClose?: () => void;
 }
+
+const MARKETPLACE = "/compras/marketplace";
+
+/** Subpantallas del Marketplace que no tienen ítem propio en el menú → el ítem del que dependen. */
+const SUBPANTALLAS: [string, string][] = [
+  [`${MARKETPLACE}/proveedores`, `${MARKETPLACE}/proveedores`],
+  [`${MARKETPLACE}/vincular`, `${MARKETPLACE}/proveedores`],
+  [`${MARKETPLACE}/pedidos`, `${MARKETPLACE}/pedidos`],
+  [`${MARKETPLACE}/asociaciones`, `${MARKETPLACE}/pedidos`],
+  [`${MARKETPLACE}/productos`, MARKETPLACE],
+  [`${MARKETPLACE}/carrito`, MARKETPLACE],
+];
+
+const itemActivo = (pathname: string): string =>
+  SUBPANTALLAS.find(([ruta]) => pathname === ruta || pathname.startsWith(`${ruta}/`))?.[1] ?? pathname;
 
 const menuSections: MenuSection[] = [
   {
@@ -119,6 +134,12 @@ const menuSections: MenuSection[] = [
         ),
         label: "Publicaciones",
         href: "/portal-proveedor/publicaciones",
+      },
+      {
+        // Mismo permiso que Publicaciones: `publicaciones:page` (SPEC-PROV-011, D8)
+        icon: <Tags className="w-5 h-5" strokeWidth={2} />,
+        label: "Categorías",
+        href: "/portal-proveedor/categorias",
       },
       {
         // Con su propio permiso de página `pedidos_b2b:page` (SPEC-PROV-005, PD10)
@@ -473,6 +494,11 @@ const menuSections: MenuSection[] = [
         label: "Compras",
         href: "/compras",
       },
+    ],
+  },
+  {
+    title: "Marketplace",
+    items: [
       {
         // Solo tiendas (SPEC-PROV-004): catálogo de los proveedores vinculados.
         // `/compras/marketplace` pide `marketplace:page`; rutaPermitida lo oculta a los proveedores
@@ -492,7 +518,7 @@ const menuSections: MenuSection[] = [
             />
           </svg>
         ),
-        label: "Marketplace",
+        label: "Explorar marketplace",
         href: "/compras/marketplace",
       },
       {
@@ -954,7 +980,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   // Auto-expandir la sección que contiene la ruta activa al navegar
   useEffect(() => {
     const activeSection = menuSectionsFiltradas.find((section) =>
-      section.items.some((item) => pathname === item.href),
+      section.items.some((item) => item.href === itemActivo(pathname)),
     );
     if (activeSection && openSection !== activeSection.title) {
       setOpenSection(activeSection.title);
@@ -1046,7 +1072,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
         isCollapsed={isCollapsed}
         openSection={openSection}
         onToggleSection={toggleSection}
-        isActive={(href) => pathname === href}
+        isActive={(href) => href === itemActivo(pathname)}
         disabled={!isOnboardingComplete}
         onNavigate={() => {
           if (window.innerWidth < 768 && onClose) onClose();

@@ -2,6 +2,12 @@ import prisma from "@/DB/prisma";
 import { createError } from "@/lib/errors/types";
 import { assertSucursalActivaDelTenant } from "@/lib/tenant/pertenencia";
 import { depositoEnUso } from "@/lib/proveedor/depositoEnUso";
+import {
+  faltaParaVerificar,
+  TRANSICIONES_VERIFICACION,
+  type EstadoVerif,
+  type Faltante,
+} from "@/lib/marketplace/directorio";
 import type { PerfilProveedorInput } from "@/lib/validations/perfilProveedor.schema";
 
 /** Perfil comercial del proveedor tal como lo usa la pantalla. */
@@ -25,6 +31,14 @@ export interface PerfilProveedorDto {
   permiteRetiro: boolean;
   /** Días que dura la reserva de un pedido; 0 = no vence (SPEC-PROV-006 D11). */
   diasVigenciaReserva: number;
+  /** Estado de la verificación del comercio (SPEC-PROV-011). */
+  estadoVerificacion: EstadoVerif;
+  /** Motivo visible del rechazo o del retiro de la verificación. */
+  observacionVerificacion: string | null;
+  /** Quiere aparecer en el directorio (solo rige si está verificado). */
+  mostrarEnDirectorio: boolean;
+  /** Qué precios ve quien no es cliente. */
+  preciosPublicos: "OCULTOS" | "LISTA_POR_DEFECTO";
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -51,9 +65,15 @@ export interface PerfilProveedorCompletoDto {
   comercio: ComercioProveedorDto | null;
   /** Sucursales activas, para el selector de depósito. */
   sucursales: SucursalSelectorDto[];
+  /** Lo que falta para pedir la verificación (D2); vacío si se puede pedir. */
+  faltaParaVerificar: Faltante[];
 }
 
 const SELECT_PERFIL = {
+  EstadoVerificacion: true,
+  ObservacionVerificacion: true,
+  MostrarEnDirectorio: true,
+  PreciosPublicos: true,
   Descripcion: true,
   DepositoPedidosId: true,
   FechaActualizacion: true,
@@ -79,6 +99,10 @@ type FilaPerfil = {
   PermiteRetiro: boolean;
   DiasVigenciaReserva: number;
   DepositoPedidos: { Nombre: string };
+  EstadoVerificacion: EstadoVerif;
+  ObservacionVerificacion: string | null;
+  MostrarEnDirectorio: boolean;
+  PreciosPublicos: "OCULTOS" | "LISTA_POR_DEFECTO";
 };
 
 /** Valores de los campos de pedidos cuando todavía no hay perfil (los del esquema). */
@@ -90,6 +114,10 @@ const PEDIDOS_POR_DEFECTO = {
   revisarTodosLosPedidos: false,
   permiteRetiro: false,
   diasVigenciaReserva: 3,
+  estadoVerificacion: "SIN_SOLICITAR",
+  observacionVerificacion: null,
+  mostrarEnDirectorio: false,
+  preciosPublicos: "OCULTOS",
 } as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
@@ -114,7 +142,95 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     revisarTodosLosPedidos: fila.RevisarTodosLosPedidos,
     permiteRetiro: fila.PermiteRetiro,
     diasVigenciaReserva: fila.DiasVigenciaReserva,
+    estadoVerificacion: fila.EstadoVerificacion,
+    observacionVerificacion: fila.ObservacionVerificacion,
+    mostrarEnDirectorio: fila.MostrarEnDirectorio,
+    preciosPublicos: fila.PreciosPublicos,
   };
+}
+
+/** Cliente de Prisma o transacción: lo mínimo que usa el cálculo de lo que falta. */
+type Lector = Pick<typeof prisma, "perfilProveedor" | "configuracion" | "zonaReparto" | "publicacionArticulo">;
+
+/**
+ * D2 y A3: lo que falta para pedir la verificación, leído de la base. Sin fila de perfil
+ * solo informa "guardar el perfil". El comercio sale de la sesión (R7).
+ */
+export async function calcularFaltantesVerificacion(
+  db: Lector,
+  tenantId: number | bigint,
+): Promise<Faltante[]> {
+  const TenantId = BigInt(tenantId);
+  const perfil = await db.perfilProveedor.findUnique({
+    where: { TenantId },
+    select: { Descripcion: true, DiasEntregaFueraZona: true },
+  });
+  if (!perfil) return faltaParaVerificar({ perfilGuardado: false, cantidadZonas: 0, publicaciones: [] });
+
+  const [config, cantidadZonas, publicacion] = await Promise.all([
+    db.configuracion.findFirst({
+      where: { TenantId, EstaEliminado: false },
+      orderBy: { Id: "desc" }, // la vigente: la más reciente no eliminada (igual que la pantalla de Configuración)
+      select: { RazonSocial: true, Cuit: true, Foto: true, Direccion: true, Telefono: true, Celular: true },
+    }),
+    db.zonaReparto.count({ where: { TenantId, EstaEliminado: false } }),
+    // Alcanza con una que cuente (A3): no quitada, de artículo vigente y no pausada
+    db.publicacionArticulo.findFirst({
+      where: {
+        TenantId,
+        EstaEliminado: false,
+        Visibilidad: { not: "PAUSADA" },
+        Articulo: { EstaEliminado: false },
+      },
+      select: { Visibilidad: true },
+    }),
+  ]);
+
+  return faltaParaVerificar({
+    perfilGuardado: true,
+    razonSocial: config?.RazonSocial,
+    cuit: config?.Cuit,
+    direccion: config?.Direccion,
+    telefono: config?.Telefono,
+    celular: config?.Celular,
+    logo: config?.Foto,
+    descripcion: perfil.Descripcion,
+    cantidadZonas,
+    diasEntregaFueraZona: perfil.DiasEntregaFueraZona,
+    publicaciones: publicacion
+      ? [{ quitada: false, articuloDadoDeBaja: false, visibilidad: publicacion.Visibilidad }]
+      : [],
+  });
+}
+
+/**
+ * Pide la verificación (D2): pasa a `PENDIENTE` con un `updateMany` condicional
+ * (`SIN_SOLICITAR` o `RECHAZADO`), así un doble envío no pisa. Rechaza con el detalle
+ * de lo que falta (400) y con 409 si el estado ya no admite el pedido.
+ */
+export async function pedirVerificacion(tenantId: number | bigint): Promise<void> {
+  const TenantId = BigInt(tenantId);
+
+  const faltan = await calcularFaltantesVerificacion(prisma, TenantId);
+  if (faltan.length > 0) {
+    throw createError.validation(
+      `No se puede pedir la verificación todavía. ${faltan.map((f) => f.texto).join(". ")}`,
+      { faltan },
+    );
+  }
+
+  const { desde, hasta } = TRANSICIONES_VERIFICACION.PEDIR;
+  const { count } = await prisma.perfilProveedor.updateMany({
+    where: { TenantId, EstadoVerificacion: { in: [...desde] } },
+    data: {
+      EstadoVerificacion: hasta,
+      FechaSolicitudVerificacion: new Date(),
+      ObservacionVerificacion: null,
+    },
+  });
+  if (count === 0) {
+    throw createError.conflict("La verificación ya está pedida o el comercio ya está verificado");
+  }
 }
 
 /**
@@ -130,7 +246,7 @@ export async function leerPerfilProveedor(
     prisma.perfilProveedor.findUnique({ where: { TenantId }, select: SELECT_PERFIL }),
     prisma.configuracion.findFirst({
       where: { TenantId, EstaEliminado: false },
-      orderBy: { Id: "asc" },
+      orderBy: { Id: "desc" }, // la vigente: la más reciente no eliminada (igual que la pantalla de Configuración)
       select: {
         RazonSocial: true,
         NombreFantasia: true,
@@ -164,6 +280,7 @@ export async function leerPerfilProveedor(
         }
       : null,
     sucursales: sucursales.map((s) => ({ id: Number(s.Id), nombre: s.Nombre })),
+    faltaParaVerificar: await calcularFaltantesVerificacion(prisma, TenantId),
   };
 }
 
@@ -189,6 +306,10 @@ function datosDePedidos(datos: PerfilProveedorInput) {
     ...(datos.diasVigenciaReserva !== undefined
       ? { DiasVigenciaReserva: datos.diasVigenciaReserva }
       : {}),
+    ...(datos.mostrarEnDirectorio !== undefined
+      ? { MostrarEnDirectorio: datos.mostrarEnDirectorio }
+      : {}),
+    ...(datos.preciosPublicos !== undefined ? { PreciosPublicos: datos.preciosPublicos } : {}),
   };
 }
 

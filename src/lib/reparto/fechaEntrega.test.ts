@@ -6,6 +6,7 @@ import {
   textoCarrito,
   textoDia,
   textoDiasReparto,
+  textoEntregaFueraZona,
   textoPedido,
   textoZonaTienda,
   type EntradaFechaEntrega,
@@ -336,6 +337,12 @@ describe("calcularFechaEntrega: fuera de zona (D5)", () => {
       perfil: { ...PERFIL, diasEntregaFueraZona: 0 },
     });
     expect(r).toMatchObject({ tipo: "FUERA_DE_ZONA", fecha: "2026-12-10" });
+  });
+
+  it("textoEntregaFueraZona: 0 es en el día, 1 es singular", () => {
+    expect(textoEntregaFueraZona(0)).toBe("Entrega en el día");
+    expect(textoEntregaFueraZona(1)).toBe("1 día");
+    expect(textoEntregaFueraZona(5)).toBe("5 días");
   });
 
   it("sin días fuera de zona: sin fecha", () => {

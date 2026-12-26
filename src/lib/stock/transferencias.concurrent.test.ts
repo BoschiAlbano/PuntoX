@@ -373,6 +373,63 @@ describe.skipIf(!ACTIVO)("STOCK-001 T11: transferencias en PostgreSQL de prueba"
     expect(await stock(F.origenId)).toBe(envio.status === 200 ? 6 : 10);
   });
 
+  describe("baja de productos contra envío (SPEC-PROV-011 T22)", () => {
+    let B: typeof import("@/lib/productos/bajaArticulos");
+    beforeAll(async () => {
+      B = await import("@/lib/productos/bajaArticulos");
+    }, TIMEOUT);
+    const reactivar = () =>
+      prisma.articulo.updateMany({ where: { TenantId: F.tenantId }, data: { EstaEliminado: false } });
+    afterEach(reactivar, TIMEOUT);
+
+    const activo = async () =>
+      !(await prisma.articulo.findFirstOrThrow({ where: { Id: F.articulos[0], TenantId: F.tenantId } })).EstaEliminado;
+    const estado = async (id: number) =>
+      (await prisma.transferenciaStock.findFirstOrThrow({ where: { Id: BigInt(id) } })).Estado;
+
+    /** Deja `primero` sin confirmar, larga `segundo`, comprueba que espera y recién ahí confirma. */
+    async function cruzar<V>(
+      primero: (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => Promise<unknown>,
+      segundo: () => Promise<V>,
+    ): Promise<V> {
+      let pendiente!: Promise<V>;
+      await prisma.$transaction(
+        async (tx) => {
+          await primero(tx);
+          let termino = false;
+          pendiente = segundo().finally(() => (termino = true));
+          await new Promise((r) => setTimeout(r, 1_500));
+          expect(termino, "la segunda operación tenía que esperar").toBe(false);
+        },
+        { timeout: 30_000, maxWait: 20_000 },
+      );
+      return pendiente;
+    }
+
+    it("1. se envía primero: la baja espera y se rechaza con 409", async () => {
+      await fijarStock(10);
+      const id = await borrador(4);
+      const r = await cruzar(
+        (tx) => T.enviarTransferencia(enOrigen(), id, { tx }),
+        () => correr(() => B.darDeBajaArticulos(F.tenantId, [F.articulos[0]])),
+      );
+      expect(r.status).toBe(409);
+      expect([await estado(id), await activo(), await stock(F.origenId)]).toEqual(["ENVIADA", true, 6]);
+    });
+
+    it("2. la baja se confirma primero: el envío espera y se rechaza sin descontar", async () => {
+      await fijarStock(10);
+      const id = await borrador(4);
+      const r = await cruzar(
+        (tx) => B.darDeBajaArticulosEnTx(tx, F.tenantId, [F.articulos[0]]),
+        () => enviar(id),
+      );
+      expect(r.status).toBe(400);
+      expect(r.mensaje).toContain("está desactivado");
+      expect([await estado(id), await activo(), await stock(F.origenId)]).toEqual(["BORRADOR", false, 10]);
+    });
+  });
+
   it("dos borradores a la vez tienen números distintos", async () => {
     const ids = await Promise.all([borrador(1), borrador(1)]);
     const filas = await prisma.transferenciaStock.findMany({ where: { Id: { in: ids.map(BigInt) } } });

@@ -16,8 +16,9 @@ import {
 /**
  * GET /api/admin/tenants
  * Obtiene todos los tenants con información resumida
- * Filtros: q, status, plan y `tipo=TIENDA|PROVEEDOR` (va en el where, antes
- * de paginar: el total cuenta bien). Un `tipo` inválido responde 400.
+ * Filtros: q, status, plan, `tipo=TIENDA|PROVEEDOR` y `verificacion=pendientes`
+ * (van en el where, antes de paginar: el total cuenta bien). Un valor inválido
+ * responde 400. Cada fila marca `verificado` y `estadoVerificacion`.
  * Requiere SuperAdmin
  */
 export async function GET(req: NextRequest) {
@@ -39,6 +40,7 @@ export async function GET(req: NextRequest) {
     if (tipo && !tipo.success) {
       return NextResponse.json({ error: "Tipo de comercio inválido" }, { status: 400 });
     }
+    const verificacionParam = searchParams.get("verificacion");
     const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
     const limit = Math.min(
       100,
@@ -72,6 +74,14 @@ export async function GET(req: NextRequest) {
 
     if (tipo?.success) {
       where.Tipo = tipo.data;
+    }
+
+    // "Pendientes de verificación": va en el where, antes de paginar (SPEC-PROV-011)
+    if (verificacionParam) {
+      if (verificacionParam !== "pendientes") {
+        return NextResponse.json({ error: "Filtro de verificación inválido" }, { status: 400 });
+      }
+      where.PerfilProveedor = { is: { EstadoVerificacion: "PENDIENTE" } };
     }
 
     // Total count for pagination (ignoring skip/take)
@@ -109,6 +119,7 @@ export async function GET(req: NextRequest) {
             RazonSocial: true,
           },
         },
+        PerfilProveedor: { select: { EstadoVerificacion: true } },
         Usuarios: {
           where: {
             EstaEliminado: false,
@@ -190,6 +201,9 @@ export async function GET(req: NextRequest) {
         razonSocial: configuracion?.RazonSocial || "",
         dominio: tenant.Dominio || "",
         tipo: tenant.Tipo,
+        /** SIN_SOLICITAR | PENDIENTE | VERIFICADO | RECHAZADO; null si no es proveedor. */
+        estadoVerificacion: tenant.PerfilProveedor?.EstadoVerificacion ?? null,
+        verificado: tenant.PerfilProveedor?.EstadoVerificacion === "VERIFICADO",
         status: status as "activo" | "pendiente" | "cancelado",
         plan: tenant.Plan?.Nombre || "Base",
         fechaVencimiento: tenant.FechaVencimiento?.toISOString() || null,

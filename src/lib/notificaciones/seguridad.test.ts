@@ -116,7 +116,7 @@ describe("notificarUsuarios", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(
       notificarUsuarios(1n, [3n], { tipo: "INFO", titulo: "t", mensaje: "m" }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ creadas: 0, omitidas: 0, fallidas: 1 });
     errorSpy.mockRestore();
   });
 });

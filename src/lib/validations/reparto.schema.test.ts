@@ -125,14 +125,14 @@ describe("configuracionRepartoSchema", () => {
     expect(configuracionRepartoSchema.parse({ ...valido, horarioCorte: null }).horarioCorte).toBeNull();
   });
 
-  it("acepta los extremos: corte 00:00 y 23:59, preparación 0 y 30, fuera de zona 1 y 60", () => {
+  it("acepta los extremos: corte 00:00 y 23:59, preparación 0 y 30, fuera de zona 0 (en el día), 1 y 60", () => {
     for (const horarioCorte of ["00:00", "23:59"]) {
       expect(configuracionRepartoSchema.safeParse({ ...valido, horarioCorte }).success).toBe(true);
     }
     for (const diasPreparacion of [0, 30]) {
       expect(configuracionRepartoSchema.safeParse({ ...valido, diasPreparacion }).success).toBe(true);
     }
-    for (const diasEntregaFueraZona of [1, 60]) {
+    for (const diasEntregaFueraZona of [0, 1, 60]) {
       expect(
         configuracionRepartoSchema.safeParse({ ...valido, diasEntregaFueraZona }).success,
       ).toBe(true);
@@ -146,7 +146,8 @@ describe("configuracionRepartoSchema", () => {
     ["preparación -1", { diasPreparacion: -1 }],
     ["preparación 31", { diasPreparacion: 31 }],
     ["preparación decimal", { diasPreparacion: 0.5 }],
-    ["fuera de zona 0", { diasEntregaFueraZona: 0 }],
+    ["fuera de zona -1", { diasEntregaFueraZona: -1 }],
+    ["fuera de zona decimal", { diasEntregaFueraZona: 1.5 }],
     ["fuera de zona 61", { diasEntregaFueraZona: 61 }],
     ["fecha en otro formato", { fechasSinReparto: [{ fecha: "25/12/2026" }] }],
     ["fecha inexistente", { fechasSinReparto: [{ fecha: "2026-02-30" }] }],

@@ -315,7 +315,7 @@ describe("armarCatalogo: el where de la base", () => {
     const db = crearDb();
     await armarCatalogo(comoDb(db), { tiendaTenantId: TIENDA_A });
     const where = wherePublicaciones(db);
-    expect(where.Visibilidad).toBe("SOLO_CLIENTES");
+    expect(where.Visibilidad).toEqual({ in: ["SOLO_CLIENTES", "PUBLICA"] });
     expect(where.EstaEliminado).toBe(false);
     expect(where.Articulo).toEqual({ EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false });
   });
@@ -836,7 +836,7 @@ describe("armarCatalogo: filtros disponibles", () => {
         { OR: [{ TenantId: NORTE, Articulo: { TenantId: NORTE, Precios: { some: { ListaPrecioId: LISTA_MAYORISTA } } } }] },
       ]);
       expect(w.Articulo).toEqual({ EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false });
-      expect(w.Visibilidad).toBe("SOLO_CLIENTES");
+      expect(w.Visibilidad).toEqual({ in: ["SOLO_CLIENTES", "PUBLICA"] });
       expect(w.EstaEliminado).toBe(false);
     }
   });

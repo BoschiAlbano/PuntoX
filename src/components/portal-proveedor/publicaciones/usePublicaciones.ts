@@ -8,11 +8,15 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useUserStore } from "@/store/useUserStore";
 import { tipoComercioDe } from "@/lib/tenant/modulos";
 
-export type VisibilidadPublicacion = "SOLO_CLIENTES" | "PAUSADA";
+/** PUBLICA: además de las tiendas vinculadas, se ve en Explorar proveedores (PROV-011). */
+export type VisibilidadPublicacion = "PUBLICA" | "SOLO_CLIENTES" | "PAUSADA";
 export type ModoMostrarStock = "EXACTO" | "RANGO";
 
+/** Dónde se completa la categoría del rubro (aviso SIN_CATEGORIA y errores 400). */
+export const RUTA_CATEGORIAS = "/portal-proveedor/categorias";
+
 export interface AvisoPublicacionDto {
-  tipo: "SIN_PRECIO" | "DADO_DE_BAJA" | "NO_PUBLICABLE" | "SIN_LISTAS";
+  tipo: "SIN_PRECIO" | "DADO_DE_BAJA" | "NO_PUBLICABLE" | "SIN_LISTAS" | "SIN_CATEGORIA";
   texto: string;
   listaId?: number;
 }

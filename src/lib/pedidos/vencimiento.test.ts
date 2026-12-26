@@ -4,8 +4,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { reservarHasta, liberar } = vi.hoisted(() => ({ reservarHasta: vi.fn(), liberar: vi.fn() }));
-vi.mock("@/lib/stock/disponible", () => ({ reservarHasta, liberar }));
+const { reservarHasta, liberar, bloquearArticulosParaReserva } = vi.hoisted(() => ({
+  reservarHasta: vi.fn(),
+  liberar: vi.fn(),
+  bloquearArticulosParaReserva: vi.fn(),
+}));
+vi.mock("@/lib/stock/disponible", () => ({ reservarHasta, liberar, bloquearArticulosParaReserva }));
 vi.mock("@/lib/db/lock", () => ({ configurarTimeoutLocks: vi.fn() }));
 
 import {
@@ -266,6 +270,24 @@ describe("volverAReservar (D13)", () => {
 
   beforeEach(() => {
     vi.setSystemTime(AHORA);
+  });
+
+  it("SPEC-PROV-011: bloquea todos los artículos (también los que no descuentan) antes de reservar; con uno de baja, 409", async () => {
+    const db = crearDb();
+    db.pedidoB2B.findFirst.mockResolvedValue(pedido());
+    await volverAReservar(db as never, PARAMS);
+    expect(bloquearArticulosParaReserva.mock.calls[0][1]).toBe(7n);
+    expect(bloquearArticulosParaReserva.mock.calls[0][2]).toEqual([10n, 11n]);
+    expect(bloquearArticulosParaReserva.mock.invocationCallOrder[0]).toBeLessThan(
+      reservarHasta.mock.invocationCallOrder[0],
+    );
+
+    reservarHasta.mockClear();
+    bloquearArticulosParaReserva.mockRejectedValueOnce(new Error("dado de baja"));
+    const db2 = crearDb();
+    db2.pedidoB2B.findFirst.mockResolvedValue(pedido());
+    await expect(volverAReservar(db2 as never, PARAMS)).rejects.toThrow("dado de baja");
+    expect(reservarHasta).not.toHaveBeenCalled();
   });
 
   it("reserva lo que alcance, fija el vencimiento nuevo, apaga ReservaVencida y registra el evento", async () => {

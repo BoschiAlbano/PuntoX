@@ -21,6 +21,7 @@ vi.mock("@/DB/prisma", () => ({
       update: vi.fn(),
       delete: vi.fn(),
     },
+    articulo: { count: vi.fn(), findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/pagination", () => ({
@@ -149,6 +150,86 @@ describe("DELETE /api/rubros", () => {
     expect(prisma.rubro.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: { EstaEliminado: true } }),
     );
+  });
+
+  describe("proveedor con productos activos (SPEC-PROV-011 T07B)", () => {
+    const proveedor = { ...authOk, tipoComercio: "PROVEEDOR" };
+
+    it("DELETE responde 409 RUBRO_CON_PRODUCTOS con cantidad y ejemplos, sin cambiar nada", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(proveedor as any);
+      vi.mocked(prisma.rubro.findUnique).mockResolvedValue({ EstaEliminado: false, Descripcion: "R" } as any);
+      vi.mocked(prisma.articulo.count).mockResolvedValue(12);
+      vi.mocked(prisma.articulo.findMany).mockResolvedValue([{ Descripcion: "Alfajor" }] as any);
+      const res = await DELETE(new NextRequest("http://localhost:3000/api/rubros?Id=1", { method: "DELETE" }));
+      const data = await res.json();
+      expect(res.status).toBe(409);
+      expect(data.error.details).toMatchObject({ codigo: "RUBRO_CON_PRODUCTOS", cantidad: 12, ejemplos: ["Alfajor"] });
+      expect(prisma.articulo.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 10 }));
+      expect(prisma.rubro.update).not.toHaveBeenCalled();
+    });
+
+    it("PATCH con EstaEliminado:true responde 409 y no actualiza", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(proveedor as any);
+      vi.mocked(prisma.articulo.count).mockResolvedValue(2);
+      vi.mocked(prisma.articulo.findMany).mockResolvedValue([] as any);
+      const res = await PATCH(
+        new NextRequest("http://localhost:3000/api/rubros", {
+          method: "PATCH",
+          body: JSON.stringify({ Id: 1, EstaEliminado: true }),
+        }),
+      );
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.details.codigo).toBe("RUBRO_CON_PRODUCTOS");
+      expect(prisma.rubro.update).not.toHaveBeenCalled();
+    });
+
+    it("sin productos activos la baja sigue como hoy", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(proveedor as any);
+      vi.mocked(prisma.rubro.findUnique).mockResolvedValue({ EstaEliminado: false, Descripcion: "R" } as any);
+      vi.mocked(prisma.articulo.count).mockResolvedValue(0);
+      vi.mocked(prisma.rubro.update).mockResolvedValue({ Id: BigInt(1) } as any);
+      const res = await DELETE(new NextRequest("http://localhost:3000/api/rubros?Id=1", { method: "DELETE" }));
+      expect(res.status).toBe(200);
+      expect(prisma.rubro.update).toHaveBeenCalledWith(expect.objectContaining({ data: { EstaEliminado: true } }));
+    });
+
+    it("reactivar no consulta los productos", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(proveedor as any);
+      vi.mocked(prisma.rubro.findUnique).mockResolvedValue({ EstaEliminado: true, Descripcion: "R" } as any);
+      vi.mocked(prisma.rubro.findMany).mockResolvedValue([] as any);
+      vi.mocked(prisma.rubro.update).mockResolvedValue({ Id: BigInt(1) } as any);
+      const res = await DELETE(new NextRequest("http://localhost:3000/api/rubros?Id=1", { method: "DELETE" }));
+      expect(res.status).toBe(200);
+      expect(prisma.articulo.count).not.toHaveBeenCalled();
+    });
+
+    it("el borrado permanente de un rubro ya dado de baja no consulta los productos", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue(proveedor as any);
+      vi.mocked(prisma.rubro.findUnique).mockResolvedValue({ EstaEliminado: true } as any);
+      vi.mocked(prisma.rubro.delete).mockResolvedValue({ Id: BigInt(1) } as any);
+      const res = await DELETE(
+        new NextRequest("http://localhost:3000/api/rubros?Id=1&permanente=true", { method: "DELETE" }),
+      );
+      expect(res.status).toBe(200);
+      expect(prisma.articulo.count).not.toHaveBeenCalled();
+    });
+
+    it("una tienda no cambia: ni consulta los productos", async () => {
+      vi.mocked(getAuthContext).mockResolvedValue({ ...authOk, tipoComercio: "TIENDA" } as any);
+      vi.mocked(prisma.rubro.findUnique).mockResolvedValue({ EstaEliminado: false, Descripcion: "R" } as any);
+      vi.mocked(prisma.rubro.update).mockResolvedValue({ Id: BigInt(1), Descripcion: "R" } as any);
+      const del = await DELETE(new NextRequest("http://localhost:3000/api/rubros?Id=1", { method: "DELETE" }));
+      expect(del.status).toBe(200);
+      vi.mocked(prisma.rubro.findMany).mockResolvedValue([] as any);
+      const patch = await PATCH(
+        new NextRequest("http://localhost:3000/api/rubros", {
+          method: "PATCH",
+          body: JSON.stringify({ Id: 1, EstaEliminado: true }),
+        }),
+      );
+      expect(patch.status).toBe(201);
+      expect(prisma.articulo.count).not.toHaveBeenCalled();
+    });
   });
 
   it("rechaza el borrado permanente si el rubro sigue activo", async () => {

@@ -26,6 +26,7 @@ vi.mock("@/DB/prisma", () => {
       updateMany: vi.fn(),
     },
     proveedor: { findMany: vi.fn() },
+    perfilProveedor: { findMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
     sucursal: { count: vi.fn() },
     $transaction: vi.fn(),
@@ -134,6 +135,7 @@ describe("GET", () => {
     vi.mocked(prisma.proveedor.findMany).mockResolvedValue([
       { Id: 40n, RazonSocial: "Norte (mío)", ProveedorTenantId: BigInt(PROVEEDOR) },
     ] as never);
+    vi.mocked(prisma.perfilProveedor.findMany).mockResolvedValue([{ TenantId: BigInt(PROVEEDOR) }] as never);
   });
 
   it("lista los vínculos de la tienda de la sesión con el contrato { data, pagination }", async () => {
@@ -151,6 +153,7 @@ describe("GET", () => {
       fechaSolicitud: "2026-12-01T10:00:00.000Z",
       fechaEstado: "2026-12-10T10:00:00.000Z",
       proveedor: perfil,
+      verificado: true,
       sucursalEntrega: { id: 5, nombre: "Casa Central" },
       proveedorLocal: { id: 40, razonSocial: "Norte (mío)" },
     });

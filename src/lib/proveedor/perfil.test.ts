@@ -7,6 +7,8 @@ vi.mock("@/DB/prisma", () => {
   const db = {
     perfilProveedor: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
     configuracion: { findFirst: vi.fn() },
+    zonaReparto: { count: vi.fn() },
+    publicacionArticulo: { findFirst: vi.fn() },
     sucursal: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
     pedidoB2B: { count: vi.fn() },
     $queryRaw: vi.fn(),
@@ -29,10 +31,18 @@ const filaPerfil = {
   PermiteRetiro: false,
   DiasVigenciaReserva: 5,
   DepositoPedidos: { Nombre: "Casa Central" },
+  EstadoVerificacion: "PENDIENTE",
+  ObservacionVerificacion: null,
+  MostrarEnDirectorio: true,
+  PreciosPublicos: "LISTA_POR_DEFECTO",
 };
 
 describe("leerPerfilProveedor", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(prisma.zonaReparto.count).mockResolvedValue(0);
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue(null);
+  });
 
   it("trae perfil, datos de Configuracion y sucursales activas, todo del tenant pedido", async () => {
     vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(filaPerfil as never);
@@ -66,6 +76,10 @@ describe("leerPerfilProveedor", () => {
         revisarTodosLosPedidos: true,
         permiteRetiro: false,
         diasVigenciaReserva: 5,
+        estadoVerificacion: "PENDIENTE",
+        observacionVerificacion: null,
+        mostrarEnDirectorio: true,
+        preciosPublicos: "LISTA_POR_DEFECTO",
       },
       comercio: {
         razonSocial: "Distribuidora SA",
@@ -81,7 +95,12 @@ describe("leerPerfilProveedor", () => {
         { id: 5, nombre: "Casa Central" },
         { id: 6, nombre: "Norte" },
       ],
+      faltaParaVerificar: expect.any(Array),
     });
+    // Sin zonas ni publicaciones, D2 lo marca
+    expect(res.faltaParaVerificar.map((f) => f.codigo)).toEqual(
+      expect.arrayContaining(["ZONA_O_FUERA_DE_ZONA", "PUBLICACION"]),
+    );
     expect(prisma.perfilProveedor.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { TenantId: 3n } }),
     );
@@ -113,9 +132,14 @@ describe("leerPerfilProveedor", () => {
         permiteRetiro: false,
         // Sin perfil: la vigencia por defecto del esquema (SPEC-PROV-006 D11)
         diasVigenciaReserva: 3,
+        estadoVerificacion: "SIN_SOLICITAR",
+        observacionVerificacion: null,
+        mostrarEnDirectorio: false,
+        preciosPublicos: "OCULTOS",
       },
       comercio: null,
       sucursales: [],
+      faltaParaVerificar: [{ codigo: "PERFIL", texto: "Falta: guardar el perfil" }],
     });
   });
 });
@@ -332,5 +356,49 @@ describe("guardarPerfilProveedor: depósito en uso (D16) y campos de pedidos (PR
       select: expect.any(Object),
     });
     expect(prisma.pedidoB2B.count).not.toHaveBeenCalled();
+  });
+});
+
+// Regla de la Configuración vigente: la más reciente (Id desc) de las no eliminadas, igual que la
+// pantalla de Configuración. Estos tests simulan varias filas, así detectan un orden equivocado.
+describe("Configuración vigente con más de una fila", () => {
+  type Fila = { Id: bigint; EstaEliminado: boolean; RazonSocial: string; Cuit: string; Foto: string | null };
+  const filas: Fila[] = [
+    { Id: 1n, EstaEliminado: false, RazonSocial: "Vieja SA", Cuit: "20-11111111-2", Foto: null },
+    { Id: 2n, EstaEliminado: false, RazonSocial: "Vigente SA", Cuit: "30-22222222-3", Foto: "logo.png" },
+    { Id: 3n, EstaEliminado: true, RazonSocial: "Eliminada SA", Cuit: "30-33333333-4", Foto: null },
+  ];
+
+  function simularFindFirst() {
+    vi.mocked(prisma.configuracion.findFirst).mockImplementation((async (args: {
+      where: { EstaEliminado?: boolean };
+      orderBy?: { Id: "asc" | "desc" };
+    }) => {
+      let r = filas.filter((f) => args.where.EstaEliminado === undefined || f.EstaEliminado === args.where.EstaEliminado);
+      r = [...r].sort((a, b) => (a.Id < b.Id ? -1 : 1) * (args.orderBy?.Id === "desc" ? -1 : 1));
+      return r[0] ?? null;
+    }) as never);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    simularFindFirst();
+    vi.mocked(prisma.zonaReparto.count).mockResolvedValue(0);
+    vi.mocked(prisma.publicacionArticulo.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(filaPerfil as never);
+    vi.mocked(prisma.sucursal.findMany).mockResolvedValue([]);
+  });
+
+  it("leerPerfilProveedor muestra la vigente (la más reciente no eliminada), no la primera", async () => {
+    const res = await leerPerfilProveedor(3);
+    expect(res.comercio?.razonSocial).toBe("Vigente SA");
+    expect(res.comercio?.logo).toBe("logo.png");
+  });
+
+  it("calcularFaltantesVerificacion evalúa la misma Configuración vigente (el logo de la primera no cuenta)", async () => {
+    const { calcularFaltantesVerificacion } = await import("./perfil");
+    const faltan = await calcularFaltantesVerificacion(prisma as never, 3n);
+    // La vigente tiene logo; la primera (Id asc) no lo tenía: si se leyera mal, aparecería LOGO
+    expect(faltan.map((f) => f.codigo)).not.toContain("LOGO");
   });
 });

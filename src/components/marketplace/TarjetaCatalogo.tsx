@@ -148,7 +148,7 @@ export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCa
 
         {onAgregar && (
           <div className="flex flex-col gap-2 border-t border-slate-100 pt-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <ControlCantidad
                 valor={cantidad}
                 minimo={item.cantidadMinima}
@@ -159,6 +159,7 @@ export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCa
               <Button
                 size="sm"
                 color="primary"
+                className="grow"
                 isDisabled={!valida}
                 startContent={<ShoppingCart size={14} aria-hidden />}
                 aria-label={`Agregar ${item.descripcion} al carrito`}

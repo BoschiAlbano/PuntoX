@@ -186,15 +186,15 @@ describe("Catalogo", () => {
     expect(pedidosCatalogo(fetchMock)[0]).toContain("proveedorId=100");
   });
 
-  it("sin proveedores vinculados explica cómo empezar, con el link a Mis proveedores", async () => {
+  it("sin proveedores vinculados explica cómo empezar, con el acceso a explorar", async () => {
     simularApi(ruta(catalogo([], { sinProveedores: true, filtros: { proveedores: [], marcas: [], rubros: [] } })));
     renderConQuery(<Catalogo />);
     expect(
       await screen.findByText(/todavía no tenés proveedores en puntox/i),
-    ).toHaveTextContent("Pedile a tu proveedor que te invite o buscalo por CUIT");
-    expect(screen.getByRole("button", { name: "Mis proveedores" })).toHaveAttribute(
+    ).toHaveTextContent("Pedile a tu proveedor que te invite, buscalo por CUIT o explorá el directorio");
+    expect(screen.getByRole("button", { name: "Explorar proveedores" })).toHaveAttribute(
       "href",
-      "/compras/marketplace/proveedores",
+      "/compras/marketplace/proveedores?tab=explorar",
     );
     expect(screen.queryByLabelText("Buscar artículos")).toBeNull();
   });

@@ -25,6 +25,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { CatalogoFiltros, type SeleccionFiltros } from "./CatalogoFiltros";
 import { IconoCarrito } from "./carrito/IconoCarrito";
 import { TarjetaCatalogo } from "./TarjetaCatalogo";
+import { AvisoError, EstadoVacio } from "./estados";
 
 const POR_PAGINA = 12;
 
@@ -71,16 +72,17 @@ export default function Catalogo({ proveedorFijo }: Props) {
   // Sin ningún proveedor vinculado no hay nada que filtrar: se explica cómo empezar
   if (!proveedorFijo && data?.sinProveedores) {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-        <PackageSearch size={36} className="text-slate-300" aria-hidden />
-        <p className="max-w-md text-sm text-slate-600">
-          Todavía no tenés proveedores en PuntoX. Pedile a tu proveedor que te invite o buscalo
-          por CUIT.
-        </p>
-        <Button as={Link} href="/compras/marketplace/proveedores" color="primary">
-          Mis proveedores
-        </Button>
-      </div>
+      <EstadoVacio
+        icono={PackageSearch}
+        accion={
+          <Button as={Link} href="/compras/marketplace/proveedores?tab=explorar" color="primary">
+            Explorar proveedores
+          </Button>
+        }
+      >
+        Todavía no tenés proveedores en PuntoX. Pedile a tu proveedor que te invite, buscalo por
+        CUIT o explorá el directorio.
+      </EstadoVacio>
     );
   }
 
@@ -137,13 +139,7 @@ export default function Catalogo({ proveedorFijo }: Props) {
       </div>
 
       {isError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-700"
-        >
-          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
-          <span>{error instanceof Error ? error.message : "No se pudo cargar el catálogo"}</span>
-        </div>
+        <AvisoError>{error instanceof Error ? error.message : "No se pudo cargar el catálogo"}</AvisoError>
       )}
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
@@ -174,10 +170,7 @@ export default function Catalogo({ proveedorFijo }: Props) {
               ))}
             </div>
           ) : articulos.length === 0 && !isError ? (
-            <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-              <PackageSearch size={32} className="text-slate-300" aria-hidden />
-              <p className="text-sm text-slate-600">No encontramos artículos con esos filtros</p>
-            </div>
+            <EstadoVacio icono={PackageSearch}>No encontramos artículos con esos filtros</EstadoVacio>
           ) : (
             <>
               <p className="text-xs text-slate-500">

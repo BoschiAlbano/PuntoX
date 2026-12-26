@@ -1,17 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { disponibleParaVenta, reservar, reservarHasta, liberar } = vi.hoisted(() => ({
+const { disponibleParaVenta, reservar, reservarHasta, liberar, bloquearArticulosParaReserva } = vi.hoisted(() => ({
   disponibleParaVenta: vi.fn(),
   reservar: vi.fn(),
   reservarHasta: vi.fn(),
   liberar: vi.fn(),
+  bloquearArticulosParaReserva: vi.fn(),
 }));
 const { estadoDeClientes, perfilPublicoProveedor, notificarAdministradores } = vi.hoisted(() => ({
   estadoDeClientes: vi.fn(),
   perfilPublicoProveedor: vi.fn(),
   notificarAdministradores: vi.fn(),
 }));
-vi.mock("@/lib/stock/disponible", () => ({ disponibleParaVenta, reservar, reservarHasta, liberar }));
+vi.mock("@/lib/stock/disponible", () => ({
+  disponibleParaVenta,
+  reservar,
+  reservarHasta,
+  liberar,
+  bloquearArticulosParaReserva,
+}));
 vi.mock("@/lib/cuentaCorriente/movimientos", () => ({
   estadoDeClientes,
   hoyArgentina: () => "2026-12-16",
@@ -20,6 +27,7 @@ vi.mock("@/lib/vinculos/perfiles", () => ({ perfilPublicoProveedor }));
 vi.mock("@/lib/notificaciones/notificar", () => ({ notificarAdministradores }));
 vi.mock("@/lib/db/lock", () => ({ configurarTimeoutLocks: vi.fn() }));
 
+import { createError } from "@/lib/errors/types";
 import { articulo, CLIENTE_BASE, crearDbFalsa, PERFIL_BASE, VINCULO_APROBADO } from "@/test/pedidosDb";
 import {
   aceptarPedido,
@@ -371,6 +379,50 @@ describe("enviarPedido", () => {
     expect(reservar.mock.calls.map((c) => c[1].articuloId)).toEqual([10, 11]);
   });
 
+  it("SPEC-PROV-011: toma el lock de todos los artículos (ascendente) antes de reservar", async () => {
+    stock({ 10: 20, 11: 20 });
+    const db = dbConPedido({ articulos: [articulo(11), articulo(10)] });
+    await enviarPedido(db, {
+      ...ENVIO,
+      renglones: [
+        { articuloId: 11, cantidad: 1 },
+        { articuloId: 10, cantidad: 1 },
+      ],
+    });
+    expect(bloquearArticulosParaReserva).toHaveBeenCalledTimes(1);
+    expect(bloquearArticulosParaReserva.mock.calls[0][1]).toBe(7);
+    expect(bloquearArticulosParaReserva.mock.calls[0][2]).toEqual([10, 11]);
+    expect(bloquearArticulosParaReserva.mock.invocationCallOrder[0]).toBeLessThan(
+      reservar.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("SPEC-PROV-011: un producto dado de baja frena el envío (409) y no se crea el pedido", async () => {
+    stock({ 10: 20 });
+    bloquearArticulosParaReserva.mockRejectedValueOnce(
+      createError.conflict("El producto «Coca-Cola» fue dado de baja y no se puede reservar"),
+    );
+    const db = dbConPedido();
+    await expect(enviarPedido(db, ENVIO)).rejects.toMatchObject({ statusCode: 409 });
+    expect(reservar).not.toHaveBeenCalled();
+    expect(db.pedidoB2B.create).not.toHaveBeenCalled();
+  });
+
+  it("SPEC-PROV-011: en revisión (sin reserva) también toma el lock de los artículos", async () => {
+    estadoDeClientes.mockResolvedValue(
+      new Map([["9", { saldo: 85_000, vencido: 85_000, diasAtraso: 12, enEspera: 0 }]]),
+    );
+    const db = dbConPedido();
+    const r = await enviarPedido(db, ENVIO);
+    expect(r.estado).toBe("EN_REVISION");
+    expect(reservar).not.toHaveBeenCalled();
+    expect(bloquearArticulosParaReserva).toHaveBeenCalledTimes(1);
+    expect(bloquearArticulosParaReserva.mock.calls[0][2]).toEqual([10]);
+    expect(bloquearArticulosParaReserva.mock.invocationCallOrder[0]).toBeLessThan(
+      db.pedidoB2B.create.mock.invocationCallOrder[0],
+    );
+  });
+
   it("R11: retiro con el proveedor que no lo ofrece es 400 y no crea nada", async () => {
     const db = dbConPedido();
     await expect(enviarPedido(db, { ...ENVIO, formaEntrega: "RETIRO" })).rejects.toMatchObject({
@@ -645,6 +697,24 @@ describe("aceptarPedido", () => {
     // la tienda recibe el aviso con lo que quedó sin reserva
     expect(notificarAdministradores.mock.calls[0][0]).toBe(3n);
     expect(notificarAdministradores.mock.calls[0][1].mensaje).toContain("4 de Coca-Cola");
+  });
+
+  it("SPEC-PROV-011: bloquea los artículos antes de reservar; si uno está dado de baja, 409 y no cambia el pedido", async () => {
+    const db = dbConPedido();
+    pedidoExistente(db);
+    await aceptarPedido(db, ACEPTAR);
+    expect(bloquearArticulosParaReserva.mock.calls[0][1]).toBe(7n);
+    expect(bloquearArticulosParaReserva.mock.calls[0][2]).toEqual([10n]);
+    expect(bloquearArticulosParaReserva.mock.invocationCallOrder[0]).toBeLessThan(
+      reservarHasta.mock.invocationCallOrder[0],
+    );
+
+    vi.clearAllMocks();
+    bloquearArticulosParaReserva.mockRejectedValueOnce(createError.conflict("dado de baja"));
+    const db2 = dbConPedido();
+    pedidoExistente(db2);
+    await expect(aceptarPedido(db2, ACEPTAR)).rejects.toMatchObject({ statusCode: 409 });
+    expect(reservarHasta).not.toHaveBeenCalled();
   });
 
   it("con stock de sobra reserva todo y no hay a reponer", async () => {

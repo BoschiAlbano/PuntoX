@@ -281,6 +281,20 @@ describe("armarRenglones", () => {
     expect(armados.map((r) => r.error?.codigo)).toEqual(["NO_DISPONIBLE", "NO_DISPONIBLE"]);
   });
 
+  it("una publicación PUBLICA se pide igual que una SOLO_CLIENTES (SPEC-PROV-011 R4)", async () => {
+    stock({ 10: 8, 11: 8 });
+    const { armados } = await armar(
+      { articulos: [articulo(10, { Publicacion: { Visibilidad: "PUBLICA" } }), articulo(11, { Publicacion: { Visibilidad: "SOLO_CLIENTES" } })] },
+      [
+        { articuloId: 10, cantidad: 1 },
+        { articuloId: 11, cantidad: 1 },
+      ],
+    );
+    expect(armados.map((r) => r.error)).toEqual([null, null]);
+    expect(armados[0].publicado).toBe(true);
+    expect(armados[0].precioUnitario).toBe(armados[1].precioUnitario);
+  });
+
   it("sin precio en la lista no se puede pedir", async () => {
     const { armados } = await armar({ precios: {} }, [{ articuloId: 10, cantidad: 1 }]);
     expect(armados[0].error?.codigo).toBe("NO_DISPONIBLE");

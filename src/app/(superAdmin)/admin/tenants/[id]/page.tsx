@@ -50,6 +50,7 @@ import {
 } from "lucide-react";
 import ChangePasswordModal from "@/components/empleados/ChangePasswordModal";
 import ResetTiendaCard from "@/components/admin/ResetTiendaCard";
+import VerificacionProveedor, { type PerfilVerificacion } from "./VerificacionProveedor";
 
 type TenantDetail = {
   id: number;
@@ -77,6 +78,8 @@ type TenantDetail = {
     forzar2FA: boolean;
     afipHabilitado: boolean;
   } | null;
+  /** Verificación del Marketplace (solo proveedores). */
+  perfilProveedor?: PerfilVerificacion | null;
   conteos: {
     usuarios: number;
     sucursales: number;
@@ -656,6 +659,14 @@ export default function TenantDetailPage() {
               </CardBody>
             </Card>
           </div>
+
+          {tenant.tipo === "PROVEEDOR" && tenant.perfilProveedor && (
+            <VerificacionProveedor
+              tenantId={tenantId}
+              cuit={tenant.configuracion?.cuit ?? null}
+              perfil={tenant.perfilProveedor}
+            />
+          )}
 
           <ResetTiendaCard tenantId={tenantId} />
         </Tab>

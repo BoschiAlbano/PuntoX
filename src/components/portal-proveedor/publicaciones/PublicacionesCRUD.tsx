@@ -8,6 +8,7 @@
  * publicar (DELETE alterna la baja lógica); escribir pide `publicaciones:set`.
  */
 import { useState } from "react";
+import Link from "next/link";
 import { Button, Chip, addToast } from "@heroui/react";
 import { AlertTriangle, Archive, Package } from "lucide-react";
 import GenericCrud, { type BulkSelectionContext } from "@/components/shared/GenericCrud";
@@ -21,6 +22,7 @@ import { EditarPublicacionModal } from "./EditarPublicacionModal";
 import { PublicarArticulosModal } from "./PublicarArticulosModal";
 import {
   PUBLICACIONES_QUERY_KEY,
+  RUTA_CATEGORIAS,
   useAccionMasiva,
   useAlternarPublicacion,
   usePermisoPublicar,
@@ -53,6 +55,13 @@ function VisibilidadChip({ fila }: { fila: PublicacionFila }) {
     return (
       <Chip size="sm" variant="flat" color="default">
         Quitada
+      </Chip>
+    );
+  }
+  if (fila.visibilidad === "PUBLICA") {
+    return (
+      <Chip size="sm" variant="flat" color="primary">
+        Pública
       </Chip>
     );
   }
@@ -94,7 +103,12 @@ export default function PublicacionesCRUD() {
     try {
       const r = await accionMasiva.mutateAsync({ ids: idsDe(ctx), cambios: { visibilidad } });
       addToast({
-        title: visibilidad === "PAUSADA" ? "Publicaciones pausadas" : "Publicaciones reanudadas",
+        title:
+          visibilidad === "PAUSADA"
+            ? "Publicaciones pausadas"
+            : visibilidad === "PUBLICA"
+              ? "Publicaciones hechas públicas"
+              : "Publicaciones reanudadas",
         description: plural(r.actualizadas, "publicación actualizada", "publicaciones actualizadas"),
         color: "success",
       });
@@ -207,6 +221,11 @@ export default function PublicacionesCRUD() {
             onAction: (ctx) => cambiarVisibilidad(ctx, "SOLO_CLIENTES"),
           },
           {
+            key: "publica",
+            label: "Hacer pública",
+            onAction: (ctx) => cambiarVisibilidad(ctx, "PUBLICA"),
+          },
+          {
             key: "cantidades",
             label: "Cambiar mínimo y múltiplo",
             onAction: (ctx) =>
@@ -244,7 +263,13 @@ export default function PublicacionesCRUD() {
             Unidad: nombreUnidadVenta({ nombre: p.nombreUnidadVenta, unidades: p.unidadesPorBulto }),
             Minimo: p.cantidadMinima,
             Multiplo: p.multiploVenta,
-            Visibilidad: p.quitada ? "Quitada" : p.visibilidad === "PAUSADA" ? "Pausada" : "Para clientes",
+            Visibilidad: p.quitada
+              ? "Quitada"
+              : p.visibilidad === "PAUSADA"
+                ? "Pausada"
+                : p.visibilidad === "PUBLICA"
+                  ? "Pública"
+                  : "Para clientes",
             Disponible: p.disponible ?? "",
             Precio: p.precio ?? "",
             Avisos: p.avisos.map((a) => a.texto).join(" | "),
@@ -322,6 +347,14 @@ export default function PublicacionesCRUD() {
                       classNames={{ base: "h-auto max-w-[220px] py-0.5", content: "whitespace-normal text-[11px]" }}
                     >
                       {a.texto}
+                      {a.tipo === "SIN_CATEGORIA" && (
+                        <>
+                          {" "}
+                          <Link href={RUTA_CATEGORIAS} className="font-semibold underline">
+                            Completar categoría
+                          </Link>
+                        </>
+                      )}
                     </Chip>
                   ))}
                 </div>

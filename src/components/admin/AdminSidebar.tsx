@@ -7,6 +7,7 @@ import {
   CreditCard,
   Shield,
   ImageIcon,
+  Tags,
 } from "lucide-react";
 import {
   SidebarBrand,
@@ -46,6 +47,11 @@ const menuSections: MenuSection[] = [
         icon: <CreditCard className="w-5 h-5" />,
         label: "Planes SaaS",
         href: "/admin/planes",
+      },
+      {
+        icon: <Tags className="w-5 h-5" />,
+        label: "Categorías Marketplace",
+        href: "/admin/categorias-marketplace",
       },
       {
         icon: <ImageIcon className="w-5 h-5" />,

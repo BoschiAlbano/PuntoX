@@ -32,16 +32,54 @@ export async function idsAdministradores(tenantId: bigint): Promise<bigint[]> {
   return admins.map((a) => a.Id);
 }
 
-/** Crea una notificación para cada usuario indicado. */
+/**
+ * Resultado de un envío:
+ * - `creadas`: avisos nuevos generados.
+ * - `omitidas`: destinatarios que ya tenían un aviso pendiente sin leer (deduplicación).
+ * - `fallidas`: destinatarios a los que no se pudo crear el aviso por un error.
+ */
+export interface ResultadoNotificar {
+  creadas: number;
+  omitidas: number;
+  fallidas: number;
+}
+
+export interface OpcionesNotificarUsuarios {
+  /**
+   * Omite a los destinatarios que ya tienen un aviso sin leer con el mismo
+   * `entidadTipo` y `entidadId`. Sin esos dos datos no deduplica.
+   */
+  deduplicar?: boolean;
+}
+
+/** Crea una notificación para cada usuario indicado. Nunca lanza. */
 export async function notificarUsuarios(
   tenantId: bigint,
   usuarioIds: bigint[],
   datos: DatosNotificacion,
-): Promise<void> {
-  const destinatarios = [...new Set(usuarioIds.map(String))].map(BigInt);
-  if (destinatarios.length === 0) return;
+  opciones: OpcionesNotificarUsuarios = {},
+): Promise<ResultadoNotificar> {
+  let destinatarios = [...new Set(usuarioIds.map(String))].map(BigInt);
+  if (destinatarios.length === 0) return { creadas: 0, omitidas: 0, fallidas: 0 };
+  let omitidas = 0;
   try {
-    await prisma.notificacion.createMany({
+    if (opciones.deduplicar && datos.entidadTipo && datos.entidadId) {
+      const yaAvisados = await prisma.notificacion.findMany({
+        where: {
+          TenantId: tenantId,
+          UsuarioId: { in: destinatarios },
+          EntidadTipo: datos.entidadTipo,
+          EntidadId: datos.entidadId,
+          Leida: false,
+        },
+        select: { UsuarioId: true },
+      });
+      const omitir = new Set(yaAvisados.map((n) => String(n.UsuarioId)));
+      omitidas = destinatarios.filter((id) => omitir.has(String(id))).length;
+      destinatarios = destinatarios.filter((id) => !omitir.has(String(id)));
+      if (destinatarios.length === 0) return { creadas: 0, omitidas, fallidas: 0 };
+    }
+    const res = await prisma.notificacion.createMany({
       data: destinatarios.map((usuarioId) => ({
         TenantId: tenantId,
         UsuarioId: usuarioId,
@@ -53,24 +91,34 @@ export async function notificarUsuarios(
         EntidadId: datos.entidadId ?? null,
       })),
     });
+    return { creadas: res?.count ?? destinatarios.length, omitidas, fallidas: 0 };
   } catch (error) {
     console.error("[notificar] No se pudo crear la notificación:", datos.titulo, error);
+    // `destinatarios` ya no incluye a los omitidos por deduplicación: el resto quedó sin aviso
+    return { creadas: 0, omitidas, fallidas: destinatarios.length };
   }
 }
 
-/** Notifica a los administradores del comercio (opcionalmente excluyendo a algunos). */
+/**
+ * Notifica a los administradores del comercio (opcionalmente excluyendo a
+ * algunos). Nunca lanza; un comercio sin administradores devuelve `creadas = 0`.
+ */
 export async function notificarAdministradores(
   tenantId: bigint,
   datos: DatosNotificacion,
-  opciones: { excluir?: bigint[] } = {},
-): Promise<void> {
+  opciones: { excluir?: bigint[]; deduplicar?: boolean } = {},
+): Promise<ResultadoNotificar> {
   try {
     const excluir = new Set((opciones.excluir ?? []).map(String));
     const admins = (await idsAdministradores(tenantId)).filter(
       (id) => !excluir.has(String(id)),
     );
-    await notificarUsuarios(tenantId, admins, datos);
+    return await notificarUsuarios(tenantId, admins, datos, {
+      deduplicar: opciones.deduplicar,
+    });
   } catch (error) {
     console.error("[notificar] No se pudo notificar a los administradores:", error);
+    // No se pudo ni resolver los destinatarios: se cuenta como un fallo
+    return { creadas: 0, omitidas: 0, fallidas: 1 };
   }
 }

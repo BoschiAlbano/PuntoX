@@ -184,4 +184,9 @@ export const LIMITES_API = {
   arcaLoteComercio: { nombre: "api:arca-lote:comercio", limite: 5, ventanaSeg: 5 * 60 },
   /** Búsqueda de proveedores por CUIT (SPEC-PROV-003, PD7) por usuario: 20 por minuto. */
   busquedaCuit: { nombre: "api:busqueda-cuit:usuario", limite: 20, ventanaSeg: 60 },
+  /**
+   * Explorar el Marketplace (SPEC-PROV-011, A4) por usuario: 120 por minuto. La comparten la
+   * lista de proveedores y el catálogo general (misma clave).
+   */
+  exploracionMarketplace: { nombre: "api:exploracion-marketplace:usuario", limite: 120, ventanaSeg: 60 },
 } satisfies Record<string, ReglaLimite>;

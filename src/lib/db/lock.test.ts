@@ -295,6 +295,7 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
     // compartido y delega el lock exclusivo de la sucursal en `sesionCaja.ts`).
     // T14: los revocadores de usuario toman `auth-usuario` exclusivo (bloqueo/desbloqueo,
     // alta/baja, cambio de rol y de acceso a sucursales, bloqueo por intentos fallidos).
+    // PROV-011 T06: `categoriasLocks.ts` toma `catmkt:categorias` y `catmkt:tenant:<id>` (G→T).
     // SPEC-STOCK-001 (PD5): desactivar una sucursal toma `transferencias:` exclusivo (no es de caja).
     expect(llamadores).toEqual([
       "app/api/admin/tenants/[id]/usuarios/route.ts",
@@ -305,6 +306,7 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
       "lib/auth/intentosFallidos.ts",
       "lib/caja/configuracionModalidad.ts",
       "lib/caja/sesionCaja.ts",
+      "lib/marketplace/categoriasLocks.ts",
       "lib/services/contadores.ts",
       "lib/stock/transferencias.ts",
     ]);

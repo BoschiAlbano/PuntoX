@@ -226,6 +226,60 @@ describe("GET /api/admin/tenants - tipo de comercio", () => {
   });
 });
 
+describe("GET /api/admin/tenants - verificación", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, isSuperAdmin: true } as any);
+    vi.mocked(prisma.tenant.count).mockResolvedValue(1);
+    vi.mocked(prisma.perfiles.findMany).mockResolvedValue([]);
+  });
+
+  const fila = (PerfilProveedor: unknown) => ({
+    Id: 1n,
+    Nombre: "T",
+    Dominio: null,
+    EstaActivo: true,
+    OnboardingCompleto: true,
+    Tipo: "PROVEEDOR",
+    PlanId: 1n,
+    FechaVencimiento: null,
+    Plan: { Nombre: "Base" },
+    Configuraciones: [],
+    Usuarios: [],
+    PerfilProveedor,
+    _count: { Usuarios: 0 },
+  });
+
+  it("?verificacion=pendientes filtra en el where del listado y del total, antes de paginar", async () => {
+    vi.mocked(prisma.tenant.findMany).mockResolvedValue([fila({ EstadoVerificacion: "PENDIENTE" })] as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/admin/tenants?verificacion=pendientes"));
+    expect(res.status).toBe(200);
+    const where = { PerfilProveedor: { is: { EstadoVerificacion: "PENDIENTE" } } };
+    expect(vi.mocked(prisma.tenant.count).mock.calls[0][0]).toEqual({ where });
+    expect(vi.mocked(prisma.tenant.findMany).mock.calls[0][0]?.where).toEqual(where);
+  });
+
+  it("un valor inválido de verificacion responde 400 sin consultar", async () => {
+    const res = await GET(new NextRequest("http://localhost:3000/api/admin/tenants?verificacion=otra"));
+    expect(res.status).toBe(400);
+    expect(prisma.tenant.findMany).not.toHaveBeenCalled();
+  });
+
+  it("marca verificado solo al VERIFICADO; una tienda queda sin estado", async () => {
+    vi.mocked(prisma.tenant.findMany).mockResolvedValue([
+      fila({ EstadoVerificacion: "VERIFICADO" }),
+      fila({ EstadoVerificacion: "PENDIENTE" }),
+      fila(null),
+    ] as any);
+    const data = await (await GET(new NextRequest("http://localhost:3000/api/admin/tenants"))).json();
+    expect(data.tenants.map((t: any) => t.verificado)).toEqual([true, false, false]);
+    expect(data.tenants.map((t: any) => t.estadoVerificacion)).toEqual(["VERIFICADO", "PENDIENTE", null]);
+    expect(vi.mocked(prisma.tenant.findMany).mock.calls[0][0]?.select).toMatchObject({
+      PerfilProveedor: { select: { EstadoVerificacion: true } },
+    });
+  });
+});
+
 describe("PATCH /api/admin/tenants - changePlan por tipo", () => {
   beforeEach(() => {
     vi.clearAllMocks();

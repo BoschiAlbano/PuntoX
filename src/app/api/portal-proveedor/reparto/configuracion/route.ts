@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
 
 /**
  * PUT `{ horarioCorte: "HH:mm" | null, diasPreparacion: 0..30,
- * diasEntregaFueraZona: null | 1..60, fechasSinReparto: [{ fecha, motivo? }] }` → la
+ * diasEntregaFueraZona: null | 0..60 (0 = en el día), fechasSinReparto: [{ fecha, motivo? }] }` → la
  * configuración guardada. Reemplaza las fechas de hoy en adelante; las que vengan en el
  * pasado se ignoran (no se pueden agendar ni se borran las que ya están). Fechas repetidas:
  * 400. Sin perfil comercial: 409.

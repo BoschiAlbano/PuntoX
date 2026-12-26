@@ -177,7 +177,7 @@ function validarTransferible(a: ArticuloTransferible): void {
     throw createError.validation(`${a.Descripcion} no lleva stock: no se puede transferir`);
   }
   if (a.EstaEliminado) {
-    throw createError.validation(`${a.Descripcion} está desactivado`);
+    throw createError.validation(`${a.Descripcion} está desactivado: reactivalo o quitalo de la transferencia`);
   }
 }
 
@@ -326,7 +326,19 @@ export function enviarTransferencia(
     }
     await validarSucursales(tx, tenantId, c.SucursalOrigenId, c.SucursalDestinoId);
 
-    // El borrador puede tener días: los artículos se controlan otra vez (PD6)
+    // SPEC-STOCK-001 D17: lock de los artículos (ascendente, antes del stock) para que una baja
+    // simultánea espere a este envío, o este envío vea la baja ya confirmada
+    const renglones = await tx.detalleTransferenciaStock.findMany({
+      where: { TransferenciaId: c.Id, TenantId: tenantId },
+      select: { ArticuloId: true },
+    });
+    const ids = renglones.map((r) => r.ArticuloId);
+    await tx.$queryRaw`
+      SELECT "Id" FROM "Articulo"
+      WHERE "Id" = ANY(${ids}::bigint[]) AND "TenantId" = ${tenantId}
+      ORDER BY "Id" FOR SHARE`;
+
+    // El borrador puede tener días: los artículos se controlan otra vez (PD6), ya bloqueados
     const detalles = await tx.detalleTransferenciaStock.findMany({
       where: { TransferenciaId: c.Id, TenantId: tenantId },
       select: { ArticuloId: true, CantidadEnviada: true, Articulo: { select: SELECT_TRANSFERIBLE } },

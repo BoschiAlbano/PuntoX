@@ -134,7 +134,8 @@ describe("disponible y reservas con hasta 2 decimales", () => {
   it("reservarHasta pide la cantidad exacta y devuelve lo que reservó la base", async () => {
     const { tx, queryRaw } = txReserva("1.25");
     expect(await reservarHasta(tx, { ...base, cantidad: 2.75 })).toBe(1.25);
-    expect(valores(queryRaw.mock.calls[0])).toEqual([2.75, 7n, 11n, 3n]);
+    // La primera llamada es el lock del artículo (SPEC-PROV-011); la última, la reserva
+    expect(valores(queryRaw.mock.calls.at(-1)!)).toEqual([2.75, 7n, 11n, 3n]);
   });
 
   it("liberar resta la cantidad exacta", async () => {

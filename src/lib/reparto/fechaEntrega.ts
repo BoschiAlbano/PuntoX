@@ -184,6 +184,12 @@ export function calcularFechaEntrega(
 
 // ─── Textos ──────────────────────────────────────────────────────────────────
 
+/** Plazo fuera de zona: 0 → "Entrega en el día"; 1 → "1 día"; N → "N días". */
+export function textoEntregaFueraZona(dias: number): string {
+  if (dias <= 0) return "Entrega en el día";
+  return dias === 1 ? "1 día" : `${dias} días`;
+}
+
 /** "2026-12-11" → "viernes 11/12". */
 export function textoDia(fecha: string): string {
   const [, mes, dia] = fecha.split("-").map(Number);

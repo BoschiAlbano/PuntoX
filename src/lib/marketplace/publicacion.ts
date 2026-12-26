@@ -108,7 +108,7 @@ export function listaParaCliente<T extends ListaPrecioBase>(params: {
   return ordenadas[0] ?? null;
 }
 
-export type TipoAviso = "SIN_PRECIO" | "DADO_DE_BAJA" | "NO_PUBLICABLE" | "SIN_LISTAS";
+export type TipoAviso = "SIN_PRECIO" | "DADO_DE_BAJA" | "NO_PUBLICABLE" | "SIN_LISTAS" | "SIN_CATEGORIA";
 
 export type AvisoPublicacion = {
   tipo: TipoAviso;
@@ -124,6 +124,7 @@ export type AvisoPublicacion = {
  * - `NO_PUBLICABLE`: por peso o combo (si cambió después de publicarlo).
  * - `SIN_LISTAS`: "No tenés listas de precios" (y no se avisa lista por lista).
  * - `SIN_PRECIO`: un aviso por cada lista controlada donde no hay precio.
+ * - `SIN_CATEGORIA`: lo agrega quien llama (ruta de publicaciones); esta función no lo calcula.
  */
 export function avisosDePublicacion(params: {
   articulo: ArticuloPublicable;

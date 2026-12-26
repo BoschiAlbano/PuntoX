@@ -30,6 +30,19 @@ type TenantSummary = {
   fechaVencimiento: string | null;
   suscripcion: "activa" | "por_vencer" | "en_gracia" | "vencida" | "desactivada";
   ultimoDiaDeGracia: string | null;
+  /** Solo proveedores; null en una tienda. */
+  estadoVerificacion?: "SIN_SOLICITAR" | "PENDIENTE" | "VERIFICADO" | "RECHAZADO" | null;
+  verificado?: boolean;
+};
+
+const verificacionConfig: Record<
+  string,
+  { text: string; color: "success" | "warning" | "danger" | "default" }
+> = {
+  SIN_SOLICITAR: { text: "Sin solicitar", color: "default" },
+  PENDIENTE: { text: "Pendiente", color: "warning" },
+  VERIFICADO: { text: "Verificado", color: "success" },
+  RECHAZADO: { text: "Rechazado", color: "danger" },
 };
 
 const statusConfig: Record<
@@ -69,15 +82,19 @@ function AdminTenantsContent() {
   const searchParams = useSearchParams();
   const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>("todos");
   // El filtro viaja a la API (?tipo=), que lo aplica antes de paginar
+  const [soloPendientes, setSoloPendientes] = useState(false);
   const getApiExtraParams = useCallback(
-    (): Record<string, string> =>
-      filtroTipo === "todos" ? {} : { tipo: filtroTipo },
-    [filtroTipo],
+    (): Record<string, string> => ({
+      ...(filtroTipo === "todos" ? {} : { tipo: filtroTipo }),
+      ...(soloPendientes ? { verificacion: "pendientes" } : {}),
+    }),
+    [filtroTipo, soloPendientes],
   );
   const columns = [
     { uid: "name", name: "Comercio", sortable: true },
     { uid: "tipo", name: "Tipo", sortable: true },
     { uid: "status", name: "Estado", sortable: true },
+    { uid: "verificacion", name: "Verificación", sortable: false },
     { uid: "plan", name: "Plan", sortable: true },
     { uid: "suscripcion", name: "Suscripción", sortable: true },
     { uid: "usuarios", name: "Usuarios", sortable: true },
@@ -121,6 +138,15 @@ function AdminTenantsContent() {
             {statusConfig[tenant.status]?.text || tenant.status}
           </Chip>
         );
+      case "verificacion": {
+        if (!tenant.estadoVerificacion) return <span className="text-slate-400">—</span>;
+        const v = verificacionConfig[tenant.estadoVerificacion];
+        return (
+          <Chip color={v?.color || "default"} variant="flat" size="sm">
+            {v?.text || tenant.estadoVerificacion}
+          </Chip>
+        );
+      }
       case "plan":
         return (
           <Chip
@@ -303,6 +329,16 @@ function AdminTenantsContent() {
             showEditInPreview={false}
             getApiExtraParams={getApiExtraParams}
             toolbarExtraContent={
+              <>
+              <Button
+                size="sm"
+                variant={soloPendientes ? "solid" : "bordered"}
+                color={soloPendientes ? "warning" : "default"}
+                aria-pressed={soloPendientes}
+                onPress={() => setSoloPendientes((v) => !v)}
+              >
+                Pendientes de verificación
+              </Button>
               <Select
                 aria-label="Filtrar por tipo de comercio"
                 size="sm"
@@ -319,6 +355,7 @@ function AdminTenantsContent() {
                 <SelectItem key="TIENDA">Tiendas</SelectItem>
                 <SelectItem key="PROVEEDOR">Proveedores</SelectItem>
               </Select>
+              </>
             }
             transformer={(data) => data.map((t: any) => ({ ...t, Id: t.id }))}
             onRowClick={(item) => router.push(`/admin/tenants/${item.id}`)}

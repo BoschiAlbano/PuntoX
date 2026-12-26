@@ -26,16 +26,33 @@ import { useConfiguracionReparto, useGuardarConfiguracion, usePermisoReparto } f
 interface Valores {
   horarioCorte: string;
   diasPreparacion: string;
+  /** Opción de entrega fuera de zona: en el día (0), plazo de 1 a 60 días o sin plazo (null). */
+  modoFueraZona: ModoFueraZona;
+  /** Días del plazo; solo se usa con `modoFueraZona === "PLAZO"`. */
   diasEntregaFueraZona: string;
   fechas: FechaSinReparto[];
 }
 
+type ModoFueraZona = "EN_EL_DIA" | "PLAZO" | "SIN_PLAZO";
+
+const OPCIONES_FUERA_ZONA: { valor: ModoFueraZona; texto: string }[] = [
+  { valor: "EN_EL_DIA", texto: "Entrega estimada en el día" },
+  { valor: "PLAZO", texto: "Plazo estimado de 1 a 60 días" },
+  { valor: "SIN_PLAZO", texto: "Sin plazo estimado" },
+];
+
 const desdeConfiguracion = (c: ConfiguracionReparto): Valores => ({
   horarioCorte: c.horarioCorte ?? "",
   diasPreparacion: String(c.diasPreparacion),
-  diasEntregaFueraZona: c.diasEntregaFueraZona === null ? "" : String(c.diasEntregaFueraZona),
+  modoFueraZona:
+    c.diasEntregaFueraZona === null ? "SIN_PLAZO" : c.diasEntregaFueraZona === 0 ? "EN_EL_DIA" : "PLAZO",
+  diasEntregaFueraZona: c.diasEntregaFueraZona ? String(c.diasEntregaFueraZona) : "",
   fechas: c.fechasSinReparto,
 });
+
+/** Valor a enviar: 0, el plazo o null según la opción elegida. */
+const diasParaEnviar = (v: Valores): number | null =>
+  v.modoFueraZona === "EN_EL_DIA" ? 0 : v.modoFueraZona === "SIN_PLAZO" ? null : Number(v.diasEntregaFueraZona);
 
 /** Errores por campo; vacío si todo está bien. */
 function validar(v: Valores): Partial<Record<"horarioCorte" | "diasPreparacion" | "diasEntregaFueraZona", string>> {
@@ -47,10 +64,10 @@ function validar(v: Valores): Partial<Record<"horarioCorte" | "diasPreparacion" 
   if (v.diasPreparacion.trim() === "" || !Number.isInteger(prep) || prep < 0 || prep > 30) {
     errores.diasPreparacion = "Tiene que ser un número entero entre 0 y 30";
   }
-  if (v.diasEntregaFueraZona.trim() !== "") {
+  if (v.modoFueraZona === "PLAZO") {
     const fuera = Number(v.diasEntregaFueraZona);
-    if (!Number.isInteger(fuera) || fuera < 1 || fuera > 60) {
-      errores.diasEntregaFueraZona = "Dejalo vacío o poné un número entero entre 1 y 60";
+    if (v.diasEntregaFueraZona.trim() === "" || !Number.isInteger(fuera) || fuera < 1 || fuera > 60) {
+      errores.diasEntregaFueraZona = "Poné un número entero de días entre 1 y 60";
     }
   }
   return errores;
@@ -110,8 +127,7 @@ function Formulario({ inicial, hayZonas, tienePerfil }: { inicial: Configuracion
       await guardar.mutateAsync({
         horarioCorte: valores.horarioCorte === "" ? null : valores.horarioCorte,
         diasPreparacion: Number(valores.diasPreparacion),
-        diasEntregaFueraZona:
-          valores.diasEntregaFueraZona.trim() === "" ? null : Number(valores.diasEntregaFueraZona),
+        diasEntregaFueraZona: diasParaEnviar(valores),
         fechasSinReparto: valores.fechas,
       });
       addToast({ title: "Configuración guardada", color: "success" });
@@ -148,7 +164,7 @@ function Formulario({ inicial, hayZonas, tienePerfil }: { inicial: Configuracion
 
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5">
         <h2 className="text-base font-extrabold text-slate-900">Plazos de entrega</h2>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Input
             type="time"
             label="Horario de corte"
@@ -174,21 +190,43 @@ function Formulario({ inicial, hayZonas, tienePerfil }: { inicial: Configuracion
             isDisabled={deshabilitado}
             classNames={inputClassNames}
           />
-          <Input
-            type="number"
-            label="Días fuera de zona"
-            description="Para localidades sin zona. Vacío = no se estima fecha."
-            min={1}
-            max={60}
-            step={1}
-            value={valores.diasEntregaFueraZona}
-            onValueChange={(v) => cambiar({ diasEntregaFueraZona: v })}
-            isInvalid={intentado && !!errores.diasEntregaFueraZona}
-            errorMessage={intentado ? errores.diasEntregaFueraZona : undefined}
-            isDisabled={deshabilitado}
-            classNames={inputClassNames}
-          />
         </div>
+        <fieldset className="flex flex-col gap-2" disabled={deshabilitado}>
+          <legend className="text-sm font-bold text-slate-800">Entrega fuera de zona</legend>
+          <p className="text-sm text-slate-500">
+            Para localidades que no están en ninguna zona de reparto. Informarla cuenta para pedir la verificación.
+          </p>
+          {OPCIONES_FUERA_ZONA.map((o) => (
+            <label key={o.valor} className="flex items-center gap-2 text-sm text-slate-800">
+              <input
+                type="radio"
+                name="modoFueraZona"
+                value={o.valor}
+                checked={valores.modoFueraZona === o.valor}
+                onChange={() => cambiar({ modoFueraZona: o.valor })}
+              />
+              {o.texto}
+            </label>
+          ))}
+          {valores.modoFueraZona === "PLAZO" && (
+            <div className="max-w-xs">
+              <Input
+                type="number"
+                label="Días fuera de zona"
+                description="Entre 1 y 60 días."
+                min={1}
+                max={60}
+                step={1}
+                value={valores.diasEntregaFueraZona}
+                onValueChange={(v) => cambiar({ diasEntregaFueraZona: v })}
+                isInvalid={intentado && !!errores.diasEntregaFueraZona}
+                errorMessage={intentado ? errores.diasEntregaFueraZona : undefined}
+                isDisabled={deshabilitado}
+                classNames={inputClassNames}
+              />
+            </div>
+          )}
+        </fieldset>
       </section>
 
       <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5">

@@ -89,3 +89,16 @@ describe("perfilProveedorSchema", () => {
     });
   });
 });
+
+describe("perfilProveedorSchema: directorio (SPEC-PROV-011)", () => {
+  it("acepta mostrarEnDirectorio y preciosPublicos", () => {
+    expect(
+      perfilProveedorSchema.parse({ mostrarEnDirectorio: true, preciosPublicos: "LISTA_POR_DEFECTO" }),
+    ).toEqual({ mostrarEnDirectorio: true, preciosPublicos: "LISTA_POR_DEFECTO" });
+  });
+
+  it("rechaza un modo de precios desconocido y un estado de verificación en el body", () => {
+    expect(perfilProveedorSchema.safeParse({ preciosPublicos: "TODOS" }).success).toBe(false);
+    expect(perfilProveedorSchema.safeParse({ estadoVerificacion: "VERIFICADO" }).success).toBe(false);
+  });
+});

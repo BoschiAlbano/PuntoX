@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-STOCK-001` *(núcleo)* |
-| **Versión** | `1.3.0` |
+| **Versión** | `1.4.0` |
 | **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. [Plan](plan.md) y [tareas](task.md) aprobados por Albano el 23/12/2026, con los cambios de la 1.3.0. **Implementada y cerrada el 23/12/2026** |
-| **Fecha de actualización** | 2026-12-23 |
+| **Fecha de actualización** | 2026-12-24 |
 | **Módulos relacionados** | Sucursales, Productos (stock por sucursal), Notificaciones |
 | **Mapa** | [Portal de Proveedores](../README.md): spec 21, etapa 4 (núcleo compartido) |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `STOCK-13`; usa el disponible de `STOCK-1` (specs 8 y 19) |
@@ -24,6 +24,7 @@
 | 1.2.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 | 1.2.2 | 2026-12-22 | Las cantidades pasan a `Decimal(18, 3)`, por [SPEC-STOCK-002](../../stock-tres-decimales/spec.md) D7 (aprobada por Albano). Sin otros cambios. |
 | 1.3.0 | 2026-12-23 | Cambios del [plan](plan.md#cambios-a-la-spec), aprobados por Albano: el número se guarda en `Tenant` (C1); la migración no carga permisos (C2); tres rutas de lectura más (C3); D13 vale también para dar de baja (C4); el reinicio del comercio borra las transferencias (C5); la sugerencia de D9 resta lo que está en camino (Q8). |
+| 1.4.0 | 2026-12-24 | Desde [SPEC-PROV-011](../directorio-verificacion/spec.md#baja-de-productos-y-transferencias), aprobado por Agustín y **a comunicar a Albano**: (D16) no se da de baja un producto en una transferencia `ENVIADA` (409 `PRODUCTOS_CON_TRANSFERENCIAS`); borradores, recibidas y anuladas no lo impiden. (D17) El envío toma `FOR SHARE` sobre los artículos antes de controlar que estén activos y de descontar stock. Concurrencia verificada el 24/12/2026 en PostgreSQL local (11/11, los dos órdenes). |
 
 ---
 

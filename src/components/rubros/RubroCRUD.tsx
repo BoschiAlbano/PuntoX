@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { addToast } from "@heroui/react";
+import { addToast, Button } from "@heroui/react";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
 import GenericCrud from "@/components/shared/GenericCrud";
 import RubroForm, { Rubro } from "./RubroForm";
@@ -14,6 +14,17 @@ import {
   EditButton,
 } from "@/components/shared/TableActions";
 import { BulkCambiarEstadoModal } from "@/components/shared/BulkCambiarEstadoModal";
+import { BajaRubroModal, CODIGO_RUBRO_CON_PRODUCTOS, detallesDeError } from "./BajaRubroModal";
+
+/** El rubro tiene productos activos: hay que resolverlos en el diálogo de baja. */
+class RubroConProductosError extends Error {
+  constructor(
+    public rubroId: number | string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 async function bulkPatchRubros(
   ids: (number | string)[],
@@ -27,13 +38,40 @@ async function bulkPatchRubros(
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(extractErrorMessage(err, "Error al actualizar"));
+      const mensaje = extractErrorMessage(err, "Error al actualizar");
+      if (res.status === 409 && detallesDeError(err).codigo === CODIGO_RUBRO_CON_PRODUCTOS) {
+        throw new RubroConProductosError(id, mensaje);
+      }
+      throw new Error(mensaje);
     }
   }
 }
 
+/**
+ * Antes de una baja masiva: rubros activos de la selección que tienen productos activos.
+ * Si la ruta no responde (una tienda no tiene este flujo) se sigue como siempre.
+ */
+async function rubrosConActivos(items: Rubro[]): Promise<{ rubro: Rubro; cantidad: number }[]> {
+  const afectados: { rubro: Rubro; cantidad: number }[] = [];
+  for (const rubro of items) {
+    if (rubro.EstaEliminado) continue;
+    try {
+      const res = await fetch(`/api/portal-proveedor/rubros/baja?rubroId=${rubro.Id}`);
+      if (!res.ok) continue;
+      const impacto = (await res.json()) as { articulos?: unknown[] };
+      const cantidad = impacto.articulos?.length ?? 0;
+      if (cantidad > 0) afectados.push({ rubro, cantidad });
+    } catch {
+      // sin respuesta: lo decide el PATCH
+    }
+  }
+  return afectados;
+}
+
 export default function RubroCRUD() {
   const queryClient = useQueryClient();
+  const [rubroABajar, setRubroABajar] = useState<Rubro | null>(null);
+  const [rubroHeredado, setRubroHeredado] = useState(false);
   const [bulkEstadoModal, setBulkEstadoModal] = useState<{
     open: boolean;
     items: Rubro[];
@@ -56,10 +94,50 @@ export default function RubroCRUD() {
       });
       invalidateRubros();
     } catch (err: unknown) {
+      if (err instanceof RubroConProductosError) {
+        // Proveedor con productos activos: se resuelven en el diálogo
+        setRubroHeredado(false);
+        setRubroABajar(item);
+        return;
+      }
       addToast({
         title: "Error",
         description:
           err instanceof Error ? err.message : "Error al actualizar el estado",
+        color: "danger",
+      });
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  /**
+   * Rubro ya dado de baja con productos: consulta el impacto y, si quedan activos heredados,
+   * abre el diálogo en modo heredados. Si no queda ninguno, avisa y no abre nada.
+   */
+  const handleResolverHeredados = async (item: Rubro) => {
+    setTogglingId(item.Id);
+    try {
+      const res = await fetch(`/api/portal-proveedor/rubros/baja?rubroId=${item.Id}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(err, "No se pudo leer el impacto del rubro"));
+      }
+      const impacto = (await res.json()) as { articulos?: unknown[] };
+      if ((impacto.articulos?.length ?? 0) === 0) {
+        addToast({
+          title: "Sin productos activos",
+          description: `${item.Descripcion || "El rubro"} no tiene productos activos para resolver`,
+          color: "default",
+        });
+        return;
+      }
+      setRubroHeredado(true);
+      setRubroABajar(item);
+    } catch (err: unknown) {
+      addToast({
+        title: "Error",
+        description: err instanceof Error ? err.message : "No se pudo leer el impacto del rubro",
         color: "danger",
       });
     } finally {
@@ -163,6 +241,17 @@ export default function RubroCRUD() {
                     onPress={() => handleToggleEstado(item)}
                     label={`${item.EstaEliminado ? "Activar" : "Desactivar"} ${item.Descripcion || "rubro"}`}
                   />
+                  {item.EstaEliminado && (item.CantidadProductos ?? 0) > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      isDisabled={togglingId === item.Id}
+                      onPress={() => handleResolverHeredados(item)}
+                      aria-label={`Resolver productos de ${item.Descripcion || "rubro"}`}
+                    >
+                      Resolver productos
+                    </Button>
+                  ) : null}
                 </div>
               );
             default:
@@ -178,12 +267,30 @@ export default function RubroCRUD() {
         entityLabel="rubro"
         getCurrentEstado={(r) => !!r.EstaEliminado}
         onConfirm={async (ids, nuevoEstado) => {
+          if (!nuevoEstado) {
+            const elegidos = bulkEstadoModal.items.filter((r) => ids.includes(r.Id));
+            const afectados = await rubrosConActivos(elegidos);
+            if (afectados.length > 0) {
+              throw new Error(
+                "No se dio de baja ningún rubro. Estos tienen productos activos y hay que resolverlos de a uno (botón desactivar de cada fila): " +
+                  afectados.map((a) => `${a.rubro.Descripcion} (${a.cantidad})`).join(", "),
+              );
+            }
+          }
           await bulkPatchRubros(ids, { EstaEliminado: !nuevoEstado });
         }}
         onSuccess={() => {
           bulkEstadoModal.clearSelection?.();
           invalidateRubros();
         }}
+      />
+
+      <BajaRubroModal
+        isOpen={!!rubroABajar}
+        rubro={rubroABajar}
+        modoHeredados={rubroHeredado}
+        onClose={() => setRubroABajar(null)}
+        onSuccess={invalidateRubros}
       />
     </>
   );

@@ -104,3 +104,7 @@ export function sePuedeCambiarSucursal(estado: EstadoVinculo): boolean {
 export function sePuedeVerCatalogo(estado: EstadoVinculo): boolean {
   return estado === "APROBADO" || estado === "SUSPENDIDO";
 }
+
+/** Importe en pesos sin decimales (pedido mínimo). */
+export const formatoPesos = (valor: number) =>
+  new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }).format(valor);

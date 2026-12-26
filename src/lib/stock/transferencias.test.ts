@@ -166,6 +166,28 @@ describe("enviar", () => {
     expect(sumado()).toEqual([]);
   });
 
+  it("bloquea los artículos (FOR SHARE, ascendente) antes de controlarlos y de descontar", async () => {
+    const { tx, opciones } = armar();
+    await enviarTransferencia(ctx(), 50, opciones);
+    const llamada = tx.$queryRaw.mock.calls[0] as unknown as [string[], ...unknown[]];
+    expect(llamada[0].join("?").replace(/\s+/g, " ")).toContain('ORDER BY "Id" FOR SHARE');
+    expect(llamada.slice(1)).toEqual([[11n], 7n]);
+    const lock = tx.$queryRaw.mock.invocationCallOrder[0];
+    expect(lock).toBeLessThan(tx.detalleTransferenciaStock.findMany.mock.invocationCallOrder[1]);
+    expect(lock).toBeLessThan(vi.mocked(descontarDisponible).mock.invocationCallOrder[0]);
+  });
+
+  it("un producto dado de baja frena el envío con un mensaje claro y no toca el stock", async () => {
+    const { opciones } = armar({
+      detalles: [{ ArticuloId: 11n, CantidadEnviada: "1", Articulo: articulo({ EstaEliminado: true }) }],
+    });
+    await expect(enviarTransferencia(ctx(), 50, opciones)).rejects.toMatchObject({
+      statusCode: 400,
+      message: "Yerba está desactivado: reactivalo o quitalo de la transferencia",
+    });
+    expect(descontarDisponible).not.toHaveBeenCalled();
+  });
+
   it("si no alcanza, 400 con todos los renglones que faltan", async () => {
     const { opciones } = armar({
       detalles: [

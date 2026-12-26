@@ -23,7 +23,14 @@ type AccionAuditoria =
   | "BLOQUEO_AUTOMATICO"
   | "INTENTO_FALLIDO_ROL_PRIVILEGIADO"
   | "RESET_TIENDA"
-  | "TRANSFERIR_PROPIEDAD";
+  | "TRANSFERIR_PROPIEDAD"
+  | "VERIFICAR_PROVEEDOR"
+  | "RECHAZAR_VERIFICACION"
+  | "QUITAR_VERIFICACION"
+  | "DESHABILITAR_CATEGORIA_MKT"
+  | "REASIGNAR_CATEGORIA_MKT"
+  | "REHABILITAR_CATEGORIA_MKT"
+  | "BAJA_RUBRO";
 
 type SeveridadAuditoria = "INFO" | "WARNING" | "CRITICAL";
 
@@ -61,7 +68,9 @@ function inferirSeveridad(accion: AccionAuditoria): SeveridadAuditoria {
     accion === "BLOQUEO_AUTOMATICO" ||
     accion === "INTENTO_FALLIDO_ROL_PRIVILEGIADO" ||
     accion === "TRANSFERIR_PROPIEDAD" ||
-    accion === "CAMBIAR_CONFIG_SEGURIDAD"
+    accion === "CAMBIAR_CONFIG_SEGURIDAD" ||
+    accion === "QUITAR_VERIFICACION" ||
+    accion === "BAJA_RUBRO"
   ) {
     return "WARNING";
   }

@@ -101,6 +101,14 @@ describe("MisProveedores", () => {
     expect(screen.getByTestId("celda-3-proveedorLocal")).toHaveTextContent("—");
   });
 
+  it("insignia de verificado solo en los proveedores verificados (PROV-011 1.4.0)", async () => {
+    simularApi(listar([vinculo(1, "APROBADO", { verificado: true }), vinculo(2, "APROBADO", { verificado: false })]));
+    renderConQuery(<MisProveedores />);
+    await screen.findByText("Proveedor 1");
+    expect(within(screen.getByTestId("celda-1-proveedor")).getByText("Proveedor verificado")).toBeInTheDocument();
+    expect(within(screen.getByTestId("celda-2-proveedor")).queryByText("Proveedor verificado")).toBeNull();
+  });
+
   it("muestra el motivo junto al estado: 'Suspendido: Deuda vencida'", async () => {
     simularApi(listar());
     renderConQuery(<MisProveedores />);
