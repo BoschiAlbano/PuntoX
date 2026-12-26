@@ -11,6 +11,7 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 - El menú de la tienda tiene la sección `Marketplace`; sus ítems salieron de Artículos.
 - Insignia "Proveedor verificado" en Explorar, la ficha y Mis proveedores (no es una garantía comercial ni financiera).
 - El buscador del encabezado ya no pisa la ruta superior y la ruta del Marketplace es `Inicio > Marketplace > …`.
+- Corrección (26/12/2026): desactivar un producto desde la pantalla de Productos (`PATCH`) ahora tiene el mismo control de reservas y transferencias que el `DELETE`; antes se podía dar de baja igual.
 - Cierre de la spec (26/12/2026): validada en local ([TESTING.md](TESTING.md)); falta la migración en la base compartida.
 
 ## Diciembre 2026

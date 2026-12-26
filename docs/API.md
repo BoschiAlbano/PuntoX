@@ -206,7 +206,7 @@ Sólo `GET`, de lectura: no toman locks, no escriben y no operan (la supervisió
 | `/api/precios/actualizar-masivo` | PATCH | `productos:set` | Actualización masiva de costos o del % de ganancia de las listas (sin costo, el artículo se omite) |
 | `/api/listas-precios` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Listas de precios |
 | `/api/marcas` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Marcas (sin nombres repetidos) |
-| `/api/rubros` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Rubros (sin nombres repetidos). En un comercio proveedor, desactivar un rubro con productos activos responde 409 `RUBRO_CON_PRODUCTOS`: se resuelve en `/api/portal-proveedor/rubros/baja`. La baja de un producto con reservas o en una transferencia `ENVIADA` responde 409 (`/api/productos`) |
+| `/api/rubros` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Rubros (sin nombres repetidos). En un comercio proveedor, desactivar un rubro con productos activos responde 409 `RUBRO_CON_PRODUCTOS`: se resuelve en `/api/portal-proveedor/rubros/baja`. La baja de un producto con reservas o en una transferencia `ENVIADA` responde 409 (`/api/productos`, tanto por `DELETE` como por `PATCH` con `EstaEliminado: true`) |
 | `/api/unidades-medidas` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` | Unidades de medida (sin nombres repetidos) |
 | `/api/ivas` | GET · POST · PATCH · DELETE | `productos:get` / Superadmin | Tasas de IVA (catálogo global de la plataforma) |
 

@@ -14,7 +14,7 @@ Spec [SPEC-PROV-011](../../Specs/portal-proveedores/directorio-verificacion/spec
 - **Quien no es cliente:** ve disponibilidad sin cantidades. Con precios ocultos ve "Pedí ser cliente para ver precios"; si el proveedor publica su lista por defecto ve el "Precio de referencia", o "Precio no disponible" si el producto no lo tiene cargado. El cliente vinculado ve siempre el precio de su lista. No puede agregar al carrito: pide ser cliente.
 - **Categorías:** lista común del SuperAdmin. Cada proveedor asigna la categoría de sus rubros.
 - **Baja de rubro (proveedor):** con productos activos, hay que moverlos o darlos de baja en el mismo paso; todo o nada.
-- **Baja de productos:** no se permite con stock reservado ni con una transferencia en camino.
+- **Baja de productos:** no se permite con stock reservado, con pedidos sin facturar ni con una transferencia en camino. Vale para el `DELETE` y para el `PATCH` que usan la fila, la acción masiva y el formulario de Productos.
 
 ## 2. Datos (Prisma)
 

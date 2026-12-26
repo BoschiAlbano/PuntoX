@@ -3,7 +3,7 @@
  *
  * Única implementación de la regla "no se da de baja un producto con stock reservado, con
  * pedidos B2B sin facturar ni en una transferencia en camino". La usan la baja de un rubro (`proveedor/bajaRubro.ts`) y la baja
- * individual (`DELETE /api/productos`). El otro lado, "no se reserva un producto dado de baja",
+ * individual (`DELETE` y `PATCH { EstaEliminado: true }` de `/api/productos`). El otro lado, "no se reserva un producto dado de baja",
  * está en `stock/disponible.ts` (`bloquearArticulosParaReserva`).
  *
  * ── Orden de locks y por qué no hay ciclo de espera ──────────────────────────────────────────

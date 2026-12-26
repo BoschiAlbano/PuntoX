@@ -14,7 +14,8 @@ import {
 } from "@/lib/pagination";
 import { handleError } from "@/lib/errors/handler";
 import { assertCodigosLibres } from "@/lib/productos/codigos";
-import { darDeBajaArticulos } from "@/lib/productos/bajaArticulos";
+import { darDeBajaArticulos, validarBajaArticulos } from "@/lib/productos/bajaArticulos";
+import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { comprometido } from "@/lib/stock/disponible";
 import { combosPosibles, redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
@@ -700,6 +701,10 @@ export async function PATCH(req: NextRequest) {
     const tocaRubro =
       validarProducto.RubroId !== undefined &&
       BigInt(validarProducto.RubroId) !== articulo.RubroId;
+    // SPEC-PROV-011: desactivar por acá (fila, masiva y formulario) tiene el mismo control que el
+    // DELETE. Si el artículo ya estaba dado de baja, `EstaEliminado: true` no es una baja: no se
+    // controla ni se escribe (ver más abajo).
+    const daDeBaja = validarProducto.EstaEliminado === true && !articulo.EstaEliminado;
     const correrTx = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
       tocaRubro
         ? conLocksDeCategorias({ global: "compartido", tenant: "compartido", tenantId: tenantIdBigInt }, fn)
@@ -711,6 +716,13 @@ export async function PATCH(req: NextRequest) {
     const producto = await correrTx(async (tx) => {
       // Si la transacción se reintenta, no arrastramos un path de la corrida anterior
       fotoViejaABorrar = null;
+
+      // Antes de escribir nada: 409 PRODUCTOS_CON_RESERVAS o PRODUCTOS_CON_TRANSFERENCIAS. Deja
+      // bloqueada la fila del artículo hasta el commit (con cambio de rubro, el timeout ya está puesto).
+      if (daDeBaja) {
+        if (!tocaRubro) await configurarTimeoutLocks(tx);
+        await validarBajaArticulos(tx, tenantIdBigInt, [articulo.Id]);
+      }
 
       if (tocaRubro) {
         await bloquearArticulos(tx, tenantIdBigInt, [articulo.Id]);
@@ -822,6 +834,10 @@ export async function PATCH(req: NextRequest) {
           articuloData[field] = validarProducto[field];
         }
       });
+
+      // Ya estaba dado de baja al leerlo: no se reescribe, así no pisa una reactivación simultánea
+      // (que pudo tomar reservas) sin pasar por el control de baja.
+      if (validarProducto.EstaEliminado === true && !daDeBaja) delete articuloData.EstaEliminado;
 
       // Special fields
       if (validarProducto.HoraLimiteVentaDesde !== undefined) {
