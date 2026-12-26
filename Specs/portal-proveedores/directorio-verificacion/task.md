@@ -1,9 +1,9 @@
 # Tareas — SPEC-PROV-011: verificación, directorio y catálogo público
 
-Fase 3 SDD. Spec: [spec.md](spec.md) v1.1.0 · Plan técnico: [plan.md](plan.md) v4 (aprobado con condiciones por Agustín el 22/12/2026; F1 a F6, A1 a A5, R1 a R3).
+Fase 3 SDD. Spec: [spec.md](spec.md) v1.4.1 · Plan técnico: [plan.md](plan.md) v4 (aprobado con condiciones por Agustín el 22/12/2026; F1 a F6, A1 a A5, R1 a R3).
 
-**Estado:** 🚧 **APROBADO por Agustín (22/12/2026); implementación en curso.** Sin commit ni push; migración solo redactada.
-**Base:** `Varela-features-v1` en `e6face8` (incluye `origin/master` en `5c12aca`).
+**Estado:** 🟢 **Implementada y validada en local (26/12/2026).** Despliegue pendiente: la migración en la base compartida (Albano). Resultados en [Cierre](#cierre-26122026).
+**Base:** `Varela-features-v1` con `origin/master` en `748b851`.
 **Migración:** una (T01, solo se **redacta**). Se aplica (T19) únicamente en una base propia, aislada y verificada, con autorización de Albano. Nunca un reset.
 **Concurrencia:** `categorias.concurrent.test.ts` se escribe en T06 con su variable de activación (`CATMKT_DB_TESTS=1`, se saltea sola) y se corre en T19.
 
@@ -399,3 +399,46 @@ Verificado en local: tests focalizados, `tsc`, `eslint`, E2E 14.41–14.46 y cap
 Spec 1.4.0. Aceptación: (1) el menú muestra `Marketplace` con sus tres ítems y Artículos ya no los tiene; (2) la insignia aparece solo con `VERIFICADO`; (3) a 1366 px la ruta superior no se pisa con el buscador.
 
 Verificado en local: tests de navegación, permisos, verificación y marketplace; `tsc`, `eslint`, E2E 14.41–14.46 (6/6) y el encabezado medido a 1024, 1280, 1366 y 1920 px sin superposición (la ruta se acorta si no entra; `HeaderParts.tsx`). **Pendiente al final:** suite E2E completa y Vitest completo.
+
+## Cierre (26/12/2026)
+
+Entorno local aislado (PostgreSQL y Supabase Auth en Docker, datos sintéticos), sobre `Varela-features-v1` con `origin/master` en `748b851`. Auditoría `AUD-PROV-011-FINAL` (Antigravity): GO para la batería, sin P0.
+
+| Verificación | Resultado |
+|---|---|
+| `prisma validate` y `prisma generate` | Sin errores |
+| `tsc --noEmit` y `eslint src --quiet` | Sin errores |
+| Vitest completo (`--maxWorkers=4`) | 593 archivos: 11278 pasaron, 184 salteados, 0 fallaron |
+| Concurrencia en PostgreSQL local | 165/165; 46 migraciones, base al día |
+| `npm run build` | Correcto (216 páginas), con un aviso de trazado de Turbopack en `api/admin/imagenes-cache` |
+| Playwright, los 276 tests (Chromium, un worker, `next dev`) | 275 pasaron, 1 salteado (5.10), 0 fallaron (25,5 min), **con tres ajustes de tests aplicados solo en la copia local** |
+
+**Sin esos ajustes fallan cuatro tests, igual en `origin/master` puro** (reproducido en una copia aparte): 8.35 (`e2e/fixtures/pagos.ts`, `cajaAbierta`), 13.15 y el que arrastra al dejar la caja cerrada (`12-viaje-completo.spec.ts`, `irACaja`) y 12.7 (`11-analiticas.spec.ts`). Los dos primeros esperan la respuesta de `/api/caja` antes de navegar y toman la de la pantalla anterior, que Chromium descarta; el ajuste fue `page.goto("about:blank")` antes de esperarla. El 12.7 compara `167.64000000000001 <= 167.64` (suma en coma flotante de Analíticas); el ajuste fue una tolerancia de 0,0005. El repositorio no se modificó.
+
+**Otras corridas, también reales:** en `next dev` hubo una con 3 fallos porque el servidor dejó de reconocer rutas existentes (404 en `vincular/[token]`, `tenants/[id]/verificacion` y el PDF público; poca memoria libre). Contra el build de producción: 270 pasaron, 2 fallaron (8.33 necesita la balanza simulada, que no existe en producción; 7.31 escribió antes de que la pantalla respondiera), 1 salteado y 3 no corrieron. La suite se ejecuta en `next dev`.
+
+**Despliegue pendiente (no forma parte de la validación local):** la migración en la base compartida.
+
+### Riesgos residuales y hallazgos ajenos a la spec
+
+- `api/precios/actualizar-masivo` actualiza costos sin `orderBy` (preexistente).
+- Las cuatro fragilidades E2E de arriba (preexistentes).
+- El directorio ordena en memoria antes de paginar: revisar si los verificados llegan a miles.
+- `URL_CONSTANCIA_ARCA` sin verificar contra el sitio externo.
+- "Resolver productos" en un rubro eliminado con solo productos inactivos avisa "Sin productos activos" (cosmético).
+- Antecedente de demoras de 5 s en `Sidebar.test.tsx` y `BuscarProveedorModal.test.tsx`: no aparecieron en la corrida completa de cierre.
+- Vitest con los procesos por defecto cerró procesos en este equipo; se corre con `--maxWorkers=4`.
+
+### Para Albano: aplicar la migración
+
+1. Confirmar que estén aplicadas, en este orden: `20261223120000_transferencias_stock`, `20261223180000_medios_pago`, `20261224150000_gestion_comprobantes` y `20261224210000_politica_autorizacion_fiscal`. `20261223120000_directorio_verificacion` comparte el prefijo con la de transferencias y no toca las mismas tablas.
+2. Respaldo de la base.
+3. Solo lectura: `SELECT count(*) FROM "PerfilProveedor" WHERE "DiasEntregaFueraZona" = 0;`. Si da más de 0, avisar: ese valor pasa a leerse "entrega en el día"; no se convierte ningún dato.
+4. `npx prisma migrate status` contra la base correcta y después `npx prisma migrate deploy`. Nunca `reset`, `migrate dev` ni `db push`. Si Prisma propone un reset, detenerse.
+5. Comprobar con `migrate status` y abrir el Marketplace con una tienda.
+
+La migración es aditiva: dos enums, el valor `PUBLICA`, columnas e índice en `PerfilProveedor` y las tablas `CategoriaMarketplace` (13 filas) y `RubroCategoriaMarketplace`. Va antes de desplegar este código.
+
+**Cambios transversales:** baja de rubros (`409 RUBRO_CON_PRODUCTOS`) y de productos (reservas y transferencias en camino); `Articulo FOR SHARE / FOR NO KEY UPDATE` en pedidos, compras y `enviarTransferencia`; menú (`Sidebar`, `SidebarParts`), ruta superior y encabezado (`DashboardHeader`, `HeaderParts`).
+
+**Ampliaciones sobre la spec 1.1.0:** 1.2.0 (baja con transferencias), 1.3.0 ("Precio no disponible"), 1.3.1 (lista pública en la ficha), 1.4.0 (insignia y sección Marketplace) y 1.4.1 (ruta superior). Además, las del plan en "Comunicar a Albano".

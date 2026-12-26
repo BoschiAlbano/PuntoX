@@ -1,6 +1,6 @@
 # SPEC-PROV-011 — Plan de implementación
 
-> **Estado (22/12/2026):** 📝 **PLAN v4 — APROBADO CON CONDICIONES por Agustín (22/12/2026), con las observaciones de la revisión puntual de Antigravity incorporadas (baja de rubro, locks y timeouts, deduplicación y entrega de avisos).** Pendiente de aprobación humana (y, si el usuario lo pide, de una revisión puntual de Antigravity). **No hay `task.md` ni código.**
+> **Estado (26/12/2026):** 🟢 plan v4 implementado; tareas y resultados en [task.md](task.md#cierre-26122026). El párrafo siguiente es el contexto en que se escribió (22/12/2026).
 >
 > Revalidado sobre `Varela-features-v1` en `e6face8` (incluye `origin/master` en `5c12aca`: Etapa A de SPEC-VENT-002 y stock a 3 decimales, SPEC-STOCK-002). La spec [1.1.0](spec.md) **no se modificó**; lo que la contradice o la completa está en [Comunicar a Albano](#comunicar-a-albano).
 

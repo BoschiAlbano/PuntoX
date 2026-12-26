@@ -4,7 +4,7 @@
 |---|---|
 | **Identificador** | `SPEC-PROV-011` |
 | **Versión** | `1.4.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
+| **Estado** | ✅ **APROBADA** · 🟢 implementada y validada en local (26/12/2026); migración pendiente en la base compartida ([tareas](task.md#cierre-26122026)) |
 | **Fecha de actualización** | 2026-12-25 |
 | **Módulos relacionados** | Superadmin (comercios), Perfil del proveedor, Publicaciones, Marketplace (tienda), Vínculos comerciales, Zonas de reparto |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 14, etapa 3 (Marketplace abierto) |
