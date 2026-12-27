@@ -252,6 +252,61 @@ function consolidarVenta(detalles: CreateComprobanteData["detalles"]) {
   return porArticulo;
 }
 
+/** Renglón del pedido, leído bajo el lock. */
+interface RenglonBloqueado {
+  Id: bigint;
+  ArticuloId: bigint;
+  pedida: number;
+  precio: number;
+}
+
+/**
+ * Reparte lo vendido de un artículo entre sus renglones del pedido (SPEC-PROV-013 PD8): lo
+ * vendido a un precio del pedido va al renglón de ese precio; el resto completa lo pedido en
+ * cada renglón, y el sobrante va al último. La suma es siempre lo vendido.
+ */
+function repartirVendido(
+  renglones: RenglonBloqueado[],
+  vendidos: ReadonlyArray<{ cantidad: number; precio: number }>,
+): Array<{ Id: bigint; facturada: number }> {
+  const filas = renglones.map((r) => ({ ...r, facturada: 0 }));
+  const llenar = (destino: typeof filas, cantidad: number) => {
+    let resto = cantidad;
+    destino.forEach((fila, i) => {
+      const falta = Math.max(redondearCantidad(fila.pedida - fila.facturada), 0);
+      const toma = i === destino.length - 1 ? resto : Math.min(resto, falta);
+      fila.facturada = redondearCantidad(fila.facturada + toma);
+      resto = redondearCantidad(resto - toma);
+    });
+  };
+
+  let sinPrecio = 0;
+  for (const v of vendidos) {
+    const delPrecio = filas.filter((f) => f.precio === redondear2(v.precio));
+    if (delPrecio.length > 0) llenar(delPrecio, v.cantidad);
+    else sinPrecio = redondearCantidad(sinPrecio + v.cantidad);
+  }
+  llenar(filas, sinPrecio);
+  return filas;
+}
+
+/** Junta los renglones del mismo artículo, para que el aviso diga "Coca-Cola: 11 de 12" una vez. */
+function juntarPorArticulo(
+  detalles: ReadonlyArray<RenglonFacturado & { articuloId: bigint }>,
+): RenglonFacturado[] {
+  const porArticulo = new Map<bigint, RenglonFacturado>();
+  for (const { articuloId, ...d } of detalles) {
+    const actual = porArticulo.get(articuloId);
+    if (actual) {
+      actual.pedida = redondearCantidad(actual.pedida + d.pedida);
+      actual.facturada = redondearCantidad(actual.facturada + d.facturada);
+    } else {
+      porArticulo.set(articuloId, d);
+    }
+  }
+  return [...porArticulo.values()];
+}
+
 /**
  * Controla que la venta sea la del pedido y arma lo que se le pasa a `crearVenta()` (PD4).
  *
@@ -355,7 +410,7 @@ export async function prepararVentaPedido(
   // Lo que lee `antesDeComprobante` (bajo el lock del pedido) y usa `alConfirmar`
   let bloqueado: {
     estado: EstadoPedidoB2B;
-    detalles: Array<{ Id: bigint; ArticuloId: bigint }>;
+    detalles: RenglonBloqueado[];
   } | null = null;
 
   const antesDeComprobante = async (tx: TransaccionVenta): Promise<void> => {
@@ -368,8 +423,15 @@ export async function prepararVentaPedido(
 
     const detalles = await tx.detallePedidoB2B.findMany({
       where: { PedidoId: pedidoId },
-      orderBy: { ArticuloId: "asc" },
-      select: { Id: true, ArticuloId: true, CantidadReservada: true },
+      // Por Id dentro del artículo: el renglón de la promoción va primero
+      orderBy: [{ ArticuloId: "asc" }, { Id: "asc" }],
+      select: {
+        Id: true,
+        ArticuloId: true,
+        CantidadPedida: true,
+        CantidadReservada: true,
+        PrecioUnitario: true,
+      },
     });
     // R4: el pedido deja de tener nada reservado antes de que la venta descuente el stock
     await liberarReservas(tx, {
@@ -380,7 +442,12 @@ export async function prepararVentaPedido(
     });
     bloqueado = {
       estado: filas[0].Estado,
-      detalles: detalles.map((d) => ({ Id: d.Id, ArticuloId: d.ArticuloId })),
+      detalles: detalles.map((d) => ({
+        Id: d.Id,
+        ArticuloId: d.ArticuloId,
+        pedida: Number(d.CantidadPedida),
+        precio: Number(d.PrecioUnitario),
+      })),
     };
   };
 
@@ -392,18 +459,22 @@ export async function prepararVentaPedido(
     const vendido = consolidarVenta(datos.detalles);
 
     // R3: cada renglón del pedido queda con lo que se facturó (0 si se quitó)
-    const enElPedido = new Set<number>();
+    const renglonesPorArticulo = new Map<number, RenglonBloqueado[]>();
     for (const d of bloqueado.detalles) {
       const articuloId = Number(d.ArticuloId);
-      enElPedido.add(articuloId);
-      const facturada = vendido.get(articuloId)?.cantidad ?? 0;
-      if (facturada > 0) {
-        await tx.detallePedidoB2B.update({ where: { Id: d.Id }, data: { CantidadFacturada: facturada } });
+      renglonesPorArticulo.set(articuloId, [...(renglonesPorArticulo.get(articuloId) ?? []), d]);
+    }
+    for (const [articuloId, renglones] of renglonesPorArticulo) {
+      const ventas = datos.detalles.filter((d) => d.articuloId === articuloId);
+      for (const { Id, facturada } of repartirVendido(renglones, ventas)) {
+        if (facturada > 0) {
+          await tx.detallePedidoB2B.update({ where: { Id }, data: { CantidadFacturada: facturada } });
+        }
       }
     }
 
     // D2, D5: lo agregado al facturar se suma al pedido como renglón marcado (pedido 0)
-    const agregados = [...vendido.entries()].filter(([articuloId]) => !enElPedido.has(articuloId));
+    const agregados = [...vendido.entries()].filter(([articuloId]) => !renglonesPorArticulo.has(articuloId));
     if (agregados.length > 0) {
       const articulos = await tx.articulo.findMany({
         where: { Id: { in: agregados.map(([id]) => BigInt(id)) }, TenantId: tenantId },
@@ -550,6 +621,7 @@ export async function avisarFactura(
         Detalles: {
           orderBy: { Id: "asc" },
           select: {
+            ArticuloId: true,
             DescripcionSnapshot: true,
             CantidadPedida: true,
             CantidadFacturada: true,
@@ -595,12 +667,15 @@ export async function avisarFactura(
     let tiendaNotificada = false;
     if (pedido.TiendaTenantId !== null) {
       const cambios = textoCambiosFactura(
-        pedido.Detalles.map((d) => ({
-          descripcion: d.DescripcionSnapshot,
-          pedida: Number(d.CantidadPedida),
-          facturada: Number(d.CantidadFacturada),
-          agregado: d.AgregadoAlFacturar,
-        })),
+        juntarPorArticulo(
+          pedido.Detalles.map((d) => ({
+            articuloId: d.ArticuloId,
+            descripcion: d.DescripcionSnapshot,
+            pedida: Number(d.CantidadPedida),
+            facturada: Number(d.CantidadFacturada),
+            agregado: d.AgregadoAlFacturar,
+          })),
+        ),
       );
       await notificarAdministradores(pedido.TiendaTenantId, {
         tipo: "SUCCESS",
@@ -691,6 +766,10 @@ export interface DatosParaVenta {
     subtotal: number;
     /** `false`: el artículo no baja stock (`STOCK-11`). */
     descuentaStock: boolean;
+    /** SPEC-PROV-013: promoción que fijó el precio; ausente si no tuvo. */
+    promocion?: { nombre: string };
+    /** Su precio ya tiene el descuento por cantidad; ausente si no. */
+    conDescuentoPorCantidad?: true;
   }>;
 }
 
@@ -736,6 +815,8 @@ export async function datosParaVenta(
           CantidadReservada: true,
           PrecioUnitario: true,
           Subtotal: true,
+          Promocion: { select: { Nombre: true } },
+          PromocionCantidadId: true,
           Articulo: { select: { DescuentaStock: true } },
         },
       },
@@ -776,6 +857,8 @@ export async function datosParaVenta(
       precioUnitario: Number(d.PrecioUnitario),
       subtotal: Number(d.Subtotal),
       descuentaStock: d.Articulo.DescuentaStock,
+      ...(d.Promocion && { promocion: { nombre: d.Promocion.Nombre } }),
+      ...(d.PromocionCantidadId && { conDescuentoPorCantidad: true as const }),
     })),
   };
 }

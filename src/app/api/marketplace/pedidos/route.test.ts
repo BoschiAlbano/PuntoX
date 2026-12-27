@@ -59,8 +59,8 @@ const fila = (extra: Record<string, unknown> = {}) => ({
   FechaCreacion: FECHA,
   ReservaVencida: false,
   Detalles: [
-    { CantidadPedida: "10", CantidadReservada: "6", Articulo: { DescuentaStock: true } },
-    { CantidadPedida: "4", CantidadReservada: "0", Articulo: { DescuentaStock: false } },
+    { ArticuloId: 20n, CantidadPedida: "10", CantidadReservada: "6", Articulo: { DescuentaStock: true } },
+    { ArticuloId: 21n, CantidadPedida: "4", CantidadReservada: "0", Articulo: { DescuentaStock: false } },
   ],
   ...extra,
 });
@@ -97,6 +97,9 @@ const detalleGuardado = (extra: Record<string, unknown> = {}) => ({
       CantidadReservada: "6",
       CantidadFacturada: "0",
       AgregadoAlFacturar: false,
+      PrecioListaSnapshot: null,
+      PorcentajeDescuento: null,
+      Promocion: null,
       PrecioUnitario: "2000",
       Subtotal: "20000",
       Articulo: { DescuentaStock: true },
@@ -112,6 +115,9 @@ const detalleGuardado = (extra: Record<string, unknown> = {}) => ({
       CantidadReservada: "0",
       CantidadFacturada: "0",
       AgregadoAlFacturar: false,
+      PrecioListaSnapshot: null,
+      PorcentajeDescuento: null,
+      Promocion: null,
       PrecioUnitario: "2000",
       Subtotal: "4000.50",
       Articulo: { DescuentaStock: false },
@@ -253,6 +259,15 @@ describe("GET lista", () => {
       RecepcionConfirmada: true,
       EstadoDiferencia: true,
     });
+  });
+
+  it("un artículo partido en dos renglones por el tope de la promoción cuenta una vez", async () => {
+    const renglon = { ArticuloId: 20n, CantidadReservada: "0", Articulo: { DescuentaStock: false } };
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([
+      fila({ Detalles: [{ ...renglon, CantidadPedida: "10" }, { ...renglon, CantidadPedida: "2" }] }),
+    ] as never);
+    const { data } = await (await GET(getReq())).json();
+    expect(data[0].cantidadRenglones).toBe(1);
   });
 
   it("devuelve cada pedido con su número, proveedor, estado y reponer", async () => {
@@ -1050,6 +1065,46 @@ describe("fecha de entrega en Mis pedidos (SPEC-PROV-007)", () => {
     ]) {
       const res = await POST(enviar("POST", { ...CUERPO, ...extra }));
       expect(res.status).toBe(400);
+    }
+    expect(enviarPedido).not.toHaveBeenCalled();
+  });
+});
+
+describe("promociones (SPEC-PROV-013)", () => {
+  it("el detalle dice la promoción de cada renglón; los pedidos viejos quedan en null", async () => {
+    const [base, viejo] = detalleGuardado().Detalles;
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({
+        Detalles: [
+          {
+            ...base,
+            PrecioListaSnapshot: "2500",
+            PorcentajeDescuento: "20",
+            Promocion: { Nombre: "Semana de la yerba" },
+          },
+          viejo,
+        ],
+      }) as never,
+    );
+
+    const { renglones } = await (await GET(getReq("?Id=100"))).json();
+
+    expect(renglones[0]).toMatchObject({
+      precioUnitario: 2000,
+      precioLista: 2500,
+      promocion: { nombre: "Semana de la yerba" },
+      porcentaje: 20,
+    });
+    expect(renglones[1]).toMatchObject({ precioLista: null, promocion: null, porcentaje: null });
+  });
+
+  it("pasa el total que mostraba el carrito y rechaza uno inválido", async () => {
+    await POST(enviar("POST", { ...CUERPO, totalVisto: 80000.5 }));
+    expect(vi.mocked(enviarPedido).mock.calls[0][1]).toMatchObject({ totalVisto: 80000.5 });
+
+    vi.mocked(enviarPedido).mockClear();
+    for (const totalVisto of [-1, "80000", null]) {
+      expect((await POST(enviar("POST", { ...CUERPO, totalVisto }))).status).toBe(400);
     }
     expect(enviarPedido).not.toHaveBeenCalled();
   });

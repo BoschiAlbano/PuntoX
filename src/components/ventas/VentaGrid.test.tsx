@@ -3,7 +3,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import VentaGrid from "./VentaGrid";
 
@@ -156,5 +156,56 @@ describe("VentaGrid: disponible y reservas", () => {
     );
     const tabla = within(screen.getByLabelText("Detalle de venta"));
     expect(tabla.getAllByTitle(aviso).length).toBeGreaterThan(0);
+  });
+});
+
+// SPEC-PROV-013 D8: dos renglones del mismo artículo de un pedido con promoción
+describe("VentaGrid: pedido con promoción", () => {
+  const base = {
+    ArticuloId: 11, Codigo: "101", Descripcion: "Coca", TipoVenta: "UNIDAD",
+    DescuentaStock: false, PermiteStockNegativo: false, Stock: 10,
+  };
+  const promo = { ...base, Id: -1, cantidad: 10, precio: 800, subtotal: 8000, precioOverride: 800, precioPedido: 800, promocionPedido: "Verano" };
+  const comun = { ...base, Id: 11, cantidad: 2, precio: 1000, subtotal: 2000, precioOverride: 1000, precioPedido: 1000 };
+  const montar = (items: any[], extra: Record<string, any> = {}) => {
+    renderWithProviders(
+      <VentaGrid {...({ items, onUpdateQuantity: vi.fn(), onRemoveItem: vi.fn(), cantidadesPedidas: { [-1]: 10, 11: 2 }, ...extra } as any)} />,
+    );
+    return within(screen.getByLabelText("Detalle de venta"));
+  };
+
+  it("marca solo el renglón de la promoción, con lo pedido en cada uno y sin el botón de promo", () => {
+    const tabla = montar([promo, comun]);
+    expect(tabla.getAllByText("Precio del pedido (promo)")).toHaveLength(1);
+    expect(tabla.getByText("pedido: 10")).toBeInTheDocument();
+    expect(tabla.getByText("pedido: 2")).toBeInTheDocument();
+    expect(tabla.queryByTitle(/promo automática/i)).toBeNull();
+  });
+
+  it("si la caja cambia el precio, la marca se va", () => {
+    const tabla = montar([{ ...promo, precio: 700 }]);
+    expect(tabla.queryByText("Precio del pedido (promo)")).toBeNull();
+  });
+
+  it("las acciones llevan el Id del renglón tocado", () => {
+    const onUpdateQuantity = vi.fn();
+    const onRemoveItem = vi.fn();
+    const tabla = montar([promo, comun], { onUpdateQuantity, onRemoveItem });
+    fireEvent.click(tabla.getAllByLabelText("Aumentar cantidad")[0]);
+    fireEvent.click(tabla.getAllByLabelText("Eliminar Coca")[1]);
+    expect(onUpdateQuantity).toHaveBeenCalledWith(-1, 11);
+    expect(onRemoveItem).toHaveBeenCalledWith(11);
+  });
+
+  it("lo agregado del mismo artículo dice 'Agregado' y conserva el botón de promo", () => {
+    const agregado = { ...base, Id: 11, cantidad: 1, precio: 1000, subtotal: 1000 };
+    const tabla = montar([promo, agregado], { cantidadesPedidas: { [-1]: 10 } });
+    expect(tabla.getByText("Agregado")).toBeInTheDocument();
+    expect(tabla.getAllByTitle(/promo automática/i)).toHaveLength(1);
+  });
+
+  it("un renglón de pedido sin promoción conserva el botón, como siempre", () => {
+    const tabla = montar([{ ...comun, precioPedido: undefined }]);
+    expect(tabla.getAllByTitle(/promo automática/i)).toHaveLength(1);
   });
 });

@@ -96,7 +96,11 @@ export const validarCarritoSchema = z
   })
   .strict();
 
-/** POST /api/marketplace/pedidos: la tienda envía el pedido (D3 a D7, D17). */
+/**
+ * POST /api/marketplace/pedidos: la tienda envía el pedido (D3 a D7, D17).
+ * `totalVisto` (opcional, SPEC-PROV-013 PQ1) es el total que mostraba el carrito: solo se compara
+ * con el del servidor, nunca se usa como precio (R2).
+ */
 export const enviarPedidoSchema = z
   .object({
     proveedorId: idSchema,
@@ -107,6 +111,10 @@ export const enviarPedidoSchema = z
     sucursalEntregaId: idSchema,
     notas: textoOpcional("Las notas deben ser un texto"),
     formaEntrega: formaEntregaSchema.default("REPARTO"),
+    totalVisto: z
+      .number({ message: "El total tiene que ser un número" })
+      .min(0, { message: "El total no puede ser negativo" })
+      .optional(),
   })
   .strict();
 

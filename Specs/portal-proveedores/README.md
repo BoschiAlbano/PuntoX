@@ -124,7 +124,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | **Etapa 3 — Marketplace abierto** | | | | |
 | 14 | 14 · [directorio-verificacion](directorio-verificacion/spec.md) | Verificación, directorio y catálogo público. | Paso 6 | 🟢 [plan](directorio-verificacion/plan.md) y [tareas](directorio-verificacion/task.md); implementada y validada en local (26/12/2026); migración aplicada en la base de prueba el 26/12/2026; [módulo](../../docs/modules/directorio-verificacion.md) |
 | 15 | 15 · [seguir-comunicados](seguir-comunicados/spec.md) | Seguir proveedores y comunicados. | Paso 14 | 🟢 [plan](seguir-comunicados/plan.md) y [tareas](seguir-comunicados/task.md); implementada y cerrada el 26/12/2026; migración aplicada en la base de prueba; [módulo](../../docs/modules/comunicados.md) |
-| 16 | 16 · [promociones-proveedor](promociones-proveedor/spec.md) | Promociones en el carrito, el pedido y la factura. | Pasos 7 y 15 | ⚪ |
+| 16 | 16 · [promociones-proveedor](promociones-proveedor/spec.md) | Promociones en el carrito, el pedido y la factura. | Pasos 7 y 15 | 🟢 [plan](promociones-proveedor/plan.md) y [tareas](promociones-proveedor/task.md); implementada y cerrada el 27/12/2026; migración aplicada en la base de prueba; [módulo](../../docs/modules/promociones.md) |
 | 17 | 17 · [precios-programados](precios-programados/spec.md) | Cambios de precio con fecha y su comunicado. | Paso 15 | ⚪ |
 | **Etapa 4 — Módulo de calle** | | | | |
 | 18 | 18 · [preventa-cartera](preventa-cartera/spec.md) | Módulo, perfiles, permisos, zonas de venta, cartera y panel. | Paso 8 | ⚪ |

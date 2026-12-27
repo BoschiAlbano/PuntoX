@@ -178,7 +178,7 @@ function armarDatosCompra(
 ): DatosCompraParams {
   // R6: los subtotales suman el total de la factura; el centavo que sobra va al último renglón
   const subtotales = repartirTotal(
-    prep.items.map((i) => i.facturado.subtotalConDescuento),
+    prep.items.map((i) => i.parte.subtotalConDescuento),
     prep.factura.total,
   );
   return {
@@ -197,7 +197,7 @@ function armarDatosCompra(
         articuloId: articulo.id,
         codigo: String(articulo.codigo),
         descripcion: articulo.descripcion,
-        cantidad: redondearCantidad(item.facturado.cantidad * factor),
+        cantidad: redondearCantidad(item.parte.cantidad * factor),
         costoUnitario: costo,
         subtotal: subtotales[i],
         preciosListaActualizados: preciosNuevosDeLista({

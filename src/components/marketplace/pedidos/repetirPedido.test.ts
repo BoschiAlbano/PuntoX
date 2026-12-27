@@ -129,6 +129,19 @@ describe("renglonesParaRepetir", () => {
     ]);
   });
 
+  it("junta en uno los dos renglones de un artículo que pasó el tope (SPEC-PROV-013)", () => {
+    expect(
+      renglonesParaRepetir([
+        { articuloId: 1, cantidad: 10 },
+        { articuloId: 2, cantidad: 3 },
+        { articuloId: 1, cantidad: 2 },
+      ]),
+    ).toEqual([
+      { articuloId: 1, cantidad: 12 },
+      { articuloId: 2, cantidad: 3 },
+    ]);
+  });
+
   it("no repite los renglones que agregó el proveedor al facturar (pedido 0)", () => {
     expect(
       renglonesParaRepetir([

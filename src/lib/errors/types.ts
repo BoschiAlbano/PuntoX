@@ -29,6 +29,8 @@ export enum ErrorCode {
   // Errores de conflicto (409)
   CONFLICT = "CONFLICT",
   DUPLICATE_RESOURCE = "DUPLICATE_RESOURCE",
+  /** El total subió desde lo que mostraba el carrito, o se agotó una promoción (SPEC-PROV-013 D7) */
+  PRECIOS_CAMBIARON = "PRECIOS_CAMBIARON",
   
   // Límite de pedidos (429)
   RATE_LIMITED = "RATE_LIMITED",

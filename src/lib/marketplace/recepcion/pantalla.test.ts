@@ -15,6 +15,7 @@ import {
   renglonFactura,
   renglonPedido,
 } from "./fixtures";
+import type { LecturaFactura, RenglonPedidoLeido } from "./lectura";
 
 vi.mock("./lectura", () => ({ leerFacturaDelPedido: vi.fn(), buscarCompraParecida: vi.fn() }));
 vi.mock("@/lib/caja/sesionCaja", () => ({
@@ -509,5 +510,63 @@ describe("armarPantallaRecepcion — resumen", () => {
       enReparto: false,
       sucursalEntrega: { id: 3, nombre: "Casa Central" },
     });
+  });
+});
+
+describe("armarPantallaRecepcion — dos renglones del mismo artículo (SPEC-PROV-013, PD9)", () => {
+  /** 10 cajas en promoción a $8.000 y 2 a lista a $10.000: $100.000 por 12. */
+  const lectura = (
+    sobre: Partial<LecturaFactura> = {},
+    promo: Partial<RenglonPedidoLeido> = {},
+    lista: Partial<RenglonPedidoLeido> = {},
+  ) =>
+    lecturaLeida({
+      pedido: pedidoLeido({
+        renglones: [
+          renglonPedido({ precioUnitario: 8000, cantidadFacturada: 10, cantidadEntregada: 10, ...promo }),
+          renglonPedido({ detalleId: 12, precioUnitario: 10000, cantidadFacturada: 2, cantidadEntregada: 2, ...lista }),
+        ],
+      }),
+      factura: facturaLeida({
+        total: 100000,
+        renglones: [
+          renglonFactura({ cantidad: 10, precio: 8000, subtotal: 80000, subtotalConDescuento: 80000 }),
+          renglonFactura({ cantidad: 2, precio: 10000, subtotal: 20000, subtotalConDescuento: 20000 }),
+        ],
+      }),
+      ...sobre,
+    });
+
+  it("sin aviso falso de precio, y cada renglón con su parte de la factura al costo promedio", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(lectura());
+    const p = await armar();
+    expect(p.renglones.map((r) => r.avisoPrecio)).toEqual([null, null]);
+    expect(p.renglones.map((r) => r.subtotalFacturado)).toEqual([83333.33, 16666.67]);
+    // $100.000 / 12 cajas / 12 unidades
+    expect(p.renglones.map((r) => r.costoNuevo)).toEqual([694.44, 694.44]);
+    // Es un solo artículo que baja, aunque tenga dos renglones
+    expect(p.resumen).toMatchObject({ renglones: 2, unidadesQueEntran: 144, bajan: 1, preciosDistintos: 0 });
+  });
+
+  it("si de verdad se facturó a otro precio, avisa (y cuenta un artículo)", async () => {
+    const l = lectura();
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue({
+      ...l,
+      factura: facturaLeida({
+        total: 120000,
+        renglones: [renglonFactura({ cantidad: 12, precio: 10000, subtotal: 120000, subtotalConDescuento: 120000 })],
+      }),
+    });
+    const p = await armar();
+    expect(p.renglones[0].avisoPrecio).toMatchObject({ precioPedido: 8333.33, precioFacturado: 10000 });
+    expect(p.resumen.preciosDistintos).toBe(1);
+  });
+
+  it("una NC por 2 no tapa lo que falta en el otro renglón", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(
+      lectura({ notasCredito: [notaCreditoLeida()] }, { cantidadEntregada: 8 }, { cantidadRecibida: 1 }),
+    );
+    const p = await armar();
+    expect(p.renglones.map((r) => [r.cubiertoPorNc, r.diferencia])).toEqual([[2, 0], [0, 1]]);
   });
 });

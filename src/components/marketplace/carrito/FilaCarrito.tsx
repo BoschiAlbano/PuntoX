@@ -2,13 +2,18 @@
 
 /**
  * Un renglón del carrito (SPEC-PROV-005, D3, D4, D23): la cantidad se edita al instante y
- * el precio, el subtotal y el error vienen del servidor en cada validación.
+ * el precio, el subtotal y el error vienen del servidor en cada validación. Con promoción
+ * (SPEC-PROV-013, D4, D7) muestra el precio de lista tachado, el nombre, hasta cuándo vale y el
+ * máximo por pedido; si se pasa el máximo, los dos precios con sus cantidades.
  */
 import { Button } from "@heroui/react";
 import { Package, Trash2 } from "lucide-react";
 import type { RenglonCarritoValidadoDto } from "@/hooks/useMarketplace";
 import { formatearPesos } from "@/lib/pedidos/numero";
+import { textoHasta } from "../PrecioPromocion";
 import { nombreUnidadVenta } from "../TarjetaCatalogo";
+import { PrecioConLista } from "../pedidos/PrecioConLista";
+import { textoPromocion } from "../pedidos/presentacion";
 import { ControlCantidad } from "./ControlCantidad";
 
 interface Props {
@@ -24,13 +29,20 @@ interface Props {
 export function FilaCarrito({ articuloId, cantidad, validado, onCantidad, onQuitar }: Props) {
   const descripcion = validado?.descripcion ?? `Artículo ${articuloId}`;
   const error = validado?.error ?? null;
+  const tramos = validado?.tramos ?? [];
+  const dosPrecios = tramos.length > 1;
+  const textoTramoUnico = dosPrecios
+    ? null
+    : textoPromocion(tramos[0]?.promocion, tramos[0]?.porcentaje);
+  const promocion = validado?.promocion ?? null;
 
   return (
     <li
       data-testid={`fila-carrito-${articuloId}`}
       className="flex flex-col gap-2 border-b border-slate-100 py-3 last:border-b-0"
     >
-      <div className="flex items-start gap-3">
+      {/* En celular la cantidad y el subtotal van abajo: al costado dejan al texto sin lugar */}
+      <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
         <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-50">
           {validado?.foto ? (
             // La URL es de Supabase Storage: un <img> común alcanza
@@ -46,10 +58,40 @@ export function FilaCarrito({ articuloId, cantidad, validado, onCantidad, onQuit
           {validado ? (
             <p className="text-xs text-slate-500">
               {validado.unidadVenta ? nombreUnidadVenta(validado.unidadVenta) : "—"}
-              {validado.precioUnitario !== null && ` · ${formatearPesos(validado.precioUnitario)} c/u`}
+              {validado.precioUnitario !== null && !dosPrecios && (
+                <>
+                  {" · "}
+                  <PrecioConLista
+                    precio={validado.precioUnitario}
+                    precioLista={validado.precioLista}
+                  />
+                  {" c/u"}
+                </>
+              )}
             </p>
           ) : (
             <p className="text-xs text-slate-400">Calculando el precio...</p>
+          )}
+          {dosPrecios && (
+            <ul aria-label={`Precios de ${descripcion}`} className="mt-0.5 text-xs text-slate-600">
+              {tramos.map((t, i) => (
+                <li key={i} className="break-words">
+                  {t.cantidad} a{" "}
+                  <PrecioConLista precio={t.precioUnitario} precioLista={validado?.precioLista} />
+                  {" c/u · "}
+                  {textoPromocion(t.promocion, t.porcentaje) ?? "Sin promoción"}
+                </li>
+              ))}
+            </ul>
+          )}
+          {textoTramoUnico && (
+            <p className="break-words text-xs font-bold text-emerald-700">{textoTramoUnico}</p>
+          )}
+          {promocion && (
+            <p className="text-xs text-slate-500">
+              {textoHasta(promocion.hasta)}
+              {promocion.topePorPedido !== null && ` · Máximo ${promocion.topePorPedido} por pedido`}
+            </p>
           )}
           {validado && (validado.cantidadMinima > 1 || validado.multiploVenta > 1) && (
             <p className="text-xs text-slate-400">
@@ -60,7 +102,7 @@ export function FilaCarrito({ articuloId, cantidad, validado, onCantidad, onQuit
           )}
         </div>
 
-        <div className="flex flex-col items-end gap-1.5">
+        <div className="order-last flex w-full items-center justify-between gap-1.5 sm:order-none sm:w-auto sm:flex-col sm:items-end sm:justify-start">
           <ControlCantidad
             valor={cantidad}
             minimo={validado?.cantidadMinima ?? 1}

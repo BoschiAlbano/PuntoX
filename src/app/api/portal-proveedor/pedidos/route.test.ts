@@ -133,6 +133,9 @@ function detalle(extra: Record<string, unknown> = {}) {
         CantidadReservada: "4",
         CantidadFacturada: "0",
         AgregadoAlFacturar: false,
+        PrecioListaSnapshot: null,
+        PorcentajeDescuento: null,
+        Promocion: null,
         PrecioUnitario: "1000",
         Subtotal: "10000",
         Articulo: { DescuentaStock: true },
@@ -149,6 +152,9 @@ function detalle(extra: Record<string, unknown> = {}) {
         CantidadReservada: "0",
         CantidadFacturada: "0",
         AgregadoAlFacturar: false,
+        PrecioListaSnapshot: null,
+        PorcentajeDescuento: null,
+        Promocion: null,
         PrecioUnitario: "200",
         Subtotal: "400",
         Articulo: { DescuentaStock: false },
@@ -1558,5 +1564,29 @@ describe("PATCH /api/portal-proveedor/pedidos", () => {
     expect(
       (await PATCH(enviar("PATCH", { id: 11, accion: "CAMBIAR_FORMA_ENTREGA", formaEntrega: "REPARTO" }))).status,
     ).toBe(409);
+  });
+});
+
+describe("promociones en el detalle (SPEC-PROV-013)", () => {
+  it("cada renglón trae precio de lista, promoción y porcentaje; null en los pedidos viejos", async () => {
+    const [base, viejo] = detalle().Detalles;
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      detalle({
+        Detalles: [
+          { ...base, PrecioListaSnapshot: "1250", PorcentajeDescuento: "20", Promocion: { Nombre: "Promo gaseosas" } },
+          viejo,
+        ],
+      }),
+    );
+    db.usuario.findMany.mockResolvedValue([]);
+
+    const { renglones } = await (await GET(get("?Id=11"))).json();
+
+    expect(renglones[0]).toMatchObject({
+      precioLista: 1250,
+      promocion: { nombre: "Promo gaseosas" },
+      porcentaje: 20,
+    });
+    expect(renglones[1]).toMatchObject({ precioLista: null, promocion: null, porcentaje: null });
   });
 });

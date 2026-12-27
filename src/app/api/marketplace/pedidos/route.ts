@@ -11,7 +11,10 @@
  *   SPEC-PROV-009 (D12): la lista suma, en cada fila, `recepcionConfirmada` y `estadoDiferencia`, y al
  *   lado de `data` y `pagination` el campo `sinConfirmar` (pedidos entregados sin confirmar de toda la
  *   tienda, para el número del menú).
- * - POST: envía el pedido (`enviarPedido`).
+ *   SPEC-PROV-013 (D7): cada renglón del detalle suma `precioLista` (null en los pedidos viejos),
+ *   `promocion: { nombre } | null` y `porcentaje`. Un artículo que pasó el tope va en dos renglones.
+ * - POST: envía el pedido (`enviarPedido`). Con `totalVisto`, si el total subió responde 409
+ *   `PRECIOS_CAMBIARON` y no crea nada.
  * - PATCH: `{ id, accion: "CANCELAR" }` cancela un pedido de la tienda (`cancelarPedido`).
  *
  * Solo para tiendas. El comercio sale siempre de la sesión: toda lectura filtra por
@@ -165,6 +168,9 @@ export async function GET(req: NextRequest) {
               AgregadoAlFacturar: true,
               PrecioUnitario: true,
               Subtotal: true,
+              PrecioListaSnapshot: true,
+              PorcentajeDescuento: true,
+              Promocion: { select: { Nombre: true } },
               Articulo: { select: { DescuentaStock: true } },
             },
           },
@@ -225,6 +231,9 @@ export async function GET(req: NextRequest) {
         agregadoAlFacturar: d.AgregadoAlFacturar,
         precioUnitario: Number(d.PrecioUnitario),
         subtotal: Number(d.Subtotal),
+        precioLista: d.PrecioListaSnapshot === null ? null : Number(d.PrecioListaSnapshot),
+        promocion: d.Promocion ? { nombre: d.Promocion.Nombre } : null,
+        porcentaje: d.PorcentajeDescuento === null ? null : Number(d.PorcentajeDescuento),
       }));
 
       return NextResponse.json({
@@ -311,6 +320,7 @@ export async function GET(req: NextRequest) {
           ...SELECT_ENTREGA_PEDIDO,
           Detalles: {
             select: {
+              ArticuloId: true,
               CantidadPedida: true,
               CantidadReservada: true,
               Articulo: { select: { DescuentaStock: true } },
@@ -337,7 +347,8 @@ export async function GET(req: NextRequest) {
       condicionPago: f.CondicionPago,
       formaEntrega: f.FormaEntrega,
       total: Number(f.Total),
-      cantidadRenglones: f.Detalles.length,
+      // Artículos distintos: uno que pasó el tope de su promoción va en dos renglones
+      cantidadRenglones: new Set(f.Detalles.map((d) => d.ArticuloId)).size,
       reservaVencida: reservaVencida(f),
       entrega: entregaDelPedido(f),
       hayAReponer: f.Detalles.some((d) => reservaDelRenglon(f.Estado, d).aReponer > 0),
@@ -375,6 +386,7 @@ export async function POST(req: NextRequest) {
       sucursalEntregaId: datos.sucursalEntregaId,
       notas: datos.notas,
       formaEntrega: datos.formaEntrega,
+      totalVisto: datos.totalVisto,
     });
 
     return NextResponse.json({ pedido }, { status: 201 });

@@ -720,3 +720,36 @@ describe("resolverPendiente — cantidades con 3 decimales (SPEC-STOCK-002)", ()
     expect(h.registrarBaja).toHaveBeenCalledWith(h.tx, expect.objectContaining({ cantidad: 0.005 }));
   });
 });
+
+describe("resolverPendiente — dos renglones del mismo artículo (SPEC-PROV-013)", () => {
+  // 10 en promoción a $80 y 2 a lista a $100; una NC anterior ya acreditó 2 (las de lista)
+  beforeEach(() => {
+    const [l] = origen().DetalleComprobante;
+    h.tx.comprobante.findFirst.mockResolvedValue(
+      origen({
+        SubTotal: "1000",
+        DetalleComprobante: [
+          { ...l, Cantidad: "10", Precio: "80", SubTotal: "800" },
+          { ...l, Id: 901n, Cantidad: "2", Precio: "100", SubTotal: "200" },
+        ],
+      }),
+    );
+  });
+
+  it("sin NC anterior acredita desde el renglón de mayor precio", async () => {
+    await resolverPendiente(base);
+    expect(h.acreditar.mock.calls[0][1].items).toEqual([{ detalleId: 901, cantidad: 2 }]);
+  });
+
+  it("con las de lista ya acreditadas por otra NC, sigue por el otro renglón", async () => {
+    h.tx.comprobante_NotaCredito.findMany.mockResolvedValue([
+      {
+        Comprobante_Comprobante_NotaCredito_IdToComprobante: {
+          DetalleComprobante: [{ ArticuloId: 200n, Cantidad: "2" }],
+        },
+      },
+    ]);
+    await resolverPendiente(base);
+    expect(h.acreditar.mock.calls[0][1].items).toEqual([{ detalleId: 900, cantidad: 2 }]);
+  });
+});

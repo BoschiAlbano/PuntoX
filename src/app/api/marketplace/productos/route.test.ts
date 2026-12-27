@@ -66,7 +66,7 @@ describe("GET /api/marketplace/productos (catálogo general, SPEC-PROV-011)", ()
 
   it("pasa los filtros de D12 ya tipados", async () => {
     await GET(
-      req("?q=%20leche%20&categoriaId=4&proveedorId=9&marca=La%20Serenisima&soloMisProveedores=true&entreganEnMiZona=false&orden=nuevos&page=2&limit=50"),
+      req("?q=%20leche%20&categoriaId=4&proveedorId=9&marca=La%20Serenisima&soloMisProveedores=true&entreganEnMiZona=false&enPromocion=true&orden=nuevos&page=2&limit=50"),
     );
     expect(armarCatalogoGeneral).toHaveBeenCalledWith(
       expect.anything(),
@@ -80,6 +80,7 @@ describe("GET /api/marketplace/productos (catálogo general, SPEC-PROV-011)", ()
           marca: "La Serenisima",
           soloMisProveedores: true,
           entreganEnMiZona: false,
+          enPromocion: true,
           orden: "nuevos",
         },
       }),

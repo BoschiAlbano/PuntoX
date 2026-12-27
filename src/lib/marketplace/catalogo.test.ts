@@ -133,6 +133,8 @@ function crearDb(opciones: Opciones = {}) {
           )
           .map((v) => ({
             ProveedorTenantId: v.ProveedorTenantId,
+            PersonaClienteId: 900n,
+            SucursalEntregaId: 910n,
             Estado: v.Estado,
             MotivoEstado: v.MotivoEstado ?? null,
             ProveedorTenant: {
@@ -179,6 +181,8 @@ function crearDb(opciones: Opciones = {}) {
     articuloStock: { findMany: vi.fn().mockResolvedValue(stocks) },
     marca: { findMany: vi.fn().mockResolvedValue(marcas) },
     rubro: { findMany: vi.fn().mockResolvedValue(rubros) },
+    promocionProveedor: { findMany: vi.fn().mockResolvedValue([]) },
+    promocionCantidad: { findMany: vi.fn().mockResolvedValue([]) },
   };
   return db;
 }
@@ -230,7 +234,7 @@ describe("proveedoresVisibles", () => {
     });
     expect(norte.perfil).toMatchObject({ tenantId: 7, localidad: "Rosario" });
     expect(Object.keys(norte).sort()).toEqual(
-      ["depositoId", "disponible", "estadoVinculo", "lista", "motivoEstado", "nombre", "perfil", "proveedorTenantId"].sort(),
+      ["depositoId", "disponible", "estadoVinculo", "lista", "motivoEstado", "nombre", "perfil", "personaClienteId", "proveedorTenantId", "sucursalVinculoId"].sort(),
     );
 
     // Sin nombre de fantasía, la razón social; suspendido con su motivo
@@ -522,6 +526,8 @@ describe("armarCatalogo: el item (R1)", () => {
         "precio",
         "precioPorUnidad",
         "precioSinIva",
+        "promoCantidad",
+        "promocion",
         "proveedor",
         "publicacionId",
         "articuloId",
@@ -557,6 +563,8 @@ describe("armarCatalogo: el item (R1)", () => {
       precio: 14400,
       precioPorUnidad: 1200,
       precioSinIva: null,
+      promocion: null,
+      promoCantidad: [],
       stock: { tipo: "DISPONIBLE", cantidad: 38, texto: "38 cajas" },
     });
   });

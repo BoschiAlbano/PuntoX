@@ -46,6 +46,7 @@ const publico = (stock: ItemGeneralNoClienteDto["stock"]): ItemGeneralNoClienteD
   marca: "",
   rubro: "",
   categoria: null,
+  enPromocion: false,
   unidadVenta: { nombre: "Unidad", unidades: 1 },
   stock,
 });

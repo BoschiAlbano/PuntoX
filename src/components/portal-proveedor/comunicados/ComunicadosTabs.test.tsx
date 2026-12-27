@@ -51,6 +51,7 @@ const comunicado = (id: number, estado: string, extra = {}) => ({
   fechaProgramada: null,
   fechaEnvio: null,
   automatico: false,
+  dePromocion: false,
   metricas: null,
   ...extra,
 });

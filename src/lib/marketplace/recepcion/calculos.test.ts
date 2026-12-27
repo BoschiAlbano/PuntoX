@@ -8,10 +8,13 @@ import {
   cantidadCubiertaPorNc,
   cantidadDiferencia,
   costoPorUnidad,
+  cubiertoPorRenglon,
   facturadoPorArticulo,
   factorSugerido,
   pagoSugerido,
+  precioDelPedido,
   prorratearEnTotal,
+  repartirFacturado,
   repartirTotal,
   resolverAsociacion,
   unidadesQueEntran,
@@ -459,5 +462,74 @@ describe("cantidadCubiertaPorNc a 3 decimales (SPEC-STOCK-002)", () => {
         cantidadRecibida: 0.645,
       }),
     ).toBe(0);
+  });
+});
+
+describe("dos renglones del mismo artículo (SPEC-PROV-013, PD9)", () => {
+  /** 10 en promoción a $8.000 y 2 a lista a $10.000: $100.000 por 12. */
+  const promo = { detalleId: 1, articuloId: 5, precioUnitario: 8000, cantidadFacturada: 10, cantidadEntregada: 10, cantidadRecibida: null };
+  const lista = { ...promo, detalleId: 2, precioUnitario: 10000, cantidadFacturada: 2, cantidadEntregada: 2 };
+  const nc = (cantidad: number) => [{ renglones: [{ articuloId: 5, cantidad }] }];
+  type Renglon = Omit<typeof promo, "cantidadEntregada" | "cantidadRecibida"> & {
+    cantidadEntregada: number | null;
+    cantidadRecibida: number | null;
+  };
+  const cubierto = (renglones: Renglon[], cantidad: number) =>
+    [...cubiertoPorRenglon({ renglones, notasCredito: nc(cantidad), porEmitir: [] }).values()];
+
+  it("una NC por 2 cubre 2 en total, en el renglón que se entregó de menos", () => {
+    expect(cubierto([{ ...promo, cantidadEntregada: 8 }, lista], 2)).toEqual([2, 0]);
+    expect(cubierto([promo, { ...lista, cantidadEntregada: 0 }], 2)).toEqual([0, 2]);
+    expect(cubierto([{ ...promo, cantidadEntregada: 9 }, { ...lista, cantidadEntregada: 1 }], 2)).toEqual([1, 1]);
+  });
+
+  it("lo que no se entregó va antes que lo que la tienda contó de menos", () => {
+    const contados = [{ ...promo, cantidadRecibida: 9 }, { ...lista, cantidadEntregada: 0, cantidadRecibida: 0 }];
+    expect(cubierto(contados, 2)).toEqual([0, 2]);
+    expect(cubierto(contados, 3)).toEqual([1, 2]);
+  });
+
+  it("sin faltantes a la vista reparte igual, y nunca cubre más que lo facturado", () => {
+    expect(cubierto([promo, lista], 11)).toEqual([10, 1]);
+    expect(cubierto([promo, lista], 50)).toEqual([10, 2]);
+  });
+
+  it("una anulación por emitir cubre todo", () => {
+    const r = cubiertoPorRenglon({
+      renglones: [promo, lista],
+      notasCredito: [],
+      porEmitir: [{ anulacion: true, renglones: [] }],
+    });
+    expect([...r.values()]).toEqual([10, 2]);
+  });
+
+  it("con un solo renglón cubre lo mismo que cantidadCubiertaPorNc", () => {
+    for (const cantidad of [0, 0.355, 2, 10, 15]) {
+      const total = cantidadCubiertaPorNc({ articuloId: 5, cantidadFacturada: 10, notasCredito: nc(cantidad), porEmitir: [] });
+      expect(cubierto([promo], cantidad)).toEqual([total]);
+    }
+  });
+
+  const factura = (cantidad: number, subtotalConDescuento: number) =>
+    facturadoPorArticulo([{ articuloId: 5, cantidad, subtotal: subtotalConDescuento, subtotalConDescuento }]);
+
+  it("reparte lo facturado sin perder unidades ni centavos", () => {
+    const partes = [...repartirFacturado([promo, lista], factura(12, 100000)).values()];
+    expect(partes).toEqual([
+      { cantidad: 10, subtotalConDescuento: 83333.33 },
+      { cantidad: 2, subtotalConDescuento: 16666.67 },
+    ]);
+  });
+
+  it("con un solo renglón le toca todo, aunque la factura diga otra cantidad", () => {
+    expect(repartirFacturado([promo], factura(7.355, 99999.99)).get(1)).toEqual({
+      cantidad: 7.355,
+      subtotalConDescuento: 99999.99,
+    });
+  });
+
+  it("el precio del pedido es el promedio ponderado; con un solo renglón, el suyo", () => {
+    expect(precioDelPedido([promo, lista], 5)).toBe(8333.33);
+    expect(precioDelPedido([promo], 5)).toBe(8000);
   });
 });

@@ -137,6 +137,35 @@ describe("Novedades", () => {
     expect(llamadas(fetchMock, "PATCH").at(-1)?.[1]?.keepalive).toBe(true);
   });
 
+  it("un artículo en promoción muestra los dos precios, la marca y la vigencia (SPEC-PROV-013)", async () => {
+    nav.query = "id=5";
+    const deCliente = {
+      ...articulo,
+      relacion: "CLIENTE",
+      precio: 10000,
+      promocion: { nombre: "Semana", precio: 8000, porcentaje: 20, fechaHasta: "2026-12-13", maximoPorPedido: null },
+      promoCantidad: [],
+    };
+    const publico = { ...articulo, publicacionId: 10, descripcion: "Fideos", enPromocion: true };
+    const conPrecio = {
+      ...publico,
+      publicacionId: 11,
+      motivoSinReferencia: undefined,
+      precioReferencia: 5000,
+      precioPromocion: 4000,
+    };
+    api([], () => respuestaJson(detalle({ articulos: [deCliente, publico, conPrecio] })));
+    renderConQuery(<Novedades />);
+    const promos = await screen.findAllByTestId("promocion-novedad");
+    expect(promos.map((p) => p.textContent)).toEqual([
+      "Precio de lista: $10.000Precio con promoción: $8.000Promo -20 %Hasta el 13/12",
+      "En promoción",
+      "Precio de lista: $5.000Precio con promoción: $4.000En promoción",
+    ]);
+    expect(screen.getAllByText(/\$10\.000/)).toHaveLength(1);
+    expect(screen.getByText(/el precio lo ven los clientes/i)).toBeInTheDocument();
+  });
+
   it("si no es cliente y hay artículos ocultos, ofrece pedir ser cliente", async () => {
     nav.query = "id=5";
     api([], () => respuestaJson(detalle({ articulosOcultos: 2 })));

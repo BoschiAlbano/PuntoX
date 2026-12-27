@@ -208,6 +208,9 @@ function selectDetalle(proveedorTenantId: bigint) {
         AgregadoAlFacturar: true,
         PrecioUnitario: true,
         Subtotal: true,
+        PrecioListaSnapshot: true,
+        PorcentajeDescuento: true,
+        Promocion: { select: { Nombre: true } },
         CantidadEntregada: true,
         CantidadRecibida: true,
         MotivoDiferenciaRecepcion: true,
@@ -302,8 +305,9 @@ async function autoresDelPedido(
  *
  * Renglón: `{ id, articuloId, codigo, descripcion, codigoBarra, unidad, unidadesPorBulto,
  * cantidad (pedida), reservada, aReponer, cantidadFacturada, agregadoAlFacturar,
- * precioUnitario, subtotal, cantidadEntregada, cantidadRecibida, motivoRecepcion,
- * comentarioRecepcion }`. `cantidadRecibida`, `motivoRecepcion` y `comentarioRecepcion` son lo que
+ * precioUnitario, subtotal, precioLista, promocion ({ nombre } o null), porcentaje,
+ * cantidadEntregada, cantidadRecibida, motivoRecepcion, comentarioRecepcion }`. Los tres de
+ * SPEC-PROV-013 son `null` en los pedidos viejos. `cantidadRecibida`, `motivoRecepcion` y `comentarioRecepcion` son lo que
  * contó la tienda (`null` si no confirmó). `aReponer` es lo que quedó sin reserva, solo en un pedido
  * `PENDIENTE` y de un artículo que descuenta stock. `agregadoAlFacturar`: renglón que no
  * estaba en el pedido y se sumó al facturar (cantidad 0, `cantidadFacturada` > 0).
@@ -425,6 +429,9 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
         agregadoAlFacturar: d.AgregadoAlFacturar,
         precioUnitario: Number(d.PrecioUnitario),
         subtotal: Number(d.Subtotal),
+        precioLista: d.PrecioListaSnapshot === null ? null : Number(d.PrecioListaSnapshot),
+        promocion: d.Promocion ? { nombre: d.Promocion.Nombre } : null,
+        porcentaje: d.PorcentajeDescuento === null ? null : Number(d.PorcentajeDescuento),
         cantidadEntregada: d.CantidadEntregada === null ? null : Number(d.CantidadEntregada),
         cantidadRecibida: d.CantidadRecibida === null ? null : Number(d.CantidadRecibida),
         motivoRecepcion: d.MotivoDiferenciaRecepcion,

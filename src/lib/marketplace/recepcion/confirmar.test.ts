@@ -16,7 +16,7 @@ import { resolveStockNotifications } from "@/lib/services/notificaciones";
 import { resolverProveedorLocal } from "@/lib/vinculos/proveedorLocal";
 import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { confirmarRecepcion } from "./confirmar";
-import { leerFacturaDelPedido, type LecturaFactura } from "./lectura";
+import { leerFacturaDelPedido, type LecturaFactura, type RenglonPedidoLeido } from "./lectura";
 import {
   facturaLeida,
   lecturaLeida,
@@ -927,5 +927,92 @@ describe("confirmarRecepcion — soloMarcarRecibido (D19)", () => {
     });
     await expect(marcar()).rejects.toThrow("falla");
     expect(escrituras).toEqual([]);
+  });
+});
+
+describe("confirmarRecepcion — dos renglones del mismo artículo (SPEC-PROV-013, PD9)", () => {
+  /** 10 cajas en promoción a $8.000 y 2 a lista a $10.000: $100.000 por 12. */
+  const lectura = (
+    sobre: Partial<LecturaFactura> = {},
+    promo: Partial<RenglonPedidoLeido> = {},
+    lista: Partial<RenglonPedidoLeido> = {},
+  ) =>
+    lecturaLeida({
+      pedido: pedidoLeido({
+        renglones: [
+          renglonPedido({ precioUnitario: 8000, cantidadFacturada: 10, cantidadEntregada: 10, ...promo }),
+          renglonPedido({ detalleId: 12, precioUnitario: 10000, cantidadFacturada: 2, cantidadEntregada: 2, ...lista }),
+        ],
+      }),
+      factura: facturaLeida({
+        total: 100000,
+        renglones: [
+          renglonFactura({ cantidad: 10, precio: 8000, subtotal: 80000, subtotalConDescuento: 80000 }),
+          renglonFactura({ cantidad: 2, precio: 10000, subtotal: 20000, subtotalConDescuento: 20000 }),
+        ],
+      }),
+      ...sobre,
+    });
+
+  const contar = (promo = {}, lista = {}, factor = 1) =>
+    params({
+      renglones: [
+        asociado({ factor, cantidadRecibida: 10, ...promo }),
+        asociado({ factor, detalleId: 12, cantidadRecibida: 2, ...lista }),
+      ],
+      formasPago: pagoCtaCte(100000),
+    });
+  const sumar = (valores: unknown[]) => valores.reduce((s: number, v) => s + Math.round(Number(v) * 100), 0) / 100;
+
+  it("la compra suma 12 unidades y el total exacto de la factura, al costo promedio", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(lectura());
+    await confirmarRecepcion(contar());
+
+    const detalles = [0, 1].map((i) => datosDe(tx.detalleComprobante.create, i));
+    expect(tx.detalleComprobante.create).toHaveBeenCalledTimes(2);
+    expect(detalles.map((d) => d.Cantidad)).toEqual([10, 2]);
+    expect(detalles.map((d) => d.Costo)).toEqual([8333.33, 8333.33]);
+    expect(sumar(detalles.map((d) => d.SubTotal))).toBe(100000);
+    expect(datosDe(tx.comprobante.create)).toMatchObject({ Total: 100000 });
+    const stock = tx.articuloStock.upsert.mock.calls.map(
+      (c) => (c[0] as { update: { Stock: { increment: number } } }).update.Stock.increment,
+    );
+    expect(stock).toEqual([10, 2]);
+  });
+
+  it("entrega parcial con NC por 2: sin diferencia, y la NC pasa una sola vez", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(
+      lectura({ notasCredito: [notaCreditoLeida()] }, { cantidadEntregada: 8 }),
+    );
+    const r = await confirmarRecepcion(contar({ cantidadRecibida: 8 }));
+    expect(r.diferencias).toEqual([]);
+    expect(crearNotaCreditoProveedor).toHaveBeenCalledTimes(1);
+  });
+
+  it("la NC no tapa lo que la tienda contó de menos en el otro renglón", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(
+      lectura({ notasCredito: [notaCreditoLeida()] }, { cantidadEntregada: 8 }),
+    );
+    const r = await confirmarRecepcion(contar({ cantidadRecibida: 8 }, { cantidadRecibida: 1, motivo: "ROTURA" }));
+    expect(r.diferencias).toMatchObject([{ detalleId: 12, cantidad: 1, motivo: "ROTURA" }]);
+  });
+
+  it.each([
+    ["artículo", { articuloId: 51 }],
+    ["factor", { factor: 6 }],
+    ["porcentajes", { preciosLista: [{ listaPrecioId: 1, porcentajeGanancia: 80 }] }],
+  ])("con distinto %s en cada renglón: 400 y no se guarda nada", async (_nombre, distinto) => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(lectura());
+    await expect(confirmarRecepcion(contar({}, distinto))).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("está en dos renglones"),
+    });
+    expect(escrituras).toEqual([]);
+  });
+
+  it("con los mismos porcentajes en los dos, confirma", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(lectura());
+    const iguales = { preciosLista: [{ listaPrecioId: 1, porcentajeGanancia: 80 }] };
+    await expect(confirmarRecepcion(contar(iguales, iguales))).resolves.toMatchObject({ compraId: 100 });
   });
 });

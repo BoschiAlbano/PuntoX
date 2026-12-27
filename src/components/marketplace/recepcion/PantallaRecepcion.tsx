@@ -32,6 +32,7 @@ import { PagoRecepcion } from "./PagoRecepcion";
 import { RenglonRecepcion } from "./RenglonRecepcion";
 import {
   borradoresIniciales,
+  cambiarArticuloCompleto,
   calcularRenglon,
   conArticulo,
   formasIniciales,
@@ -211,18 +212,24 @@ function RecepcionCargada({ id, pantalla }: { id: number; pantalla: PantallaRece
 
   const visibles = soloSuben ? renglones.filter((r) => calculos[r.detalleId].avisoCosto?.tipo === "SUBE") : renglones;
 
-  const cambiar = (detalleId: number, cambios: Partial<BorradorRenglon>) =>
-    setBorradores((prev) => ({ ...prev, [detalleId]: { ...prev[detalleId], ...cambios } }));
+  // Lo recibido, el motivo y el comentario son de cada renglón; el artículo, el factor y los
+  // porcentajes se copian a los demás renglones del mismo artículo del proveedor
+  const cambiar = (detalleId: number, { factor, ...propios }: Partial<BorradorRenglon>) =>
+    setBorradores((prev) => {
+      const nuevos = { ...prev, [detalleId]: { ...prev[detalleId], ...propios } };
+      return factor === undefined
+        ? nuevos
+        : cambiarArticuloCompleto(renglones, nuevos, detalleId, (b) => ({ ...b, factor }));
+    });
   const elegirArticulo = (detalleId: number, articulo: ArticuloElegido) =>
-    setBorradores((prev) => ({ ...prev, [detalleId]: conArticulo(prev[detalleId], articulo) }));
+    setBorradores((prev) => cambiarArticuloCompleto(renglones, prev, detalleId, (b) => conArticulo(b, articulo)));
   const cambiarPorcentaje = (detalleId: number, listaPrecioId: number, texto: string) =>
-    setBorradores((prev) => ({
-      ...prev,
-      [detalleId]: {
-        ...prev[detalleId],
-        porcentajes: { ...prev[detalleId].porcentajes, [listaPrecioId]: texto },
-      },
-    }));
+    setBorradores((prev) =>
+      cambiarArticuloCompleto(renglones, prev, detalleId, (b) => ({
+        ...b,
+        porcentajes: { ...b.porcentajes, [listaPrecioId]: texto },
+      })),
+    );
 
   const puedeGuardar = editable && !hayErrores && !accion.isPending;
   const puedeConfirmarAhora =

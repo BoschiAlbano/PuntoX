@@ -47,6 +47,24 @@ export interface Escenario {
   fechasSinReparto?: Date[];
   /** Localidad del cliente en el proveedor (`Persona.LocalidadId`). */
   localidadCliente?: bigint | null;
+  /** Promociones vigentes del proveedor (SPEC-PROV-013). */
+  promociones?: PromocionFalsa[];
+  /** Promociones por cantidad ("llevando 6, 10 %"). */
+  promosCantidad?: { Id: number; ArticuloId: number; Cantidad: string; DescuentoPorcentaje: string }[];
+}
+
+export interface PromocionFalsa {
+  Id: number;
+  Nombre?: string;
+  /** Con `PORCENTAJE`; si no viene, 20. */
+  Porcentaje?: string;
+  Audiencia?: string;
+  AudienciaRefIds?: bigint[];
+  TopeUnidadesPorPedido?: string | null;
+  TopeUnidadesTotal?: string | null;
+  UnidadesUsadas?: string;
+  /** Por defecto, el artículo 10. */
+  articulos?: number[];
 }
 
 export interface ZonaFalsa {
@@ -136,7 +154,46 @@ export function crearDbFalsa(e: Escenario = {}) {
           : { HorarioCorte: null, DiasPreparacion: 1, DiasEntregaFueraZona: null, ...e.reparto },
       ),
     },
+    promocionProveedor: {
+      findMany: vi.fn().mockResolvedValue(
+        (e.promociones ?? []).map(({ articulos: ids = [10], ...p }) => ({
+          TenantId: 7n,
+          Nombre: "Semana de la galletita",
+          Tipo: "PORCENTAJE",
+          Porcentaje: "20",
+          FechaDesde: new Date("2020-01-01T00:00:00Z"),
+          FechaHasta: new Date("2099-12-31T00:00:00Z"),
+          Audiencia: "CLIENTES",
+          AudienciaRefIds: [],
+          TopeUnidadesPorPedido: null,
+          TopeUnidadesTotal: null,
+          UnidadesUsadas: "0",
+          EstaActiva: true,
+          ...p,
+          Id: BigInt(p.Id),
+          Articulos: ids.map((id) => ({
+            TenantId: 7n,
+            ArticuloId: BigInt(id),
+            PrecioEspecial: null,
+            Articulo: { TenantId: 7n },
+          })),
+        })),
+      ),
+    },
+    promocionCantidad: {
+      findMany: vi.fn().mockResolvedValue(
+        (e.promosCantidad ?? []).map((p) => ({
+          ...p,
+          Id: BigInt(p.Id),
+          TenantId: 7n,
+          ArticuloId: BigInt(p.ArticuloId),
+          Articulo: { TenantId: 7n },
+        })),
+      ),
+    },
+    zonaRepartoLocalidad: { findMany: vi.fn().mockResolvedValue([]) },
     persona: {
+      findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn().mockResolvedValue({
         LocalidadId: e.localidadCliente === undefined ? 100n : e.localidadCliente,
       }),
@@ -191,6 +248,7 @@ export function crearDbFalsa(e: Escenario = {}) {
     },
     articuloStock: { findMany: vi.fn().mockResolvedValue([]) },
     sucursal: {
+      findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi
         .fn()
         .mockResolvedValue(e.sucursal === undefined ? { Id: 4n, Nombre: "Casa Central", Direccion: "Calle 1" } : e.sucursal),
@@ -206,6 +264,7 @@ export function crearDbFalsa(e: Escenario = {}) {
     },
     pedidoB2BEvento: { create: vi.fn().mockResolvedValue({}) },
     detallePedidoB2B: {
+      findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn().mockResolvedValue({}),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },

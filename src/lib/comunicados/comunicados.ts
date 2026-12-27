@@ -194,6 +194,47 @@ export async function editarComunicado(
   return antes.estado;
 }
 
+type WhereManual = {
+  Id: bigint;
+  TenantId: bigint;
+  Estado?: EstadoComunicado;
+  Automatico?: false;
+};
+
+/**
+ * Programa para `fecha` si ese día tiene cupo (429 si no), con el lock del proveedor ya tomado.
+ * El día lo controla quien llama.
+ */
+export async function programarEnTx(
+  tx: Tx,
+  where: WhereManual,
+  fecha: string,
+  ahora: Date
+): Promise<{ count: number }> {
+  const cupo = await cupoDelDia(tx, {
+    proveedorTenantId: where.TenantId,
+    dia: fecha,
+    excluirId: where.Id,
+  });
+  // Sin Retry-After: esperar no libera el cupo de otro día
+  if (cupo.quedan <= 0) {
+    const dia = fecha === fechaArgentina(ahora) ? "HOY" : "OTRO";
+    throw createError.tooManyRequests(mensajeSinCupo(cupo.limite, dia), 0);
+  }
+  return tx.comunicadoProveedor.updateMany({
+    where,
+    data: { Estado: "PROGRAMADO", FechaProgramada: fechaStringADb(fecha) },
+  });
+}
+
+/** Un programado vuelve a borrador; en otro estado no cambia nada. Con el lock ya tomado. */
+export function devolverABorradorEnTx(tx: Tx, where: WhereManual): Promise<{ count: number }> {
+  return tx.comunicadoProveedor.updateMany({
+    where: { ...where, Estado: "PROGRAMADO" },
+    data: { Estado: "BORRADOR", FechaProgramada: null },
+  });
+}
+
 /** Programa o cambia de día (D6): desde mañana y hasta 90 días, con el cupo de ese día (R4). */
 export async function programarComunicado(
   ids: Ids,
@@ -211,21 +252,7 @@ export async function programarComunicado(
     ids,
     ["BORRADOR", "PROGRAMADO"],
     "Un comunicado enviado no se puede programar",
-    async (tx, where) => {
-      const cupo = await cupoDelDia(tx, {
-        proveedorTenantId: ids.proveedorTenantId,
-        dia: fecha,
-        excluirId: ids.comunicadoId,
-      });
-      // Sin Retry-After: esperar no libera el cupo de otro día
-      if (cupo.quedan <= 0) {
-        throw createError.tooManyRequests(mensajeSinCupo(cupo.limite, "OTRO"), 0);
-      }
-      return tx.comunicadoProveedor.updateMany({
-        where,
-        data: { Estado: "PROGRAMADO", FechaProgramada: fechaStringADb(fecha) },
-      });
-    }
+    (tx, where) => programarEnTx(tx, where, fecha, ahora)
   );
 }
 
@@ -234,11 +261,7 @@ export async function cancelarProgramado(ids: Ids): Promise<void> {
     ids,
     ["PROGRAMADO"],
     "Solo se puede cancelar un comunicado programado",
-    (tx, where) =>
-      tx.comunicadoProveedor.updateMany({
-        where,
-        data: { Estado: "BORRADOR", FechaProgramada: null },
-      })
+    devolverABorradorEnTx
   );
 }
 
@@ -268,6 +291,7 @@ const SELECT_COMUNICADO = {
   FechaProgramada: true,
   FechaEnvio: true,
   Automatico: true,
+  Promocion: { select: { Id: true } },
 } as const satisfies Prisma.ComunicadoProveedorSelect;
 
 type Fila = Prisma.ComunicadoProveedorGetPayload<{ select: typeof SELECT_COMUNICADO }>;
@@ -340,6 +364,8 @@ async function armarFilas(TenantId: bigint, filas: Fila[]) {
     fechaProgramada: f.FechaProgramada ? fechaDbAString(f.FechaProgramada) : null,
     fechaEnvio: f.FechaEnvio,
     automatico: f.Automatico,
+    /** Es el aviso de una promoción: les llega solo a clientes (SPEC-PROV-013 D11). */
+    dePromocion: !!f.Promocion,
     metricas: metricas.get(String(f.Id)) ?? null,
   }));
 }

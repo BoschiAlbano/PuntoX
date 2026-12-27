@@ -5,11 +5,13 @@
  * D12, R3). Es de solo lectura: sin cantidad ni carrito. Nunca muestra un precio propio: solo el
  * "Precio de referencia" si el proveedor lo publica. Si oculta sus precios, "Pedí ser cliente para ver
  * precios"; si los muestra pero no cargó el de este producto, "Precio no disponible" (D7).
+ * SPEC-PROV-013 (D2): "En promoción" y, solo junto al de referencia, el precio con la promoción.
  */
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { Package, UserPlus } from "lucide-react";
 import { BotonAvisame } from "./BotonAvisame";
+import { MarcaPromo, PrecioTachado, RotuloPrecioPromo } from "./PrecioPromocion";
 import { formatearPrecio, nombreUnidadVenta } from "./TarjetaCatalogo";
 import type { ItemGeneralNoClienteDto } from "./useCatalogoGeneral";
 
@@ -63,13 +65,25 @@ export function TarjetaProductoPublico({ item, onSolicitar }: Props) {
           {nombreUnidadVenta(item.unidadVenta)}
         </p>
 
+        {item.enPromocion && (
+          <p>
+            <MarcaPromo texto="En promoción" />
+          </p>
+        )}
+
         {item.precioReferencia !== undefined ? (
           <div data-testid="precio-referencia">
             <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
               Precio de referencia
             </p>
-            <p className="text-base font-extrabold text-slate-700">
-              {formatearPrecio(item.precioReferencia)}
+            {item.precioPromocion !== undefined && (
+              <p>
+                <PrecioTachado>{formatearPrecio(item.precioReferencia)}</PrecioTachado>
+              </p>
+            )}
+            <p className="relative text-base font-extrabold text-slate-700">
+              {item.precioPromocion !== undefined && <RotuloPrecioPromo />}
+              {formatearPrecio(item.precioPromocion ?? item.precioReferencia)}
             </p>
           </div>
         ) : (

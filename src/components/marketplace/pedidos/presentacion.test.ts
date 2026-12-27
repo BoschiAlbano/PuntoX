@@ -16,6 +16,7 @@ import {
   textoDiferenciaDetalle,
   textoEstadoDiferencia,
   textoEventoTienda,
+  textoPromocion,
   urlCuentaCorrienteProveedor,
 } from "./presentacion";
 
@@ -138,5 +139,19 @@ describe("recepción en la tienda (SPEC-PROV-009)", () => {
   it("la cuenta corriente del proveedor se abre con el proveedor elegido", () => {
     const url = urlCuentaCorrienteProveedor({ id: 31, razonSocial: "Norte & Hijos S.R.L." });
     expect(url).toBe("/proveedores/cuentas-corrientes?proveedorId=31&nombre=Norte+%26+Hijos+S.R.L.");
+  });
+});
+
+describe("promociones (SPEC-PROV-013, §5.4)", () => {
+  it("nombra la promoción, con el porcentaje si lo tiene", () => {
+    expect(textoPromocion("Semana de la galletita", 20)).toBe("Promo: Semana de la galletita (-20 %)");
+    expect(textoPromocion("Semana de la galletita", 12.5)).toBe("Promo: Semana de la galletita (-12,5 %)");
+    expect(textoPromocion("Precio especial", null)).toBe("Promo: Precio especial");
+  });
+
+  it("solo con porcentaje es la promoción por cantidad; sin nada, no hay texto", () => {
+    expect(textoPromocion(null, 10)).toBe("Por cantidad (-10 %)");
+    expect(textoPromocion(null, null)).toBeNull();
+    expect(textoPromocion(undefined, undefined)).toBeNull();
   });
 });

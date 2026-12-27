@@ -576,7 +576,7 @@ describe("PantallaRecepcion", () => {
     it("un costo con centavos se ve con coma y no vacío", async () => {
       sesion.permissions = ["marketplace:set", "compras:set", "productos:set"];
       // $36.018 ÷ 3 cajas ÷ 12 = $1.000,50
-      simularApi(rutaRecepcion({}, [renglonSinAsociar(1, { subtotalFacturado: 36018 })]), catalogos);
+      simularApi(rutaRecepcion({}, [renglonSinAsociar(1, { subtotalFacturado: 36018, costoNuevo: 1000.5 })]), catalogos);
       await dibujar();
 
       fireEvent.click(screen.getByRole("button", { name: "Crear artículo para Gaseosa 500 ml" }));
@@ -702,5 +702,66 @@ describe("PantallaRecepcion", () => {
       await dibujar();
       expect(screen.queryByRole("button", { name: /Crear artículo/ })).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("dos renglones del mismo artículo (SPEC-PROV-013)", () => {
+  const FACTOR = "Factor de Gaseosa 500 ml";
+  const GANANCIA = "Porcentaje de ganancia de Minorista para Gaseosa 500 ml";
+  const RECIBIDO = "Recibido de Gaseosa 500 ml";
+  const campos = (etiqueta: string) => screen.getAllByLabelText(etiqueta) as HTMLInputElement[];
+  const valores = (etiqueta: string) => campos(etiqueta).map((c) => c.value);
+  const { articuloProveedor, articuloTienda } = renglonRecepcion(1);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("el factor y la ganancia se copian al otro renglón; lo recibido no", async () => {
+    const fetchMock = simularApi(
+      rutaRecepcion({}, [renglonRecepcion(1), renglonRecepcion(2, { articuloProveedor, articuloTienda })]),
+      rutaAccion(),
+    );
+    await dibujar();
+
+    fireEvent.change(campos(FACTOR)[1], { target: { value: "6" } });
+    fireEvent.change(campos(GANANCIA)[0], { target: { value: "80" } });
+    fireEvent.change(campos(RECIBIDO)[0], { target: { value: "2,5" } });
+    expect(valores(FACTOR)).toEqual(["6", "6"]);
+    expect(valores(GANANCIA)).toEqual(["80", "80"]);
+    expect(valores(RECIBIDO)).toEqual(["2,5", "3"]);
+
+    fireEvent.change(campos(RECIBIDO)[0], { target: { value: "3" } });
+    fireEvent.click(guardar());
+    await waitFor(() => expect(cuerpoPost(fetchMock)).not.toBeNull());
+    const comun = { articuloId: 901, factor: 6, preciosLista: [{ listaPrecioId: 1, porcentajeGanancia: 80 }] };
+    expect(cuerpoPost(fetchMock).renglones).toMatchObject([comun, comun]);
+  });
+
+  it("al elegir el artículo en un renglón quedan asociados los dos", async () => {
+    simularApi(
+      rutaRecepcion({}, [renglonSinAsociar(1), renglonSinAsociar(2, { articuloProveedor })]),
+      (url) =>
+        url.startsWith("/api/compras/productos")
+          ? respuestaJson({
+              data: [{ Id: 321, Codigo: 15, CodigoBarra: "779", Descripcion: "Coca-Cola 500 ml", PrecioCosto: 1000, PreciosLista: [] }],
+            })
+          : undefined,
+    );
+    await dibujar();
+    expect(screen.getByTestId("que-falta")).toHaveTextContent("Falta asociar 1 artículo");
+
+    fireEvent.change(campos("Buscar artículo para Gaseosa 500 ml")[0], { target: { value: "coca" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Coca-Cola 500 ml/ }));
+
+    expect(screen.queryByTestId("sin-asociar-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("sin-asociar-2")).not.toBeInTheDocument();
+  });
+
+  it("entre artículos distintos no se copia nada", async () => {
+    simularApi(rutaRecepcion({}, [renglonRecepcion(1), renglonRecepcion(2)]));
+    await dibujar();
+    fireEvent.change(campos(FACTOR)[0], { target: { value: "6" } });
+    expect(valores(FACTOR)).toEqual(["6", "12"]);
   });
 });

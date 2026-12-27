@@ -231,9 +231,66 @@ model ComunicadoProveedor {
   FechaCreacion    DateTime                 @default(now())
   Tenant           Tenant                   @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
   Destinatarios    ComunicadoDestinatario[]
+  Promocion        PromocionProveedor?
 
   @@index([TenantId, Estado, FechaProgramada])
   @@index([TenantId, FechaEnvio])
+}
+
+/// Cómo rebaja una promoción de un proveedor (SPEC-PROV-013 D1)
+enum TipoPromocionProveedor {
+  PORCENTAJE
+  PRECIO_ESPECIAL
+}
+
+/// Promoción con fechas de un proveedor para sus clientes (SPEC-PROV-013 D1).
+/// El estado (programada, vigente, agotada, pausada, terminada) se calcula, no se guarda.
+model PromocionProveedor {
+  Id                    BigInt                       @id @default(autoincrement())
+  /// El comercio proveedor
+  TenantId              BigInt
+  Nombre                String                       @db.VarChar(80)
+  Tipo                  TipoPromocionProveedor
+  /// Solo con PORCENTAJE
+  Porcentaje            Decimal?                     @db.Decimal(5, 2)
+  /// Días completos en hora Argentina, los dos incluidos (R4)
+  FechaDesde            DateTime                     @db.Date
+  FechaHasta            DateTime                     @db.Date
+  /// CLIENTES, LOCALIDADES, ZONAS o LISTA_PRECIO (D2)
+  Audiencia             AudienciaComunicado
+  AudienciaRefIds       BigInt[]
+  /// De cada artículo, por pedido
+  TopeUnidadesPorPedido Decimal?                     @db.Decimal(18, 3)
+  /// Entre todos los artículos y pedidos
+  TopeUnidadesTotal     Decimal?                     @db.Decimal(18, 3)
+  /// Se suma al enviar el pedido, con una actualización condicional (R6)
+  UnidadesUsadas        Decimal                      @default(0) @db.Decimal(18, 3)
+  EstaActiva            Boolean                      @default(true)
+  ComunicadoId          BigInt?                      @unique
+  /// Sin relación a Usuario, como ComunicadoProveedor
+  UsuarioCreadorId      BigInt?
+  FechaCreacion         DateTime                     @default(now())
+  EstaEliminado         Boolean                      @default(false)
+  Tenant                Tenant                       @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  Comunicado            ComunicadoProveedor?         @relation(fields: [ComunicadoId], references: [Id], onDelete: SetNull)
+  Articulos             PromocionProveedorArticulo[]
+  DetallesPedido        DetallePedidoB2B[]
+
+  @@index([TenantId, FechaDesde, FechaHasta])
+}
+
+model PromocionProveedorArticulo {
+  Id             BigInt             @id @default(autoincrement())
+  TenantId       BigInt
+  PromocionId    BigInt
+  ArticuloId     BigInt
+  /// Solo con PRECIO_ESPECIAL: con IVA, por unidad de venta
+  PrecioEspecial Decimal?           @db.Decimal(18, 2)
+  Promocion      PromocionProveedor @relation(fields: [PromocionId], references: [Id], onDelete: Cascade)
+  Articulo       Articulo           @relation(fields: [ArticuloId], references: [Id], onDelete: Cascade)
+
+  @@unique([PromocionId, ArticuloId])
+  @@index([TenantId, ArticuloId])
 }
 
 /// Una fila por tienda alcanzada (SPEC-PROV-012 D7, D11, D13)
@@ -413,6 +470,7 @@ model Tenant {
   SeguidoresComoProveedor   SeguimientoProveedor[]       @relation("SeguimientoProveedor")
   SeguimientosComoTienda    SeguimientoProveedor[]       @relation("SeguimientoTienda")
   Comunicados               ComunicadoProveedor[]
+  PromocionesProveedor      PromocionProveedor[]
   ComunicadosRecibidos      ComunicadoDestinatario[]
   AvisosReposicion          AvisoReposicion[]
 
@@ -596,6 +654,7 @@ model Articulo {
   Publicacion           PublicacionArticulo?
   CombosQueIntegra      ArticuloComboItem[]           @relation("ComboComponent")
   DetallesPedidoB2B     DetallePedidoB2B[]
+  PromocionesProveedor  PromocionProveedorArticulo[]
   /// Asociaciones con artículos de proveedores (SPEC-PROV-009 D3)
   AsociacionesProveedor AsociacionArticuloProveedor[]
   DetallesTransferencia DetalleTransferenciaStock[]
@@ -2648,10 +2707,20 @@ model DetallePedidoB2B {
   ComentarioRecepcion         String?                    @db.VarChar(300)
   /// Foto de Articulo.CodigoBarraGenerado del proveedor al pedir (SPEC-PROV-009 PQ3)
   CodigoBarraGeneradoSnapshot Boolean                    @default(false)
+  /// SPEC-PROV-013 D7: precio de la lista del cliente al pedir (null en pedidos anteriores)
+  PrecioListaSnapshot         Decimal?                   @db.Decimal(18, 2)
+  /// Promoción del proveedor que fijó PrecioUnitario
+  PromocionId                 BigInt?
+  /// PromocionCantidad que fijó PrecioUnitario. Sin relación: guardar el producto las borra y recrea
+  PromocionCantidadId         BigInt?
+  /// Porcentaje aplicado (null sin promoción o con precio especial)
+  PorcentajeDescuento         Decimal?                   @db.Decimal(5, 2)
+  Promocion                   PromocionProveedor?        @relation(fields: [PromocionId], references: [Id], onDelete: Restrict)
   Pedido                      PedidoB2B                  @relation(fields: [PedidoId], references: [Id], onDelete: Restrict)
   Articulo                    Articulo                   @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
 
   @@index([PedidoId])
+  @@index([PromocionId])
 }
 
 /// Historial del pedido (SPEC-PROV-005 D19). No se edita ni se borra.

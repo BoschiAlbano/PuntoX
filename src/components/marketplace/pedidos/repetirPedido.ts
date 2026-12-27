@@ -32,13 +32,13 @@ export interface ResultadoAjuste {
 /**
  * Qué se repite de un pedido (D10, D21): lo que la tienda pidió (`cantidad`), aunque se haya
  * facturado menos. Los renglones que agregó el proveedor al facturar (pedido 0) no se repiten.
+ * Un artículo que pasó el tope de su promoción tiene dos renglones: vuelve como uno solo, con las
+ * cantidades sumadas (SPEC-PROV-013).
  */
 export function renglonesParaRepetir(
   renglones: ReadonlyArray<{ articuloId: number; cantidad: number }>,
 ): RenglonRepetido[] {
-  return renglones
-    .filter((r) => r.cantidad > 0)
-    .map((r) => ({ articuloId: r.articuloId, cantidad: r.cantidad }));
+  return mezclarRenglones([], renglones.filter((r) => r.cantidad > 0));
 }
 
 /** La cantidad válida más cercana por arriba: desde el mínimo y de a múltiplo. */

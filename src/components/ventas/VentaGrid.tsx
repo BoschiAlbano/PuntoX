@@ -44,7 +44,7 @@ interface VentaGridProps {
   onChangeListaPrecios: (ids: number[], listaPrecioId: number) => void;
   onRemoveItems: (ids: number[]) => void;
   onApplyDiscount: (ids: number[], porcentaje: number) => void;
-  /** Modo pedido: cantidad pedida por artículo; sin esto la grilla es la de siempre. */
+  /** Modo pedido: cantidad pedida por `Id` de renglón; sin esto la grilla es la de siempre. */
   cantidadesPedidas?: Record<number, number>;
 }
 
@@ -57,7 +57,9 @@ function MarcaPedido({
   cantidadesPedidas?: Record<number, number>;
 }) {
   if (!cantidadesPedidas) return null;
-  const pedida = cantidadesPedidas[Number(item.ArticuloId ?? item.Id)];
+  const pedida =
+    cantidadesPedidas[item.Id] ??
+    cantidadesPedidas[Number(item.ArticuloId ?? item.Id)];
   if (pedida === undefined) {
     return (
       <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
@@ -68,6 +70,19 @@ function MarcaPedido({
   return (
     <span className="text-[10px] font-semibold text-slate-400 whitespace-nowrap">
       pedido: {pedida.toLocaleString("es-AR")}
+    </span>
+  );
+}
+
+/** El renglón sigue con el precio de la promoción del pedido (SPEC-PROV-013 D8). */
+function MarcaPromoPedido({ item }: { item: any }) {
+  if (!item.promocionPedido || item.precio !== item.precioPedido) return null;
+  return (
+    <span
+      className="self-start inline-flex items-center rounded bg-pink-100 px-1.5 py-0.5 text-[9px] font-bold text-pink-700"
+      title={item.promocionPedido}
+    >
+      Precio del pedido (promo)
     </span>
   );
 }
@@ -405,6 +420,7 @@ export default function VentaGrid({
                           </span>
                         ) : null}
                       </span>
+                      <MarcaPromoPedido item={item} />
                     </div>
                     <button
                       onClick={(e) => {
@@ -545,6 +561,7 @@ export default function VentaGrid({
                               {item.CodigoBarra}
                             </span>
                           )}
+                          <MarcaPromoPedido item={item} />
                         </div>
                       </div>
                     </TableCell>
@@ -612,30 +629,32 @@ export default function VentaGrid({
                           </span>
                         </div>
 
-                        <Button
-                          isIconOnly
-                          size="sm"
-                          variant="flat"
-                          className={`w-7 h-7 min-w-7 rounded-md transition-all ${
-                            item.precioOverride == null
-                              ? "bg-[#0066ff] text-white hover:bg-[#0050cb]"
-                              : "bg-slate-100 text-slate-400 hover:bg-slate-200"
-                          }`}
-                          title={
-                            item.precioOverride == null
-                              ? "Promo Automática (Click para fijar manual)"
-                              : "Descuento Manual (Click para usar promo automática)"
-                          }
-                          onPress={() =>
-                            onTogglePromo(item.Id, item.precioOverride != null)
-                          }
-                        >
-                          {item.precioOverride == null ? (
-                            <Tag size={13} />
-                          ) : (
-                            <PenLine size={13} />
-                          )}
-                        </Button>
+                        {item.precioPedido == null && (
+                          <Button
+                            isIconOnly
+                            size="sm"
+                            variant="flat"
+                            className={`w-7 h-7 min-w-7 rounded-md transition-all ${
+                              item.precioOverride == null
+                                ? "bg-[#0066ff] text-white hover:bg-[#0050cb]"
+                                : "bg-slate-100 text-slate-400 hover:bg-slate-200"
+                            }`}
+                            title={
+                              item.precioOverride == null
+                                ? "Promo Automática (Click para fijar manual)"
+                                : "Descuento Manual (Click para usar promo automática)"
+                            }
+                            onPress={() =>
+                              onTogglePromo(item.Id, item.precioOverride != null)
+                            }
+                          >
+                            {item.precioOverride == null ? (
+                              <Tag size={13} />
+                            ) : (
+                              <PenLine size={13} />
+                            )}
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
 

@@ -11,7 +11,10 @@ import { GET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
 import { vistaAudienciaSchema } from "@/lib/validations/comunicados.schema";
 
-/** `{ tiendas, clientes }`: solo cantidades, nunca qué tiendas son. */
+/**
+ * `{ tiendas, clientes }`: solo cantidades, nunca qué tiendas son. Al aviso de una promoción le
+ * corresponde `clientes`: es el mismo filtro que aplica el envío (SPEC-PROV-013 D11).
+ */
 export async function POST(req: NextRequest) {
   try {
     const { tenantId } = await getAuthContext({

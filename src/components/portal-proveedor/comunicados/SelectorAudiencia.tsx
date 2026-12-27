@@ -21,7 +21,11 @@ const DESCRIPCION: Record<AudienciaManual, string> = {
   LISTA_PRECIO: "Solo clientes",
 };
 
-const OPCIONES = Object.keys(DESCRIPCION) as AudienciaManual[];
+const OPCIONES: OpcionAudiencia[] = (Object.keys(DESCRIPCION) as AudienciaManual[]).map((audiencia) => ({
+  audiencia,
+  titulo: TEXTO_AUDIENCIA[audiencia],
+  descripcion: DESCRIPCION[audiencia],
+}));
 
 interface Props {
   audiencia: AudienciaManual;
@@ -29,6 +33,16 @@ interface Props {
   onAudiencia: (a: AudienciaManual) => void;
   onRefs: (a: AudienciaConRefs, refs: Ref[]) => void;
   isDisabled?: boolean;
+  /** Pregunta que encabeza las opciones. */
+  etiqueta?: string;
+  /** Qué audiencias se ofrecen y cómo se explican. Por defecto, las de un comunicado. */
+  opciones?: OpcionAudiencia[];
+}
+
+export interface OpcionAudiencia {
+  audiencia: AudienciaManual;
+  titulo: string;
+  descripcion: string;
 }
 
 async function buscarLocalidades(q: string): Promise<LocalidadOpcion[]> {
@@ -123,22 +137,30 @@ function Casillas({
   );
 }
 
-export function SelectorAudiencia({ audiencia, refs, onAudiencia, onRefs, isDisabled }: Props) {
+export function SelectorAudiencia({
+  audiencia,
+  refs,
+  onAudiencia,
+  onRefs,
+  isDisabled,
+  etiqueta = "¿A quién le llega?",
+  opciones = OPCIONES,
+}: Props) {
   const zonas = useZonasActivas(audiencia === "ZONAS");
   const listas = useListasDePrecios(audiencia === "LISTA_PRECIO");
 
   return (
     <div className="flex flex-col gap-3">
       <RadioGroup
-        label="¿A quién le llega?"
+        label={etiqueta}
         value={audiencia}
         onValueChange={(v) => onAudiencia(v as AudienciaManual)}
         isDisabled={isDisabled}
         classNames={{ label: "text-sm font-semibold text-slate-700", wrapper: "grid grid-cols-1 sm:grid-cols-2" }}
       >
-        {OPCIONES.map((a) => (
-          <Radio key={a} value={a} description={DESCRIPCION[a]}>
-            {TEXTO_AUDIENCIA[a]}
+        {opciones.map((o) => (
+          <Radio key={o.audiencia} value={o.audiencia} description={o.descripcion}>
+            {o.titulo}
           </Radio>
         ))}
       </RadioGroup>

@@ -65,6 +65,59 @@ describe("DetallePedido", () => {
     expect(screen.getByText(/hay artículos sin reserva/i)).toBeInTheDocument();
   });
 
+  describe("promociones (SPEC-PROV-013, D7)", () => {
+    const [coca, sprite] = pedidoDetalle(5).renglones;
+    const renglones = [
+      {
+        ...coca,
+        cantidad: 10,
+        cantidadFacturada: 10,
+        precioUnitario: 8000,
+        subtotal: 80000,
+        precioLista: 10000,
+        promocion: { nombre: "Semana de la galletita" },
+        porcentaje: 20,
+      },
+      {
+        ...coca,
+        id: 3,
+        cantidad: 2,
+        cantidadFacturada: 2,
+        precioUnitario: 9000,
+        subtotal: 18000,
+        precioLista: 10000,
+        promocion: null,
+        porcentaje: 10,
+      },
+      { ...sprite, cantidadFacturada: 2, precioLista: null, promocion: null, porcentaje: null },
+    ];
+
+    it.each(["PENDIENTE", "FACTURADO"] as const)(
+      "en un pedido %s muestra la promoción y el precio de lista de cada renglón",
+      async (estado) => {
+        const consola = vi.spyOn(console, "error");
+        simularApi(rutaDetalle(pedidoDetalle(5, { estado, renglones })));
+        renderConQuery(<DetallePedido id={5} />);
+
+        // El mismo artículo en dos renglones, cada uno con lo suyo
+        const filas = (await screen.findAllByText("Coca-Cola 500 ml")).map((e) => e.closest("tr")!);
+        expect(filas).toHaveLength(2);
+        expect(filas[0]).toHaveTextContent("Promo: Semana de la galletita (-20 %)");
+        expect(within(filas[0]).getByText("$10.000").tagName).toBe("DEL");
+        expect(within(filas[0]).getByText("$8.000")).toBeInTheDocument();
+        expect(filas[1]).toHaveTextContent("Por cantidad (-10 %)");
+        expect(consola.mock.calls.some(([m]) => String(m).includes("same key"))).toBe(false);
+        consola.mockRestore();
+
+        // Un renglón sin esos datos se ve como antes
+        const vieja = screen.getByText("Sprite 500 ml").closest("tr")!;
+        expect(vieja.querySelector("del")).toBeNull();
+        expect(vieja).not.toHaveTextContent(/promo|por cantidad|precio de lista/i);
+        expect(vieja).toHaveTextContent("$13.000");
+      },
+    );
+  });
+
   it("un pedido en revisión no tiene nada reservado y lo explica", async () => {
     simularApi(
       rutaDetalle(

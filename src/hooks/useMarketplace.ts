@@ -338,6 +338,19 @@ export function useCondicionesIva(habilitado = true) {
 
 export type TipoStockCatalogo = "DISPONIBLE" | "POCAS" | "SIN_STOCK";
 
+/** Promoción que baja el precio de un artículo (SPEC-PROV-013, D12). */
+export interface PromocionItemDto {
+  nombre: string;
+  /** Precio final de la unidad de venta, con IVA. */
+  precio: number;
+  /** `null` con precio especial. */
+  porcentaje: number | null;
+  /** Último día, incluido: "AAAA-MM-DD". */
+  fechaHasta: string;
+  /** `null` = sin máximo por pedido. */
+  maximoPorPedido: number | null;
+}
+
 /** Un artículo publicado por un proveedor, como lo ve la tienda (`ItemCatalogo` de la API). */
 export interface ItemCatalogoDto {
   publicacionId: number;
@@ -354,11 +367,15 @@ export interface ItemCatalogoDto {
   unidadVenta: { nombre: string; unidades: number };
   cantidadMinima: number;
   multiploVenta: number;
-  /** Precio de la unidad de venta (la caja), con IVA. */
+  /** Precio de lista de la unidad de venta (la caja), con IVA. */
   precio: number;
   precioPorUnidad: number;
   /** Solo si la tienda es Responsable Inscripta. */
   precioSinIva: number | null;
+  /** `null` si ninguna promoción baja el precio. */
+  promocion: PromocionItemDto | null;
+  /** Promociones por cantidad, de menor a mayor. */
+  promoCantidad: { cantidad: number; porcentaje: number }[];
   stock: { tipo: TipoStockCatalogo; cantidad?: number; texto: string };
 }
 
@@ -411,6 +428,49 @@ export function useCatalogo(consulta: ConsultaCatalogo) {
         credentials: "include",
       });
       return leer<RespuestaCatalogo>(res, "No se pudo cargar el catálogo");
+    },
+  });
+}
+
+/** Una promoción vigente de un proveedor de la tienda (SPEC-PROV-013, D12). */
+export interface PromocionTiendaDto {
+  id: number;
+  proveedor: { id: number; nombre: string };
+  nombre: string;
+  tipo: "PORCENTAJE" | "PRECIO_ESPECIAL";
+  porcentaje: number | null;
+  /** Último día, incluido: "AAAA-MM-DD". */
+  fechaHasta: string;
+  cantidadArticulos: number;
+  /** Hasta 4 de muestra. */
+  articulos: {
+    publicacionId: number;
+    articuloId: number;
+    descripcion: string;
+    foto: string | null;
+    unidadVenta: { nombre: string; unidades: number };
+    /** De lista, con IVA. */
+    precio: number;
+    precioPromocion: number;
+  }[];
+}
+
+export interface RespuestaPromocionesTienda {
+  data: PromocionTiendaDto[];
+  pagination: { total: number; page: number; limit: number; totalPages: number };
+}
+
+/** Promociones de los proveedores de la tienda. Con la clave del catálogo, un cambio de vínculo la refresca. */
+export function usePromocionesTienda({ page, limit }: { page: number; limit: number }) {
+  return useQuery<RespuestaPromocionesTienda, ErrorApi>({
+    queryKey: [...CATALOGO_QUERY_KEY, "promociones", page, limit],
+    placeholderData: keepPreviousData,
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch(`/api/marketplace/promociones?page=${page}&limit=${limit}`, {
+        credentials: "include",
+      });
+      return leer<RespuestaPromocionesTienda>(res, "No se pudieron cargar las promociones");
     },
   });
 }
@@ -475,6 +535,17 @@ export const PEDIDOS_TIENDA_QUERY_KEY = ["marketplace", "pedidos"] as const;
 /** Cuánto se espera sin cambios para pedir la validación del carrito (D3). */
 export const DEBOUNCE_CARRITO_MS = 400;
 
+/** Parte de un renglón con un mismo precio (`TramoValidado` de la API, SPEC-PROV-013). */
+export interface TramoCarritoDto {
+  cantidad: number;
+  precioUnitario: number;
+  subtotal: number;
+  /** Nombre de la promoción; `null` a precio de lista o con la promoción por cantidad. */
+  promocion: string | null;
+  /** `null` a precio de lista o con precio especial; sin `promocion`, es la promoción por cantidad. */
+  porcentaje: number | null;
+}
+
 /** Renglón del carrito validado por el servidor (`RenglonValidado` de la API). */
 export interface RenglonCarritoValidadoDto {
   articuloId: number;
@@ -484,7 +555,16 @@ export interface RenglonCarritoValidadoDto {
   unidadVenta: { nombre: string; unidades: number } | null;
   cantidadMinima: number;
   multiploVenta: number;
+  /** El del primer tramo. */
   precioUnitario: number | null;
+  /** SPEC-PROV-013: precio de la lista de la tienda (el tachado). */
+  precioLista?: number | null;
+  /** SPEC-PROV-013: dos si lo pedido pasa el tope de la promoción. */
+  tramos?: TramoCarritoDto[];
+  /** SPEC-PROV-013: `hasta` es "AAAA-MM-DD". */
+  promocion?: { nombre: string; hasta: string; topePorPedido: number | null } | null;
+  /** SPEC-PROV-013: lo que ahorra en este renglón frente a la lista. */
+  ahorro?: number;
   subtotal: number;
   /** Solo si la publicación muestra el stock exacto (D23). */
   disponible: number | null;
@@ -520,6 +600,8 @@ export interface CarritoValidadoDto {
   renglones: RenglonCarritoValidadoDto[];
   /** Con IVA y sin percepciones (D5, D22). */
   total: number;
+  /** SPEC-PROV-013: lo que ahorra frente a la lista. */
+  ahorroTotal?: number;
   percepcionEstimada: null;
   montoMinimo: number;
   faltante: number;
@@ -596,7 +678,11 @@ export function useValidarCarrito(
     },
   });
 
-  return { ...consulta, validando: clave !== claveEstable || consulta.isFetching };
+  return {
+    ...consulta,
+    // Sin conexión la consulta queda en pausa (`isFetching` falso) con los datos del carrito anterior
+    validando: clave !== claveEstable || consulta.isFetching || consulta.isPlaceholderData,
+  };
 }
 
 /** Lo que manda la tienda al enviar el pedido (el servidor calcula todo lo demás, R2). */
@@ -607,6 +693,8 @@ export interface EnvioPedido {
   sucursalEntregaId: number;
   notas?: string;
   formaEntrega?: FormaEntregaDto;
+  /** Total que muestra el carrito: si el del servidor es mayor, responde 409 (SPEC-PROV-013, D7). */
+  totalVisto?: number;
 }
 
 /** Pedido recién creado (`PedidoCreado` de la API). */
@@ -678,6 +766,7 @@ export interface PedidoTiendaDto {
   estadoDiferencia?: EstadoDiferenciaDto | null;
 }
 
+/** Un artículo que pasó el tope de su promoción viene en dos renglones: la clave es `id`. */
 export interface RenglonPedidoTiendaDto {
   id: number;
   articuloId: number;
@@ -688,6 +777,10 @@ export interface RenglonPedidoTiendaDto {
   reservada: number;
   aReponer: number;
   precioUnitario: number;
+  /** SPEC-PROV-013: `null` en los pedidos anteriores a las promociones. */
+  precioLista?: number | null;
+  promocion?: { nombre: string } | null;
+  porcentaje?: number | null;
   subtotal: number;
   /** Lo que salió en la factura (0 si se quitó; solo cuenta con el pedido facturado). */
   cantidadFacturada: number;

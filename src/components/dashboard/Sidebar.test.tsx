@@ -92,7 +92,8 @@ vi.mock("@/store/useUserStore", () => ({
                 ? estado.permisos.includes("entregas:page")
                 : ruta.startsWith("/portal-proveedor/reparto")
                   ? estado.permisos.includes("reparto:page")
-                  : ruta.startsWith("/portal-proveedor/comunicados")
+                  : ruta.startsWith("/portal-proveedor/comunicados") ||
+                      ruta.startsWith("/portal-proveedor/promociones")
                   ? estado.permisos.includes("comunicados:page")
                   : ruta.startsWith("/compras/marketplace")
                     ? estado.permisos.includes("marketplace:page")
@@ -629,6 +630,8 @@ describe("Sidebar", () => {
           "href",
           "/portal-proveedor/comunicados",
         );
+        // Una sola: la de la tienda no aparece
+        expect(link("Promociones")).toHaveAttribute("href", "/portal-proveedor/promociones");
         expect(link("Novedades")).toBeNull();
         expect(link("Proveedores que sigo")).toBeNull();
       }, 20_000);
@@ -642,6 +645,7 @@ describe("Sidebar", () => {
           "/compras/marketplace/novedades",
         );
         expect(link("Proveedores que sigo")).toHaveAttribute("href", "/compras/marketplace/seguidos");
+        expect(link("Promociones")).toHaveAttribute("href", "/compras/marketplace/promociones");
         expect(link("Comunicados")).toBeNull();
       }, 20_000);
 
@@ -653,12 +657,14 @@ describe("Sidebar", () => {
         fireEvent.click(seccionProveedor()!);
         expect(await screen.findByRole("link", { name: "Reparto" })).toBeInTheDocument();
         expect(link("Comunicados")).toBeNull();
+        expect(link("Promociones")).toBeNull();
         unmount();
 
         estado.permisos = ["comunicados:page"];
         render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
         fireEvent.click(seccionProveedor()!);
         expect(await screen.findByRole("link", { name: "Comunicados" })).toBeInTheDocument();
+        expect(link("Promociones")).toBeInTheDocument();
         expect(link("Reparto")).toBeNull();
       }, 20_000);
     });
@@ -727,6 +733,7 @@ describe("Sidebar", () => {
       ["/compras/marketplace/pedidos/5/recepcion", "Mis pedidos"],
       ["/compras/marketplace/asociaciones", "Mis pedidos"],
       ["/compras/marketplace/novedades", "Novedades"],
+      ["/compras/marketplace/promociones", "Promociones"],
       ["/compras/marketplace/seguidos", "Proveedores que sigo"],
     ])("%s marca solo %s", async (pathname, etiqueta) => {
       ruta.actual = pathname;

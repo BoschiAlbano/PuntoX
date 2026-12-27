@@ -17,6 +17,9 @@
  * de la transacción, con `fechaParaPedido()` (al enviar y al cargar un interno) y se corren con
  * `correrFechaSiHaceFalta()` (al cambiar la forma de entrega y al aceptar).
  *
+ * Las promociones (SPEC-PROV-013) se calculan con el resto del pedido; el tope total se descuenta al
+ * final de la transacción y vuelve al cancelar o rechazar (`topePromocion.ts`).
+ *
  * No se re-exporta desde `index.ts`: depende de la base y de las notificaciones; lo
  * importan directo las rutas.
  */
@@ -29,7 +32,7 @@ import type {
   PrismaClient,
 } from "../../../prisma/generated/prisma";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
-import { createError } from "@/lib/errors/types";
+import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import { correrFechaSiHaceFalta, fechaParaPedido } from "@/lib/reparto/contexto";
 import { redondearCantidad } from "@/lib/stock/cantidad";
@@ -41,6 +44,7 @@ import {
   reservarHasta,
 } from "@/lib/stock/disponible";
 import {
+  CODIGO_MONTO_MINIMO,
   contextoInterno,
   contextoTienda,
   evaluarPedido,
@@ -48,11 +52,14 @@ import {
   nombreDelProveedor,
   textoStockInsuficiente,
   totalDeRenglones,
+  tramosParaMostrar,
   type ContextoPedido,
   type DbCarrito,
   type ErrorPedido,
+  type Evaluacion,
   type RenglonArmado,
   type RenglonEntrada,
+  type TramoValidado,
 } from "./carrito";
 import {
   buscarTransicion,
@@ -62,6 +69,7 @@ import {
   transicionarPedido,
 } from "./estado";
 import { formatearNumeroPedido, formatearPesos, tomarNumeroPedido } from "./numero";
+import { descontarTope, devolverTope, type UsoDePromocion } from "./topePromocion";
 import { calcularReservaVenceEn, liberarReservas } from "./vencimiento";
 
 /** Cliente de Prisma que abre transacciones y lee lo que usa el armado del pedido. */
@@ -109,6 +117,7 @@ export interface RenglonCreado {
   reservada: number;
   /** Lo que quedó sin reserva, "a reponer" (nunca para artículos que no descuentan stock). */
   aReponer: number;
+  /** El del primer tramo, si hay una promoción con tope. */
   precioUnitario: number;
   subtotal: number;
 }
@@ -144,7 +153,12 @@ export interface ValidacionInterna {
     articuloId: number;
     descripcion: string;
     cantidad: number;
+    /** El del primer tramo si hay rebaja; si no, el de lista. */
     precioUnitario: number | null;
+    /** SPEC-PROV-013: precio de lista, tramos de precio y lo que ahorra el cliente. */
+    precioLista: number | null;
+    tramos: TramoValidado[];
+    ahorro: number;
     subtotal: number;
     disponible: number | null;
     aReponer: number;
@@ -246,34 +260,80 @@ function renglonesCreados(
   });
 }
 
-/** D11: los renglones del pedido con la foto del artículo y el precio del momento. */
+/**
+ * D11: los renglones del pedido con la foto del artículo y el precio del momento. Un artículo que
+ * pasa el tope de su promoción se guarda en dos (SPEC-PROV-013, PD5): lo reservado se reparte
+ * empezando por el de promoción.
+ */
 function detallesDelPedido(
   armados: readonly RenglonArmado[],
   reservados: ReadonlyMap<number, number>,
 ): Prisma.DetallePedidoB2BUncheckedCreateWithoutPedidoInput[] {
-  return armados.map((r) => ({
-    ArticuloId: BigInt(r.articuloId),
-    CodigoSnapshot: r.articulo?.codigo ?? 0,
-    DescripcionSnapshot: r.descripcion.slice(0, 250),
-    CodigoBarraSnapshot: (r.articulo?.codigoBarra ?? "").slice(0, 100),
-    CodigoBarraGeneradoSnapshot: r.articulo?.codigoBarraGenerado ?? false,
-    NombreUnidadVentaSnapshot: r.unidad.nombre.slice(0, 30),
-    UnidadesPorBultoSnapshot: r.unidad.unidades,
-    CantidadPedida: r.cantidad,
-    CantidadReservada: reservados.get(r.articuloId) ?? 0,
-    PrecioUnitario: r.precioUnitario ?? 0,
-    Subtotal: r.subtotal,
-  }));
+  return armados.flatMap((r) => {
+    let porRepartir = reservados.get(r.articuloId) ?? 0;
+    return r.tramos.map((tramo) => {
+      const reservada = Math.min(porRepartir, tramo.cantidad);
+      porRepartir = redondearCantidad(porRepartir - reservada);
+      return {
+        ArticuloId: BigInt(r.articuloId),
+        CodigoSnapshot: r.articulo?.codigo ?? 0,
+        DescripcionSnapshot: r.descripcion.slice(0, 250),
+        CodigoBarraSnapshot: (r.articulo?.codigoBarra ?? "").slice(0, 100),
+        CodigoBarraGeneradoSnapshot: r.articulo?.codigoBarraGenerado ?? false,
+        NombreUnidadVentaSnapshot: r.unidad.nombre.slice(0, 30),
+        UnidadesPorBultoSnapshot: r.unidad.unidades,
+        CantidadPedida: tramo.cantidad,
+        CantidadReservada: reservada,
+        PrecioListaSnapshot: r.precioLista,
+        PrecioUnitario: tramo.precioUnitario,
+        Subtotal: tramo.subtotal,
+        PromocionId: tramo.promocionId === null ? null : BigInt(tramo.promocionId),
+        PromocionCantidadId:
+          tramo.promocionCantidadId === null ? null : BigInt(tramo.promocionCantidadId),
+        PorcentajeDescuento: tramo.porcentaje,
+      };
+    });
+  });
 }
 
-/** Texto de "N de X, M de Y" con lo que quedó sin reserva. */
+/** Unidades que el pedido lleva con cada promoción del proveedor. */
+function usosDePromocion(armados: readonly RenglonArmado[]): UsoDePromocion[] {
+  return armados.flatMap((r) =>
+    r.tramos.flatMap((t) =>
+      t.promocionId === null
+        ? []
+        : [{ promocionId: t.promocionId, cantidad: t.cantidad, nombre: t.promocion?.nombre }],
+    ),
+  );
+}
+
+/**
+ * PQ1: si el total subió desde el que mostraba el carrito, 409 `PRECIOS_CAMBIARON`. Va antes que el
+ * monto mínimo y después de los demás errores, que se informan como siempre.
+ */
+function controlarTotalVisto(evaluacion: Evaluacion, totalVisto: number | undefined): void {
+  if (totalVisto === undefined) return;
+  if (evaluacion.errores.some((e) => e.codigo !== CODIGO_MONTO_MINIMO)) return;
+  if (Math.round(evaluacion.total * 100) <= Math.round(totalVisto * 100)) return;
+  throw new AppErrorClass(
+    ErrorCode.PRECIOS_CAMBIARON,
+    `Cambiaron los precios o se agotó una promoción: el total ahora es ${formatearPesos(evaluacion.total)}. Revisá el carrito y volvé a enviarlo`,
+    409,
+    { totalVisto, total: evaluacion.total },
+  );
+}
+
+/** Texto de "N de X, M de Y" con lo que quedó sin reserva, sumado por artículo. */
 function textoSinReserva(
-  renglones: ReadonlyArray<{ descripcion: string; aReponer: number }>,
+  renglones: ReadonlyArray<{ articuloId: number; descripcion: string; aReponer: number }>,
 ): string {
-  return renglones
-    .filter((r) => r.aReponer > 0)
-    .map((r) => `${r.aReponer} de ${r.descripcion}`)
-    .join(", ");
+  const porArticulo = new Map<number, { descripcion: string; aReponer: number }>();
+  for (const { articuloId, descripcion, aReponer } of renglones) {
+    if (aReponer <= 0) continue;
+    const previo = porArticulo.get(articuloId)?.aReponer ?? 0;
+    porArticulo.set(articuloId, { descripcion, aReponer: redondearCantidad(previo + aReponer) });
+  }
+  return [...porArticulo.values()].map((r) => `${r.aReponer} de ${r.descripcion}`).join(", ");
 }
 
 // ---------------------------------------------------------------------------
@@ -291,6 +351,8 @@ export interface EnviarPedidoParams {
   sucursalEntregaId: number | bigint;
   notas?: string | null;
   formaEntrega?: FormaEntregaPedido;
+  /** Total que mostraba el carrito, solo para comparar (SPEC-PROV-013, PQ1). */
+  totalVisto?: number;
 }
 
 /**
@@ -303,7 +365,8 @@ export interface EnviarPedidoParams {
  * proveedor después del commit.
  *
  * Errores: 404 sin vínculo, 409 si el vínculo no deja pedir, 400 con el primer problema
- * (R11, condición, renglón, `MONTO_MINIMO_NO_ALCANZADO`).
+ * (R11, condición, renglón, `MONTO_MINIMO_NO_ALCANZADO`), 409 `PRECIOS_CAMBIARON` si el total
+ * subió desde `totalVisto` o si una promoción se agotó en el medio.
  */
 export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): Promise<PedidoCreado> {
   const ahora = new Date();
@@ -335,7 +398,9 @@ export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): P
       condicionPago: params.condicionPago,
       formaEntrega,
       modo: "TIENDA",
+      ahora,
     });
+    controlarTotalVisto(evaluacion, params.totalVisto);
     if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
 
     const enRevision = evaluacion.revision.motivo !== null;
@@ -393,6 +458,9 @@ export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): P
         Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
       },
     });
+
+    // R6: al final, así la fila de la promoción queda bloqueada lo menos posible
+    await descontarTope(tx, { proveedorTenantId, usos: usosDePromocion(evaluacion.armados) });
 
     const renglones = renglonesCreados(evaluacion.armados, reservados);
     const creado: PedidoCreado = {
@@ -493,6 +561,7 @@ export async function crearPedidoInterno(
       condicionPago: params.condicionPago,
       formaEntrega,
       modo: "INTERNO",
+      ahora,
     });
     return {
       guardado: false,
@@ -505,6 +574,9 @@ export async function crearPedidoInterno(
           descripcion: r.descripcion,
           cantidad: r.cantidad,
           precioUnitario: r.precioUnitario,
+          precioLista: r.precioLista,
+          tramos: tramosParaMostrar(r.tramos),
+          ahorro: r.ahorro,
           subtotal: r.subtotal,
           disponible: r.disponible,
           aReponer: r.aReponer,
@@ -529,6 +601,7 @@ export async function crearPedidoInterno(
       condicionPago: params.condicionPago,
       formaEntrega,
       modo: "INTERNO",
+      ahora,
     });
     if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
 
@@ -573,6 +646,9 @@ export async function crearPedidoInterno(
         Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
       },
     });
+
+    // R6: al final, así la fila de la promoción queda bloqueada lo menos posible
+    await descontarTope(tx, { proveedorTenantId, usos: usosDePromocion(evaluacion.armados) });
 
     const renglones = renglonesCreados(evaluacion.armados, reservados);
     const creado: PedidoCreado = {
@@ -624,7 +700,8 @@ async function leerPedidoConRenglones(
       TiendaTenantId: true,
       DepositoId: true,
       Detalles: {
-        orderBy: { ArticuloId: "asc" },
+        // Con dos renglones del mismo artículo, primero el de promoción
+        orderBy: [{ ArticuloId: "asc" }, { Id: "asc" }],
         select: {
           Id: true,
           ArticuloId: true,
@@ -798,6 +875,7 @@ export async function rechazarPedido(
       ProveedorTenantId: proveedorTenantId,
     });
     await liberarReservas(tx, pedido);
+    await devolverTope(tx, { proveedorTenantId: pedido.ProveedorTenantId, pedidoId: pedido.Id });
     return {
       resultado: {
         id: Number(pedido.Id),
@@ -846,6 +924,7 @@ export async function cancelarPedido(
       TiendaTenantId: tiendaTenantId,
     });
     await liberarReservas(tx, pedido);
+    await devolverTope(tx, { proveedorTenantId: pedido.ProveedorTenantId, pedidoId: pedido.Id });
     return {
       resultado: {
         id: Number(pedido.Id),

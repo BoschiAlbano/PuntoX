@@ -190,14 +190,16 @@ export function calcularRenglon(renglon: RenglonRecepcionDto, borrador: Borrador
   const faltaMotivo = pideMotivo && borrador.motivo === "";
 
   const unidades = recibido !== null && factor !== null ? unidadesQueEntran(recibido, factor) : 0;
-  const costoNuevo =
-    factor !== null
-      ? costoPorUnidad({
-          subtotalFacturado: renglon.subtotalFacturado,
-          cantidadFacturada: renglon.facturado,
-          factor,
-        })
-      : 0;
+  // Con el factor que vino vale el costo del servidor: recalcularlo podría dar un centavo distinto
+  let costoNuevo = 0;
+  if (factor === renglon.factor) costoNuevo = renglon.costoNuevo;
+  else if (factor !== null) {
+    costoNuevo = costoPorUnidad({
+      subtotalFacturado: renglon.subtotalFacturado,
+      cantidadFacturada: renglon.facturado,
+      factor,
+    });
+  }
   const avisoCosto =
     factor !== null
       ? avisosDeCosto({ costoNuevo, costoActual: articulo?.precioCosto ?? null }).costo
@@ -272,13 +274,16 @@ export function resumirRecepcion(
   calculos: Record<number, CalculoRenglon>,
 ): ResumenRecepcion {
   const lista = renglones.map((r) => calculos[r.detalleId]);
+  // Se cuentan artículos: dos renglones del mismo cuentan una vez (SPEC-PROV-013)
+  const contarArticulos = (cumple: (r: RenglonRecepcionDto, c: CalculoRenglon) => boolean) =>
+    new Set(renglones.filter((r) => cumple(r, calculos[r.detalleId])).map((r) => r.articuloProveedor.id)).size;
   return {
     renglones: renglones.length,
-    sinAsociar: lista.filter((c) => c.sinAsociar).length,
+    sinAsociar: contarArticulos((_, c) => c.sinAsociar),
     unidadesQueEntran: redondearCantidad(lista.reduce((s, c) => s + c.unidades, 0)),
-    suben: lista.filter((c) => c.avisoCosto?.tipo === "SUBE").length,
-    bajan: lista.filter((c) => c.avisoCosto?.tipo === "BAJA").length,
-    preciosDistintos: renglones.filter((r) => r.avisoPrecio !== null).length,
+    suben: contarArticulos((_, c) => c.avisoCosto?.tipo === "SUBE"),
+    bajan: contarArticulos((_, c) => c.avisoCosto?.tipo === "BAJA"),
+    preciosDistintos: contarArticulos((r) => r.avisoPrecio !== null),
   };
 }
 
@@ -380,6 +385,24 @@ export function conArticulo(
   origen: BorradorRenglon["origen"] = "ELEGIDO",
 ): BorradorRenglon {
   return { ...borrador, articulo, origen, porcentajes: {} };
+}
+
+/**
+ * Cambia un renglón y también los demás del mismo artículo del proveedor (SPEC-PROV-013): el
+ * artículo de la tienda, el factor y los porcentajes son uno solo por artículo.
+ */
+export function cambiarArticuloCompleto(
+  renglones: readonly RenglonRecepcionDto[],
+  borradores: Record<number, BorradorRenglon>,
+  detalleId: number,
+  cambio: (borrador: BorradorRenglon) => BorradorRenglon,
+): Record<number, BorradorRenglon> {
+  const articuloId = renglones.find((r) => r.detalleId === detalleId)?.articuloProveedor.id;
+  const nuevos = { ...borradores };
+  for (const r of renglones) {
+    if (r.articuloProveedor.id === articuloId) nuevos[r.detalleId] = cambio(borradores[r.detalleId]);
+  }
+  return nuevos;
 }
 
 export type { AccionRecepcion };

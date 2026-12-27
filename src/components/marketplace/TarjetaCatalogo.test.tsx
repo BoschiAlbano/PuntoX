@@ -148,6 +148,58 @@ describe("TarjetaCatalogo: cantidad y 'Agregar' (SPEC-PROV-005, D3, D4)", () => 
   });
 });
 
+describe("TarjetaCatalogo: promociones (SPEC-PROV-013, D12)", () => {
+  const promocion = {
+    nombre: "Semana de la galletita",
+    precio: 8000,
+    porcentaje: 20,
+    fechaHasta: "2026-12-13",
+    maximoPorPedido: 10,
+  };
+
+  it("lista tachada y precio con promoción, los dos con nombre para el lector de pantalla", () => {
+    render(<TarjetaCatalogo item={item({ precio: 10000, promocion })} />);
+    const tachado = screen.getByText("$10.000");
+    expect(tachado.tagName).toBe("DEL");
+    expect(tachado.parentElement).toHaveTextContent("Precio de lista: $10.000");
+    expect(screen.getByText(/\$8\.000 la caja/)).toHaveTextContent("Precio con promoción: $8.000 la caja");
+    expect(screen.getByTestId("marca-promo")).toHaveTextContent("Promo -20 %");
+    expect(screen.getByTestId("vigencia-promo")).toHaveTextContent("Hasta el 13/12 · Máx. 10 por pedido");
+  });
+
+  it("el precio por unidad y sin IVA son los del precio con promoción", () => {
+    render(
+      <TarjetaCatalogo item={item({ precio: 14400, precioSinIva: 11900.83, alicuotaIva: 21, promocion: { ...promocion, precio: 12100 } })} />,
+    );
+    expect(screen.getByText("($1.008,33 por unidad)")).toBeInTheDocument();
+    expect(screen.getByText("Sin IVA: $10.000")).toBeInTheDocument();
+  });
+
+  it("con precio especial y sin tope: 'Promo' y solo la fecha", () => {
+    render(<TarjetaCatalogo item={item({ promocion: { ...promocion, porcentaje: null, maximoPorPedido: null } })} />);
+    expect(screen.getByTestId("marca-promo").textContent).toBe("Promo");
+    expect(screen.getByTestId("vigencia-promo").textContent).toBe("Hasta el 13/12");
+  });
+
+  it("'Llevando 6: -10 %' por cada promoción por cantidad", () => {
+    render(
+      <TarjetaCatalogo item={item({ promoCantidad: [{ cantidad: 6, porcentaje: 10 }, { cantidad: 12, porcentaje: 12.5 }] })} />,
+    );
+    expect(screen.getAllByTestId("promo-cantidad").map((p) => p.textContent)).toEqual([
+      "Llevando 6: -10 %",
+      "Llevando 12: -12,5 %",
+    ]);
+  });
+
+  it("sin promoción no cambia nada", () => {
+    const { container } = render(<TarjetaCatalogo item={item({ promocion: null, promoCantidad: [] })} />);
+    expect(container.querySelector("del")).toBeNull();
+    expect(screen.queryByTestId("marca-promo")).toBeNull();
+    expect(screen.queryByTestId("vigencia-promo")).toBeNull();
+    expect(screen.getByText("$14.400 la caja")).toBeInTheDocument();
+  });
+});
+
 describe("formatearPrecio", () => {
   it("sin decimales si es entero, con dos si no", () => {
     expect(formatearPrecio(14400)).toBe("$14.400");

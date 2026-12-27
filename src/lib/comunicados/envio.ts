@@ -26,6 +26,8 @@ const MS_AVISOS_AL_ENVIAR = 20_000;
 /**
  * Serializa los cambios de comunicados de un proveedor (cupo, estado y contenido). Editar,
  * programar y cancelar también lo tienen que tomar, así no cambian lo que se está enviando.
+ *
+ * Orden de locks: este, después la fila de la promoción y al final la del comunicado.
  */
 export async function bloquearComunicados(
   tx: Prisma.TransactionClient,
@@ -54,7 +56,11 @@ export async function guardarDestinatarios(
 /**
  * Envía un comunicado y avisa a las tiendas.
  * - Manual: desde `BORRADOR` o `PROGRAMADO`; controla el cupo de hoy (429) y que llegue a alguien (400).
+ * - `soloProgramado`: igual, pero 409 si volvió a borrador (el aviso de una promoción recién pausada).
  * - `desdeTarea`: solo un `PROGRAMADO` para hoy o antes; no controla cupo (R4) y puede llegar a 0 tiendas.
+ *
+ * El aviso de una promoción (el que está enlazado a una `PromocionProveedor`) les llega solo a
+ * clientes, sea cual sea su audiencia y se envíe desde donde se envíe (SPEC-PROV-013 D11).
  *
  * `hasta` corta los avisos (por defecto, 20 segundos). Una falla al avisar no lanza: el
  * comunicado ya salió y quedan pendientes.
@@ -64,6 +70,7 @@ export async function enviarComunicado(p: {
   comunicadoId: bigint;
   ahora?: Date;
   desdeTarea?: boolean;
+  soloProgramado?: boolean;
   hasta?: Date;
 }): Promise<{ alcanzados: number; pendientes: number }> {
   const { proveedorTenantId, comunicadoId, desdeTarea = false } = p;
@@ -81,6 +88,7 @@ export async function enviarComunicado(p: {
         AudienciaRefIds: true,
         Estado: true,
         FechaProgramada: true,
+        Promocion: { select: { Id: true } },
       },
     });
     if (!comunicado) throw createError.notFound("Comunicado no encontrado");
@@ -96,6 +104,9 @@ export async function enviarComunicado(p: {
       if (Estado !== "BORRADOR" && Estado !== "PROGRAMADO") {
         throw createError.conflict("El comunicado ya se envió");
       }
+      if (p.soloProgramado && Estado !== "PROGRAMADO") {
+        throw createError.conflict("El comunicado ya no está programado");
+      }
       const cupo = await cupoDelDia(tx, {
         proveedorTenantId,
         dia: hoy.fecha,
@@ -109,13 +120,14 @@ export async function enviarComunicado(p: {
       }
     }
 
-    const tiendas = await resolverAudiencia(tx, {
+    const alcanzadas = await resolverAudiencia(tx, {
       proveedorTenantId,
       tipo: comunicado.Tipo,
       audiencia: comunicado.Audiencia,
       refIds: comunicado.AudienciaRefIds,
       ahora,
     });
+    const tiendas = comunicado.Promocion ? alcanzadas.filter((t) => t.esCliente) : alcanzadas;
     if (tiendas.length === 0 && !desdeTarea) {
       throw createError.validation("El comunicado no le llega a ninguna tienda. Elegí otra audiencia");
     }

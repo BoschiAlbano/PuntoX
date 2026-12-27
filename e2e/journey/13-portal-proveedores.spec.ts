@@ -131,6 +131,8 @@ const CLAVES_ITEM_CATALOGO = [
   "precio",
   "precioPorUnidad",
   "precioSinIva",
+  "promoCantidad",
+  "promocion",
   "proveedor",
   "publicacionId",
   "rubro",

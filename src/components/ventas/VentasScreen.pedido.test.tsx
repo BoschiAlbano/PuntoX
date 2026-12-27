@@ -327,6 +327,37 @@ describe("VentasScreen en modo pedido", () => {
     expect(useVentaStore.getState().items).toHaveLength(0);
   });
 
+  it("dos renglones del mismo artículo: cada uno con su cantidad y su precio, y el id real a la API (SPEC-PROV-013)", async () => {
+    const datos = datosPedido({ pedido: { total: 10_000 } });
+    const [coca] = datos.renglones;
+    stubFetch({
+      datos: {
+        ...datos,
+        renglones: [
+          { ...coca, cantidadPedida: 3, cantidadReservada: 3, precioUnitario: 800, subtotal: 2400, promocion: { nombre: "Verano" } },
+          { ...coca, cantidadPedida: 2, cantidadReservada: 2, precioUnitario: 1000, subtotal: 2000 },
+        ],
+      },
+    });
+    montar();
+    await waitFor(() => expect(useVentaStore.getState().pagos).toHaveLength(1));
+
+    // Bajar el de la promoción no toca el otro
+    fireEvent.click(screen.getAllByLabelText("Reducir cantidad")[0]);
+    await waitFor(() => expect(useVentaStore.getState().items.map((i) => i.cantidad)).toEqual([2, 2]));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Confirmar venta/i })).toBeEnabled());
+    act(() => useVentaStore.getState().setPagos([{ tipoPago: 4, monto: 3600 }]));
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar venta/i }));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+
+    const venta = llamadas.find((l) => l.url === "/api/comprobantes");
+    expect(JSON.parse(String(venta?.init?.body)).detalles).toMatchObject([
+      { articuloId: 11, cantidad: 2, precio: 800, subtotal: 1600 },
+      { articuloId: 11, cantidad: 2, precio: 1000, subtotal: 2000 },
+    ]);
+  });
+
   it("si vino de la caja vuelve a Caja › Cobros", async () => {
     montar({ pedidoId: 7, desde: "caja" });
     await waitFor(() => expect(useVentaStore.getState().pagos).toHaveLength(1));

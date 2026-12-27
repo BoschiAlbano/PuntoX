@@ -5,20 +5,25 @@
  * acceso al directorio con hasta 8 proveedores que reparten en la zona, y el catálogo de sus
  * proveedores (`Catalogo`) con el acceso a "Mis proveedores". Cada acceso va junto a lo que abre.
  * Sin localidad o sin resultados, las tarjetas de la zona no se muestran.
+ * SPEC-PROV-013 (D12): hasta 8 promociones de sus proveedores; si no hay, la sección no se muestra.
  */
 import Link from "next/link";
 import { Button } from "@heroui/react";
-import { Compass, Search, Store } from "lucide-react";
+import { BadgePercent, Compass, Search, Store } from "lucide-react";
+import { usePromocionesTienda } from "@/hooks/useMarketplace";
 import Catalogo from "./Catalogo";
 import { TarjetaProveedorDirectorio } from "./ExplorarProveedores";
+import { TarjetaPromocion } from "./TarjetaPromocion";
 import { useExplorarProveedores } from "./useExplorarProveedores";
 
 const MAX_EN_ZONA = 8;
+const MAX_PROMOCIONES = 8;
 
 export default function InicioMarketplace() {
   const enZona = useExplorarProveedores({ soloMiZona: true, page: 1, limit: MAX_EN_ZONA });
   const proveedores =
     enZona.data && enZona.data.zonaDisponible !== false ? enZona.data.data.slice(0, MAX_EN_ZONA) : [];
+  const promociones = usePromocionesTienda({ page: 1, limit: MAX_PROMOCIONES }).data?.data ?? [];
 
   return (
     <div className="flex w-full flex-1 flex-col gap-6">
@@ -66,6 +71,30 @@ export default function InicioMarketplace() {
           </div>
         )}
       </section>
+
+      {promociones.length > 0 && (
+        <section aria-labelledby="inicio-promociones" className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="inicio-promociones" className="text-sm font-extrabold text-slate-800">
+              Promociones
+            </h2>
+            <Button
+              as={Link}
+              href="/compras/marketplace/promociones"
+              size="sm"
+              variant="light"
+              startContent={<BadgePercent size={14} aria-hidden />}
+            >
+              Ver todas las promociones
+            </Button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {promociones.map((p) => (
+              <TarjetaPromocion key={p.id} promocion={p} maxArticulos={2} />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="inicio-catalogo" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

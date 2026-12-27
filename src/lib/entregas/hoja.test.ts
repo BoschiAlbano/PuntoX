@@ -547,3 +547,18 @@ describe("datosHojaDeCarga: cantidades con 3 decimales (SPEC-STOCK-002, A10)", (
     expect(paradas.map((p) => p.bultos)).toEqual([0.36, 9.29]);
   });
 });
+
+describe("datosHojaDeCarga: dos renglones del mismo artículo (SPEC-PROV-013)", () => {
+  it("el total del artículo suma los dos y la parada muestra cada uno", async () => {
+    const { db } = armarDb([
+      parada({ id: 1, orden: 1, pedidoId: 1, clienteId: 11, renglones: [renglon(COCA, 10), renglon(COCA, 2)] }),
+    ]);
+
+    const { totalPorArticulo, paradas } = await datosHojaDeCarga(db, { tenantId: TENANT, repartoId: 500 });
+
+    expect(totalPorArticulo).toHaveLength(1);
+    expect(totalPorArticulo[0]).toMatchObject({ articuloId: 1, cantidad: 12 });
+    expect(paradas[0].bultos).toBe(12);
+    expect(paradas[0].renglones.map((r) => r.cantidadFacturada)).toEqual([10, 2]);
+  });
+});

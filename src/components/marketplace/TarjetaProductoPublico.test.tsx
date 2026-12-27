@@ -18,6 +18,7 @@ const item = (extra: Partial<ItemGeneralNoClienteDto> = {}): ItemGeneralNoClient
   rubro: "Almacén",
   categoria: { id: 2, nombre: "Almacén" },
   unidadVenta: { nombre: "Caja", unidades: 10 },
+  enPromocion: false,
   stock: { tipo: "DISPONIBLE", texto: "Disponible" },
   ...extra,
 });
@@ -44,6 +45,28 @@ describe("TarjetaProductoPublico", () => {
     expect(bloque).toHaveTextContent("Precio de referencia");
     expect(bloque).toHaveTextContent("14.400");
     expect(screen.queryByText("Precio no disponible")).not.toBeInTheDocument();
+  });
+
+  it("en promoción con precio de referencia: los dos precios, cada uno con su nombre (SPEC-PROV-013)", () => {
+    render(<TarjetaProductoPublico item={item({ precioReferencia: 10000, enPromocion: true, precioPromocion: 8000 })} />);
+    expect(screen.getByTestId("marca-promo")).toHaveTextContent("En promoción");
+    expect(screen.getByTestId("precio-referencia")).toHaveTextContent(
+      "Precio de lista: $10.000Precio con promoción: $8.000",
+    );
+    expect(screen.getByText("$10.000").tagName).toBe("DEL");
+  });
+
+  it("en promoción con precios ocultos: solo la marca, sin importes", () => {
+    render(<TarjetaProductoPublico item={item({ motivoSinReferencia: "OCULTOS", enPromocion: true })} />);
+    expect(screen.getByTestId("marca-promo")).toHaveTextContent("En promoción");
+    expect(screen.getByText("Pedí ser cliente para ver precios")).toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).toBeNull();
+  });
+
+  it("sin promoción no hay marca ni tachado", () => {
+    const { container } = render(<TarjetaProductoPublico item={item({ precioReferencia: 10000 })} />);
+    expect(screen.queryByTestId("marca-promo")).toBeNull();
+    expect(container.querySelector("del")).toBeNull();
   });
 
   it("muestra Disponible o Sin stock, sin cantidades", () => {

@@ -576,9 +576,11 @@ export async function resolverPendiente(params: ResolverPendienteParams): Promis
         );
       }
 
+      // Otra NC del pedido pudo acreditar una parte mientras este pendiente esperaba
+      const restantes = await itemsRestantes(tx, origen);
       const items = datos.anulacion
-        ? await itemsRestantes(tx, origen)
-        : itemsDeAcreditacion(filasDe(datos.renglones), origen);
+        ? restantes
+        : itemsDeAcreditacion(filasDe(datos.renglones), origen, restantes);
       if (items.length === 0) {
         throw createError.conflict("El comprobante ya está acreditado por completo: no queda nada por acreditar");
       }

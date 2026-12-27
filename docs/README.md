@@ -16,7 +16,7 @@ Punto de entrada a toda la documentación. Si es la primera vez: leer **Estado a
 | 🏗️ [ARCHITECTURE.md](ARCHITECTURE.md) | Capas, flujo de una petición, multi-tenancy, multi-sucursal, datos y servicios externos |
 | 🔌 [API.md](API.md) | Las 99 rutas / 168 operaciones de la API con su permiso |
 | 🔒 [SECURITY.md](SECURITY.md) | Controles de seguridad vigentes, reglas al programar e incidente del 26/11/2026 |
-| 🧪 [TESTING.md](TESTING.md) | Vitest + las fases E2E 0 a 15 de Playwright: estado y cómo correrlas |
+| 🧪 [TESTING.md](TESTING.md) | Vitest + las fases E2E 0 a 16 de Playwright: estado y cómo correrlas |
 | 🤖 [AGENTS.md](../AGENTS.md) | Convenciones obligatorias para escribir código (personas y agentes de IA) |
 | 🎨 [DESIGN.md](../DESIGN.md) | Sistema de diseño Kinetic Retail Ops (colores, tipografía, componentes) |
 
@@ -36,7 +36,7 @@ docs/
 └── archivo/          🗄️ Documentos históricos que ya no reflejan el código (con el motivo)
 Specs/                📐 Specs SDD: qué se va a construir y qué se acordó (en la raíz del repo)
 testing/              🧪 Documentación de los tests unitarios (en la raíz del repo)
-e2e/journey/          🎭 Estado y checklists de las fases E2E 0 a 15 (en la raíz del repo)
+e2e/journey/          🎭 Estado y checklists de las fases E2E 0 a 16 (en la raíz del repo)
 ```
 
 ---
@@ -93,7 +93,7 @@ e2e/journey/          🎭 Estado y checklists de las fases E2E 0 a 15 (en la ra
 | [cantidad-peso-balanza](../Specs/cantidad-peso-balanza/spec.md) | 🟢 Etapa A implementada (22/12/2026); Etapa B implementada, pendiente de prueba con una balanza real — campo Cantidad / Peso en el POS y lectura de la balanza desde el navegador (Web Serial) |
 | [stock-tres-decimales](../Specs/stock-tres-decimales/spec.md) | ✅ Cerrada (23/12/2026) — stock, reservas y bajas con 3 decimales, para que las ventas por peso no desvíen el stock |
 | [transferencias-stock](../Specs/portal-proveedores/transferencias-stock/spec.md) | ✅ Cerrada (23/12/2026) — transferencias de stock entre sucursales, con envío, recepción y diferencias |
-| [portal-proveedores/](../Specs/portal-proveedores/README.md) | ✅ 26 specs aprobadas (la 23 descartada; la 4 y la 5 pospuestas) — **en implementación**: 🟢 la spec 1 (`SPEC-VENT-001`, núcleo de ventas y compras con la caja de la sucursal) el 09/12/2026, 🟢 la spec 2 (`SPEC-PROV-002`, el proveedor como tipo de comercio; [módulo](modules/portal-proveedor.md)) y 🟢 la spec 3 (`SPEC-CTA-001`, plazo de pago y deuda vencida; [módulo](modules/clientes.md)), las dos el 14/12/2026, 🟢 la spec 6 (`SPEC-PROV-003`, vínculos entre proveedor y tienda; [módulo](modules/vinculos-comerciales.md)) y 🟢 la spec 7 (`SPEC-PROV-004`, publicaciones y catálogo; [módulo](modules/publicaciones-proveedor.md)), las dos el 15/12/2026, 🟢 la spec 8 (`SPEC-PROV-005`, pedidos B2B con reserva de stock; [módulo](modules/pedidos-b2b.md)) y 🟢 la spec 9 (`SPEC-PROV-006`, del pedido a la venta y vencimiento de reservas; [módulo](modules/pedidos-b2b.md#10-del-pedido-a-la-venta-spec-prov-006)), las dos el 16/12/2026: con la spec 9 se cerró la etapa 1. De la etapa 2, 🟢 la spec 10 (`SPEC-PROV-007`, zonas de reparto y fecha de entrega; [módulo](modules/reparto.md)) y 🟢 la spec 25 (`SPEC-COMP-003`, devolución no fiscal; [módulo](modules/ventas.md#4-notas-de-crédito-devoluciones-y-notas-de-débito)), las dos el 17/12/2026, 🟢 la spec 11 (`SPEC-PROV-008`, entregas y hoja de carga; [módulo](modules/entregas.md)) el 18/12/2026 y 🟢 la spec 12 (`SPEC-PROV-009`, recepción en la tienda; [módulo](modules/recepcion-tienda.md)) el 22/12/2026. De la etapa 3, 🟢 la spec 14 (`SPEC-PROV-011`, directorio y verificación; [módulo](modules/directorio-verificacion.md)) y 🟢 la spec 15 (`SPEC-PROV-012`, seguir proveedores y comunicados; [módulo](modules/comunicados.md)), las dos el 26/12/2026. El proveedor como tenant que funciona igual que una tienda, Marketplace, pedidos que reservan stock, carga y entrega, comunicados y promociones, y preventa en la calle (cartera, rutas, pedidos, cobros a rendir, sin señal) |
+| [portal-proveedores/](../Specs/portal-proveedores/README.md) | ✅ 26 specs aprobadas (la 23 descartada; la 4 y la 5 pospuestas) — **en implementación**: 🟢 la spec 1 (`SPEC-VENT-001`, núcleo de ventas y compras con la caja de la sucursal) el 09/12/2026, 🟢 la spec 2 (`SPEC-PROV-002`, el proveedor como tipo de comercio; [módulo](modules/portal-proveedor.md)) y 🟢 la spec 3 (`SPEC-CTA-001`, plazo de pago y deuda vencida; [módulo](modules/clientes.md)), las dos el 14/12/2026, 🟢 la spec 6 (`SPEC-PROV-003`, vínculos entre proveedor y tienda; [módulo](modules/vinculos-comerciales.md)) y 🟢 la spec 7 (`SPEC-PROV-004`, publicaciones y catálogo; [módulo](modules/publicaciones-proveedor.md)), las dos el 15/12/2026, 🟢 la spec 8 (`SPEC-PROV-005`, pedidos B2B con reserva de stock; [módulo](modules/pedidos-b2b.md)) y 🟢 la spec 9 (`SPEC-PROV-006`, del pedido a la venta y vencimiento de reservas; [módulo](modules/pedidos-b2b.md#10-del-pedido-a-la-venta-spec-prov-006)), las dos el 16/12/2026: con la spec 9 se cerró la etapa 1. De la etapa 2, 🟢 la spec 10 (`SPEC-PROV-007`, zonas de reparto y fecha de entrega; [módulo](modules/reparto.md)) y 🟢 la spec 25 (`SPEC-COMP-003`, devolución no fiscal; [módulo](modules/ventas.md#4-notas-de-crédito-devoluciones-y-notas-de-débito)), las dos el 17/12/2026, 🟢 la spec 11 (`SPEC-PROV-008`, entregas y hoja de carga; [módulo](modules/entregas.md)) el 18/12/2026 y 🟢 la spec 12 (`SPEC-PROV-009`, recepción en la tienda; [módulo](modules/recepcion-tienda.md)) el 22/12/2026. De la etapa 3, 🟢 la spec 14 (`SPEC-PROV-011`, directorio y verificación; [módulo](modules/directorio-verificacion.md)) y 🟢 la spec 15 (`SPEC-PROV-012`, seguir proveedores y comunicados; [módulo](modules/comunicados.md)), las dos el 26/12/2026, y 🟢 la spec 16 (`SPEC-PROV-013`, promociones del proveedor; [módulo](modules/promociones.md)) el 27/12/2026. El proveedor como tenant que funciona igual que una tienda, Marketplace, pedidos que reservan stock, carga y entrega, comunicados y promociones, y preventa en la calle (cartera, rutas, pedidos, cobros a rendir, sin señal) |
 
 ## 4. 🧭 Negocio
 
@@ -109,7 +109,7 @@ e2e/journey/          🎭 Estado y checklists de las fases E2E 0 a 15 (en la ra
 |---|---|
 | [TESTING.md](TESTING.md) | Panorama y comandos |
 | [../testing/README.md](../testing/README.md) | Documentación de Vitest (guía, plan, informes) |
-| [../e2e/journey/README.md](../e2e/journey/README.md) | Estado de las fases E2E 0 a 15 |
+| [../e2e/journey/README.md](../e2e/journey/README.md) | Estado de las fases E2E 0 a 16 |
 
 ## 6. Otros
 

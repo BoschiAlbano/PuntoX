@@ -89,6 +89,10 @@ export function textoCupo({ limite, quedan }: Pick<Cupo, "limite" | "quedan">): 
   return `Te ${quedan === 1 ? "queda" : "quedan"} ${quedan} hoy`;
 }
 
+/** Lo mismo para el aviso de una promoción, que les llega solo a clientes (SPEC-PROV-013 D11). */
+export const MOTIVO_SIN_CLIENTES =
+  "El aviso de una promoción les llega solo a los clientes que te siguen, y no hay ninguno en lo que elegiste, o silenciaron las promociones.";
+
 /** Por qué una audiencia no alcanza a nadie. */
 export const MOTIVO_SIN_TIENDAS: Record<AudienciaManual, string> = {
   SEGUIDORES: "Todavía no te sigue ninguna tienda que reciba este tipo de comunicado.",
