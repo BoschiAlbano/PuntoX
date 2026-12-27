@@ -117,11 +117,15 @@ const idsLoteSchema = (que: string) =>
     })
     .transform((ids) => [...new Set(ids)]);
 
-/** POST /api/portal-proveedor/publicaciones: `{ articuloIds, configuracion? }` (PD5). */
+/** POST /api/portal-proveedor/publicaciones: `{ articuloIds, configuracion?, avisarSeguidores? }` (PD5). */
 export const crearPublicacionesSchema = z
   .object({
     articuloIds: idsLoteSchema("los artículos"),
     configuracion: configuracionPublicacionSchema.prefault({}),
+    /** Suma lo publicado al próximo comunicado de productos nuevos (SPEC-PROV-012 D9). */
+    avisarSeguidores: z
+      .boolean({ message: "Avisar a seguidores tiene que ser verdadero o falso" })
+      .default(false),
   })
   .strict();
 

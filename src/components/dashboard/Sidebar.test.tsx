@@ -19,6 +19,11 @@ vi.mock("@tanstack/react-query", () => ({
       consultasPedidos.push(opts.enabled);
       return { data: resumenPedidos.valor };
     }
+    // Novedades sin leer de la tienda (SPEC-PROV-012, D11)
+    if (opts.queryKey[1] === "novedades") {
+      consultasNovedades.push(opts.enabled);
+      return { data: novedades.valor };
+    }
     // Número de pedidos sin confirmar de la tienda (SPEC-PROV-009, D12)
     if (opts.queryKey[0] === "marketplace") {
       consultasSinConfirmar.push(opts.enabled);
@@ -49,6 +54,11 @@ const { resumenPedidos, consultasPedidos } = vi.hoisted(() => ({
 const { sinConfirmar, consultasSinConfirmar } = vi.hoisted(() => ({
   sinConfirmar: { valor: undefined as number | undefined },
   consultasSinConfirmar: [] as Array<boolean | undefined>,
+}));
+// Lo que responde la cantidad de novedades sin leer y los `enabled` con que el menú la pidió
+const { novedades, consultasNovedades } = vi.hoisted(() => ({
+  novedades: { valor: undefined as number | undefined },
+  consultasNovedades: [] as Array<boolean | undefined>,
 }));
 // Permisos de página del usuario simulado; `null` = acceso a todas las rutas.
 const { estado } = vi.hoisted(() => ({
@@ -82,6 +92,8 @@ vi.mock("@/store/useUserStore", () => ({
                 ? estado.permisos.includes("entregas:page")
                 : ruta.startsWith("/portal-proveedor/reparto")
                   ? estado.permisos.includes("reparto:page")
+                  : ruta.startsWith("/portal-proveedor/comunicados")
+                  ? estado.permisos.includes("comunicados:page")
                   : ruta.startsWith("/compras/marketplace")
                     ? estado.permisos.includes("marketplace:page")
                     : estado.permisos.includes("ventas:page")),
@@ -109,6 +121,8 @@ describe("Sidebar", () => {
     consultasPedidos.length = 0;
     sinConfirmar.valor = undefined;
     consultasSinConfirmar.length = 0;
+    novedades.valor = undefined;
+    consultasNovedades.length = 0;
   });
 
   it("renderiza sin crash y muestra enlace Ventas", () => {
@@ -604,6 +618,98 @@ describe("Sidebar", () => {
       });
     });
 
+    describe("comunicados y novedades (seguir-comunicados T02)", () => {
+      const link = (name: string) => screen.queryByRole("link", { name });
+
+      it("un proveedor ve 'Comunicados' y no los ítems de la tienda", async () => {
+        estado.tipo = "PROVEEDOR";
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        fireEvent.click(seccionProveedor()!);
+        expect(await screen.findByRole("link", { name: "Comunicados" })).toHaveAttribute(
+          "href",
+          "/portal-proveedor/comunicados",
+        );
+        expect(link("Novedades")).toBeNull();
+        expect(link("Proveedores que sigo")).toBeNull();
+      }, 20_000);
+
+      it("una tienda ve 'Novedades' y 'Proveedores que sigo' y no 'Comunicados'", async () => {
+        estado.tipo = "TIENDA";
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
+        expect(await screen.findByRole("link", { name: "Novedades" })).toHaveAttribute(
+          "href",
+          "/compras/marketplace/novedades",
+        );
+        expect(link("Proveedores que sigo")).toHaveAttribute("href", "/compras/marketplace/seguidos");
+        expect(link("Comunicados")).toBeNull();
+      }, 20_000);
+
+      it("un empleado del proveedor ve 'Comunicados' solo con comunicados:page", async () => {
+        estado.tipo = "PROVEEDOR";
+        estado.admin = false;
+        estado.permisos = ["reparto:page"];
+        const { unmount } = render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        fireEvent.click(seccionProveedor()!);
+        expect(await screen.findByRole("link", { name: "Reparto" })).toBeInTheDocument();
+        expect(link("Comunicados")).toBeNull();
+        unmount();
+
+        estado.permisos = ["comunicados:page"];
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        fireEvent.click(seccionProveedor()!);
+        expect(await screen.findByRole("link", { name: "Comunicados" })).toBeInTheDocument();
+        expect(link("Reparto")).toBeNull();
+      }, 20_000);
+    });
+
+    describe("novedades sin leer (SPEC-PROV-012, D11)", () => {
+      const linkNovedades = async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^marketplace$/i }));
+        return screen.findByRole("link", { name: /^(\d+\+?\s*)?novedades$/i });
+      };
+
+      it.each([
+        [3, "3"],
+        [140, "99+"],
+      ])("con %i sin leer muestra %s", async (cantidad, texto) => {
+        estado.tipo = "TIENDA";
+        novedades.valor = cantidad;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        expect(await linkNovedades()).toHaveTextContent(texto);
+        expect(consultasNovedades).toContain(true);
+      });
+
+      it("sin novedades sin leer no muestra número", async () => {
+        estado.tipo = "TIENDA";
+        novedades.valor = 0;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        expect((await linkNovedades()).textContent).toBe("Novedades");
+      });
+
+      it("un empleado la pide solo con marketplace:get", async () => {
+        estado.tipo = "TIENDA";
+        estado.admin = false;
+        estado.permisos = ["marketplace:page"];
+        novedades.valor = 3;
+        const { unmount } = render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        expect((await linkNovedades()).textContent).toBe("Novedades");
+        expect(consultasNovedades.every((enabled) => enabled === false)).toBe(true);
+        unmount();
+
+        estado.permisos = ["marketplace:page", "marketplace:get"];
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        expect(await linkNovedades()).toHaveTextContent("3");
+      }, 20_000);
+
+      it("un proveedor no la pide", () => {
+        estado.tipo = "PROVEEDOR";
+        novedades.valor = 3;
+        render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+        expect(consultasNovedades.every((enabled) => enabled === false)).toBe(true);
+      });
+    });
+
     it("un empleado de un proveedor no ve la sección Proveedor", () => {
       estado.tipo = "PROVEEDOR";
       estado.permisos = ["ventas:page"];
@@ -620,6 +726,8 @@ describe("Sidebar", () => {
       ["/compras/marketplace/productos", "Explorar marketplace"],
       ["/compras/marketplace/pedidos/5/recepcion", "Mis pedidos"],
       ["/compras/marketplace/asociaciones", "Mis pedidos"],
+      ["/compras/marketplace/novedades", "Novedades"],
+      ["/compras/marketplace/seguidos", "Proveedores que sigo"],
     ])("%s marca solo %s", async (pathname, etiqueta) => {
       ruta.actual = pathname;
       estado.tipo = "TIENDA";

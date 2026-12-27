@@ -11,6 +11,7 @@ import { Button } from "@heroui/react";
 import { Package, ShoppingCart } from "lucide-react";
 import type { ItemCatalogoDto, TipoStockCatalogo } from "@/hooks/useMarketplace";
 import { pluralUnidad } from "@/lib/marketplace/stock";
+import { BotonAvisame } from "./BotonAvisame";
 import { ControlCantidad, cantidadValida } from "./carrito/ControlCantidad";
 import { cantidadAjustada } from "./pedidos/repetirPedido";
 
@@ -69,6 +70,9 @@ export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCa
   const { unidadVenta } = item;
   const nombreCaja = unidadVenta.nombre.trim().toLowerCase();
   const porUnidad = unidadVenta.unidades > 1;
+
+  // Solo en la tienda (con `onAgregar`): la vista previa del proveedor no pide avisos
+  const avisable = onAgregar && item.stock.tipo === "SIN_STOCK" ? item.publicacionId : undefined;
 
   // La cantidad arranca en la primera válida: el mínimo, ajustado al múltiplo
   const [cantidad, setCantidad] = useState(() =>
@@ -145,6 +149,7 @@ export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCa
         >
           {item.stock.texto}
         </p>
+        {avisable !== undefined && <BotonAvisame publicacionId={avisable} descripcion={item.descripcion} />}
 
         {onAgregar && (
           <div className="flex flex-col gap-2 border-t border-slate-100 pt-2">

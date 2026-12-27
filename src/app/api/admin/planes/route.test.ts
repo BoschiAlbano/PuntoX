@@ -36,6 +36,7 @@ const filaPlan = (caracteristicas: string | null) => ({
   Descripcion: null,
   CostoMensual: 25000,
   Caracteristicas: caracteristicas,
+  LimiteComunicadosDiarios: 7,
   _count: { Tenants: 1 },
 });
 
@@ -101,6 +102,65 @@ describe("/api/admin/planes", () => {
     vi.mocked(getAuthContext).mockResolvedValue({ isSuperAdmin: false } as any);
     const res = await POST(pedido("POST", { Nombre: "X", CostoMensual: 1, Limites: LIMITES_BASICO }));
     expect(res.status).toBe(403);
+  });
+
+  describe("comunicados por día", () => {
+    const crear = (extra: object) =>
+      POST(pedido("POST", { Nombre: "X", CostoMensual: 1, Limites: LIMITES_BASICO, ...extra }));
+
+    beforeEach(() => {
+      vi.mocked(prisma.planSaaS.findUnique).mockResolvedValue(null);
+      vi.mocked(prisma.planSaaS.create).mockImplementation(
+        (async ({ data }: any) => ({ Id: 5n, ...data })) as any,
+      );
+      vi.mocked(prisma.planSaaS.update).mockResolvedValue(
+        filaPlan(JSON.stringify(LIMITES_BASICO)) as any,
+      );
+    });
+
+    it("GET lo pide a la base y lo devuelve fuera de Limites", async () => {
+      vi.mocked(prisma.planSaaS.findMany).mockResolvedValue([
+        filaPlan(JSON.stringify(LIMITES_BASICO)),
+      ] as any);
+      vi.mocked(prisma.planSaaS.count).mockResolvedValue(1);
+      const data = await (await GET(new NextRequest("http://localhost/api/admin/planes"))).json();
+      expect(data.data[0].LimiteComunicadosDiarios).toBe(7);
+      expect(data.data[0].Limites).toEqual(LIMITES_BASICO);
+      expect(vi.mocked(prisma.planSaaS.findMany).mock.calls[0][0]?.select).toHaveProperty(
+        "LimiteComunicadosDiarios",
+        true,
+      );
+    });
+
+    it.each([
+      ["3 si no viene", {}, 3],
+      ["0", { LimiteComunicadosDiarios: 0 }, 0],
+      ["50", { LimiteComunicadosDiarios: 50 }, 50],
+    ])("POST guarda %s", async (_caso, extra, esperado) => {
+      const res = await crear(extra);
+      expect(res.status).toBe(200);
+      expect((await res.json()).LimiteComunicadosDiarios).toBe(esperado);
+      const { data } = vi.mocked(prisma.planSaaS.create).mock.calls[0][0];
+      expect(data.LimiteComunicadosDiarios).toBe(esperado);
+      expect(data.Caracteristicas).not.toContain("omunicados");
+    });
+
+    it.each([-1, 51, 2.5, "3", null])("POST y PATCH rechazan %s", async (valor) => {
+      expect((await crear({ LimiteComunicadosDiarios: valor })).status).toBe(400);
+      const res = await PATCH(pedido("PATCH", { Id: 2, LimiteComunicadosDiarios: valor }));
+      expect(res.status).toBe(400);
+      expect(prisma.planSaaS.create).not.toHaveBeenCalled();
+      expect(prisma.planSaaS.update).not.toHaveBeenCalled();
+    });
+
+    it("PATCH lo cambia si viene (también a 0) y no lo toca si no viene", async () => {
+      await PATCH(pedido("PATCH", { Id: 2, LimiteComunicadosDiarios: 0 }));
+      expect(vi.mocked(prisma.planSaaS.update).mock.calls[0][0].data).toEqual({
+        LimiteComunicadosDiarios: 0,
+      });
+      await PATCH(pedido("PATCH", { Id: 2, CostoMensual: 5 }));
+      expect(vi.mocked(prisma.planSaaS.update).mock.calls[1][0].data).toEqual({ CostoMensual: 5 });
+    });
   });
 
   describe("tipo de comercio del plan", () => {

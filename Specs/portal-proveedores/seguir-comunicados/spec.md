@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-012` |
-| **Versión** | `1.2.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.3.0` |
+| **Estado** | 🟢 **IMPLEMENTADA** (26/12/2026). Aprobada (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El 26/12/2026 aprobó la 1.3.0 con el [plan](plan.md) y las [tareas](task.md) |
+| **Fecha de actualización** | 2026-12-26 |
 | **Módulos relacionados** | Marketplace (tienda), Portal del proveedor (comunicados), Notificaciones, Publicaciones, Vínculos, Superadmin (planes) |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 15, etapa 3 |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `VINC-2` |
@@ -21,6 +21,7 @@
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D14 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D14 confirmadas y Q1 a Q6 resueltas con la propuesta (seguir inmediato; quien deja de seguir no recibe comunicados; programación por día a las 8:00; "Avisame cuando haya" sin seguir; el proveedor ve a sus seguidores sin datos de contacto; 3 comunicados manuales por día). |
 | 1.2.0 | 2026-12-05 | Cambio propuesto por la revisión del flujo completo ([flujo-y-reglas](../flujo-y-reglas.md)); falta que el usuario apruebe el texto. D14 decía "Invitar a ser cliente (spec 6)", pero la invitación de la spec 6 sale de un cliente del proveedor con CUIT, y un seguidor todavía no es cliente: el proveedor no tiene sus datos. Ahora el botón le manda a la tienda la sugerencia **"Pedí ser cliente"**, que abre la solicitud de la spec 6 con sus datos fiscales (`VINC-2`). Escenario nuevo. |
+| 1.3.0 | 2026-12-26 | **Aprobada por Albano con el plan.** Cinco decisiones: reposición no se silencia (D2, D10); `ZONAS` solo alcanza a clientes (D4); un programado con la suscripción vencida vuelve a borrador (D6); retirar borra también el aviso de la campanita (D6); más de 20 productos nuevos van en un solo comunicado con 20 a la vista (D9). Faltantes corregidos: `FechaSugerenciaCliente`, `Notificado` y `PIDIERON_AVISO` en §5.1, rutas de imagen, editar y borrar en §5.2, cupo con los programados del día (D8, R4), lectura por tienda (D11), pedidos sin cancelados ni rechazados (D13). |
 
 ---
 
@@ -89,18 +90,18 @@ Relevado el 04/12/2026:
 | # | Tema | Decisión | Estado |
 |---|---|---|---|
 | D1 | Seguir | `SeguimientoProveedor` (proveedor, tienda) único por par. La tienda sigue desde el directorio, la página del proveedor o el catálogo, a un proveedor **visible** (spec 14, R1) o con el que tiene vínculo. Es inmediato y se deshace cuando quiera. Al **aprobarse un vínculo**, se crea el seguimiento si no existía. | ✅ Confirmada (04/12/2026) |
-| D2 | Silenciar | En cada seguimiento: **silenciar todo** o **silenciar tipos** (`NUEVO_PRODUCTO`, `PROMOCION`, `CAMBIO_PRECIO`, `REPOSICION`, `AVISO`). Los avisos de **pedidos, entregas y devoluciones no son comunicados**: no se silencian ni cuentan para el límite. | ✅ Confirmada (04/12/2026) |
+| D2 | Silenciar | En cada seguimiento: **silenciar todo** o **silenciar tipos** (`NUEVO_PRODUCTO`, `PROMOCION`, `CAMBIO_PRECIO`, `AVISO`). Desde 1.3.0 la reposición no se silencia: la tienda la pidió para un artículo (D10). Los avisos de **pedidos, entregas y devoluciones no son comunicados**: no se silencian ni cuentan para el límite. | ✅ Confirmada (04/12/2026) |
 | D3 | Quién recibe | Solo los **seguidores**. La audiencia achica entre ellos (D4). Un cliente que dejó de seguir no recibe comunicados (Q2). | ✅ Confirmada (04/12/2026) |
-| D4 | Audiencias | `SEGUIDORES` (todos), `CLIENTES` (vínculo aprobado o suspendido), `LOCALIDADES`, `ZONAS` (zonas de reparto, spec 10) y `LISTA_PRECIO` (clientes con esas listas). La localidad de una tienda es la de su **sucursal de entrega** si es cliente, y si no, la de su comercio. Antes de enviar se muestra "Le llega a 34 tiendas". | ✅ Confirmada (04/12/2026) |
+| D4 | Audiencias | `SEGUIDORES` (todos), `CLIENTES` (vínculo aprobado o suspendido), `LOCALIDADES`, `ZONAS` (zonas de reparto, spec 10) y `LISTA_PRECIO` (clientes con esas listas). La localidad de una tienda es la de su **sucursal de entrega** si es cliente, y si no, la de su comercio. Desde 1.3.0:<br>• `ZONAS` alcanza **solo a clientes**; para llegar a todos los de un lugar está `LOCALIDADES`;<br>• un cliente cuya sucursal no tiene localidad usa la que tiene como cliente del proveedor, igual que el reparto;<br>• un cliente sin lista propia cuenta en la lista por defecto.<br>Antes de enviar se muestra "Le llega a 34 tiendas". | ✅ Confirmada (04/12/2026) |
 | D5 | Redacción | Tipo, **título** (hasta 80 caracteres), **mensaje** (hasta 1.000), **imagen** opcional (comprimida en el navegador, en un bucket público `comunicados/{tenantId}/…`), hasta **20 artículos enlazados** de sus publicaciones y audiencia. A quien no es cliente solo le aparecen los artículos públicos. | ✅ Confirmada (04/12/2026) |
-| D6 | Envío y programación | **"Enviar ahora"** o **"Programar"** para un día: sale ese día a las **8:00** (hora Argentina) con la tarea diaria (E3). La hora exacta queda para cuando haya tareas más frecuentes (Q3). Estados: `BORRADOR` → `PROGRAMADO` → `ENVIADO`; un programado se puede editar o cancelar hasta que sale. Uno enviado no se edita: se puede **retirar** (deja de verse en Novedades). | ✅ Confirmada (04/12/2026) |
+| D6 | Envío y programación | **"Enviar ahora"** o **"Programar"** para un día: sale ese día a las **8:00** (hora Argentina) con la tarea diaria (E3). La hora exacta queda para cuando haya tareas más frecuentes (Q3). Estados: `BORRADOR` → `PROGRAMADO` → `ENVIADO`; un programado se puede editar o cancelar hasta que sale. Uno enviado no se edita: se puede **retirar** (deja de verse en Novedades y, desde 1.3.0, en la campanita). Desde 1.3.0: se programa desde mañana y hasta 90 días; con la tarea diaria de Vercel sale entre las 8:00 y las 8:59; y si ese día el proveedor tiene la suscripción vencida, **no sale y vuelve a borrador**, con un aviso al proveedor. | ✅ Confirmada (04/12/2026) |
 | D7 | Cómo se entrega | Al enviar:<br>1. se resuelve la audiencia;<br>2. se descartan las tiendas que silenciaron ese tipo o al proveedor;<br>3. se guarda un `ComunicadoDestinatario` por tienda;<br>4. se crea una `Notificacion` por tienda (`EntidadTipo` `COMUNICADO_PROVEEDOR`, link a la novedad), **por lotes de 1.000** (`createMany`).<br>Si un envío no termina, lo completa la tarea diaria, sin repetir a quien ya lo recibió. | ✅ Confirmada (04/12/2026) |
-| D8 | Límite diario | Comunicados **manuales** enviados por día (hora Argentina): `PlanSaaS.LimiteComunicadosDiarios` (**3** en el Plan Proveedor), editable desde el superadmin. Los automáticos no cuentan. Al llegar al límite: "Ya enviaste 3 comunicados hoy. Podés programarlo para mañana". | ✅ Confirmada (04/12/2026) |
-| D9 | Productos nuevos automáticos | Al publicar, la opción **"Avisar a mis seguidores"** (apagada por defecto). Los artículos marcados en el día se **juntan** y la tarea diaria envía uno solo a las 8:00: "Distribuidora Norte sumó 15 productos" con los artículos enlazados. Audiencia: todos los seguidores, y a quien no es cliente solo le llega si hay alguno público. | ✅ Confirmada (04/12/2026) |
-| D10 | Reposición | En el catálogo, un artículo sin stock muestra **"Avisame cuando haya"** (`AvisoReposicion` por tienda y publicación; se puede quitar). La tarea diaria revisa las publicaciones con avisos pendientes y, si hay disponible (spec 8), avisa a esas tiendas y borra el aviso. No hace falta seguir al proveedor (Q4). | ✅ Confirmada (04/12/2026) |
-| D11 | Novedades de la tienda | `/compras/marketplace/novedades`: los comunicados recibidos, del más nuevo al más viejo, con filtros por proveedor y tipo, marca de leído e imagen, y los artículos enlazados con "Ver" (abren el catálogo). Abrir una novedad la marca **leída**; abrir un artículo cuenta un **clic**. | ✅ Confirmada (04/12/2026) |
+| D8 | Límite diario | Comunicados **manuales** enviados por día (hora Argentina): `PlanSaaS.LimiteComunicadosDiarios` (**3** en el Plan Proveedor), editable desde el superadmin. Los automáticos no cuentan. Desde 1.3.0 el cupo de un día suma los enviados (aunque se retiren) y los programados para ese día. Al llegar al límite: "Ya enviaste 3 comunicados hoy. Podés programarlo para mañana". | ✅ Confirmada (04/12/2026) |
+| D9 | Productos nuevos automáticos | Al publicar, la opción **"Avisar a mis seguidores"** (apagada por defecto). Los artículos marcados en el día se **juntan** y la tarea diaria envía uno solo a las 8:00: "Distribuidora Norte sumó 15 productos" con los artículos enlazados. Audiencia: todos los seguidores, y a quien no es cliente solo le llega si hay alguno público. Desde 1.3.0, con más de 20 el título dice el total, se enlazan 20 (primero los públicos) y hay un "Ver todos los nuevos". | ✅ Confirmada (04/12/2026) |
+| D10 | Reposición | En el catálogo, un artículo sin stock muestra **"Avisame cuando haya"** (`AvisoReposicion` por tienda y publicación; se puede quitar). La tarea diaria revisa las publicaciones con avisos pendientes y, si hay disponible (spec 8), avisa a esas tiendas y borra el aviso. No hace falta seguir al proveedor (Q4), y llega aunque lo tenga silenciado (1.3.0). | ✅ Confirmada (04/12/2026) |
+| D11 | Novedades de la tienda | `/compras/marketplace/novedades`: los comunicados recibidos, del más nuevo al más viejo, con filtros por proveedor y tipo, marca de leído e imagen, y los artículos enlazados con "Ver" (abren el catálogo). Abrir una novedad la marca **leída**; abrir un artículo cuenta un **clic**. La lectura es por tienda: también marca leído el aviso de la campanita (1.3.0). | ✅ Confirmada (04/12/2026) |
 | D12 | Preferencias | `/compras/marketplace/seguidos`: los proveedores que sigue, con "Dejar de seguir", "Silenciar" y los tipos. También desde la página del proveedor. | ✅ Confirmada (04/12/2026) |
-| D13 | Métricas | En el comunicado:<br>• **alcanzados**;<br>• **leídos**;<br>• **clics**;<br>• **pedidos** en los 7 días siguientes, de tiendas alcanzadas y con algún artículo enlazado.<br>Se calculan de `ComunicadoDestinatario` y los pedidos; no se guardan contadores sueltos. | ✅ Confirmada (04/12/2026) |
+| D13 | Métricas | En el comunicado:<br>• **alcanzados**;<br>• **leídos**;<br>• **clics**;<br>• **pedidos** en los 7 días siguientes, de tiendas alcanzadas y con algún artículo enlazado, sin contar cancelados ni rechazados.<br>Se calculan de `ComunicadoDestinatario` y los pedidos; no se guardan contadores sueltos. | ✅ Confirmada (04/12/2026) |
 | D14 | Seguidores y permisos | El proveedor ve **cuántos** lo siguen y la lista (nombre de fantasía y localidad, sin datos de contacto), con "Invitar a ser cliente" (Q5). Desde 1.2.0 (`VINC-2`): como el seguidor todavía no es cliente y el proveedor no tiene sus datos fiscales, el botón **no crea una invitación de la spec 6**: le manda a la tienda una notificación **"Distribuidora Norte te invita a ser su cliente: Pedí ser cliente"**, que abre la **solicitud** de la spec 6 con los datos fiscales de la tienda ya cargados. El proveedor la aprueba como cualquier solicitud. Una sugerencia por seguidor cada 30 días. Permisos: proveedor, módulo `comunicados` (`:page`, `:get`, `:set`); tienda, `marketplace:get` para ver novedades y `marketplace:set` para seguir y silenciar. Las notificaciones `COMUNICADO_PROVEEDOR` solo se muestran a usuarios con `marketplace:get` (cambio en la API de notificaciones, E1). | ✅ Confirmada (04/12/2026) |
 
 ---
@@ -125,6 +126,7 @@ enum AudienciaComunicado {
   LOCALIDADES
   ZONAS
   LISTA_PRECIO
+  PIDIERON_AVISO    // solo reposición, no se elige a mano (1.3.0)
 }
 
 enum EstadoComunicado {
@@ -142,6 +144,7 @@ model SeguimientoProveedor {
   Silenciado        Boolean          @default(false)
   TiposSilenciados  TipoComunicado[]
   FechaSeguimiento  DateTime         @default(now())
+  FechaSugerenciaCliente DateTime?   // una invitación cada 30 días (D14)
 
   @@unique([ProveedorTenantId, TiendaTenantId])
   @@index([TiendaTenantId])
@@ -155,7 +158,7 @@ model ComunicadoProveedor {
   Titulo           String              @db.VarChar(80)
   Mensaje          String              @db.VarChar(1000)
   ImagenPath       String?             @db.VarChar(300)
-  ArticuloIds      BigInt[]            // publicaciones enlazadas (hasta 20)
+  ArticuloIds      BigInt[]            // ids de Articulo del proveedor (hasta 20)
   Audiencia        AudienciaComunicado
   AudienciaRefIds  BigInt[]            // localidades, zonas o listas
   Estado           EstadoComunicado    @default(BORRADOR)
@@ -174,6 +177,7 @@ model ComunicadoDestinatario {
   Id             BigInt    @id @default(autoincrement())
   ComunicadoId   BigInt
   TiendaTenantId BigInt
+  Notificado     Boolean   @default(false) // completa un envío cortado (R3)
   FechaLectura   DateTime?
   Clics          Int       @default(0)
 
@@ -215,8 +219,10 @@ La migración crea el seguimiento de todos los vínculos aprobados o suspendidos
 | `/api/marketplace/novedades` | GET · PATCH | `marketplace:get` | Listado (D11); `PATCH { comunicadoId, accion: LEER \| CLIC }`. |
 | `/api/marketplace/avisos-reposicion` | POST · DELETE | `marketplace:set` | D10. |
 | `/api/portal-proveedor/comunicados` | GET · POST · PATCH | `comunicados:get` / `comunicados:set` | Listado con métricas (D13); crear borrador; `PATCH { id, accion: ENVIAR \| PROGRAMAR \| CANCELAR \| RETIRAR, ... }`. |
+| `/api/portal-proveedor/comunicados` | PATCH · DELETE | `comunicados:set` | `accion: EDITAR` y `DELETE ?Id=` de un borrador (1.3.0). |
+| `/api/portal-proveedor/comunicados/imagen` | POST | `comunicados:set` | Subir la imagen (D5, 1.3.0). |
 | `/api/portal-proveedor/comunicados/audiencia` | POST | `comunicados:get` | "Le llega a N tiendas" (D4). |
-| `/api/portal-proveedor/seguidores` | GET | `comunicados:get` | D14. |
+| `/api/portal-proveedor/seguidores` | GET · POST | `comunicados:get` / `comunicados:set` | D14: la lista y, con POST, "Invitar a ser cliente". |
 | `/api/cron/comunicados` | GET | `CRON_SECRET` | Diaria a las 8:00: programados, productos nuevos agrupados, reposiciones y envíos sin terminar (D6, D7, D9, D10). Idempotente. |
 | `/api/notificaciones` (existente) | GET | el de hoy | Oculta `COMUNICADO_PROVEEDOR` a quien no tiene `marketplace:get` (D14). |
 
@@ -224,10 +230,10 @@ Las rutas nuevas van a [docs/API.md](../../../docs/API.md), a `permisos-rutas.te
 
 ### 5.3 Reglas
 
-1. **R1 — Solo seguidores y nunca silenciados:** un comunicado no llega a una tienda que no sigue al proveedor, que lo silenció o que silenció ese tipo.
+1. **R1 — Solo seguidores y nunca silenciados:** un comunicado no llega a una tienda que no sigue al proveedor, que lo silenció o que silenció ese tipo. Única excepción: la reposición que la tienda pidió (D10).
 2. **R2 — Visibilidad:** a una tienda que no es cliente solo le llega un comunicado si el proveedor sigue visible (spec 14, R1) en el momento del envío; y solo ve los artículos públicos.
 3. **R3 — Una vez por tienda:** `@@unique([ComunicadoId, TiendaTenantId])`; reintentar un envío no duplica ni el destinatario ni la notificación.
-4. **R4 — Límite diario:** D8, contado en hora Argentina; un programado cuenta el día que sale. Si al salir ya no hay cupo, sale igual: el límite se controla al programar.
+4. **R4 — Límite diario:** D8, contado en hora Argentina; un programado cuenta el día que sale. Al programar se cuentan los otros programados de ese día. Si al salir ya no hay cupo, sale igual: el límite se controla al programar.
 5. **R5 — Lo de los pedidos no es comunicado:** los avisos de las specs 8 a 13 no pasan por esta spec ni se silencian.
 6. **R6 — Cada lado en su comercio:** el comunicado vive en el proveedor; la notificación se crea en la tienda por el servicio de envío, sin otra escritura en la tienda.
 7. **R7 — Multi-tenant:** el proveedor ve solo sus comunicados y seguidores; la tienda solo sus novedades y seguimientos.

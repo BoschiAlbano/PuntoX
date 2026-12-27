@@ -124,7 +124,11 @@ function useRefrescar() {
 export function usePublicarArticulos() {
   const refrescar = useRefrescar();
   return useMutation({
-    mutationFn: (datos: { articuloIds: number[]; configuracion: ConfiguracionPublicacionApi }) =>
+    mutationFn: (datos: {
+      articuloIds: number[];
+      configuracion: ConfiguracionPublicacionApi;
+      avisarSeguidores?: boolean;
+    }) =>
       enviar<ResultadoAlta>("POST", datos, "No se pudieron publicar los artículos"),
     onSuccess: refrescar,
   });

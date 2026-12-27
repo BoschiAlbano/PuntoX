@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { handleError } from "@/lib/errors/handler";
+import { ENTIDAD_COMUNICADO } from "@/lib/comunicados/envio";
+import { GET_PERMISSIONS } from "@/lib/constants/permissions";
 import type { Prisma } from "../../../../prisma/generated/prisma";
 import {
   entidadAvisoNuevoDispositivo,
@@ -10,9 +12,8 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId, usuarioId } = await getAuthContext({
-      req,
-    });
+    const { tenantId, usuarioId, isAdministrador, isSuperAdmin, permissions } =
+      await getAuthContext({ req });
 
     // Obtener parámetros
     const { searchParams } = new URL(req.url);
@@ -25,6 +26,12 @@ export async function GET(req: NextRequest) {
     // generó: es para los OTROS dispositivos del usuario. (EntidadId null o
     // distinto: un "not" solo excluiría también las filas con EntidadId null.)
     const sesionId = await supabaseSessionIdActual();
+    // Los comunicados de proveedores son solo para quien puede ver el Marketplace
+    const veComunicados =
+      isAdministrador ||
+      isSuperAdmin ||
+      permissions.includes("*") ||
+      permissions.includes(GET_PERMISSIONS.MARKETPLACE);
     const where: Prisma.NotificacionWhereInput = {
       TenantId: BigInt(tenantId),
       AND: [
@@ -39,6 +46,17 @@ export async function GET(req: NextRequest) {
               },
             ]
           : []),
+        // EntidadTipo null aparte: un "not" solo excluiría también esas filas
+        ...(veComunicados
+          ? []
+          : [
+              {
+                OR: [
+                  { EntidadTipo: null },
+                  { EntidadTipo: { not: ENTIDAD_COMUNICADO } },
+                ],
+              },
+            ]),
       ],
     };
 

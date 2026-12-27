@@ -6,6 +6,18 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 26/12/2026 — Seguir proveedores y comunicados (SPEC-PROV-012)
+
+Spec [SPEC-PROV-012](../Specs/portal-proveedores/seguir-comunicados/spec.md); [módulo](modules/comunicados.md).
+- **Tienda:** seguir y silenciar proveedores, "Novedades" con la cantidad sin leer en el menú, "Proveedores que sigo" y "Avisame cuando haya" en los artículos sin stock.
+- **Proveedor › Comunicados:** escribir, elegir a quién le llega, ver a cuántas tiendas alcanza, enviar o programar, y retirar. Muestra alcanzados, leídos, clics y pedidos de los 7 días siguientes.
+- **Seguidores:** quiénes lo siguen, con "Invitar a ser cliente".
+- **Productos nuevos:** con "Avisar a mis seguidores" al publicar, sale un solo comunicado a la mañana siguiente.
+- **Superadmin:** "Comunicados por día" en el plan (3 por defecto).
+- **Quien ya era cliente** quedó siguiendo a su proveedor.
+- **Base de prueba:** migración `20261226230000_comunicados` aplicada el 26/12/2026.
+- **Pruebas:** suite E2E completa con 288 en verde, 1 salteado (5.10) y 0 fallos (1,1 h); concurrencia 6/6. Unitarios: 11870 en verde y 3 fallos en la corrida completa, resueltos y repetidos solos (31/31; ver [TESTING](TESTING.md)).
+
 ## 26/12/2026 — Base común de artículos, etapa 1 (SPEC-ART-001)
 
 Spec [SPEC-ART-001](../Specs/base-comun-articulos/spec.md); [módulo](modules/base-comun-articulos.md).

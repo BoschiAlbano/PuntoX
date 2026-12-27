@@ -27,6 +27,7 @@ vi.mock("@/DB/prisma", () => {
     },
     proveedor: { findMany: vi.fn() },
     perfilProveedor: { findMany: vi.fn() },
+    seguimientoProveedor: { findMany: vi.fn(async () => []) },
     configuracion: { findFirst: vi.fn() },
     sucursal: { count: vi.fn() },
     $transaction: vi.fn(),
@@ -154,6 +155,7 @@ describe("GET", () => {
       fechaEstado: "2026-12-10T10:00:00.000Z",
       proveedor: perfil,
       verificado: true,
+      seguimiento: null,
       sucursalEntrega: { id: 5, nombre: "Casa Central" },
       proveedorLocal: { id: 40, razonSocial: "Norte (mío)" },
     });
@@ -166,6 +168,18 @@ describe("GET", () => {
     expect(vi.mocked(prisma.vinculoComercial.findMany).mock.calls[0][0]).toMatchObject({ where });
     expect(vi.mocked(prisma.proveedor.findMany).mock.calls[0][0]).toMatchObject({
       where: { TenantId: BigInt(TIENDA), EstaEliminado: false },
+    });
+  });
+
+  it("PROV-012: incluye el seguimiento de la tienda con cada proveedor", async () => {
+    vi.mocked(prisma.seguimientoProveedor.findMany).mockResolvedValueOnce([
+      { ProveedorTenantId: BigInt(PROVEEDOR), Silenciado: true, TiposSilenciados: [] },
+    ] as never);
+    const { data } = await (await GET(getReq())).json();
+    expect(data[0].seguimiento).toEqual({ silenciado: true, tiposSilenciados: [] });
+    expect(vi.mocked(prisma.seguimientoProveedor.findMany).mock.calls[0][0]?.where).toEqual({
+      TiendaTenantId: BigInt(TIENDA),
+      ProveedorTenantId: { in: [BigInt(PROVEEDOR)] },
     });
   });
 

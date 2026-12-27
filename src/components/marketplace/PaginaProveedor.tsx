@@ -4,18 +4,22 @@
  * Página de un proveedor para la tienda (SPEC-PROV-004, §5.4, D10, Q4, Q6): perfil,
  * estado del vínculo y su catálogo. Si el proveedor no está disponible, solo el aviso.
  * SPEC-PROV-007 (D14): "Reparte en tu zona: martes y viernes · Corte 18 h" junto a sus datos.
+ * SPEC-PROV-012: "Seguir", y `?solicitar=1` (el link de la invitación) abre la solicitud.
  */
 import { useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Button, Chip, Skeleton } from "@heroui/react";
 import { AlertTriangle, ArrowLeft, MapPin, Truck } from "lucide-react";
 import {
   usePerfilProveedorMarketplace,
+  usePuedeEscribirMarketplace,
   type EstadoVinculo,
   type PerfilProveedorDto,
   type PerfilProveedorMarketplaceDto,
 } from "@/hooks/useMarketplace";
 import { textoEntregaFueraZona } from "@/lib/reparto/fechaEntrega";
+import { BotonSeguir } from "./BotonSeguir";
 import Catalogo from "./Catalogo";
 import { InsigniaVerificado } from "./InsigniaVerificado";
 import { LogoProveedor } from "./PerfilProveedorCard";
@@ -114,8 +118,12 @@ function SeccionNoCliente({
   condiciones: CondicionesProveedorDto | null | undefined;
   proveedor: PerfilProveedorDto;
 }) {
-  const [abierto, setAbierto] = useState(false);
+  const puedeEscribir = usePuedeEscribirMarketplace();
+  const invitado = useSearchParams()?.get("solicitar") === "1";
   const puedeSolicitar = sePuedeSolicitar(estadoVinculo);
+  // Hasta que la tienda la abra o la cierre, manda el link de la invitación
+  const [elegido, setAbierto] = useState<boolean | null>(null);
+  const abierto = elegido ?? (invitado && puedeEscribir);
   return (
     <>
       {condiciones && <CondicionesProveedor condiciones={condiciones} />}
@@ -243,6 +251,9 @@ export default function PaginaProveedor({
                 {textoEstado(estadoVinculo, suspendido ? data.motivoEstado : null)}
               </Chip>
             )}
+            <div className="sm:ml-auto">
+              <BotonSeguir proveedor={{ id: data.id, nombre: data.nombre }} seguimiento={extra.seguimiento} />
+            </div>
           </div>
           {perfil?.localidad && (
             <p className="mt-1 flex items-center gap-1 text-xs font-medium text-slate-500">

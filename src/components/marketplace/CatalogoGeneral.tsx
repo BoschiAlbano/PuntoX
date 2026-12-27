@@ -5,8 +5,12 @@
  * tienda (con carrito, como siempre) y los públicos de proveedores del directorio (sin precio ni
  * carrito, con "Solicitar ser cliente"). Filtros de texto, categoría, proveedor, marca, "Solo mis
  * proveedores" y "Entregan en mi zona" (deshabilitado sin localidad, F4).
+ *
+ * SPEC-PROV-012: al filtrar por un proveedor se lo puede seguir, y `?proveedor=&q=&orden=nuevos` lo abre
+ * ya filtrado (los links de una novedad).
  */
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Input,
   Pagination,
@@ -17,10 +21,16 @@ import {
   addToast,
 } from "@heroui/react";
 import { AlertTriangle, PackageSearch, Search } from "lucide-react";
-import type { ErrorApi, ItemCatalogoDto } from "@/hooks/useMarketplace";
+import {
+  usePerfilProveedorMarketplace,
+  usePuedeEscribirMarketplace,
+  type ErrorApi,
+  type ItemCatalogoDto,
+} from "@/hooks/useMarketplace";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useCarritoB2B } from "@/store/useCarritoB2BStore";
 import { pluralUnidad } from "@/lib/marketplace/stock";
+import { BotonSeguir } from "./BotonSeguir";
 import { IconoCarrito } from "./carrito/IconoCarrito";
 import { AVISO_SIN_LOCALIDAD } from "./ExplorarProveedores";
 import { TarjetaCatalogo } from "./TarjetaCatalogo";
@@ -31,6 +41,7 @@ import {
   type RespuestaCatalogoGeneral,
 } from "./useCatalogoGeneral";
 import { AvisoError, EstadoVacio } from "./estados";
+import type { DatosDirectorioProveedor } from "./useExplorarProveedores";
 
 const POR_PAGINA = 24;
 const TODOS = "todos";
@@ -39,14 +50,43 @@ type Orden = "az" | "nuevos";
 
 const estiloSelect = { trigger: "bg-white border border-slate-200 shadow-none h-10 min-h-10" };
 
+/** "Seguir" del proveedor filtrado. El catálogo no trae el seguimiento: sale de la página del proveedor. */
+function SeguirFiltrado({ proveedorId }: { proveedorId: number }) {
+  const { data } = usePerfilProveedorMarketplace(proveedorId);
+  if (!data) return null;
+  return (
+    <div data-testid="seguir-filtrado" className="flex flex-wrap items-center gap-2">
+      <span className="min-w-0 break-words text-sm font-bold text-slate-800">{data.nombre}</span>
+      <BotonSeguir
+        proveedor={{ id: data.id, nombre: data.nombre }}
+        seguimiento={(data as DatosDirectorioProveedor).seguimiento}
+      />
+    </div>
+  );
+}
+
+/** Lee la URL con `useSearchParams`, que pide un límite de Suspense. */
 export default function CatalogoGeneral() {
-  const [texto, setTexto] = useState("");
+  return (
+    <Suspense fallback={null}>
+      <Contenido />
+    </Suspense>
+  );
+}
+
+function Contenido() {
+  const url = useSearchParams();
+  const puedeEscribir = usePuedeEscribirMarketplace();
+  const [texto, setTexto] = useState(url?.get("q") ?? "");
   const [marca, setMarca] = useState("");
   const [categoria, setCategoria] = useState(TODOS);
-  const [proveedor, setProveedor] = useState(TODOS);
+  const [proveedor, setProveedor] = useState(() => {
+    const id = url?.get("proveedor") ?? "";
+    return /^[1-9]\d*$/.test(id) ? id : TODOS;
+  });
   const [soloMisProveedores, setSoloMisProveedores] = useState(false);
   const [entreganEnMiZona, setEntreganEnMiZona] = useState(false);
-  const [orden, setOrden] = useState<Orden>("az");
+  const [orden, setOrden] = useState<Orden>(url?.get("orden") === "nuevos" ? "nuevos" : "az");
   const [page, setPage] = useState(1);
   // La última respuesta buena: ante un 429 no se vacía la pantalla
   const [ultima, setUltima] = useState<RespuestaCatalogoGeneral | null>(null);
@@ -194,6 +234,8 @@ export default function CatalogoGeneral() {
           Entregan en mi zona
         </Switch>
       </div>
+
+      {puedeEscribir && proveedor !== TODOS && <SeguirFiltrado proveedorId={Number(proveedor)} />}
 
       {!zonaDisponible && (
         <p

@@ -3,7 +3,7 @@
  *
  * - GET: listado paginado (`?q=&visibilidad=&aviso=&incluirQuitadas=`) o una
  *   publicación (`?Id=`).
- * - POST `{ articuloIds, configuracion? }`: publica varios artículos a la vez.
+ * - POST `{ articuloIds, configuracion?, avisarSeguidores? }`: publica varios artículos a la vez.
  * - PATCH `{ id, ...campos }` edita una; `{ ids, cambios }` es la acción masiva.
  * - DELETE `?Id=`: alterna la baja lógica (quitar / volver a publicar).
  *
@@ -410,7 +410,7 @@ function datosDeConfiguracion(c: ConfiguracionPublicacionInput) {
 }
 
 /**
- * POST `{ articuloIds, configuracion? }` → 201
+ * POST `{ articuloIds, configuracion?, avisarSeguidores? }` → 201
  * `{ publicadas, republicadas, yaPublicadas, rechazadas }`.
  *
  * - `publicadas`: publicaciones nuevas más las republicadas (`republicadas` es cuántas
@@ -418,6 +418,9 @@ function datosDeConfiguracion(c: ConfiguracionPublicacionInput) {
  * - `yaPublicadas`: ya tenían una publicación activa; no se tocan.
  * - `rechazadas`: `[{ articuloId, descripcion | null, motivo }]` (R4). Un artículo de
  *   otro comercio es "El artículo no existe" y no revela nada (R7).
+ *
+ * Con `avisarSeguidores`, lo que se publica en esta llamada entra en el próximo comunicado de
+ * productos nuevos (SPEC-PROV-012 D9).
  */
 export async function POST(req: NextRequest) {
   try {
@@ -428,7 +431,7 @@ export async function POST(req: NextRequest) {
     });
     const TenantId = BigInt(tenantId);
 
-    const { articuloIds, configuracion } = crearPublicacionesSchema.parse(
+    const { articuloIds, configuracion, avisarSeguidores } = crearPublicacionesSchema.parse(
       await req.json().catch(() => null),
     );
     const datos = datosDeConfiguracion(configuracion);
@@ -500,7 +503,12 @@ export async function POST(req: NextRequest) {
       if (nuevos.length > 0) {
         // `skipDuplicates`: si otra operación publicó el mismo artículo a la vez, cuenta como ya publicado
         const { count } = await tx.publicacionArticulo.createMany({
-          data: nuevos.map((ArticuloId) => ({ TenantId, ArticuloId, ...datos })),
+          data: nuevos.map((ArticuloId) => ({
+            TenantId,
+            ArticuloId,
+            ...datos,
+            AvisarNuevoPendiente: avisarSeguidores,
+          })),
           skipDuplicates: true,
         });
         creadas = count;
@@ -512,7 +520,12 @@ export async function POST(req: NextRequest) {
       if (quitados.length > 0) {
         const { count } = await tx.publicacionArticulo.updateMany({
           where: { ArticuloId: { in: quitados }, TenantId, EstaEliminado: true },
-          data: { ...datos, EstaEliminado: false, FechaPublicacion: new Date() },
+          data: {
+            ...datos,
+            EstaEliminado: false,
+            FechaPublicacion: new Date(),
+            AvisarNuevoPendiente: avisarSeguidores,
+          },
         });
         republicadas = count;
         yaPublicadas += quitados.length - count;
@@ -640,7 +653,7 @@ export async function PATCH(req: NextRequest) {
           };
           break;
         case "QUITAR":
-          data = { EstaEliminado: true };
+          data = { EstaEliminado: true, AvisarNuevoPendiente: false };
           break;
       }
 
@@ -762,7 +775,10 @@ export async function DELETE(req: NextRequest) {
         where: quitar
           ? { Id: id, TenantId, EstaEliminado: false }
           : { Id: id, TenantId, EstaEliminado: true, Visibilidad: leida.Visibilidad },
-        data: quitar ? { EstaEliminado: true } : { EstaEliminado: false, FechaPublicacion: new Date() },
+        // Quitarla la saca del aviso de productos nuevos; reponerla no la vuelve a sumar
+        data: quitar
+          ? { EstaEliminado: true, AvisarNuevoPendiente: false }
+          : { EstaEliminado: false, FechaPublicacion: new Date() },
       });
       if (count === 0) throw createError.conflict(MENSAJE_PUBLICACION_CAMBIO);
     };

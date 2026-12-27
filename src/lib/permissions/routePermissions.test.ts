@@ -167,6 +167,23 @@ describe("vínculos comerciales (PROV-003 T03)", () => {
     expect(tienePermisoParaRuta(["reparto:page"], "/portal-proveedor/reparto")).toBe(true);
   });
 
+  it("seguir-comunicados: /portal-proveedor/comunicados pide comunicados:page", () => {
+    expect(getPermisosForRoute("/portal-proveedor/comunicados")).toEqual(["comunicados:page"]);
+    expect(getPermisosForRoute("/portal-proveedor/comunicados/new")).toEqual(["comunicados:page"]);
+    expect(tienePermisoParaRuta(["publicaciones:page"], "/portal-proveedor/comunicados")).toBe(false);
+    expect(tienePermisoParaRuta(["comunicados:get", "comunicados:set"], "/portal-proveedor/comunicados")).toBe(false);
+    expect(tienePermisoParaRuta(["comunicados:page"], "/portal-proveedor/comunicados")).toBe(true);
+  });
+
+  it.each(["/compras/marketplace/novedades", "/compras/marketplace/seguidos"])(
+    "seguir-comunicados: %s pide marketplace:page",
+    (ruta) => {
+      expect(getPermisosForRoute(ruta)).toEqual(["marketplace:page"]);
+      expect(tienePermisoParaRuta(["compras:page"], ruta)).toBe(false);
+      expect(tienePermisoParaRuta(["marketplace:page"], ruta)).toBe(true);
+    },
+  );
+
   it("PROV-009: la recepción y los artículos asociados de la tienda piden marketplace:page", () => {
     expect(getPermisosForRoute("/compras/marketplace/asociaciones")).toEqual(["marketplace:page"]);
     expect(getPermisosForRoute("/compras/marketplace/pedidos/5/recepcion")).toEqual(["marketplace:page"]);

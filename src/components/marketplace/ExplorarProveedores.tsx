@@ -20,6 +20,7 @@ import {
 import { MapPin, Search, Store, Truck } from "lucide-react";
 import { useDebounce } from "@/hooks/useDebounce";
 import type { ErrorApi } from "@/hooks/useMarketplace";
+import { BotonSeguir } from "./BotonSeguir";
 import { InsigniaVerificado } from "./InsigniaVerificado";
 import { LogoProveedor } from "./PerfilProveedorCard";
 import { colorEstado, textoEstado, formatoPesos } from "./presentacion";
@@ -95,7 +96,8 @@ export function TarjetaProveedorDirectorio({ proveedor }: { proveedor: Proveedor
         )}
       </div>
 
-      <div className="mt-auto flex justify-end">
+      <div className="mt-auto flex flex-wrap justify-end gap-2">
+        <BotonSeguir proveedor={proveedor} seguimiento={proveedor.seguimiento} />
         <Button
           as={Link}
           href={`/compras/marketplace/proveedores/${proveedor.id}`}

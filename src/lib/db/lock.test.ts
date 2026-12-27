@@ -299,6 +299,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
     // SPEC-STOCK-001 (PD5): desactivar una sucursal toma `transferencias:` exclusivo (no es de caja).
     // SPEC-ART-001 T5: el alta de un artículo con marca, rubro o unidad nuevos toma `catalogos:<tenant>`
     // como primer lock de su transacción, y no toma ningún otro advisory.
+    // SPEC-PROV-012: los cambios de comunicados de un proveedor toman `comunicados:<tenant>` como primer
+    // lock de su transacción, y no toman ningún otro advisory.
     expect(llamadores).toEqual([
       "app/api/admin/tenants/[id]/usuarios/route.ts",
       "app/api/empleados/route.ts",
@@ -309,6 +311,7 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
       "lib/caja/configuracionModalidad.ts",
       "lib/caja/sesionCaja.ts",
       "lib/catalogos/descripcionRepetida.ts",
+      "lib/comunicados/envio.ts",
       "lib/marketplace/categoriasLocks.ts",
       "lib/services/contadores.ts",
       "lib/stock/transferencias.ts",

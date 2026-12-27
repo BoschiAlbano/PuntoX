@@ -6,6 +6,7 @@
  */
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { leer, type ErrorApi, type EstadoVinculo } from "@/hooks/useMarketplace";
+import type { Seguimiento } from "@/lib/marketplace/seguimiento";
 
 /** Un proveedor del directorio, como lo arma `GET /api/marketplace/proveedores`. */
 export interface ProveedorDirectorioDto {
@@ -17,6 +18,8 @@ export interface ProveedorDirectorioDto {
   verificado?: boolean;
   /** Estado del vínculo de la tienda con él; `null` si nunca hubo uno. */
   estadoVinculo: EstadoVinculo | null;
+  /** SPEC-PROV-012: `null` si la tienda no lo sigue. */
+  seguimiento?: Seguimiento | null;
   montoMinimo: number;
   diasEntregaFueraZona: number | null;
   /** `null` si la tienda no tiene localidad (no se puede calcular). */
@@ -52,11 +55,13 @@ export interface CondicionesProveedorDto {
   preciosPublicos: "OCULTOS" | "LISTA_POR_DEFECTO";
 }
 
-/** Lo que suma SPEC-PROV-011 a `GET /api/marketplace/proveedores/[id]`. */
+/** Lo que suman SPEC-PROV-011 y SPEC-PROV-012 a `GET /api/marketplace/proveedores/[id]`. */
 export interface DatosDirectorioProveedor {
   relacion?: "CLIENTE" | "NO_CLIENTE";
   verificado?: boolean;
   condiciones?: CondicionesProveedorDto | null;
+  /** `null` si la tienda no lo sigue. */
+  seguimiento?: Seguimiento | null;
 }
 
 export interface CategoriaMarketplaceDto {

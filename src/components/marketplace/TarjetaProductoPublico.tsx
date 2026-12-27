@@ -9,6 +9,7 @@
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { Package, UserPlus } from "lucide-react";
+import { BotonAvisame } from "./BotonAvisame";
 import { formatearPrecio, nombreUnidadVenta } from "./TarjetaCatalogo";
 import type { ItemGeneralNoClienteDto } from "./useCatalogoGeneral";
 
@@ -85,6 +86,7 @@ export function TarjetaProductoPublico({ item, onSolicitar }: Props) {
         >
           {disponible ? "Disponible" : "Sin stock"}
         </p>
+        {!disponible && <BotonAvisame publicacionId={item.publicacionId} descripcion={item.descripcion} />}
 
         {onSolicitar !== null && (
         <Button

@@ -47,5 +47,5 @@ Ver [API.md](../API.md): `/api/portal-proveedor/{categorias,perfil/verificacion,
 
 ## 7. Limitaciones
 
-- Sin novedades ni promociones en el inicio (specs 15 y 16).
+- Sin promociones en el inicio (spec 16). Las novedades están en su propia pantalla ([comunicados.md](comunicados.md)).
 - El link a la constancia de ARCA no se validó contra ARCA.

@@ -38,6 +38,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/portal-proveedor/entregas": "entregas:page",
   // Reparto del proveedor (PROV-007 T02)
   "/portal-proveedor/reparto": "reparto:page",
+  // Comunicados del proveedor a sus seguidores (seguir-comunicados T02)
+  "/portal-proveedor/comunicados": "comunicados:page",
   "/analiticas": "analiticas:page",
   "/configuracion": "configuracion:page",
   "/empleados": "empleados:page",
@@ -64,6 +66,7 @@ export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "pedidos_b2b:page": "Pedidos",
   "entregas:page": "Entregas",
   "reparto:page": "Reparto",
+  "comunicados:page": "Comunicados",
   "analiticas:page": "Analíticas",
   "configuracion:page": "Configuración",
   "empleados:page": "Empleados",

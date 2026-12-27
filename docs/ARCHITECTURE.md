@@ -187,6 +187,7 @@ Detalle en [modules/permisos.md](modules/permisos.md).
 |---|---|---|---|
 | `/api/auth/cleanup-sesiones` | `0 3 * * *` | 00:00 | Limpia sesiones vencidas y la tabla `RateLimit` |
 | `/api/cron/resumen-diario` | `0 10 * * *` | 07:00 | Resumen del día anterior (in-app y email a administradores si hubo ventas) |
+| `/api/cron/comunicados` | `0 11 * * *` | 08:00 | Comunicados programados, productos nuevos, reposición y envíos sin terminar |
 | `/api/cron/suscripciones` | `0 12 * * *` | 09:00 | Avisos de vencimiento, gracia y bloqueo de suscripciones |
 
 Todas exigen `Authorization: Bearer $CRON_SECRET`.

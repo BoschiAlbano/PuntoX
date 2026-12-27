@@ -25,6 +25,7 @@ vi.mock("@/DB/prisma", () => ({
       findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
+    seguimientoProveedor: { createMany: vi.fn() },
     persona: { findMany: vi.fn(), findFirst: vi.fn() },
     persona_Cliente: { findUnique: vi.fn(), update: vi.fn() },
     $transaction: vi.fn(),
@@ -315,6 +316,23 @@ describe("PATCH /api/portal-proveedor/vinculos", () => {
       );
     });
 
+    it("PROV-012: crea el seguimiento de la tienda sin pisar el que hubiera", async () => {
+      db.persona.findFirst.mockResolvedValue({ Id: 90n, Nombre: "Almacén", Apellido: "Pepe" });
+      const aprobar = () => PATCH(patch({ id: 11, accion: "APROBAR", cliente: { personaClienteId: 90 } }));
+
+      expect((await aprobar()).status).toBe(200);
+      expect(prisma.seguimientoProveedor.createMany).toHaveBeenCalledExactlyOnceWith({
+        data: [{ ProveedorTenantId: 7n, TiendaTenantId: TIENDA }],
+        skipDuplicates: true,
+      });
+
+      // Si la aprobación no se concreta, no se crea
+      vi.mocked(prisma.seguimientoProveedor.createMany).mockClear();
+      db.vinculoComercial.updateMany.mockResolvedValue({ count: 0 });
+      expect((await aprobar()).status).toBe(409);
+      expect(prisma.seguimientoProveedor.createMany).not.toHaveBeenCalled();
+    });
+
     it("sin cliente responde 400", async () => {
       const res = await PATCH(patch({ id: 11, accion: "APROBAR" }));
       expect(res.status).toBe(400);
@@ -546,6 +564,8 @@ describe("PATCH /api/portal-proveedor/vinculos", () => {
       expect(vi.mocked(notificarAdministradores).mock.calls[0][1].mensaje).toBe(
         "Distribuidora Norte reactivó el vínculo",
       );
+      // PROV-012 PD3: reactivar no vuelve a crear el seguimiento
+      expect(prisma.seguimientoProveedor.createMany).not.toHaveBeenCalled();
     });
 
     it.each([

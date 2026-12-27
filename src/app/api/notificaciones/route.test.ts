@@ -19,7 +19,13 @@ const listar = () => GET(new NextRequest("http://localhost:3000/api/notificacion
 describe("GET /api/notificaciones", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getAuthContext).mockResolvedValue({ tenantId: 1, usuarioId: 7 } as any);
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 1,
+      usuarioId: 7,
+      isAdministrador: true,
+      isSuperAdmin: false,
+      permissions: [],
+    } as any);
     vi.mocked(prisma.notificacion.findMany).mockResolvedValue([
       {
         Id: 3n,
@@ -61,5 +67,43 @@ describe("GET /api/notificaciones", () => {
     const data = await (await listar()).json();
     expect(data.data[0]).toMatchObject({ Id: "3", TenantId: "1", UsuarioId: "7" });
     expect(data.pagination.unreadCount).toBe(1);
+  });
+
+  describe("comunicados de proveedores (SPEC-PROV-012, PD9)", () => {
+    const FILTRO = {
+      OR: [{ EntidadTipo: null }, { EntidadTipo: { not: "COMUNICADO_PROVEEDOR" } }],
+    };
+    const wheres = async (contexto: object) => {
+      vi.mocked(supabaseSessionIdActual).mockResolvedValue(null);
+      vi.mocked(getAuthContext).mockResolvedValue({
+        tenantId: 1,
+        usuarioId: 7,
+        isAdministrador: false,
+        isSuperAdmin: false,
+        permissions: [],
+        ...contexto,
+      } as any);
+      expect((await listar()).status).toBe(200);
+      return [
+        vi.mocked(prisma.notificacion.findMany).mock.calls[0][0]!.where as any,
+        vi.mocked(prisma.notificacion.count).mock.calls[0][0]!.where as any,
+      ];
+    };
+
+    it("sin marketplace:get no salen en la lista ni en el contador; los de EntidadTipo null sí", async () => {
+      const [lista, contador] = await wheres({ permissions: ["ventas:get"] });
+      expect(lista.AND).toContainEqual(FILTRO);
+      expect(contador.AND).toContainEqual(FILTRO);
+    });
+
+    it.each([
+      ["con marketplace:get", { permissions: ["marketplace:get"] }],
+      ["administrador", { isAdministrador: true }],
+      ["superadmin", { isSuperAdmin: true }],
+    ])("%s los ve", async (_, contexto) => {
+      const [lista, contador] = await wheres(contexto);
+      expect(lista.AND).not.toContainEqual(FILTRO);
+      expect(contador.AND).not.toContainEqual(FILTRO);
+    });
   });
 });

@@ -166,8 +166,8 @@ describe("pasosOnboarding", () => {
 });
 
 describe("módulos de permisos por tipo", () => {
-  it("R8: la tienda obtiene los 17 módulos de siempre más marketplace (51 claves, sin vinculos, publicaciones, pedidos_b2b, entregas ni reparto)", () => {
-    const soloProveedor = ["vinculos", "publicaciones", "pedidos_b2b", "entregas", "reparto"];
+  it("R8: la tienda obtiene los 17 módulos de siempre más marketplace (51 claves, sin vinculos, publicaciones, pedidos_b2b, entregas, reparto ni comunicados)", () => {
+    const soloProveedor = ["vinculos", "publicaciones", "pedidos_b2b", "entregas", "reparto", "comunicados"];
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
     expect(modulos).toEqual([
       ...PERMISSION_MODULES.filter((m) => !soloProveedor.includes(m)),
@@ -179,6 +179,7 @@ describe("módulos de permisos por tipo", () => {
     expect(modulos).not.toContain("pedidos_b2b");
     expect(modulos).not.toContain("entregas");
     expect(modulos).not.toContain("reparto");
+    expect(modulos).not.toContain("comunicados");
     expect(clavesDeTipo("TIENDA")).toEqual(
       ALL_PERMISSIONS.filter(
         (c) =>
@@ -186,17 +187,19 @@ describe("módulos de permisos por tipo", () => {
           !c.startsWith("publicaciones:") &&
           !c.startsWith("pedidos_b2b:") &&
           !c.startsWith("entregas:") &&
-          !c.startsWith("reparto:"),
+          !c.startsWith("reparto:") &&
+          !c.startsWith("comunicados:"),
       ),
     );
     expect(clavesDeTipo("TIENDA")).toHaveLength(51);
   });
 
-  it("D10/D11/D12/PD10: el proveedor ve vinculos, publicaciones, pedidos_b2b, entregas y reparto, y no marketplace (63 claves)", () => {
+  it("D10/D11/D12/PD10: el proveedor ve vinculos, publicaciones, pedidos_b2b, entregas, reparto y comunicados, y no marketplace (66 claves)", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
-    expect(modulos).toHaveLength(22);
+    expect(modulos).toHaveLength(23);
     expect(modulos).toContain("entregas");
     expect(modulos).toContain("reparto");
+    expect(modulos).toContain("comunicados");
     expect(modulos).toContain("vinculos");
     expect(modulos).toContain("publicaciones");
     expect(modulos).toContain("pedidos_b2b");
@@ -204,7 +207,7 @@ describe("módulos de permisos por tipo", () => {
     expect(clavesDeTipo("PROVEEDOR")).toEqual(
       ALL_PERMISSIONS.filter((c) => !c.startsWith("marketplace:")),
     );
-    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(63);
+    expect(clavesDeTipo("PROVEEDOR")).toHaveLength(66);
   });
 
   it("un tipo inválido obtiene lo de la tienda", () => {

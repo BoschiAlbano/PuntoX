@@ -349,3 +349,27 @@ describe("armarCatalogoGeneral: paginación y filtros de salida", () => {
     expect(r.data.map((i) => i.relacion)).toEqual(["NO_CLIENTE"]);
   });
 });
+
+describe("armarCatalogoGeneral: filtro interno articuloIds (SPEC-PROV-012)", () => {
+  const condiciones = (db: ReturnType<typeof crearDb>) =>
+    db.publicacionArticulo.findMany.mock.calls[0][0].where.AND as Record<string, unknown>[];
+
+  it("suma los artículos sin reemplazar las reglas de visibilidad, en la página y en el total", async () => {
+    const db = crearDb();
+    await armar(db, { filtros: { articuloIds: [500, 600n] } });
+    expect(condiciones(db)).toHaveLength(2);
+    expect(condiciones(db)[0]).toHaveProperty("OR");
+    expect(condiciones(db)[1]).toEqual({ ArticuloId: { in: [500n, 600n] } });
+    expect(db.publicacionArticulo.count.mock.calls[0][0].where.AND).toEqual(condiciones(db));
+  });
+
+  it("vacío no trae ninguno; sin el filtro no se agrega la condición", async () => {
+    const vacio = crearDb();
+    await armar(vacio, { filtros: { articuloIds: [] } });
+    expect(condiciones(vacio)[1]).toEqual({ ArticuloId: { in: [] } });
+
+    const sinFiltro = crearDb();
+    await armar(sinFiltro);
+    expect(condiciones(sinFiltro)).toHaveLength(1);
+  });
+});

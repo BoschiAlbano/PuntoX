@@ -224,6 +224,18 @@ export const PERMISSION_DEFINITIONS = {
     tipos: ["PROVEEDOR"],
   },
   /**
+   * Comunicados del proveedor (PD13): novedades a sus seguidores y métricas. Solo existe
+   * para comercios `PROVEEDOR`; la tienda las lee con `marketplace`.
+   */
+  COMUNICADOS: {
+    module: "comunicados",
+    label: "Comunicados",
+    page: "comunicados:page",
+    get: "comunicados:get",
+    set: "comunicados:set",
+    tipos: ["PROVEEDOR"],
+  },
+  /**
    * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
    * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.
    */

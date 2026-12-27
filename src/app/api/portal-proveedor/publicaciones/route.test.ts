@@ -542,6 +542,22 @@ describe("POST /api/portal-proveedor/publicaciones", () => {
     expect(json).toMatchObject({ publicadas: 1, republicadas: 0, yaPublicadas: 1, rechazadas: [] });
   });
 
+  it.each([
+    [undefined, false],
+    [false, false],
+    [true, true],
+  ])("avisarSeguidores %s marca %s lo nuevo y lo republicado (SPEC-PROV-012 D9)", async (avisarSeguidores, marca) => {
+    db.articulo.findMany.mockResolvedValue([art(1n), art(2n)]);
+    db.publicacionArticulo.findMany.mockResolvedValue([{ ArticuloId: 1n, EstaEliminado: true }]);
+    db.publicacionArticulo.createMany.mockResolvedValue({ count: 1 });
+
+    const res = await POST(enviar("POST", { articuloIds: [1, 2], configuracion, avisarSeguidores }));
+
+    expect(res.status).toBe(201);
+    expect(db.publicacionArticulo.createMany.mock.calls[0][0].data[0].AvisarNuevoPendiente).toBe(marca);
+    expect(db.publicacionArticulo.updateMany.mock.calls[0][0].data.AvisarNuevoPendiente).toBe(marca);
+  });
+
   it("republica las quitadas con la configuración nueva, reutilizando la fila", async () => {
     db.articulo.findMany.mockResolvedValue([art(1n), art(2n)]);
     db.publicacionArticulo.findMany.mockResolvedValue([{ ArticuloId: 1n, EstaEliminado: true }]);
@@ -657,7 +673,7 @@ describe("PATCH masivo", () => {
       { nombreUnidadVenta: "Bulto", unidadesPorBulto: 6 },
       { NombreUnidadVenta: "Bulto", UnidadesPorBulto: 6 },
     ],
-    ["quitar", { quitar: true }, { EstaEliminado: true }],
+    ["quitar", { quitar: true }, { EstaEliminado: true, AvisarNuevoPendiente: false }],
   ])("%s: updateMany filtrado por tenant y solo las activas", async (_nombre, cambios, data) => {
     db.publicacionArticulo.updateMany.mockResolvedValue({ count: 2 });
 
@@ -826,7 +842,7 @@ describe("DELETE /api/portal-proveedor/publicaciones", () => {
     expect(db.publicacionArticulo.findFirst.mock.calls[0][0].where).toEqual({ Id: 11n, TenantId: T });
     expect(db.publicacionArticulo.updateMany.mock.calls[0][0]).toEqual({
       where: { Id: 11n, TenantId: T, EstaEliminado: false },
-      data: { EstaEliminado: true },
+      data: { EstaEliminado: true, AvisarNuevoPendiente: false },
     });
   });
 
@@ -847,6 +863,8 @@ describe("DELETE /api/portal-proveedor/publicaciones", () => {
     expect(args.where).toEqual({ Id: 11n, TenantId: T, EstaEliminado: true, Visibilidad: "SOLO_CLIENTES" });
     expect(args.data).toMatchObject({ EstaEliminado: false });
     expect(args.data.FechaPublicacion).toBeInstanceOf(Date);
+    // reponer no suma al aviso de productos nuevos
+    expect(args.data).not.toHaveProperty("AvisarNuevoPendiente");
     // solo toca la visibilidad y la configuración si se piden: acá no se pisa nada
     expect(args.data).not.toHaveProperty("Visibilidad");
   });

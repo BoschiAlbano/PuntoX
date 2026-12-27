@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo, memo, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { PackageCheck, Tags } from "lucide-react";
+import { Heart, Megaphone, Newspaper, PackageCheck, Tags } from "lucide-react";
 import { SucursalSelector } from "@/components/sucursal";
 import {
   SidebarBrand,
@@ -19,6 +19,10 @@ import {
   pedirSinConfirmar,
   SIN_CONFIRMAR_QUERY_KEY,
 } from "@/components/marketplace/pedidos/claves";
+import {
+  NOVEDADES_SIN_LEER_QUERY_KEY,
+  pedirNovedadesSinLeer,
+} from "@/components/marketplace/claves-novedades";
 import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 type MenuSection = SidebarMenuSection;
@@ -189,6 +193,12 @@ const menuSections: MenuSection[] = [
         ),
         label: "Reparto",
         href: "/portal-proveedor/reparto",
+      },
+      {
+        // Con su propio permiso de página `comunicados:page` (seguir-comunicados, PD13)
+        icon: <Megaphone className="w-5 h-5" strokeWidth={2} />,
+        label: "Comunicados",
+        href: "/portal-proveedor/comunicados",
       },
     ],
   },
@@ -522,6 +532,12 @@ const menuSections: MenuSection[] = [
         href: "/compras/marketplace",
       },
       {
+        // Solo tiendas (seguir-comunicados): comunicados de los proveedores que sigue
+        icon: <Newspaper className="w-5 h-5" strokeWidth={2} />,
+        label: "Novedades",
+        href: "/compras/marketplace/novedades",
+      },
+      {
         // Solo tiendas (SPEC-PROV-003, PD10): rutaPermitida lo oculta a los proveedores
         icon: (
           <svg
@@ -541,6 +557,12 @@ const menuSections: MenuSection[] = [
         ),
         label: "Mis proveedores",
         href: "/compras/marketplace/proveedores",
+      },
+      {
+        // Solo tiendas (seguir-comunicados): pide `marketplace:page`
+        icon: <Heart className="w-5 h-5" strokeWidth={2} />,
+        label: "Proveedores que sigo",
+        href: "/compras/marketplace/seguidos",
       },
       {
         // Solo tiendas (SPEC-PROV-005): pedidos B2B enviados; pide `marketplace:page`
@@ -973,6 +995,22 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   });
   const pedidosSinConfirmar = verPedidosSinConfirmar ? (sinConfirmarData ?? 0) : 0;
 
+  // Novedades sin leer: solo una tienda que puede verlas (SPEC-PROV-012, D11). Cada minuto alcanza:
+  // al abrir una se refresca en el momento, y la campanita ya avisa de las nuevas.
+  const verNovedades =
+    tipoComercio === "TIENDA" &&
+    canAccessRoute("/compras/marketplace/novedades") &&
+    (isSuperAdmin || isAdministrador || !!permissions?.includes("marketplace:get"));
+  const { data: novedadesData } = useQuery({
+    queryKey: NOVEDADES_SIN_LEER_QUERY_KEY,
+    queryFn: pedirNovedadesSinLeer,
+    enabled: verNovedades,
+    refetchInterval: verNovedades ? 60000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 10000,
+  });
+  const novedadesSinLeer = verNovedades ? (novedadesData ?? 0) : 0;
+
   const toggleSection = useCallback((title: string) => {
     setOpenSection((prev) => (prev === title ? null : title));
   }, []);
@@ -1034,6 +1072,12 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
                 badge: pedidosSinConfirmar > 99 ? "99+" : String(pedidosSinConfirmar),
               };
             }
+            if (item.href === "/compras/marketplace/novedades" && novedadesSinLeer > 0) {
+              return {
+                ...item,
+                badge: novedadesSinLeer > 99 ? "99+" : String(novedadesSinLeer),
+              };
+            }
             return item;
           }),
       }))
@@ -1044,6 +1088,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
     cobrosCount,
     pedidosEnRevision,
     pedidosSinConfirmar,
+    novedadesSinLeer,
     isSuperAdmin,
     isAdministrador,
     tipoComercio,

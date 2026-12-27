@@ -15,6 +15,7 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/permissions";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
+import { asegurarSeguimiento } from "@/lib/marketplace/seguimiento";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import { assertSucursalActivaDelTenant } from "@/lib/tenant/pertenencia";
 import { aceptarInvitacionSchema } from "@/lib/validations/marketplace.schema";
@@ -249,6 +250,14 @@ export async function POST(req: NextRequest, { params }: Params) {
           proveedorTenantId: ProveedorTenantId,
           eleccion: datos.proveedorLocal,
         });
+
+        // SPEC-PROV-012 D1: al quedar cliente, empieza a seguir (sin pisar sus preferencias)
+        if (estado === "APROBADO") {
+          await asegurarSeguimiento(tx, {
+            proveedorTenantId: ProveedorTenantId,
+            tiendaTenantId: TiendaTenantId,
+          });
+        }
 
         return { vinculoId, estado, proveedorTenantId: ProveedorTenantId };
       });

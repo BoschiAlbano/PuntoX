@@ -17,6 +17,7 @@ import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/permissions";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
+import { seguimientosDe } from "@/lib/marketplace/seguimiento";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import { createPaginationResponse, parsePaginationParams } from "@/lib/pagination";
 import { assertSucursalActivaDelTenant } from "@/lib/tenant/pertenencia";
@@ -80,7 +81,7 @@ export async function GET(req: NextRequest) {
 
     // El proveedor local de la tienda (sus propios datos) y el perfil público del otro lado
     const proveedorTenantIds = filas.map((f) => f.ProveedorTenantId);
-    const [locales, verificados, perfiles] = await Promise.all([
+    const [locales, verificados, perfiles, seguimientos] = await Promise.all([
       proveedorTenantIds.length === 0
         ? []
         : prisma.proveedor.findMany({
@@ -100,6 +101,7 @@ export async function GET(req: NextRequest) {
       Promise.all(
         filas.map((f) => perfilPublicoProveedor(prisma, f.ProveedorTenantId)),
       ),
+      seguimientosDe(prisma, TiendaTenantId, proveedorTenantIds),
     ]);
     const localDe = new Map(
       locales.map((p) => [String(p.ProveedorTenantId), p] as const),
@@ -119,6 +121,7 @@ export async function GET(req: NextRequest) {
         fechaEstado: f.FechaEstado,
         proveedor: perfiles[i],
         verificado: esVerificado.has(String(f.ProveedorTenantId)),
+        seguimiento: seguimientos.get(Number(f.ProveedorTenantId)) ?? null,
         sucursalEntrega: {
           id: Number(f.SucursalEntrega.Id),
           nombre: f.SucursalEntrega.Nombre,
