@@ -5,6 +5,7 @@ import { createError } from "@/lib/errors/types";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { parsePlanFeatures, serializarPlanFeatures } from "@/lib/planes/features";
 import {
+  COMUNICADOS_DIARIOS_DEFECTO,
   createPlanSchema,
   tipoComercioPlanSchema,
   updatePlanSchema,
@@ -18,6 +19,7 @@ function aRespuesta(p: {
   CostoMensual: unknown;
   Caracteristicas: string | null;
   TipoComercio?: string | null;
+  LimiteComunicadosDiarios: number;
   _count?: { Tenants: number };
 }) {
   return {
@@ -28,6 +30,8 @@ function aRespuesta(p: {
     Limites: parsePlanFeatures(p.Caracteristicas),
     /** Para qué tipo de comercio es; null = para los dos. */
     TipoComercio: p.TipoComercio ?? null,
+    /** Comunicados manuales por día (proveedores); 0 = solo los automáticos. */
+    LimiteComunicadosDiarios: p.LimiteComunicadosDiarios,
     CantidadTenants: p._count?.Tenants ?? 0,
   };
 }
@@ -90,6 +94,7 @@ export async function GET(req: NextRequest) {
           CostoMensual: true,
           Caracteristicas: true,
           TipoComercio: true,
+          LimiteComunicadosDiarios: true,
           _count: { select: { Tenants: true } },
         },
       }),
@@ -114,8 +119,9 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/admin/planes
- * Crea un plan. Body: { Nombre, Descripcion?, CostoMensual, Limites, TipoComercio? }
- * (TipoComercio vacío = el plan sirve para tiendas y proveedores).
+ * Crea un plan. Body: { Nombre, Descripcion?, CostoMensual, Limites, TipoComercio?,
+ * LimiteComunicadosDiarios? } (TipoComercio vacío = el plan sirve para tiendas y
+ * proveedores; LimiteComunicadosDiarios, 3 si no viene).
  * Los límites se validan con Zod (antes eran texto libre: un JSON mal
  * escrito dejaba el plan sin ningún límite).
  */
@@ -128,7 +134,8 @@ export async function POST(req: NextRequest) {
 
     const parsed = createPlanSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return errorValidacion(parsed.error.issues);
-    const { Nombre, Descripcion, CostoMensual, Limites, TipoComercio } = parsed.data;
+    const { Nombre, Descripcion, CostoMensual, Limites, TipoComercio, LimiteComunicadosDiarios } =
+      parsed.data;
 
     // Check unique name
     const existing = await prisma.planSaaS.findUnique({
@@ -148,6 +155,7 @@ export async function POST(req: NextRequest) {
         CostoMensual,
         Caracteristicas: serializarPlanFeatures(Limites),
         TipoComercio: TipoComercio ?? null,
+        LimiteComunicadosDiarios: LimiteComunicadosDiarios ?? COMUNICADOS_DIARIOS_DEFECTO,
       },
     });
 
@@ -170,7 +178,15 @@ export async function PATCH(req: NextRequest) {
 
     const parsed = updatePlanSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return errorValidacion(parsed.error.issues);
-    const { Id, Nombre, Descripcion, CostoMensual, Limites, TipoComercio } = parsed.data;
+    const {
+      Id,
+      Nombre,
+      Descripcion,
+      CostoMensual,
+      Limites,
+      TipoComercio,
+      LimiteComunicadosDiarios,
+    } = parsed.data;
 
     // Check unique name if changed
     if (Nombre) {
@@ -211,6 +227,7 @@ export async function PATCH(req: NextRequest) {
         }),
         // null = para los dos tipos; undefined = no se toca
         ...(TipoComercio !== undefined && { TipoComercio }),
+        ...(LimiteComunicadosDiarios !== undefined && { LimiteComunicadosDiarios }),
       },
       include: {
         _count: { select: { Tenants: true } },

@@ -25,6 +25,11 @@ import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { proveedoresVisibles } from "@/lib/marketplace/catalogo";
 import { condicionesDelProveedor, whereProveedoresDelDirectorio } from "@/lib/marketplace/directorio";
+import {
+  leerProveedorDeRuta,
+  MENSAJE_PROVEEDOR_NO_ENCONTRADO as MENSAJE_NO_ENCONTRADO,
+  seguimientosDe,
+} from "@/lib/marketplace/seguimiento";
 import { leerZonaDeLaTienda } from "@/lib/marketplace/zonaTienda";
 import { fechaParaPedido } from "@/lib/reparto/contexto";
 import { textoZonaTienda } from "@/lib/reparto/fechaEntrega";
@@ -32,7 +37,6 @@ import { perfilPublicoProveedor } from "@/lib/vinculos/perfiles";
 
 type Params = { params: Promise<{ id: string }> };
 
-const MENSAJE_NO_ENCONTRADO = "No encontramos a este proveedor";
 const TEXTO_FUERA_DE_ZONA = "Tu localidad está fuera de sus zonas de reparto";
 
 export async function GET(req: NextRequest, { params }: Params) {
@@ -44,11 +48,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     });
 
     const { id } = await params;
-    if (!/^\d+$/.test(id)) throw createError.notFound(MENSAJE_NO_ENCONTRADO);
-    const proveedorTenantId = Number(id);
-    if (!Number.isSafeInteger(proveedorTenantId) || proveedorTenantId < 1) {
-      throw createError.notFound(MENSAJE_NO_ENCONTRADO);
-    }
+    const proveedorTenantId = leerProveedorDeRuta(id);
 
     // R2: la tienda es cliente (vínculo visible)...
     const visibles = await proveedoresVisibles(prisma, tenantId);
@@ -74,7 +74,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     });
 
     // D10 y F4: zona de la tienda (sucursal activa o comercio) para las condiciones
-    const [zonaTienda, perfilCondiciones, zonas] = await Promise.all([
+    const [zonaTienda, perfilCondiciones, zonas, seguimientos] = await Promise.all([
       leerZonaDeLaTienda(prisma, { tenantId, sucursalId }),
       prisma.perfilProveedor.findUnique({
         where: { TenantId: BigInt(proveedorTenantId) },
@@ -91,6 +91,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         where: { TenantId: BigInt(proveedorTenantId), EstaEliminado: false },
         select: { Id: true, Nombre: true, DiasReparto: true, Localidades: { select: { LocalidadId: true } } },
       }),
+      seguimientosDe(prisma, tenantId, [proveedorTenantId]),
     ]);
     const condiciones = perfilCondiciones
       ? condicionesDelProveedor({
@@ -111,6 +112,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         })
       : null;
 
+    const seguimiento = seguimientos.get(proveedorTenantId) ?? null;
     const verificado = perfilCondiciones?.EstadoVerificacion === "VERIFICADO";
 
     if (cliente) {
@@ -145,6 +147,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         repartoEnTuZona,
         relacion: "CLIENTE",
         verificado,
+        seguimiento,
         condiciones,
       });
     }
@@ -174,6 +177,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       repartoEnTuZona,
       relacion: "NO_CLIENTE",
       verificado,
+      seguimiento,
       condiciones,
     });
   } catch (error) {

@@ -16,6 +16,7 @@ vi.mock("@/DB/prisma", () => ({
     tenant: { findMany: vi.fn() },
     zonaReparto: { findMany: vi.fn() },
     vinculoComercial: { findMany: vi.fn() },
+    seguimientoProveedor: { findMany: vi.fn(async () => []) },
   },
 }));
 vi.mock("@/lib/rateLimit", async (importOriginal) => ({
@@ -136,6 +137,7 @@ describe("GET /api/marketplace/proveedores (directorio, SPEC-PROV-011)", () => {
       "montoMinimo",
       "nombre",
       "repartoEnTuZona",
+      "seguimiento",
       "verificado",
     ]);
     expect(body.data[0]).toMatchObject({
@@ -148,6 +150,22 @@ describe("GET /api/marketplace/proveedores (directorio, SPEC-PROV-011)", () => {
       verificado: false,
     });
     expect(JSON.stringify(body)).not.toContain("DepositoPedidosId");
+  });
+
+  it("PROV-012: dice si la tienda sigue a cada uno, con una sola consulta por página", async () => {
+    vi.mocked(prisma.seguimientoProveedor.findMany).mockResolvedValueOnce([
+      { ProveedorTenantId: 5n, Silenciado: true, TiposSilenciados: ["AVISO"] },
+    ] as never);
+
+    const { data } = await (await GET(req())).json();
+
+    const de = (id: number) => data.find((d: { id: number }) => d.id === id).seguimiento;
+    expect(de(5)).toEqual({ silenciado: true, tiposSilenciados: ["AVISO"] });
+    expect(de(6)).toBeNull();
+    expect(prisma.seguimientoProveedor.findMany).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(prisma.seguimientoProveedor.findMany).mock.calls[0][0]?.where).toMatchObject({
+      TiendaTenantId: 7n,
+    });
   });
 
   it("D9: primero los que reparten en la zona de la tienda y después por nombre", async () => {

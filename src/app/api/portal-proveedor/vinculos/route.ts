@@ -18,6 +18,7 @@ import { esConsumidorFinal } from "@/lib/clientes/consumidorFinal";
 import { MENSAJE_PLAZO_SIN_CTA_CTE } from "@/lib/clientes/crearCliente";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
+import { asegurarSeguimiento } from "@/lib/marketplace/seguimiento";
 import {
   notificarAdministradores,
   type DatosNotificacion,
@@ -533,6 +534,14 @@ export async function PATCH(req: NextRequest) {
       if (actualizadas.count === 0) {
         throw createError.conflict(MENSAJE_VINCULO_CAMBIO, {
           estadoActual: vinculo.Estado,
+        });
+      }
+
+      // SPEC-PROV-012 D1: el cliente nuevo empieza a seguir; reactivar no lo vuelve a crear (PD3)
+      if (accion === "APROBAR") {
+        await asegurarSeguimiento(tx, {
+          proveedorTenantId: ProveedorTenantId,
+          tiendaTenantId: vinculo.TiendaTenantId,
         });
       }
 

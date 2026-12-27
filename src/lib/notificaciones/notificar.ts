@@ -1,9 +1,11 @@
 /**
  * Creación de notificaciones in-app dirigidas a usuarios puntuales o a los
  * administradores de un comercio. Nunca lanza: una notificación que no se
- * pudo crear no debe hacer fallar la operación que la originó.
+ * pudo crear no debe hacer fallar la operación que la originó. La excepción es
+ * `notificarComercios`, que va dentro de la transacción de quien la llama.
  */
 import prisma from "@/DB/prisma";
+import type { Prisma } from "../../../prisma/generated/prisma";
 
 export type TipoNotificacion = "INFO" | "WARNING" | "ERROR" | "SUCCESS";
 
@@ -121,4 +123,36 @@ export async function notificarAdministradores(
     // No se pudo ni resolver los destinatarios: se cuenta como un fallo
     return { creadas: 0, omitidas: 0, fallidas: 1 };
   }
+}
+
+/** Recorta sin dejar un emoji partido al final (la base rechaza medio carácter). */
+function recortar(texto: string, max: number): string {
+  return texto.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
+/**
+ * Crea un aviso para cada comercio, visible para todos sus usuarios
+ * (`UsuarioId` null). A diferencia de las otras, LANZA si falla: así la
+ * transacción vuelve atrás y se puede reintentar sin repetir avisos.
+ */
+export async function notificarComercios(
+  tx: Pick<Prisma.TransactionClient, "notificacion">,
+  tenantIds: bigint[],
+  datos: DatosNotificacion,
+): Promise<number> {
+  const destinos = [...new Set(tenantIds)];
+  if (destinos.length === 0) return 0;
+  const { count } = await tx.notificacion.createMany({
+    data: destinos.map((tenantId) => ({
+      TenantId: tenantId,
+      UsuarioId: null,
+      Tipo: datos.tipo,
+      Titulo: recortar(datos.titulo, 200),
+      Mensaje: recortar(datos.mensaje, 500),
+      AccionUrl: datos.accionUrl ?? null,
+      EntidadTipo: datos.entidadTipo ?? null,
+      EntidadId: datos.entidadId ?? null,
+    })),
+  });
+  return count;
 }

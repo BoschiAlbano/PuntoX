@@ -2,11 +2,17 @@
  * Página de un proveedor para la tienda (SPEC-PROV-004, §5.4, Q4, Q6).
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import PaginaProveedor from "./PaginaProveedor";
 import { renderConQuery, respuestaError, respuestaJson, simularApi } from "./test-utils";
 
+const { nav, sesion } = vi.hoisted(() => ({
+  nav: { query: "" },
+  sesion: { roles: [], permissions: [] as string[] },
+}));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(nav.query) }));
+vi.mock("@/store/useUserStore", () => ({ useUserStore: () => sesion }));
 vi.mock("./Catalogo", () => ({
   default: ({ proveedorFijo }: { proveedorFijo?: number }) => (
     <div>{`catalogo-del-proveedor-${proveedorFijo}`}</div>
@@ -61,6 +67,58 @@ const ruta =
   };
 
 describe("PaginaProveedor", () => {
+  beforeEach(() => {
+    nav.query = "";
+    sesion.permissions = ["marketplace:get"];
+  });
+
+  describe("seguir y link de la invitación (SPEC-PROV-012)", () => {
+    const formulario = () => screen.queryByRole("button", { name: "Enviar solicitud" });
+    const abrirInvitacion = async (datos: Record<string, unknown>, permisos = ["marketplace:set"]) => {
+      nav.query = "solicitar=1";
+      sesion.permissions = permisos;
+      simularApi(ruta(() => respuestaJson(proveedor({ disponible: false, ...datos }))));
+      renderConQuery(<PaginaProveedor id={100} />);
+      await screen.findAllByText("Distribuidora Norte");
+    };
+
+    it("se sigue al proveedor desde su página", async () => {
+      sesion.permissions = ["marketplace:set"];
+      simularApi(
+        (url, init) =>
+          url.endsWith("/100/seguir") && init?.method === "POST"
+            ? respuestaJson({ seguimiento: { silenciado: false, tiposSilenciados: [] } })
+            : undefined,
+        ruta(() => respuestaJson(proveedor({ seguimiento: null }))),
+      );
+      renderConQuery(<PaginaProveedor id={100} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Seguir a Distribuidora Norte" }));
+      expect(await screen.findByRole("button", { name: /^siguiendo a distribuidora norte/i })).toBeInTheDocument();
+    });
+
+    it("?solicitar=1 abre la solicitud", async () => {
+      await abrirInvitacion({ relacion: "NO_CLIENTE", estadoVinculo: null });
+      expect(await screen.findByRole("button", { name: "Enviar solicitud" })).toBeInTheDocument();
+    });
+
+    it.each([
+      ["ya es cliente", { relacion: "CLIENTE" }, ["marketplace:set"]],
+      ["tiene una solicitud pendiente", { relacion: "NO_CLIENTE", estadoVinculo: "PENDIENTE" }, ["marketplace:set"]],
+      ["no tiene marketplace:set", { relacion: "NO_CLIENTE", estadoVinculo: null }, ["marketplace:get"]],
+    ])("no la abre si %s", async (_caso, datos, permisos) => {
+      await abrirInvitacion(datos, permisos);
+      expect(formulario()).toBeNull();
+    });
+
+    it("sin el parámetro no se abre sola", async () => {
+      sesion.permissions = ["marketplace:set"];
+      simularApi(ruta(() => respuestaJson(proveedor({ relacion: "NO_CLIENTE", estadoVinculo: null }))));
+      renderConQuery(<PaginaProveedor id={100} />);
+      await screen.findByText("Distribuidora Norte");
+      expect(formulario()).toBeNull();
+    });
+  });
+
   it("muestra el perfil, el estado 'Vinculado' y el catálogo del proveedor", async () => {
     simularApi(ruta(() => respuestaJson(proveedor())));
     renderConQuery(<PaginaProveedor id={100} />);

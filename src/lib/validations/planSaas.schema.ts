@@ -45,6 +45,10 @@ export function mensajePlanIncompatible(
     : "Ese plan es para tiendas";
 }
 
+/** Comunicados manuales por día de un plan nuevo si no se indica otro valor. */
+export const COMUNICADOS_DIARIOS_DEFECTO = 3;
+export const COMUNICADOS_DIARIOS_MAXIMO = 50;
+
 export const createPlanSchema = z.object({
   Nombre: z
     .string({ message: "El nombre es requerido" })
@@ -64,6 +68,18 @@ export const createPlanSchema = z.object({
   Limites: planLimitesSchema,
   /** Para qué tipo de comercio es el plan; vacío (null) = para los dos. */
   TipoComercio: tipoComercioPlanSchema.nullable().optional(),
+  /**
+   * Comunicados manuales por día (0 = solo los automáticos). Sin `.default()`:
+   * el PATCH reusa este schema y pisaría el valor guardado.
+   */
+  LimiteComunicadosDiarios: z
+    .number({ message: "Los comunicados por día deben ser un número" })
+    .int({ message: "Los comunicados por día deben ser un número entero" })
+    .min(0, { message: "Los comunicados por día no pueden ser negativos" })
+    .max(COMUNICADOS_DIARIOS_MAXIMO, {
+      message: `Los comunicados por día no pueden ser más de ${COMUNICADOS_DIARIOS_MAXIMO}`,
+    })
+    .optional(),
 });
 
 export const updatePlanSchema = createPlanSchema.partial().extend({

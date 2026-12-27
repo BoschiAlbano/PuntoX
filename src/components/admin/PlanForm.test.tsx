@@ -13,6 +13,7 @@ const planBasico: Plan = {
   Descripcion: "",
   CostoMensual: 25000,
   Limites: { maxSucursales: 1, maxUsuarios: 3, maxArticulos: 1000, incluyeAFIP: true },
+  LimiteComunicadosDiarios: 7,
   CantidadTenants: 1,
 };
 
@@ -64,6 +65,54 @@ describe("PlanForm", () => {
     fireEvent.click(screen.getByRole("switch", { name: /facturación electrónica arca/i }));
     guardar();
     expect(onSubmit.mock.calls[0][0].Limites.incluyeAFIP).toBe(false);
+  });
+
+  describe("Comunicados por día", () => {
+    const campo = () => screen.getByRole("spinbutton", { name: /^Comunicados por día/ });
+
+    it("un plan nuevo arranca en 3 y muestra la ayuda", () => {
+      const onSubmit = abrir();
+      expect(campo()).toHaveValue(3);
+      expect(screen.getByText("Para proveedores. 0 = solo los automáticos")).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(/nombre del plan/i), { target: { value: "Plan Nuevo" } });
+      guardar();
+      expect(onSubmit.mock.calls[0][0].LimiteComunicadosDiarios).toBe(3);
+    });
+
+    it("editar otro dato conserva el valor del plan", () => {
+      const onSubmit = abrir(planBasico);
+      fireEvent.change(screen.getByLabelText(/costo mensual/i), { target: { value: "30000" } });
+      guardar();
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({
+        CostoMensual: 30000,
+        LimiteComunicadosDiarios: 7,
+      });
+    });
+
+    it("acepta 0 y lo envía fuera de Limites", () => {
+      const onSubmit = abrir(planBasico);
+      fireEvent.change(campo(), { target: { value: "0" } });
+      guardar();
+      expect(onSubmit.mock.calls[0][0].LimiteComunicadosDiarios).toBe(0);
+      expect(onSubmit.mock.calls[0][0].Limites).toEqual(planBasico.Limites);
+    });
+
+    it.each(["", "-1", "51", "2.5"])("no deja guardar '%s'", (value) => {
+      const onSubmit = abrir(planBasico);
+      fireEvent.change(campo(), { target: { value } });
+      expect(screen.getByRole("button", { name: /guardar cambios/i })).toBeDisabled();
+      guardar();
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("en un plan solo para tiendas no se muestra, no se envía ni bloquea el guardado", () => {
+      const onSubmit = abrir(planBasico);
+      fireEvent.change(campo(), { target: { value: "99" } });
+      fireEvent.click(screen.getByRole("radio", { name: "Tiendas" }));
+      expect(screen.queryByRole("spinbutton", { name: /^Comunicados por día/ })).toBeNull();
+      guardar();
+      expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("LimiteComunicadosDiarios");
+    });
   });
 
   describe("campo Para", () => {

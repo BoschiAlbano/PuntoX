@@ -47,6 +47,7 @@ import * as cajasAbiertas from "./cajas/abiertas/route";
 import * as cajasConsolidado from "./cajas/consolidado/route";
 import * as perfilProveedor from "./portal-proveedor/perfil/route";
 import * as vinculosProveedor from "./portal-proveedor/vinculos/route";
+import * as seguidoresProveedor from "./portal-proveedor/seguidores/route";
 import * as invitacionesProveedor from "./portal-proveedor/invitaciones/route";
 import * as publicacionesProveedor from "./portal-proveedor/publicaciones/route";
 import * as zonasReparto from "./portal-proveedor/reparto/zonas/route";
@@ -63,6 +64,14 @@ import * as invitacionTienda from "./marketplace/invitaciones/[token]/route";
 import * as sucursalesTienda from "./marketplace/sucursales/route";
 import * as catalogoTienda from "./marketplace/catalogo/route";
 import * as proveedorTienda from "./marketplace/proveedores/[id]/route";
+import * as seguirProveedor from "./marketplace/proveedores/[id]/seguir/route";
+import * as preferenciasProveedor from "./marketplace/proveedores/[id]/preferencias/route";
+import * as avisosReposicion from "./marketplace/avisos-reposicion/route";
+import * as novedadesTienda from "./marketplace/novedades/route";
+import * as comunicadosProveedor from "./portal-proveedor/comunicados/route";
+import * as audienciaComunicado from "./portal-proveedor/comunicados/audiencia/route";
+import * as imagenComunicado from "./portal-proveedor/comunicados/imagen/route";
+import * as proveedoresSeguidos from "./marketplace/seguidos/route";
 import * as categoriasMarketplace from "./marketplace/categorias/route";
 import * as categoriasProveedor from "./portal-proveedor/categorias/route";
 import * as bajaRubro from "./portal-proveedor/rubros/baja/route";
@@ -254,6 +263,27 @@ const casos: [string, Handler, string, string][] = [
   ["GET catálogo de la tienda", catalogoTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET página del proveedor", conId(proveedorTienda.GET), "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET explorar proveedores", explorarProveedores.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  // PROV-012 T04: seguir proveedores (tipoComercio TIENDA)
+  ["POST seguir proveedor", conId(seguirProveedor.POST), "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["DELETE dejar de seguir proveedor", conId(seguirProveedor.DELETE), "DELETE", SET_PERMISSIONS.MARKETPLACE],
+  ["PATCH preferencias de seguimiento", conId(preferenciasProveedor.PATCH), "PATCH", SET_PERMISSIONS.MARKETPLACE],
+  ["GET proveedores que sigo", proveedoresSeguidos.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  // PROV-012 T07: seguidores del proveedor (tipoComercio PROVEEDOR)
+  ["GET seguidores del proveedor", seguidoresProveedor.GET, "GET", GET_PERMISSIONS.COMUNICADOS],
+  ["POST invitar a ser cliente", seguidoresProveedor.POST, "POST", SET_PERMISSIONS.COMUNICADOS],
+  // PROV-012 T06 y T08: comunicados del proveedor y novedades de la tienda
+  ["GET comunicados", comunicadosProveedor.GET, "GET", GET_PERMISSIONS.COMUNICADOS],
+  ["POST comunicado", comunicadosProveedor.POST, "POST", SET_PERMISSIONS.COMUNICADOS],
+  ["PATCH comunicado", comunicadosProveedor.PATCH, "PATCH", SET_PERMISSIONS.COMUNICADOS],
+  ["DELETE comunicado", comunicadosProveedor.DELETE, "DELETE", SET_PERMISSIONS.COMUNICADOS],
+  ["POST audiencia del comunicado", audienciaComunicado.POST, "POST", GET_PERMISSIONS.COMUNICADOS],
+  ["POST imagen del comunicado", imagenComunicado.POST, "POST", SET_PERMISSIONS.COMUNICADOS],
+  ["GET novedades de la tienda", novedadesTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["PATCH novedad leída o clic", novedadesTienda.PATCH, "PATCH", GET_PERMISSIONS.MARKETPLACE],
+  // PROV-012 T09: "Avisame cuando haya" (tipoComercio TIENDA)
+  ["GET avisos de reposición", avisosReposicion.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  ["POST aviso de reposición", avisosReposicion.POST, "POST", SET_PERMISSIONS.MARKETPLACE],
+  ["DELETE aviso de reposición", avisosReposicion.DELETE, "DELETE", SET_PERMISSIONS.MARKETPLACE],
   ["GET categorías del marketplace", categoriasMarketplace.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["GET categorías del proveedor", categoriasProveedor.GET, "GET", GET_PERMISSIONS.PUBLICACIONES],
   ["PUT categorías del proveedor", categoriasProveedor.PUT, "PUT", SET_PERMISSIONS.PUBLICACIONES],

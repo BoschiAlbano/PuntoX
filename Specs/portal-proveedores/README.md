@@ -123,7 +123,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | 13 | 13 · [devoluciones-cambios](devoluciones-cambios/spec.md) | Devoluciones y cambios entre tienda y proveedor. **Hito:** de punta a punta, del pedido a la recepción y la devolución. | Pasos 11 y 12 | ⚪ |
 | **Etapa 3 — Marketplace abierto** | | | | |
 | 14 | 14 · [directorio-verificacion](directorio-verificacion/spec.md) | Verificación, directorio y catálogo público. | Paso 6 | 🟢 [plan](directorio-verificacion/plan.md) y [tareas](directorio-verificacion/task.md); implementada y validada en local (26/12/2026); migración aplicada en la base de prueba el 26/12/2026; [módulo](../../docs/modules/directorio-verificacion.md) |
-| 15 | 15 · [seguir-comunicados](seguir-comunicados/spec.md) | Seguir proveedores y comunicados. | Paso 14 | ⚪ |
+| 15 | 15 · [seguir-comunicados](seguir-comunicados/spec.md) | Seguir proveedores y comunicados. | Paso 14 | 🟢 [plan](seguir-comunicados/plan.md) y [tareas](seguir-comunicados/task.md); implementada y cerrada el 26/12/2026; migración aplicada en la base de prueba; [módulo](../../docs/modules/comunicados.md) |
 | 16 | 16 · [promociones-proveedor](promociones-proveedor/spec.md) | Promociones en el carrito, el pedido y la factura. | Pasos 7 y 15 | ⚪ |
 | 17 | 17 · [precios-programados](precios-programados/spec.md) | Cambios de precio con fecha y su comunicado. | Paso 15 | ⚪ |
 | **Etapa 4 — Módulo de calle** | | | | |

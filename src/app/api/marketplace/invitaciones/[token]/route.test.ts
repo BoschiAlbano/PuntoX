@@ -28,6 +28,7 @@ vi.mock("@/DB/prisma", () => {
       create: vi.fn(),
       updateMany: vi.fn(),
     },
+    seguimientoProveedor: { createMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
     sucursal: { count: vi.fn() },
     $transaction: vi.fn(),
@@ -271,6 +272,19 @@ describe("POST: aceptar", () => {
       entidadTipo: "VinculoComercial",
       entidadId: "90",
     });
+  });
+
+  it("PROV-012: al quedar APROBADO crea el seguimiento sin pisar el que hubiera; PENDIENTE no", async () => {
+    await aceptar(cuerpo());
+    expect(prisma.seguimientoProveedor.createMany).toHaveBeenCalledExactlyOnceWith({
+      data: [{ ProveedorTenantId: BigInt(PROVEEDOR), TiendaTenantId: BigInt(TIENDA) }],
+      skipDuplicates: true,
+    });
+
+    vi.mocked(prisma.seguimientoProveedor.createMany).mockClear();
+    vi.mocked(prisma.invitacionVinculo.findUnique).mockResolvedValue(invitacion({}, "30712345671") as never);
+    expect((await (await aceptar(cuerpo())).json()).vinculo.estado).toBe("PENDIENTE");
+    expect(prisma.seguimientoProveedor.createMany).not.toHaveBeenCalled();
   });
 
   it("D4: CUIT con guiones también coincide (R6)", async () => {

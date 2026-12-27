@@ -265,4 +265,30 @@ describe("PublicarArticulosModal", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onPublicado).toHaveBeenCalled();
   });
+
+  it("'Avisar a mis seguidores' arranca apagada, se manda solo si se prende y se apaga al reabrir", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const modal = (isOpen: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <PublicarArticulosModal isOpen={isOpen} onClose={vi.fn()} preseleccion={[{ id: 7, descripcion: "Yerba" }]} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(modal(true));
+    const usuario = userEvent.setup();
+    const casilla = () => screen.getByRole("checkbox", { name: /avisar a mis seguidores/i });
+    const publicar = () => usuario.click(screen.getByRole("button", { name: "Publicar 1 artículo" }));
+
+    expect(casilla()).not.toBeChecked();
+    await usuario.click(casilla());
+    await publicar();
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(cuerpoPost().avisarSeguidores).toBe(true);
+
+    rerender(modal(false));
+    rerender(modal(true));
+    expect(casilla()).not.toBeChecked();
+    await publicar();
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(JSON.parse(posts()[1][1].body)).not.toHaveProperty("avisarSeguidores");
+  });
 });

@@ -18,6 +18,7 @@ vi.mock("@/DB/prisma", () => ({
     configuracion: { findFirst: vi.fn() },
     perfilProveedor: { findUnique: vi.fn() },
     zonaReparto: { findMany: vi.fn() },
+    seguimientoProveedor: { findMany: vi.fn(async () => []) },
   },
 }));
 vi.mock("@/lib/vinculos/perfiles", () => ({ perfilPublicoProveedor: vi.fn() }));
@@ -122,6 +123,7 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
       repartoEnTuZona: null,
       relacion: "CLIENTE",
       verificado: false,
+      seguimiento: null,
       condiciones: {
         montoMinimo: 15000,
         aceptaContraEntrega: true,
@@ -133,6 +135,25 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
         preciosPublicos: "OCULTOS",
       },
     });
+  });
+
+  it.each([
+    ["cliente", true],
+    ["no cliente", false],
+  ])("PROV-012: %s que lo sigue ve sus preferencias", async (_n, esCliente) => {
+    if (!esCliente) {
+      vi.mocked(proveedoresVisibles).mockResolvedValue([]);
+      vi.mocked(prisma.tenant.findFirst).mockResolvedValue({ Id: 5n } as never);
+      vi.mocked(perfilPublicoProveedor).mockResolvedValue(visible().perfil as never);
+    }
+    vi.mocked(prisma.seguimientoProveedor.findMany).mockResolvedValueOnce([
+      { ProveedorTenantId: 5n, Silenciado: false, TiposSilenciados: ["PROMOCION"] },
+    ] as never);
+
+    const body = await (await GET(req(), ctx("5"))).json();
+
+    expect(body.relacion).toBe(esCliente ? "CLIENTE" : "NO_CLIENTE");
+    expect(body.seguimiento).toEqual({ silenciado: false, tiposSilenciados: ["PROMOCION"] });
   });
 
   it("no filtra el depósito de pedidos ni la lista de precios", async () => {
@@ -324,6 +345,7 @@ describe("GET /api/marketplace/proveedores/[id]", () => {
         repartoEnTuZona: null,
         relacion: "NO_CLIENTE",
         verificado: false,
+        seguimiento: null,
         condiciones: {
           montoMinimo: 15000,
           aceptaContraEntrega: true,

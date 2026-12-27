@@ -580,6 +580,11 @@ export interface FiltrosCatalogoGeneral {
   /** Solo los que reparten en la localidad de la tienda (se ignora sin `localidadId`, F4). */
   entreganEnMiZona?: boolean;
   orden?: "az" | "nuevos";
+  /**
+   * Solo estos artículos (SPEC-PROV-012): los de una novedad y los avisos de reposición. Es interno:
+   * la ruta del catálogo no lo recibe. Vacío = ninguno.
+   */
+  articuloIds?: (number | bigint)[];
 }
 
 export interface ResultadoCatalogoGeneral {
@@ -760,6 +765,9 @@ export async function armarCatalogoGeneral(
     articulo.Marca = { is: { Descripcion: { equals: filtros.marca.trim(), mode: "insensitive" } } };
   }
   const AND: Prisma.PublicacionArticuloWhereInput[] = [{ OR: bloques }];
+  if (filtros.articuloIds) {
+    AND.push({ ArticuloId: { in: filtros.articuloIds.map((id) => BigInt(id)) } });
+  }
   if (filtros.q) {
     const contiene = { contains: filtros.q, mode: "insensitive" as const };
     AND.push({

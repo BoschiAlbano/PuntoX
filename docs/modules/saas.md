@@ -36,6 +36,7 @@ Desde el 14/12/2026 cada plan tiene un **tipo de comercio** opcional (tiendas, p
 - **Definición de Tipos**: `src/lib/planes/features.ts`
 - **Servidor** (`src/lib/planes/features.ts`):
   - `assertDentroDeLimite(tenantId, "sucursales" | "usuarios" | "articulos")` — 403 al superar el límite (POST de sucursales, empleados y productos/combos).
+  - `LimiteComunicadosDiarios` (0 a 50, 3 por defecto): comunicados manuales por día del proveedor; lo controla `src/lib/comunicados/limite.ts` ([comunicados.md](comunicados.md)).
   - `notificarSiAlcanzoLimite(...)` — aviso in-app a los administradores al llegar al máximo.
   - `planIncluyeAFIP(tenantId)` — emisión y reproceso de comprobantes ARCA.
   - `parsePlanFeatures` / `serializarPlanFeatures` — JSON de `PlanSaaS.Caracteristicas`.

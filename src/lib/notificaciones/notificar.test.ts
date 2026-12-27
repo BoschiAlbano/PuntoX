@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import prisma from "@/DB/prisma";
-import { notificarAdministradores, notificarUsuarios } from "./notificar";
+import { notificarAdministradores, notificarComercios, notificarUsuarios } from "./notificar";
 
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -148,5 +148,29 @@ describe("notificarAdministradores", () => {
     vi.mocked(prisma.usuario.findMany).mockResolvedValue([{ Id: 10n }] as any);
     vi.mocked(prisma.notificacion.createMany).mockRejectedValue(new Error("boom"));
     await expect(notificarAdministradores(1n, datos)).resolves.toEqual({ creadas: 0, omitidas: 0, fallidas: 1 });
+  });
+});
+
+describe("notificarComercios", () => {
+  const conTx = (createMany: any) => ({ notificacion: { createMany } }) as any;
+
+  it("crea un aviso por comercio, para todos sus usuarios y sin repetir", async () => {
+    const createMany = vi.fn().mockResolvedValue({ count: 2 });
+    expect(await notificarComercios(conTx(createMany), [1n, 2n, 1n], datos)).toBe(2);
+    expect(createMany.mock.calls[0][0].data.map((d: any) => [d.TenantId, d.UsuarioId])).toEqual([
+      [1n, null],
+      [2n, null],
+    ]);
+  });
+
+  it("sin comercios no toca la base", async () => {
+    const createMany = vi.fn();
+    expect(await notificarComercios(conTx(createMany), [], datos)).toBe(0);
+    expect(createMany).not.toHaveBeenCalled();
+  });
+
+  it("si falla, lanza para que la transacción vuelva atrás", async () => {
+    const createMany = vi.fn().mockRejectedValue(new Error("boom"));
+    await expect(notificarComercios(conTx(createMany), [1n], datos)).rejects.toThrow("boom");
   });
 });

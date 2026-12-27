@@ -15,6 +15,10 @@ import {
   RadioGroup,
 } from "@heroui/react";
 import { modalMotionProps } from "@/lib/motionConfig";
+import {
+  COMUNICADOS_DIARIOS_DEFECTO,
+  COMUNICADOS_DIARIOS_MAXIMO,
+} from "@/lib/validations/planSaas.schema";
 import type { GenericFormProps } from "@/components/shared/GenericCrud";
 
 export type PlanLimites = {
@@ -38,6 +42,8 @@ export type Plan = {
   Limites: PlanLimites;
   /** Para qué tipo de comercio es; null o ausente = para los dos. */
   TipoComercio?: TipoComercioPlan;
+  /** Comunicados manuales por día (proveedores); 0 = solo los automáticos. */
+  LimiteComunicadosDiarios: number;
   CantidadTenants: number;
 };
 
@@ -71,6 +77,16 @@ function errorLimite(e: EstadoLimite): string | null {
   return null;
 }
 
+/** Error de "Comunicados por día", o null si es válido. */
+function errorComunicados(valor: string): string | null {
+  const n = Number(valor);
+  if (valor.trim() === "" || !Number.isInteger(n)) return "Ingresá un número entero";
+  if (n < 0 || n > COMUNICADOS_DIARIOS_MAXIMO) {
+    return `Tiene que ser entre 0 y ${COMUNICADOS_DIARIOS_MAXIMO}`;
+  }
+  return null;
+}
+
 export default function PlanForm({
   isOpen,
   onClose,
@@ -90,6 +106,7 @@ export default function PlanForm({
   });
   const [incluyeAFIP, setIncluyeAFIP] = useState(true);
   const [para, setPara] = useState<ParaQuien>("AMBOS");
+  const [comunicados, setComunicados] = useState(String(COMUNICADOS_DIARIOS_DEFECTO));
 
   useEffect(() => {
     const base = initialData?.Limites ?? LIMITES_NUEVO;
@@ -103,12 +120,19 @@ export default function PlanForm({
     });
     setIncluyeAFIP(base.incluyeAFIP);
     setPara(initialData?.TipoComercio ?? "AMBOS");
+    setComunicados(String(initialData?.LimiteComunicadosDiarios ?? COMUNICADOS_DIARIOS_DEFECTO));
   }, [initialData, isOpen]);
 
   const cambiarLimite = (clave: ClaveLimite, cambio: Partial<EstadoLimite>) =>
     setLimites((prev) => ({ ...prev, [clave]: { ...prev[clave], ...cambio } }));
 
-  const hayErrores = CAMPOS.some(({ clave }) => errorLimite(limites[clave]) !== null);
+  // Las tiendas no envían comunicados: en un plan solo para ellas no se muestra ni se envía
+  const conComunicados = para !== "TIENDA";
+  const errorComunicadosDia = conComunicados ? errorComunicados(comunicados) : null;
+
+  const hayErrores =
+    CAMPOS.some(({ clave }) => errorLimite(limites[clave]) !== null) ||
+    errorComunicadosDia !== null;
   const costo = Number(costoMensual || 0);
   const costoInvalido = !Number.isFinite(costo) || costo < 0;
 
@@ -124,6 +148,7 @@ export default function PlanForm({
       Descripcion: descripcion.trim(),
       CostoMensual: costo,
       TipoComercio: para === "AMBOS" ? null : para,
+      ...(conComunicados ? { LimiteComunicadosDiarios: Number(comunicados) } : {}),
       Limites: {
         maxSucursales: valor("maxSucursales"),
         maxUsuarios: valor("maxUsuarios"),
@@ -256,6 +281,26 @@ export default function PlanForm({
                 </div>
               );
             })}
+
+            {conComunicados && (
+              <div className="rounded-lg border border-slate-200 p-3">
+                <Input
+                  label="Comunicados por día"
+                  description="Para proveedores. 0 = solo los automáticos"
+                  variant="bordered"
+                  type="number"
+                  min={0}
+                  max={COMUNICADOS_DIARIOS_MAXIMO}
+                  step={1}
+                  size="sm"
+                  value={comunicados}
+                  onChange={(e) => setComunicados(e.target.value)}
+                  isInvalid={errorComunicadosDia !== null}
+                  errorMessage={errorComunicadosDia ?? undefined}
+                  classNames={{ inputWrapper: "bg-white border-slate-200" }}
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
               <div>

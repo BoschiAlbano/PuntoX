@@ -38,6 +38,7 @@ describe("permisos por tipo de comercio", () => {
       d.module !== "pedidos_b2b" &&
       d.module !== "entregas" &&
       d.module !== "reparto" &&
+      d.module !== "comunicados" &&
       d.module !== "marketplace",
   ) as DefinicionPermiso[];
 
@@ -144,6 +145,22 @@ describe("permisos por tipo de comercio", () => {
     );
   });
 
+  it("PD13: comunicados es solo del proveedor, con page/get/set", () => {
+    expect(PERMISSION_DEFINITIONS.COMUNICADOS).toMatchObject({
+      module: "comunicados",
+      page: "comunicados:page",
+      get: "comunicados:get",
+      set: "comunicados:set",
+      tipos: ["PROVEEDOR"],
+    });
+    expect(GET_PERMISSIONS.COMUNICADOS).toBe("comunicados:get");
+    expect(SET_PERMISSIONS.COMUNICADOS).toBe("comunicados:set");
+    const claves = ["comunicados:page", "comunicados:get", "comunicados:set"];
+    expect(ALL_PERMISSIONS).toEqual(expect.arrayContaining(claves));
+    expect(clavesDeTipo("PROVEEDOR")).toEqual(expect.arrayContaining(claves));
+    expect(clavesDeTipo("TIENDA").filter((c) => c.startsWith("comunicados:"))).toEqual([]);
+  });
+
   it("R8: la tienda obtiene los 17 módulos de siempre, en el mismo orden, más marketplace", () => {
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
     expect(modulos).toEqual([...COMUNES.map((m) => m.module), "marketplace"]);
@@ -167,7 +184,7 @@ describe("permisos por tipo de comercio", () => {
     expect(claves).toEqual(expect.arrayContaining(["marketplace:page", "marketplace:get", "marketplace:set"]));
   });
 
-  it("el proveedor obtiene los 17 módulos de siempre más vinculos, publicaciones, pedidos_b2b, entregas y reparto, y nada de marketplace", () => {
+  it("el proveedor obtiene los 17 módulos de siempre más vinculos, publicaciones, pedidos_b2b, entregas, reparto y comunicados, y nada de marketplace", () => {
     const modulos = modulosDePermisos("PROVEEDOR").map((m) => m.module);
     expect(modulos).toEqual([
       ...COMUNES.map((m) => m.module),
@@ -176,10 +193,11 @@ describe("permisos por tipo de comercio", () => {
       "pedidos_b2b",
       "entregas",
       "reparto",
+      "comunicados",
     ]);
-    expect(modulos).toHaveLength(22);
+    expect(modulos).toHaveLength(23);
     const claves = clavesDeTipo("PROVEEDOR");
-    expect(claves).toHaveLength(63);
+    expect(claves).toHaveLength(66);
     expect(claves).toEqual(
       expect.arrayContaining([
         "entregas:page",

@@ -22,6 +22,7 @@ import {
   ordenarProveedores,
   whereProveedoresDelDirectorio,
 } from "@/lib/marketplace/directorio";
+import { seguimientosDe, type Seguimiento } from "@/lib/marketplace/seguimiento";
 import { leerZonaDeLaTienda } from "@/lib/marketplace/zonaTienda";
 import { assertDentroDelLimite, LIMITES_API } from "@/lib/rateLimit";
 import { listarProveedoresDirectorioQuerySchema } from "@/lib/validations/directorio.schema";
@@ -142,9 +143,9 @@ export async function GET(req: NextRequest) {
     const pagina = ordenados.slice((page - 1) * limit, page * limit);
     const ids = pagina.map((p) => BigInt(p.id));
 
-    const [detalle, zonas, vinculos] =
+    const [detalle, zonas, vinculos, seguimientos] =
       ids.length === 0
-        ? [[], [], []]
+        ? [[], [], [], new Map<number, Seguimiento>()]
         : await Promise.all([
             prisma.tenant.findMany({
               where: { AND: [where, { Id: { in: ids } }] },
@@ -177,6 +178,7 @@ export async function GET(req: NextRequest) {
               where: { TiendaTenantId: tienda, ProveedorTenantId: { in: ids } },
               select: { ProveedorTenantId: true, Estado: true },
             }),
+            seguimientosDe(prisma, tienda, ids),
           ]);
 
     const detallePorId = new Map(detalle.map((d) => [Number(d.Id), d]));
@@ -214,6 +216,7 @@ export async function GET(req: NextRequest) {
           descripcion: texto(perfil.Descripcion),
           verificado: perfil.EstadoVerificacion === "VERIFICADO",
           estadoVinculo: estadoPorId.get(p.id) ?? null,
+          seguimiento: seguimientos.get(p.id) ?? null,
           montoMinimo: condiciones.montoMinimo,
           diasEntregaFueraZona: condiciones.diasEntregaFueraZona,
           repartoEnTuZona: condiciones.repartoEnTuZona,

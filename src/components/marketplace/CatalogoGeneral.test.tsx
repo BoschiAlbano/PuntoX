@@ -9,8 +9,9 @@ import CatalogoGeneral from "./CatalogoGeneral";
 import { useCarritoB2BStore } from "@/store/useCarritoB2BStore";
 import { renderConQuery, respuestaError, respuestaJson, simularApi } from "./test-utils";
 
-const { addToast, sesion } = vi.hoisted(() => ({
+const { addToast, sesion, nav } = vi.hoisted(() => ({
   addToast: vi.fn(),
+  nav: { query: "" },
   sesion: { user: { Id: 7 }, tenant: { Id: 1 }, roles: [], permissions: [] as string[] },
 }));
 
@@ -18,6 +19,7 @@ vi.mock("@heroui/react", async () => {
   const actual = await vi.importActual<typeof import("@heroui/react")>("@heroui/react");
   return { ...actual, addToast };
 });
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(nav.query) }));
 vi.mock("@/store/useUserStore", () => ({ useUserStore: () => sesion }));
 
 const cliente = (id: number) => ({
@@ -76,6 +78,8 @@ const ruta = (cuerpo: unknown) => (url: string) =>
 describe("CatalogoGeneral", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    nav.query = "";
+    sesion.permissions = [];
     localStorage.clear();
     useCarritoB2BStore.setState({ porCuenta: {}, avisosRepetir: null });
   });
@@ -138,6 +142,39 @@ describe("CatalogoGeneral", () => {
     const url = String(fetchMock.mock.calls[0][0]);
     expect(url).toContain("limit=24");
     expect(url).toContain("orden=az");
+  });
+
+  describe("link de una novedad y seguir al filtrar (SPEC-PROV-012)", () => {
+    const perfil = (url: string) =>
+      url === "/api/marketplace/proveedores/300"
+        ? respuestaJson({ id: 300, nombre: "Mayorista Centro", perfil: null, seguimiento: null })
+        : undefined;
+
+    it("abre filtrado por proveedor, texto y orden, y deja seguirlo", async () => {
+      nav.query = "proveedor=300&q=Yerba&orden=nuevos";
+      sesion.permissions = ["marketplace:set"];
+      const fetchMock = simularApi(ruta(respuesta([noCliente(2)])), perfil);
+      renderConQuery(<CatalogoGeneral />);
+      expect(await screen.findByRole("button", { name: "Seguir a Mayorista Centro" })).toBeInTheDocument();
+      const url = String(fetchMock.mock.calls.find(([u]) => String(u).includes("/productos"))?.[0]);
+      expect(url).toContain("q=Yerba");
+      expect(url).toContain("proveedorId=300");
+      expect(url).toContain("orden=nuevos");
+    });
+
+    it("sin filtrar por un proveedor, o sin marketplace:set, no ofrece seguir ni lo consulta", async () => {
+      sesion.permissions = ["marketplace:set"];
+      const fetchMock = simularApi(ruta(respuesta([noCliente(2)])), perfil);
+      const { unmount } = renderConQuery(<CatalogoGeneral />);
+      await screen.findByText("Producto público 2");
+      unmount();
+      nav.query = "proveedor=300";
+      sesion.permissions = [];
+      renderConQuery(<CatalogoGeneral />);
+      await screen.findByText("Producto público 2");
+      expect(screen.queryByTestId("seguir-filtrado")).toBeNull();
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/proveedores/"))).toBe(false);
+    });
   });
 
   it("vacío: avisa que no hay productos", async () => {

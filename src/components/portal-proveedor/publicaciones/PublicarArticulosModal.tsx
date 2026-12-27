@@ -4,7 +4,8 @@
  * "Publicar artículos" (SPEC-PROV-004, D9, PD8): se buscan y eligen varios artículos y se
  * publican con una configuración común. Con `preseleccion` (la acción masiva de la tabla
  * de Artículos) no hay buscador: se publican esos. Al terminar, un toast con lo publicado
- * y, si hay artículos rechazados, su lista con el motivo dentro del modal.
+ * y, si hay artículos rechazados, su lista con el motivo dentro del modal. "Avisar a mis
+ * seguidores" (SPEC-PROV-012, D9) arranca siempre apagada.
  */
 import { useState } from "react";
 import {
@@ -88,6 +89,7 @@ function Contenido({
   const q = useDebounce(busqueda.trim(), 300);
   const [elegidos, setElegidos] = useState<ArticuloElegible[]>(preseleccion ?? []);
   const [valores, setValores] = useState<ValoresConfiguracion>(CONFIGURACION_INICIAL);
+  const [avisar, setAvisar] = useState(false);
   const [resultado, setResultado] = useState<ResultadoAlta | null>(null);
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const conBuscador = preseleccion === undefined;
@@ -113,10 +115,12 @@ function Contenido({
   const confirmar = async () => {
     setMensajeError(null);
     try {
-      const r = await publicar.mutateAsync({
+      const datos = {
         articuloIds: elegidos.map((e) => e.id),
         configuracion: aConfiguracionApi(valores),
-      });
+        ...(avisar ? { avisarSeguidores: true } : {}),
+      };
+      const r = await publicar.mutateAsync(datos);
       addToast({
         title: plural(r.publicadas, "publicado", "publicados"),
         description:
@@ -276,6 +280,19 @@ function Contenido({
           </p>
           <ConfiguracionPublicacionForm valores={valores} onChange={setValores} isDisabled={publicar.isPending} />
         </section>
+
+        <Checkbox
+          isSelected={avisar}
+          onValueChange={setAvisar}
+          isDisabled={publicar.isPending}
+          classNames={{ base: "items-start", label: "text-sm" }}
+        >
+          <span className="font-semibold text-slate-800">Avisar a mis seguidores</span>
+          <span className="block text-xs text-slate-500">
+            Mañana a la mañana les llega un solo aviso con todos los productos nuevos. Los pausados
+            esperan a que los actives.
+          </span>
+        </Checkbox>
 
         {mensajeError && (
           <p role="alert" className="text-sm text-red-600">
