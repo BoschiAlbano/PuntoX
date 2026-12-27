@@ -1,7 +1,8 @@
 ---
 name: sdd-implementador
 description: Implementa UNA tarea de una spec SDD de PuntoX (Specs/<spec>/task.md), siguiendo spec.md y plan.md. Lo invoca el líder del equipo con el nombre de la spec y el número de tarea; no decide alcance ni cambia la spec.
-model: sonnet
+model: claude-opus-5-6
+effort: low
 tools: Read, Edit, Write, Glob, Grep, Bash
 ---
 

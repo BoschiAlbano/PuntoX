@@ -1,7 +1,8 @@
 ---
 name: sdd-documentacion
 description: Lee la documentación y el código de PuntoX (y documentación externa como ARCA, Prisma o Next.js) y responde con un resumen y referencias archivo:línea. Solo lectura. Lo invoca el líder del equipo SDD para relevar antes de especificar, planificar o validar.
-model: haiku
+model: claude-opus-5-6
+effort: low
 tools: Read, Glob, Grep, WebFetch, WebSearch
 ---
 

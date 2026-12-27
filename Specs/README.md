@@ -49,10 +49,12 @@ La spec es un documento vivo: si una decisión cambia, primero se actualiza la s
 
 | Rol | Claude | Codex | Hace |
 |---|---|---|---|
-| **Líder** | Opus 5.6 (sesión principal) | Sesión principal (razonamiento High) | Escribe spec, plan y tareas con el usuario; reparte el trabajo; **valida** cada resultado contra la spec; aplica migraciones solo en DEV autorizado; marca las tareas; hace commits solo si el usuario lo pide. |
-| **Implementador** | Sonnet 5.5, [.claude/agents/sdd-implementador.md](../.claude/agents/sdd-implementador.md) | Razonamiento Medium, [.codex/agents/sdd-implementador.toml](../.codex/agents/sdd-implementador.toml) | Escribe el código de producción de **una** tarea. |
-| **Tests** | Sonnet 5.5, [.claude/agents/sdd-tests.md](../.claude/agents/sdd-tests.md) | Razonamiento Medium, [.codex/agents/sdd-tests.toml](../.codex/agents/sdd-tests.toml) | Escribe los tests de la tarea a partir de los criterios de aceptación y corre la suite. No modifica producción ni debilita pruebas. |
-| **Documentación** | Haiku 5.5, [.claude/agents/sdd-documentacion.md](../.claude/agents/sdd-documentacion.md) | Razonamiento Low, [.codex/agents/sdd-documentacion.toml](../.codex/agents/sdd-documentacion.toml) | Lee documentación y código (y fuentes externas) y responde con referencias. Solo lectura. |
+| **Líder** (orquestador) | Sesión principal, con el modelo que tenga elegido el usuario (hoy Opus 5.6) | Sesión principal (razonamiento High) | Escribe spec, plan y tareas con el usuario; reparte el trabajo; **valida** cada resultado contra la spec; aplica migraciones solo en DEV autorizado; marca las tareas; hace commits solo si el usuario lo pide. |
+| **Implementador** | Opus 5.6, esfuerzo bajo, [.claude/agents/sdd-implementador.md](../.claude/agents/sdd-implementador.md) | Razonamiento Medium, [.codex/agents/sdd-implementador.toml](../.codex/agents/sdd-implementador.toml) | Escribe el código de producción de **una** tarea. |
+| **Tests** | Opus 5.6, esfuerzo bajo, [.claude/agents/sdd-tests.md](../.claude/agents/sdd-tests.md) | Razonamiento Medium, [.codex/agents/sdd-tests.toml](../.codex/agents/sdd-tests.toml) | Escribe los tests de la tarea a partir de los criterios de aceptación y corre la suite. No modifica producción ni debilita pruebas. |
+| **Documentación** | Opus 5.6, esfuerzo bajo, [.claude/agents/sdd-documentacion.md](../.claude/agents/sdd-documentacion.md) | Razonamiento Low, [.codex/agents/sdd-documentacion.toml](../.codex/agents/sdd-documentacion.toml) | Lee documentación y código (y fuentes externas) y responde con referencias. Solo lectura. |
+
+En Claude, el modelo y el esfuerzo de cada agente se fijan en el encabezado de su archivo (`model` y `effort`), por decisión de Albano del 26/12/2026; las tareas de specs anteriores nombran los modelos que se usaban entonces.
 
 En Codex no se fija un nombre de modelo en los perfiles: heredan un modelo disponible de la sesión principal y solo establecen el razonamiento del rol. Para una tarea técnica, fiscal, financiera o de seguridad, el líder puede solicitar una ejecución con mayor razonamiento si el modelo y el cliente instalados lo admiten.
 

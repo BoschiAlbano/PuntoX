@@ -1,7 +1,8 @@
 ---
 name: sdd-tests
 description: Escribe y corre los tests de UNA tarea de una spec SDD de PuntoX, a partir de sus criterios de aceptación (Specs/<spec>/spec.md y task.md). Lo invoca el líder después del implementador; no cambia código de producción.
-model: sonnet
+model: claude-opus-5-6
+effort: low
 tools: Read, Edit, Write, Glob, Grep, Bash
 ---
 
