@@ -175,8 +175,18 @@ describe("vínculos comerciales (PROV-003 T03)", () => {
     expect(tienePermisoParaRuta(["comunicados:page"], "/portal-proveedor/comunicados")).toBe(true);
   });
 
-  it.each(["/compras/marketplace/novedades", "/compras/marketplace/seguidos"])(
-    "seguir-comunicados: %s pide marketplace:page",
+  it("PROV-013: /portal-proveedor/promociones pide comunicados:page", () => {
+    expect(getPermisosForRoute("/portal-proveedor/promociones")).toEqual(["comunicados:page"]);
+    expect(tienePermisoParaRuta(["publicaciones:page"], "/portal-proveedor/promociones")).toBe(false);
+    expect(tienePermisoParaRuta(["comunicados:page"], "/portal-proveedor/promociones")).toBe(true);
+  });
+
+  it.each([
+    "/compras/marketplace/novedades",
+    "/compras/marketplace/seguidos",
+    "/compras/marketplace/promociones",
+  ])(
+    "%s pide marketplace:page",
     (ruta) => {
       expect(getPermisosForRoute(ruta)).toEqual(["marketplace:page"]);
       expect(tienePermisoParaRuta(["compras:page"], ruta)).toBe(false);

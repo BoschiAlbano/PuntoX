@@ -207,6 +207,70 @@ export function facturadoPorArticulo(
   return resultado;
 }
 
+/** Lo que hace falta de un renglón del pedido; un artículo puede tener dos (SPEC-PROV-013, PD9). */
+export interface RenglonDelPedido {
+  detalleId: number;
+  articuloId: number;
+  precioUnitario: number;
+  cantidadFacturada: number;
+}
+
+/** La parte de la factura que le toca a un renglón del pedido. */
+export interface ParteFacturada {
+  cantidad: number;
+  subtotalConDescuento: number;
+}
+
+/**
+ * Reparte lo facturado de cada artículo entre sus renglones del pedido, según la cantidad de cada
+ * uno (todos quedan al precio promedio pagado). Las partes suman exactamente lo facturado; con un
+ * solo renglón, se lleva todo. Un artículo que no está en la factura no figura en el resultado.
+ */
+export function repartirFacturado(
+  renglones: readonly RenglonDelPedido[],
+  facturado: ReadonlyMap<number, FacturadoDelArticulo>,
+): Map<number, ParteFacturada> {
+  const partes = new Map<number, ParteFacturada>();
+  for (const [articuloId, total] of facturado) {
+    const propios = renglones.filter((r) => r.articuloId === articuloId);
+    const suma = propios.reduce((s, r) => s + numero(r.cantidadFacturada), 0);
+    if (suma <= 0) continue;
+    // Se redondea lo acumulado y no cada parte: así no se pierde ni sobra ningún centavo
+    let acumulado = 0;
+    let previo: ParteFacturada = { cantidad: 0, subtotalConDescuento: 0 };
+    for (const r of propios) {
+      acumulado += numero(r.cantidadFacturada);
+      const hasta = {
+        cantidad: redondearCantidad((total.cantidad * acumulado) / suma),
+        subtotalConDescuento: redondear2((total.subtotalConDescuento * acumulado) / suma),
+      };
+      partes.set(r.detalleId, {
+        cantidad: redondearCantidad(hasta.cantidad - previo.cantidad),
+        subtotalConDescuento: redondear2(hasta.subtotalConDescuento - previo.subtotalConDescuento),
+      });
+      previo = hasta;
+    }
+  }
+  return partes;
+}
+
+/**
+ * Precio del pedido de un artículo por unidad de venta (D17). Con dos renglones a distinto precio
+ * es el promedio ponderado por lo facturado, para compararlo con el promedio de la factura.
+ */
+export function precioDelPedido(renglones: readonly RenglonDelPedido[], articuloId: number): number {
+  const propios = renglones.filter((r) => r.articuloId === articuloId);
+  if (propios.length === 1) return propios[0].precioUnitario;
+  const cantidad = propios.reduce((s, r) => s + numero(r.cantidadFacturada), 0);
+  if (cantidad <= 0) return 0;
+  // Cada renglón a centavos, como en la factura
+  const importe = propios.reduce(
+    (s, r) => s + redondear2(numero(r.precioUnitario) * numero(r.cantidadFacturada)),
+    0,
+  );
+  return redondear2(importe / cantidad);
+}
+
 // ---------------------------------------------------------------------------
 // D8 — Pago sugerido
 // ---------------------------------------------------------------------------
@@ -433,6 +497,47 @@ export function cantidadCubiertaPorNc(params: {
     for (const r of p.renglones) if (r.articuloId === params.articuloId) cubierto += numero(r.cantidad);
   }
   return redondearCantidad(Math.min(cubierto, facturada));
+}
+
+/**
+ * Lo que cubren las NC en cada renglón del pedido (clave `detalleId`), sin contar la misma NC en
+ * los dos renglones de un artículo (SPEC-PROV-013, PD9). Primero cubre lo que el proveedor no
+ * entregó, después lo que la tienda contó de menos y, si sobra, el resto en orden.
+ */
+export function cubiertoPorRenglon(params: {
+  renglones: readonly {
+    detalleId: number;
+    articuloId: number;
+    cantidadFacturada: number;
+    cantidadEntregada: number | null;
+    cantidadRecibida: number | null;
+  }[];
+  notasCredito: readonly { renglones: readonly RenglonNc[] }[];
+  porEmitir: readonly NcPorEmitirParaCobertura[];
+}): Map<number, number> {
+  const cubierto = new Map<number, number>();
+  for (const articuloId of new Set(params.renglones.map((r) => r.articuloId))) {
+    const propios = params.renglones.filter((r) => r.articuloId === articuloId);
+    let resto = cantidadCubiertaPorNc({
+      articuloId,
+      cantidadFacturada: propios.reduce((s, r) => s + numero(r.cantidadFacturada), 0),
+      notasCredito: params.notasCredito,
+      porEmitir: params.porEmitir,
+    });
+    const repartir = (hastaCuanto: (r: (typeof propios)[number]) => number) => {
+      for (const r of propios) {
+        const previo = cubierto.get(r.detalleId) ?? 0;
+        const tope = Math.min(hastaCuanto(r), numero(r.cantidadFacturada));
+        const suma = redondearCantidad(Math.min(resto, Math.max(tope - previo, 0)));
+        cubierto.set(r.detalleId, redondearCantidad(previo + suma));
+        resto = redondearCantidad(resto - suma);
+      }
+    };
+    repartir((r) => numero(r.cantidadFacturada) - numero(r.cantidadEntregada ?? r.cantidadFacturada));
+    repartir((r) => numero(r.cantidadFacturada) - numero(r.cantidadRecibida ?? r.cantidadFacturada));
+    repartir((r) => numero(r.cantidadFacturada));
+  }
+  return cubierto;
 }
 
 /**

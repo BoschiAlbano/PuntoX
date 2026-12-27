@@ -14,13 +14,15 @@
  * Una transacción: NC, pendiente, estado y eventos se confirman juntos o no queda nada. El estado
  * lo cambia solo `transicionarPedido()` (R2). Todo filtra por el comercio de la sesión (R8). La
  * reserva de stock ya se liberó al facturar y un pedido en estos estados no está en una carga, así
- * que no hay nada más que soltar. ARCA va después del commit, en quien llama.
+ * que no hay más stock que soltar; sí vuelven al tope las unidades en promoción (SPEC-PROV-013, PQ4).
+ * ARCA va después del commit, en quien llama.
  */
 import prisma from "@/DB/prisma";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
 import { registrarEventoPedido, transicionarPedido } from "@/lib/pedidos/estado";
 import { formatearNumeroPedido, formatearPesos } from "@/lib/pedidos/numero";
+import { devolverTope } from "@/lib/pedidos/topePromocion";
 import { isFacturacionElectronicaHabilitada } from "@/lib/services/facturacion.service";
 import type { EstadoPedidoB2B } from "../../../prisma/generated/prisma";
 import {
@@ -192,6 +194,7 @@ export async function anularPedido(params: AnularPedidoParams): Promise<Resultad
       // Sin carga abierta; la NC queda asociada al pedido (PD8). Si es un pendiente, la guarda al resolverlo.
       datos: { RepartoId: null, ...(ncId !== null ? { NotaCreditoId: ncId } : {}) },
     });
+    await devolverTope(tx, { proveedorTenantId: tenantId, pedidoId: pedido.Id });
 
     return {
       pedidoId: Number(pedido.Id),

@@ -68,6 +68,8 @@ function crearDb(o: Opciones = {}) {
           ? [
               {
                 ProveedorTenantId: CLIENTE_ID,
+                PersonaClienteId: 900n,
+                SucursalEntregaId: 910n,
                 Estado: "APROBADO",
                 MotivoEstado: null,
                 ProveedorTenant: {
@@ -137,6 +139,8 @@ function crearDb(o: Opciones = {}) {
     },
     marca: { findMany: vi.fn() },
     rubro: { findMany: vi.fn() },
+    promocionProveedor: { findMany: vi.fn().mockResolvedValue([]) },
+    promocionCantidad: { findMany: vi.fn().mockResolvedValue([]) },
   };
 }
 
@@ -158,6 +162,7 @@ describe("armarCatalogoGeneral: forma de los ítems (R3)", () => {
         "categoria",
         "descripcion",
         "descripcionLarga",
+        "enPromocion",
         "foto",
         "marca",
         "motivoSinReferencia",

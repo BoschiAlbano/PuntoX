@@ -13,14 +13,16 @@ import { ACCIONES_HECHO, esVisibleParaTienda } from "@/lib/pedidos/estado";
 import { redondear2 } from "../importes";
 import { milesimas, redondearCantidad } from "@/lib/stock/cantidad";
 import {
-  cantidadCubiertaPorNc,
   cantidadDiferencia,
   costoPorUnidad,
+  cubiertoPorRenglon,
   ESTADOS_RECIBIBLES,
   facturadoPorArticulo,
+  repartirFacturado,
   validarRecibido,
   type FacturadoDelArticulo,
   type MotivoRecepcion,
+  type ParteFacturada,
   type TipoRecibido,
 } from "./calculos";
 import type { FacturaLeida, LecturaFactura, RenglonPedidoLeido } from "./lectura";
@@ -61,6 +63,8 @@ export interface ItemRecepcion {
   detalle: RenglonPedidoLeido;
   /** Lo facturado de este artículo según la factura del proveedor (D5). */
   facturado: FacturadoDelArticulo;
+  /** La parte de `facturado` de este renglón: lo que va a la compra (un artículo puede tener dos). */
+  parte: ParteFacturada;
   /** Artículo de la tienda; `null` solo al contar. */
   articuloId: number | null;
   factor: number | null;
@@ -108,6 +112,36 @@ export function validarFactor(factor: unknown, descripcion: string): number {
   return redondearCantidad(n);
 }
 
+/** Artículo, factor y porcentajes de un renglón, para comparar (las listas, en cualquier orden). */
+function claveAsociacion(e: RenglonEntrada): string {
+  const precios = (e.preciosLista ?? [])
+    .map((p) => [p.listaPrecioId, p.porcentajeGanancia])
+    .sort((a, b) => a[0] - b[0]);
+  return JSON.stringify([e.articuloId ?? null, e.factor ?? null, precios]);
+}
+
+/**
+ * Un artículo del proveedor tiene una sola asociación por tienda: si está en dos renglones, los dos
+ * traen el mismo artículo, factor y porcentajes (SPEC-PROV-013). Si no, 400.
+ */
+function exigirMismaAsociacion(
+  renglones: readonly RenglonPedidoLeido[],
+  porDetalle: ReadonlyMap<number, RenglonEntrada>,
+): void {
+  const vistas = new Map<number, string>();
+  for (const r of renglones) {
+    const entrada = porDetalle.get(r.detalleId);
+    if (!entrada) continue;
+    const clave = claveAsociacion(entrada);
+    if ((vistas.get(r.articuloId) ?? clave) !== clave) {
+      throw createError.validation(
+        `"${r.descripcion}" está en dos renglones: tienen que llevar el mismo artículo tuyo, factor y porcentajes de ganancia`,
+      );
+    }
+    vistas.set(r.articuloId, clave);
+  }
+}
+
 /**
  * Valida lo que contó la tienda contra el pedido y arma un `ItemRecepcion` por cada renglón
  * facturado. Hace falta un renglón de entrada por cada uno (contar es contar todo); un renglón
@@ -131,7 +165,18 @@ export function prepararRenglones(
     porDetalle.set(e.detalleId, e);
   }
 
+  exigirMismaAsociacion(recibibles, porDetalle);
+
   const facturado = facturadoPorArticulo(factura.renglones);
+  const partes = repartirFacturado(recibibles, facturado);
+  const cubierto = cubiertoPorRenglon({
+    renglones: recibibles.map((r) => ({
+      ...r,
+      cantidadRecibida: porDetalle.get(r.detalleId)?.cantidadRecibida ?? null,
+    })),
+    notasCredito: lectura.notasCredito,
+    porEmitir: lectura.ncPorEmitir,
+  });
 
   return recibibles.map((detalle) => {
     const entrada = porDetalle.get(detalle.detalleId);
@@ -177,16 +222,10 @@ export function prepararRenglones(
       precioUnitario: detalle.precioUnitario,
     };
 
-    const cubiertoPorNc = cantidadCubiertaPorNc({
-      articuloId: detalle.articuloId,
-      cantidadFacturada: detalle.cantidadFacturada,
-      notasCredito: lectura.notasCredito,
-      porEmitir: lectura.ncPorEmitir,
-    });
-
     return {
       detalle,
       facturado: enFactura,
+      parte: partes.get(detalle.detalleId) ?? enFactura,
       articuloId,
       factor,
       recibido,
@@ -196,7 +235,7 @@ export function prepararRenglones(
       diferencia: cantidadDiferencia({
         estadoPedido: lectura.pedido.estado,
         cantidadFacturada: detalle.cantidadFacturada,
-        cubiertoPorNc,
+        cubiertoPorNc: cubierto.get(detalle.detalleId) ?? 0,
         cantidadRecibida: recibido,
       }),
       preciosLista: entrada.preciosLista ?? null,

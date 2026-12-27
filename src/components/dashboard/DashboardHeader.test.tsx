@@ -32,6 +32,7 @@ describe("ruta superior del Marketplace (SPEC-PROV-011)", () => {
     ["/compras/marketplace/productos", ["Inicio", "Marketplace", "Todos los productos"]],
     ["/compras/marketplace/pedidos", ["Inicio", "Marketplace", "Mis pedidos"]],
     ["/compras/marketplace/pedidos/5", ["Inicio", "Marketplace", "Mis pedidos", "Detalle"]],
+    ["/compras/marketplace/promociones", ["Inicio", "Marketplace", "Promociones"]],
     ["/compras/marketplace/asociaciones", ["Inicio", "Marketplace", "Artículos asociados"]],
   ])("%s no pasa por Compras", (pathname, esperado) => {
     expect(miga(pathname)).toEqual(esperado);

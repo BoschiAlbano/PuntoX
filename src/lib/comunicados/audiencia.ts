@@ -2,6 +2,8 @@
  * Audiencia de un comunicado (SPEC-PROV-012: D2 a D4, R1, R2, PD4).
  *
  * Es el ÚNICO lugar que decide a qué tiendas les llega. Lo usan la vista previa y el envío.
+ * `clienteEnAudiencia()` es la regla para un cliente: también la usan las promociones
+ * (SPEC-PROV-013, PD4).
  * La visibilidad es la de `directorio.ts` y la lista de precios, la del catálogo.
  */
 import type {
@@ -66,9 +68,60 @@ function leerVinculos(db: DbAudiencia, proveedorTenantId: bigint) {
 
 type Vinculo = Awaited<ReturnType<typeof leerVinculos>>[number];
 
-/** Misma regla que `localidadDeEntrega()` del reparto, sobre datos ya leídos. */
-function localidadDelCliente(v: Vinculo): bigint | null {
-  return v.SucursalEntrega?.LocalidadId ?? v.PersonaCliente?.Persona?.LocalidadId ?? null;
+/**
+ * Localidad de un cliente: la de la sucursal de su vínculo y, si no hay, la de su persona en
+ * el proveedor. Misma regla que `localidadDeEntrega()` del reparto, sobre datos ya leídos.
+ */
+export function localidadDeCliente(p: {
+  sucursal: bigint | null | undefined;
+  persona: bigint | null | undefined;
+}): bigint | null {
+  return p.sucursal ?? p.persona ?? null;
+}
+
+/** Localidades de esas zonas activas del proveedor. */
+export function whereLocalidadesDeZonas(proveedorTenantId: bigint, zonaIds: Iterable<bigint>) {
+  return {
+    TenantId: proveedorTenantId,
+    ZonaId: { in: [...zonaIds] },
+    Zona: { TenantId: proveedorTenantId, EstaEliminado: false },
+  } satisfies Prisma.ZonaRepartoLocalidadWhereInput;
+}
+
+/** Lo que importa de un cliente para saber si está en una audiencia. */
+export interface ClienteDeAudiencia {
+  localidadId: bigint | null;
+  /** Lista efectiva: la propia o, si no tiene, la que le toca por defecto. */
+  listaId: bigint | null;
+}
+
+/** `true` si un cliente del proveedor está en la audiencia. Sin referencias, nadie (salvo todos). */
+export function clienteEnAudiencia(
+  cliente: ClienteDeAudiencia,
+  p: {
+    audiencia: Exclude<AudienciaComunicado, "PIDIERON_AVISO">;
+    /** Localidades, zonas o listas, según la audiencia. */
+    refIds: ReadonlySet<bigint>;
+    /** Con `ZONAS`: las localidades de esas zonas (`whereLocalidadesDeZonas`). */
+    localidadesDeZonas?: ReadonlySet<bigint>;
+  }
+): boolean {
+  const { localidadId, listaId } = cliente;
+  switch (p.audiencia) {
+    case "SEGUIDORES":
+    case "CLIENTES":
+      return true;
+    case "LOCALIDADES":
+      return localidadId !== null && p.refIds.has(localidadId);
+    case "ZONAS":
+      return localidadId !== null && (p.localidadesDeZonas?.has(localidadId) ?? false);
+    case "LISTA_PRECIO":
+      return listaId !== null && p.refIds.has(listaId);
+    default: {
+      const nunca: never = p.audiencia;
+      throw new Error(`Audiencia desconocida: ${String(nunca)}`);
+    }
+  }
 }
 
 /** Localidad de cada comercio: la de su última configuración no eliminada. */
@@ -169,18 +222,30 @@ export async function resolverAudiencia(
     lista.map((c) => ({ tiendaTenantId: c.tienda, esCliente: true }));
   const comoNoClientes = (lista: bigint[]): TiendaAlcanzada[] =>
     lista.map((tiendaTenantId) => ({ tiendaTenantId, esCliente: false }));
-  const clientesEn = (localidades: Set<bigint>) =>
-    clientes.filter(({ vinculo }) => {
-      const localidad = localidadDelCliente(vinculo);
-      return localidad !== null && localidades.has(localidad);
-    });
+  const clientesAlcanzados = (
+    datos: { localidadesDeZonas?: Set<bigint>; listaDe?: (v: Vinculo) => bigint | null } = {}
+  ) =>
+    comoClientes(
+      clientes.filter(({ vinculo }) =>
+        clienteEnAudiencia(
+          {
+            localidadId: localidadDeCliente({
+              sucursal: vinculo.SucursalEntrega?.LocalidadId,
+              persona: vinculo.PersonaCliente?.Persona?.LocalidadId,
+            }),
+            listaId: datos.listaDe?.(vinculo) ?? null,
+          },
+          { audiencia, refIds: refs, localidadesDeZonas: datos.localidadesDeZonas }
+        )
+      )
+    );
 
   switch (audiencia) {
     case "SEGUIDORES":
-      return [...comoClientes(clientes), ...comoNoClientes(noClientes)];
+      return [...clientesAlcanzados(), ...comoNoClientes(noClientes)];
 
     case "CLIENTES":
-      return comoClientes(clientes);
+      return clientesAlcanzados();
 
     case "LOCALIDADES": {
       if (refs.size === 0) return [];
@@ -189,20 +254,16 @@ export async function resolverAudiencia(
         const localidad = localidades.get(t) ?? null;
         return localidad !== null && refs.has(localidad);
       });
-      return [...comoClientes(clientesEn(refs)), ...comoNoClientes(enLocalidad)];
+      return [...clientesAlcanzados(), ...comoNoClientes(enLocalidad)];
     }
 
     case "ZONAS": {
       if (refs.size === 0) return [];
       const filas = await db.zonaRepartoLocalidad.findMany({
-        where: {
-          TenantId: proveedorTenantId,
-          ZonaId: { in: [...refs] },
-          Zona: { TenantId: proveedorTenantId, EstaEliminado: false },
-        },
+        where: whereLocalidadesDeZonas(proveedorTenantId, refs),
         select: { LocalidadId: true },
       });
-      return comoClientes(clientesEn(new Set(filas.map((f) => f.LocalidadId))));
+      return clientesAlcanzados({ localidadesDeZonas: new Set(filas.map((f) => f.LocalidadId)) });
     }
 
     case "LISTA_PRECIO": {
@@ -211,15 +272,10 @@ export async function resolverAudiencia(
         where: { TenantId: proveedorTenantId, EstaEliminado: false },
         select: SELECT_LISTA,
       });
-      return comoClientes(
-        clientes.filter(({ vinculo }) => {
-          const lista = listaParaCliente({
-            listaCliente: vinculo.PersonaCliente?.ListaPrecio,
-            listas,
-          });
-          return lista !== null && refs.has(lista.Id);
-        })
-      );
+      return clientesAlcanzados({
+        listaDe: (v) =>
+          listaParaCliente({ listaCliente: v.PersonaCliente?.ListaPrecio, listas })?.Id ?? null,
+      });
     }
 
     default: {

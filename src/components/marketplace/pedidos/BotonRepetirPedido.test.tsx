@@ -99,6 +99,24 @@ describe("BotonRepetirPedido", () => {
     );
   });
 
+  it("un artículo en dos renglones (tope de la promoción) vuelve como uno, sumado (SPEC-PROV-013)", async () => {
+    const [coca] = pedidoDetalle(5).renglones;
+    const pedido = pedidoDetalle(5, {
+      renglones: [
+        { ...coca, cantidad: 10 },
+        { ...coca, id: 3, cantidad: 2 },
+      ],
+    });
+    const fetchMock = simularApi(rutaDetalle(pedido), rutaValidar());
+    dibujar();
+    fireEvent.click(boton());
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/compras/marketplace/carrito"));
+
+    expect(validaciones(fetchMock)[0].renglones).toEqual([{ articuloId: 5, cantidad: 12 }]);
+    expect(estado().porCuenta[CUENTA]).toEqual([{ proveedorId: 100, articuloId: 5, cantidad: 12 }]);
+    expect(addToast.mock.calls[0][0].description).toContain("1 artículo de");
+  });
+
   it("con un pedido facturado repite lo pedido y no lleva los artículos que agregó el proveedor", async () => {
     const base = pedidoDetalle(5);
     const facturado = pedidoDetalle(5, {

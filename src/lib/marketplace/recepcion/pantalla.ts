@@ -20,13 +20,15 @@ import { redondear2 } from "../importes";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 import {
   avisosDeCosto,
-  cantidadCubiertaPorNc,
   cantidadDiferencia,
   costoPorUnidad,
+  cubiertoPorRenglon,
   ESTADOS_RECIBIBLES,
   factorSugerido,
   facturadoPorArticulo,
   pagoSugerido,
+  precioDelPedido,
+  repartirFacturado,
   resolverAsociacion,
   unidadesQueEntran,
   type AvisoCosto,
@@ -112,10 +114,10 @@ export interface RenglonPantalla {
   factorSugerido: number;
   /** Lo que entra al stock de la tienda: recibido × factor (R2). */
   unidadesQueEntran: number;
-  /** Subtotal facturado con el descuento prorrateado y precio de la caja facturada. */
+  /** Subtotal facturado de este renglón, con el descuento prorrateado, y precio de la caja facturada. */
   subtotalFacturado: number;
   precioFacturado: number;
-  /** Precio por caja del pedido (D17). */
+  /** Precio por caja del pedido (D17); con dos renglones del artículo, el promedio. */
   precioPedido: number;
   costoActual: number | null;
   /** D5. */
@@ -162,7 +164,7 @@ export interface PantallaRecepcion {
     renglones: number;
     sinAsociar: number;
     unidadesQueEntran: number;
-    /** D17 (R12): artículos que suben o bajan más del 10 %, y renglones facturados a otro precio. */
+    /** D17 (R12): artículos que suben o bajan más del 10 %, y los facturados a otro precio. */
     suben: number;
     bajan: number;
     preciosDistintos: number;
@@ -189,6 +191,10 @@ function textoSuben(cantidad: number): string | null {
     ? "1 artículo sube más del 10 %"
     : `${cantidad} artículos suben más del 10 %`;
 }
+
+/** Cuántos artículos distintos del proveedor hay (dos renglones del mismo cuentan una vez). */
+const contarArticulos = (renglones: readonly RenglonPantalla[]): number =>
+  new Set(renglones.map((r) => r.articuloProveedor.id)).size;
 
 /** Arma la pantalla de recepción del pedido. 404 si no es de la tienda (R4). */
 export async function armarPantallaRecepcion(
@@ -314,6 +320,12 @@ export async function armarPantallaRecepcion(
 
   // --- Renglones ---------------------------------------------------------------------------
   const facturado = factura ? facturadoPorArticulo(factura.renglones) : new Map<number, FacturadoDelArticulo>();
+  const partes = repartirFacturado(recibibles, facturado);
+  const cubierto = cubiertoPorRenglon({
+    renglones: recibibles,
+    notasCredito: lectura.notasCredito,
+    porEmitir: lectura.ncPorEmitir,
+  });
   const renglones: RenglonPantalla[] = recibibles.map((r) => {
     const enFactura: FacturadoDelArticulo = facturado.get(r.articuloId) ?? {
       cantidad: r.cantidadFacturada,
@@ -338,12 +350,8 @@ export async function armarPantallaRecepcion(
         ? r.cantidadFacturada
         : (r.cantidadEntregada ?? r.cantidadFacturada);
     const tope = redondearCantidad(enReparto ? r.cantidadFacturada : (r.cantidadEntregada ?? r.cantidadFacturada));
-    const cubiertoPorNc = cantidadCubiertaPorNc({
-      articuloId: r.articuloId,
-      cantidadFacturada: r.cantidadFacturada,
-      notasCredito: lectura.notasCredito,
-      porEmitir: lectura.ncPorEmitir,
-    });
+    const cubiertoPorNc = cubierto.get(r.detalleId) ?? 0;
+    const precioPedido = precioDelPedido(recibibles, r.articuloId);
     const costoNuevo = costoPorUnidad({
       subtotalFacturado: enFactura.subtotalConDescuento,
       cantidadFacturada: enFactura.cantidad,
@@ -353,7 +361,7 @@ export async function armarPantallaRecepcion(
     const avisos = avisosDeCosto({
       costoNuevo,
       costoActual,
-      precioPedido: r.precioUnitario,
+      precioPedido,
       precioFacturado: factura ? enFactura.precioUnitario : null,
     });
 
@@ -388,9 +396,9 @@ export async function armarPantallaRecepcion(
       factor,
       factorSugerido: sugerido,
       unidadesQueEntran: unidadesQueEntran(recibido, factor),
-      subtotalFacturado: enFactura.subtotalConDescuento,
+      subtotalFacturado: (partes.get(r.detalleId) ?? enFactura).subtotalConDescuento,
       precioFacturado: enFactura.precioUnitario,
-      precioPedido: r.precioUnitario,
+      precioPedido,
       costoActual,
       costoNuevo,
       preciosNuevos: articulo
@@ -404,7 +412,7 @@ export async function armarPantallaRecepcion(
     };
   });
 
-  const suben = renglones.filter((r) => r.avisoCosto?.tipo === "SUBE").length;
+  const suben = contarArticulos(renglones.filter((r) => r.avisoCosto?.tipo === "SUBE"));
 
   // --- Puede confirmar (R7, CAJA-3) ----------------------------------------------------------
   const estadoOk = (ESTADOS_RECIBIBLES as readonly string[]).includes(pedido.estado);
@@ -514,8 +522,8 @@ export async function armarPantallaRecepcion(
       sinAsociar: renglones.filter((r) => r.asociacion === "SIN_ASOCIAR").length,
       unidadesQueEntran: redondearCantidad(renglones.reduce((s, r) => s + r.unidadesQueEntran, 0)),
       suben,
-      bajan: renglones.filter((r) => r.avisoCosto?.tipo === "BAJA").length,
-      preciosDistintos: renglones.filter((r) => r.avisoPrecio !== null).length,
+      bajan: contarArticulos(renglones.filter((r) => r.avisoCosto?.tipo === "BAJA")),
+      preciosDistintos: contarArticulos(renglones.filter((r) => r.avisoPrecio !== null)),
       textoSuben: textoSuben(suben),
     },
     conteo: { guardado: pedido.recepcionContada, fecha: pedido.fechaConteo },

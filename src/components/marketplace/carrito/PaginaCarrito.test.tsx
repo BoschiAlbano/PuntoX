@@ -5,6 +5,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { DEBOUNCE_CARRITO_MS } from "@/hooks/useMarketplace";
 import PaginaCarrito from "./PaginaCarrito";
 import { useCarritoB2BStore } from "@/store/useCarritoB2BStore";
 import { llamadas, renderConQuery, respuestaError, respuestaJson, simularApi } from "../test-utils";
@@ -262,6 +264,7 @@ describe("PaginaCarrito", () => {
           condicionPago: "CTA_CTE",
           sucursalEntregaId: 1,
           formaEntrega: "REPARTO",
+          totalVisto: 28800,
         },
       ]);
       // El carrito de ese proveedor se vacía y la tienda recibe el aviso
@@ -514,6 +517,202 @@ describe("PaginaCarrito", () => {
         renglones: [{ articuloId: 5, cantidad: 2 }],
         sucursalEntregaId: 2,
       });
+    });
+  });
+
+  describe("promociones (SPEC-PROV-013, D4, D7)", () => {
+    const PROMO = { nombre: "Semana de la galletita", hasta: "2026-12-13", topePorPedido: 10 };
+    const tramo = (cantidad: number, precioUnitario: number, extra = {}) => ({
+      cantidad,
+      precioUnitario,
+      subtotal: cantidad * precioUnitario,
+      promocion: null,
+      porcentaje: null,
+      ...extra,
+    });
+    const conPromo = (cantidad: number) =>
+      tramo(cantidad, 8000, { promocion: PROMO.nombre, porcentaje: 20 });
+    /** 12 cajas con tope de 10: 10 a $8.000 y 2 a $10.000. */
+    const doceConTope = (segundo = tramo(2, 10000)) =>
+      renglonValidado(5, {
+        cantidad: 12,
+        precioLista: 10000,
+        precioUnitario: 8000,
+        tramos: [conPromo(10), segundo],
+        promocion: PROMO,
+        ahorro: 20000,
+        subtotal: 80000 + segundo.subtotal,
+      });
+
+    it("con un solo precio muestra el de lista tachado, la promoción, hasta cuándo y el máximo", async () => {
+      simularApi(
+        rutaValidar(
+          carritoEnviable({ ahorroTotal: 24000 }, [
+            renglonValidado(5, {
+              precioLista: 10000,
+              precioUnitario: 8000,
+              tramos: [conPromo(2)],
+              promocion: PROMO,
+              subtotal: 16000,
+            }),
+          ]),
+        ),
+      );
+      renderConQuery(<PaginaCarrito />);
+      const fila = await screen.findByTestId("fila-carrito-5");
+      await within(fila).findByText("Promo: Semana de la galletita (-20 %)");
+      expect(within(fila).getByText("$10.000").tagName).toBe("DEL");
+      // El tachado también se entiende sin verlo
+      expect(within(fila).getByText(/precio de lista:/i)).toBeInTheDocument();
+      expect(within(fila).getByText("$8.000")).toBeInTheDocument();
+      expect(fila).toHaveTextContent("Hasta el 13/12 · Máximo 10 por pedido");
+      expect(within(fila).queryByRole("list")).toBeNull();
+      expect(screen.getByTestId("ahorro-carrito")).toHaveTextContent("Ahorrás $24.000");
+    });
+
+    it("pasado el tope muestra los dos precios con sus cantidades en una sola fila", async () => {
+      simularApi(rutaValidar(carritoEnviable({ ahorroTotal: 20000 }, [doceConTope()])));
+      renderConQuery(<PaginaCarrito />);
+      const precios = await screen.findByRole("list", { name: "Precios de Artículo 5" });
+      const [primero, segundo] = within(precios).getAllByRole("listitem");
+      expect(primero).toHaveTextContent(/^10 a .*\$10\.000.*\$8\.000 c\/u · Promo: Semana de la galletita \(-20 %\)$/);
+      expect(segundo).toHaveTextContent(/^2 a \$10\.000 c\/u · Sin promoción$/);
+      expect(segundo.querySelector("del")).toBeNull();
+      expect(screen.getByTestId("subtotal-5")).toHaveTextContent("$100.000");
+      expect(screen.getAllByTestId("fila-carrito-5")).toHaveLength(1);
+    });
+
+    it("lo que pasa el tope puede llevar la promoción por cantidad", async () => {
+      simularApi(
+        rutaValidar(carritoEnviable({}, [doceConTope(tramo(2, 9000, { porcentaje: 10 }))])),
+      );
+      renderConQuery(<PaginaCarrito />);
+      const precios = await screen.findByRole("list", { name: "Precios de Artículo 5" });
+      expect(within(precios).getAllByRole("listitem")[1]).toHaveTextContent("Por cantidad (-10 %)");
+    });
+
+    it("sin promoción ni ahorro no muestra nada de más", async () => {
+      simularApi(
+        rutaValidar(
+          carritoEnviable({ ahorroTotal: 0 }, [
+            renglonValidado(5, { precioLista: 14400, tramos: [tramo(2, 14400)], promocion: null }),
+          ]),
+        ),
+      );
+      renderConQuery(<PaginaCarrito />);
+      const fila = await screen.findByTestId("fila-carrito-5");
+      await within(fila).findByText(/\$14\.400 c\/u/);
+      expect(fila.querySelector("del")).toBeNull();
+      expect(fila).not.toHaveTextContent(/promo|hasta el|máximo/i);
+      expect(screen.queryByTestId("ahorro-carrito")).toBeNull();
+    });
+
+    it("tras cambiar la cantidad, manda el total de la última validación y no el anterior", async () => {
+      const fetchMock = simularApi(
+        rutaValidar((body) => {
+          const cantidad = body.renglones[0].cantidad;
+          return carritoEnviable({}, [renglonValidado(5, { cantidad, subtotal: cantidad * 14400 })]);
+        }),
+        rutaEnviar(respuestaJson({ pedido: { id: 60, numeroTexto: "PED-000060", enRevision: false } }, 201)),
+      );
+      renderConQuery(<PaginaCarrito />);
+      await waitFor(() => expect(botonEnviar()).toBeEnabled());
+
+      fireEvent.click(screen.getByRole("button", { name: "Artículo 5: una más" }));
+      // El total en pantalla todavía es el de 2 cajas: no se puede enviar
+      expect(botonEnviar()).toBeDisabled();
+      fireEvent.click(botonEnviar());
+      expect(bodies(fetchMock, "/api/marketplace/pedidos")).toEqual([]);
+
+      await waitFor(() => expect(botonEnviar()).toBeEnabled(), { timeout: 3000 });
+      expect(screen.getByTestId("total-carrito")).toHaveTextContent("$43.200");
+      fireEvent.click(botonEnviar());
+      await waitFor(() => expect(push).toHaveBeenCalled());
+      expect(bodies(fetchMock, "/api/marketplace/pedidos")).toEqual([
+        expect.objectContaining({ renglones: [{ articuloId: 5, cantidad: 3 }], totalVisto: 43200 }),
+      ]);
+    });
+
+    it("sin conexión no deja enviar con el total del carrito anterior", async () => {
+      simularApi(rutaValidar(carritoEnviable()));
+      renderConQuery(<PaginaCarrito />);
+      await waitFor(() => expect(botonEnviar()).toBeEnabled());
+      onlineManager.setOnline(false);
+      try {
+        fireEvent.click(screen.getByRole("button", { name: "Artículo 5: una más" }));
+        await new Promise((r) => setTimeout(r, DEBOUNCE_CARRITO_MS + 200));
+        expect(screen.getByTestId("total-carrito")).toHaveTextContent("$28.800");
+        expect(botonEnviar()).toBeDisabled();
+      } finally {
+        onlineManager.setOnline(true);
+      }
+    });
+
+    it.each([
+      [
+        "con details",
+        "Cambiaron los precios o se agotó una promoción: el total ahora es $30.000. Revisá el carrito y volvé a enviarlo",
+        { totalVisto: 28800, total: 30000 },
+      ],
+      [
+        "sin details",
+        "Se agotó la promoción «Semana de la galletita» o ya no está disponible. Revisá los precios y volvé a enviar el pedido",
+        undefined,
+      ],
+    ])("409 PRECIOS_CAMBIARON %s: avisa, recalcula, conserva todo y no reenvía solo", async (_caso, mensaje, details) => {
+      let subio = false;
+      const fetchMock = simularApi(
+        rutaValidar(() =>
+          carritoEnviable(
+            {
+              ofreceRetiro: true,
+              deposito: { id: 3, nombre: "Casa Central", direccion: null },
+            },
+            [renglonValidado(5, subio ? { precioUnitario: 15000, subtotal: 30000 } : {})],
+          ),
+        ),
+        (url, init) => {
+          if (url !== "/api/marketplace/pedidos" || init?.method !== "POST") return undefined;
+          if (subio) {
+            return respuestaJson({ pedido: { id: 61, numeroTexto: "PED-000061", enRevision: false } }, 201);
+          }
+          subio = true;
+          return respuestaError(409, mensaje, details, "PRECIOS_CAMBIARON");
+        },
+      );
+      renderConQuery(<PaginaCarrito />);
+      await waitFor(() => expect(botonEnviar()).toBeEnabled());
+
+      fireEvent.change(screen.getByLabelText(/notas para el proveedor/i), {
+        target: { value: "Tocar el timbre" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /condición de pago/i }));
+      fireEvent.click(await screen.findByRole("option", { name: "Contra entrega" }));
+      fireEvent.click(screen.getByRole("radio", { name: /lo retiro en casa central/i }));
+      await waitFor(() => expect(botonEnviar()).toBeEnabled());
+      fireEvent.click(botonEnviar());
+
+      expect(await screen.findByText(mensaje)).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId("total-carrito")).toHaveTextContent("$30.000"));
+      await waitFor(() => expect(botonEnviar()).toBeEnabled());
+      // No se reenvió solo, y nada de lo elegido se perdió
+      expect(bodies(fetchMock, "/api/marketplace/pedidos")).toHaveLength(1);
+      expect(push).not.toHaveBeenCalled();
+      expect(screen.getByText(mensaje)).toBeInTheDocument();
+      expect(useCarritoB2BStore.getState().porCuenta[CUENTA]).toEqual([
+        { proveedorId: 100, articuloId: 5, cantidad: 2 },
+      ]);
+
+      fireEvent.click(botonEnviar());
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/compras/marketplace/pedidos/61"));
+      const [primero, segundo] = bodies(fetchMock, "/api/marketplace/pedidos");
+      expect(primero).toMatchObject({
+        notas: "Tocar el timbre",
+        condicionPago: "CONTRA_ENTREGA",
+        formaEntrega: "RETIRO",
+        totalVisto: 28800,
+      });
+      expect(segundo).toEqual({ ...primero, totalVisto: 30000 });
     });
   });
 

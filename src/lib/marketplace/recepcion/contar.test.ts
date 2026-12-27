@@ -322,3 +322,18 @@ describe("guardarConteo — validaciones", () => {
     await expect(ejecutar([asociado({ comentario: "x".repeat(301) })])).rejects.toMatchObject({ statusCode: 400 });
   });
 });
+
+describe("guardarConteo — dos renglones del mismo artículo (SPEC-PROV-013)", () => {
+  it("con distinto factor en cada uno: 400 y no se guarda nada", async () => {
+    vi.mocked(leerFacturaDelPedido).mockResolvedValue(
+      lecturaLeida({ pedido: pedidoLeido({ renglones: [renglonPedido(), renglonPedido({ detalleId: 12 })] }) }),
+    );
+    await expect(ejecutar([asociado(), asociado({ detalleId: 12, factor: 6 })])).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("está en dos renglones"),
+    });
+    expect(tx.asociacionArticuloProveedor.upsert).not.toHaveBeenCalled();
+    expect(tx.detallePedidoB2B.updateMany).not.toHaveBeenCalled();
+    expect(tx.pedidoB2B.updateMany).not.toHaveBeenCalled();
+  });
+});

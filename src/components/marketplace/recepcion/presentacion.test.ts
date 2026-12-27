@@ -6,6 +6,7 @@ import { describe, it, expect } from "vitest";
 import {
   borradorInicial,
   calcularRenglon,
+  cambiarArticuloCompleto,
   leerNumero,
   renglonesParaEnviar,
   resumirRecepcion,
@@ -45,14 +46,14 @@ describe("calcularRenglon", () => {
   });
 
   it("aviso de costo: pasar de $1.000 a $1.180 sube 18 %", () => {
-    const r = renglonRecepcion(1, { subtotalFacturado: 42480 });
+    const r = renglonRecepcion(1, { subtotalFacturado: 42480, costoNuevo: 1180 });
     const c = calcularRenglon(r, borradorInicial(r));
     expect(c.costoNuevo).toBe(1180);
     expect(c.avisoCosto).toMatchObject({ tipo: "SUBE", texto: "Sube 18 %" });
   });
 
   it("un artículo sin costo anterior no tiene aviso de costo", () => {
-    const r = renglonRecepcion(1, { subtotalFacturado: 42480 });
+    const r = renglonRecepcion(1, { subtotalFacturado: 42480, costoNuevo: 1180 });
     const b = borradorInicial(r);
     const c = calcularRenglon(r, { ...b, articulo: { ...b.articulo!, precioCosto: 0 } });
     expect(c.avisoCosto).toBeNull();
@@ -96,7 +97,7 @@ describe("calcularRenglon", () => {
 
 describe("resumirRecepcion", () => {
   it("cuenta los que suben, los sin asociar y las unidades", () => {
-    const sube = renglonRecepcion(1, { subtotalFacturado: 42480 });
+    const sube = renglonRecepcion(1, { subtotalFacturado: 42480, costoNuevo: 1180 });
     const sin = renglonSinAsociar(2);
     const renglones = [sube, sin];
     const calculos = Object.fromEntries(renglones.map((r) => [r.detalleId, calcularRenglon(r, borradorInicial(r))]));
@@ -187,5 +188,37 @@ describe("renglonesParaEnviar", () => {
     expect(renglonesParaEnviar([r], { 1: cambiado }, { 1: calcularRenglon(r, cambiado) })[0].preciosLista).toEqual([
       { listaPrecioId: 1, porcentajeGanancia: 80 },
     ]);
+  });
+});
+
+describe("dos renglones del mismo artículo (SPEC-PROV-013)", () => {
+  const mismo = renglonRecepcion().articuloProveedor;
+
+  it("con el factor que vino usa el costo del servidor; con otro factor, recalcula", () => {
+    // 1 de 3 a un total de $100: la parte redondeada daría 33,34 y el promedio es 33,33
+    const r = renglonRecepcion(1, { facturado: 1, subtotalFacturado: 33.34, factor: 1, costoNuevo: 33.33 });
+    const b = borradorInicial(r);
+    expect(calcularRenglon(r, b).costoNuevo).toBe(33.33);
+    expect(calcularRenglon(r, { ...b, factor: "2" }).costoNuevo).toBe(16.67);
+    expect(calcularRenglon(r, { ...b, factor: "" }).costoNuevo).toBe(0);
+  });
+
+  it("cambia los renglones del artículo y no toca los de otro", () => {
+    const renglones = [
+      renglonRecepcion(1),
+      renglonRecepcion(2, { articuloProveedor: mismo }),
+      renglonRecepcion(3),
+    ];
+    const antes = Object.fromEntries(renglones.map((r) => [r.detalleId, borradorInicial(r)]));
+    const despues = cambiarArticuloCompleto(renglones, antes, 2, (b) => ({ ...b, factor: "6" }));
+    expect([1, 2, 3].map((id) => despues[id].factor)).toEqual(["6", "6", "12"]);
+  });
+
+  it("el resumen cuenta el artículo una sola vez", () => {
+    const renglones = [1, 2].map((id) =>
+      renglonSinAsociar(id, { articuloProveedor: mismo }),
+    );
+    const calculos = Object.fromEntries(renglones.map((r) => [r.detalleId, calcularRenglon(r, borradorInicial(r))]));
+    expect(resumirRecepcion(renglones, calculos)).toMatchObject({ renglones: 2, sinAsociar: 1, unidadesQueEntran: 72 });
   });
 });

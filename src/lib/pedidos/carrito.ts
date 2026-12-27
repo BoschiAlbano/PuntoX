@@ -7,6 +7,9 @@
  * catálogo (`precioTienda.ts`), el disponible de `src/lib/stock/disponible.ts` y la
  * deuda de la cuenta corriente de la spec 3.
  *
+ * SPEC-PROV-013 (PD5): las promociones se aplican acá con `calcularTramos()`. Un renglón armado
+ * sigue siendo uno por artículo, con uno o dos tramos de precio adentro.
+ *
  * - `validarCarrito()`: lo que ve la tienda en cada cambio del carrito. No guarda nada.
  * - `contextoTienda()` / `contextoInterno()` / `armarRenglones()` / `evaluarPedido()`:
  *   las piezas que comparten `validarCarrito`, `enviarPedido` y `crearPedidoInterno`.
@@ -20,6 +23,11 @@ import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 import { preciosDeLista, resolverListaCliente, type ListaTienda } from "@/lib/marketplace/precioTienda";
+import { calcularTramos, type TramoPrecio } from "@/lib/marketplace/promociones";
+import {
+  promocionesDeCliente,
+  type PromocionesDeArticulo,
+} from "@/lib/marketplace/promocionesVigentes";
 import { pluralUnidad } from "@/lib/marketplace/stock";
 import { fechaParaPedido } from "@/lib/reparto/contexto";
 import { textoCarrito, type TipoFechaEntrega } from "@/lib/reparto/fechaEntrega";
@@ -55,6 +63,10 @@ export type DbCarrito = Pick<
   | "persona"
   | "zonaReparto"
   | "fechaSinReparto"
+  // SPEC-PROV-013: promociones que le tocan al cliente
+  | "promocionProveedor"
+  | "promocionCantidad"
+  | "zonaRepartoLocalidad"
 >;
 
 /** Código del error de D5 (`400`, con el mínimo y lo que falta en `details`). */
@@ -413,6 +425,17 @@ export interface RenglonEntrada {
   cantidad: number;
 }
 
+/** Parte de un renglón que va a un mismo precio (SPEC-PROV-013, PD3). */
+export interface TramoArmado extends TramoPrecio {
+  /** Promoción del proveedor que fija el precio; `null` a precio de lista o por cantidad. */
+  promocion: {
+    nombre: string;
+    /** Último día, incluido: "AAAA-MM-DD". */
+    hasta: string;
+    topePorPedido: number | null;
+  } | null;
+}
+
 /** Un renglón ya resuelto contra la base: precio, unidad, disponible y su control. */
 export interface RenglonArmado {
   articuloId: number;
@@ -435,8 +458,15 @@ export interface RenglonArmado {
   mostrarStock: "EXACTO" | "RANGO";
   permitePedirSinStock: boolean;
   /** Precio de la unidad de venta con IVA en la lista del cliente; `null` si no hay. */
+  precioLista: number | null;
+  /** El del primer tramo: con la rebaja si hay; si no, el de lista. `null` si no hay precio. */
   precioUnitario: number | null;
+  /** Uno, o dos si lo pedido pasa el tope de la promoción. Vacío sin precio o con cantidad inválida. */
+  tramos: TramoArmado[];
+  /** Suma de los tramos. */
   subtotal: number;
+  /** Lista menos lo que paga. */
+  ahorro: number;
   /** `Stock - CantidadReservada`; `null` si no descuenta stock. */
   disponible: number | null;
   error: ErrorRenglon | null;
@@ -454,8 +484,57 @@ function consolidar(renglones: readonly RenglonEntrada[]): RenglonEntrada[] {
 }
 
 /**
+ * Precio de los renglones con sus promociones. El tope total es entre todos los artículos de la
+ * promoción, así que lo que queda se consume entre renglones, en el orden en que vienen: con los
+ * mismos renglones, el carrito y el envío dan igual.
+ */
+function calculadorDeTramos(promociones: ReadonlyMap<number, PromocionesDeArticulo>) {
+  const restantes = new Map<number, number>();
+
+  return (r: {
+    articuloId: number;
+    cantidad: number;
+    precioLista: number;
+    /** Un renglón con error no entra en el pedido: no le saca unidades a los demás. */
+    conError: boolean;
+  }): TramoArmado[] => {
+    // Una cantidad inválida ya tiene su error: no se le calcula precio
+    if (!Number.isInteger(r.cantidad) || r.cantidad < 1) return [];
+    const { promociones: propias, promosCantidad } = promociones.get(r.articuloId) ?? {
+      promociones: [],
+      promosCantidad: [],
+    };
+    const tramos = calcularTramos({
+      precioLista: r.precioLista,
+      cantidad: r.cantidad,
+      promociones: propias.map((p) => ({
+        ...p,
+        unidadesRestantes: restantes.get(p.id) ?? p.unidadesRestantes,
+      })),
+      promosCantidad,
+    });
+    return tramos.map((tramo) => {
+      const promo = propias.find((p) => p.id === tramo.promocionId);
+      if (!promo) return { ...tramo, promocion: null };
+      if (promo.unidadesRestantes !== null && !r.conError) {
+        const quedaban = restantes.get(promo.id) ?? Number(promo.unidadesRestantes);
+        restantes.set(promo.id, redondearCantidad(quedaban - tramo.cantidad));
+      }
+      return {
+        ...tramo,
+        promocion: {
+          nombre: promo.nombre,
+          hasta: promo.fechaHasta,
+          topePorPedido: promo.topePorPedido === null ? null : Number(promo.topePorPedido),
+        },
+      };
+    });
+  };
+}
+
+/**
  * Resuelve los renglones contra la base del proveedor (R2, R4): artículo, publicación,
- * precio de la lista del cliente y disponible del depósito de pedidos.
+ * precio de la lista del cliente, promociones y disponible del depósito de pedidos.
  *
  * - `TIENDA`: solo artículos con publicación visible para clientes y precio en la lista
  *   (como el catálogo, R3 de la spec 7). Sin eso: "ya no está disponible".
@@ -464,7 +543,12 @@ function consolidar(renglones: readonly RenglonEntrada[]): RenglonEntrada[] {
  */
 export async function armarRenglones(
   db: DbCarrito,
-  params: { contexto: ContextoPedido; renglones: readonly RenglonEntrada[]; modo: ModoPedido },
+  params: {
+    contexto: ContextoPedido;
+    renglones: readonly RenglonEntrada[];
+    modo: ModoPedido;
+    ahora?: Date;
+  },
 ): Promise<RenglonArmado[]> {
   const { contexto, modo } = params;
   const renglones = consolidar(params.renglones);
@@ -473,7 +557,7 @@ export async function armarRenglones(
   const tenantId = BigInt(contexto.proveedorTenantId);
   const ids = renglones.map((r) => BigInt(r.articuloId));
 
-  const [articulos, precios, disponibles] = await Promise.all([
+  const [articulos, precios, disponibles, promociones] = await Promise.all([
     db.articulo.findMany({
       where: { Id: { in: ids }, TenantId: tenantId, EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false },
       select: {
@@ -508,8 +592,20 @@ export async function armarRenglones(
       sucursalId: contexto.perfil.depositoId,
       articuloIds: ids,
     }),
+    // La zona sale de la sucursal del vínculo, no de la elegida (SPEC-PROV-013, D2)
+    promocionesDeCliente(db, {
+      proveedorTenantId: tenantId,
+      cliente: {
+        personaClienteId: contexto.personaClienteId,
+        listaId: contexto.lista.Id,
+        sucursalVinculoId: contexto.vinculo?.sucursalEntregaId ?? null,
+      },
+      articuloIds: ids,
+      ahora: params.ahora,
+    }),
   ]);
   const porId = new Map(articulos.map((a) => [Number(a.Id), a]));
+  const tramosDe = calculadorDeTramos(promociones);
 
   return renglones.map(({ articuloId, cantidad }): RenglonArmado => {
     const articulo = porId.get(articuloId);
@@ -528,8 +624,11 @@ export async function armarRenglones(
       multiploVenta: 1,
       mostrarStock: "RANGO",
       permitePedirSinStock: false,
+      precioLista: null,
       precioUnitario: null,
+      tramos: [],
       subtotal: 0,
+      ahorro: 0,
       disponible: null,
       error,
       reservable: 0,
@@ -575,6 +674,13 @@ export async function armarRenglones(
       permitePedirSinStock,
       disponible: articulo.DescuentaStock ? disponible : null,
     });
+    const tramos = tramosDe({
+      articuloId,
+      cantidad,
+      precioLista: precio,
+      conError: evaluacion.error !== null,
+    });
+    const subtotal = redondear2(tramos.reduce((suma, t) => suma + t.subtotal, 0));
 
     return {
       articuloId,
@@ -593,8 +699,11 @@ export async function armarRenglones(
       multiploVenta,
       mostrarStock,
       permitePedirSinStock,
-      precioUnitario: precio,
-      subtotal: Number.isInteger(cantidad) && cantidad > 0 ? redondear2(precio * cantidad) : 0,
+      precioLista: precio,
+      precioUnitario: tramos[0]?.precioUnitario ?? precio,
+      tramos,
+      subtotal,
+      ahorro: tramos.length > 0 ? Math.max(redondear2(precio * cantidad - subtotal), 0) : 0,
       disponible: articulo.DescuentaStock ? disponible : null,
       error: evaluacion.error,
       reservable: evaluacion.reservable,
@@ -618,6 +727,8 @@ export interface DatosEvaluacion {
   condicionPago: CondicionPagoPedido;
   formaEntrega: FormaEntregaPedido;
   modo: ModoPedido;
+  /** Momento del pedido, para la vigencia de las promociones. */
+  ahora?: Date;
 }
 
 export interface Evaluacion {
@@ -670,7 +781,12 @@ export async function evaluarPedido(db: DbCarrito, datos: DatosEvaluacion): Prom
     errores.push({ codigo: "RETIRO_NO_DISPONIBLE", texto: "Este proveedor no ofrece retiro en el local" });
   }
 
-  const armados = await armarRenglones(db, { contexto, renglones: datos.renglones, modo });
+  const armados = await armarRenglones(db, {
+    contexto,
+    renglones: datos.renglones,
+    modo,
+    ahora: datos.ahora,
+  });
   if (armados.length === 0) {
     errores.push({ codigo: "SIN_RENGLONES", texto: "El pedido no tiene artículos" });
   }
@@ -735,6 +851,17 @@ export function lanzarErrorDePedido(errores: readonly ErrorPedido[]): never {
 
 export type CondicionPago = CondicionPagoPedido;
 
+/** Tramo de precio como lo ve la tienda (y el proveedor al cargar un pedido). */
+export interface TramoValidado {
+  cantidad: number;
+  precioUnitario: number;
+  subtotal: number;
+  /** Nombre de la promoción; `null` a precio de lista o con la promoción por cantidad. */
+  promocion: string | null;
+  /** Porcentaje aplicado; `null` a precio de lista o con precio especial. */
+  porcentaje: number | null;
+}
+
 export interface RenglonValidado {
   articuloId: number;
   descripcion: string;
@@ -743,8 +870,17 @@ export interface RenglonValidado {
   unidadVenta: { nombre: string; unidades: number } | null;
   cantidadMinima: number;
   multiploVenta: number;
-  /** Precio de la unidad de venta con IVA, de la lista de la tienda; `null` si no hay. */
+  /** Precio de la unidad de venta con IVA: el del primer tramo si hay rebaja; si no, el de lista. */
   precioUnitario: number | null;
+  /** Precio de la lista de la tienda (el tachado); `null` si no hay. */
+  precioLista: number | null;
+  /** Uno, o dos si lo pedido pasa el tope de la promoción. */
+  tramos: TramoValidado[];
+  /** Promoción del proveedor aplicada: hasta qué día y cuántas unidades por pedido admite. */
+  promocion: { nombre: string; hasta: string; topePorPedido: number | null } | null;
+  /** Lo que ahorra en este renglón frente a la lista. */
+  ahorro: number;
+  /** Suma de los tramos. */
   subtotal: number;
   /** Disponible solo si la publicación muestra el stock exacto (D23); si no, `null`. */
   disponible: number | null;
@@ -760,6 +896,8 @@ export interface ResultadoCarrito {
   renglones: RenglonValidado[];
   /** Con IVA y sin percepciones (D5). */
   total: number;
+  /** SPEC-PROV-013: lo que ahorra frente a la lista, sin contar los renglones con error. */
+  ahorroTotal: number;
   /** D22: sin percepción mientras la spec 4 esté pospuesta. */
   percepcionEstimada: null;
   montoMinimo: number;
@@ -802,7 +940,21 @@ export interface EntregaCarrito {
   zonaNombre: string | null;
 }
 
-/** Renglón armado → lo que ve la tienda (sin exponer el stock de más, D23). */
+/** Tramos para mostrar, sin los ids ni nada del tope total. */
+export function tramosParaMostrar(tramos: readonly TramoArmado[]): TramoValidado[] {
+  return tramos.map((t) => ({
+    cantidad: t.cantidad,
+    precioUnitario: t.precioUnitario,
+    subtotal: t.subtotal,
+    promocion: t.promocion?.nombre ?? null,
+    porcentaje: t.porcentaje,
+  }));
+}
+
+/**
+ * Renglón armado → lo que ve la tienda, sin exponer el stock de más (D23) ni el tope total, lo
+ * que queda o la audiencia de la promoción.
+ */
 function aRenglonValidado(r: RenglonArmado): RenglonValidado {
   const stockExacto = r.mostrarStock === "EXACTO" && r.disponible !== null;
   return {
@@ -814,6 +966,11 @@ function aRenglonValidado(r: RenglonArmado): RenglonValidado {
     cantidadMinima: r.cantidadMinima,
     multiploVenta: r.multiploVenta,
     precioUnitario: r.precioUnitario,
+    precioLista: r.precioLista,
+    tramos: tramosParaMostrar(r.tramos),
+    // El tramo de la promoción es siempre el primero
+    promocion: r.tramos[0]?.promocion ?? null,
+    ahorro: r.ahorro,
     subtotal: r.subtotal,
     disponible: stockExacto ? Math.max(r.disponible as number, 0) : null,
     aReponer: r.aReponer > 0,
@@ -834,7 +991,7 @@ export function condicionesPermitidas(contexto: ContextoPedido): CondicionPagoPe
 /**
  * D3: valida el carrito de la tienda con un proveedor, sin guardar nada.
  *
- * Devuelve los precios vigentes de la lista de la tienda, el disponible con los textos
+ * Devuelve los precios vigentes de la lista de la tienda con sus promociones, el disponible con los textos
  * de D23, el error de cada renglón (mínimo, múltiplo, sin stock, ya no disponible), el
  * total con IVA, el monto mínimo y lo que falta, lo que debe la tienda (D13), las
  * condiciones de pago que puede elegir (D6) y el retiro (D17). Con un vínculo que no
@@ -854,7 +1011,12 @@ export async function validarCarrito(
   },
 ): Promise<ResultadoCarrito> {
   const contexto = await contextoTienda(db, params);
-  const armados = await armarRenglones(db, { contexto, renglones: params.renglones, modo: "TIENDA" });
+  const armados = await armarRenglones(db, {
+    contexto,
+    renglones: params.renglones,
+    modo: "TIENDA",
+    ahora: params.ahora,
+  });
   const total = totalDeRenglones(armados);
   const montoMinimo = contexto.perfil.montoMinimo;
   const faltante = Math.max(redondear2(montoMinimo - total), 0);
@@ -914,6 +1076,7 @@ export async function validarCarrito(
     proveedor: { id: contexto.proveedorTenantId, nombre: contexto.proveedorNombre },
     renglones: armados.map(aRenglonValidado),
     total,
+    ahorroTotal: redondear2(armados.reduce((suma, r) => (r.error ? suma : suma + r.ahorro), 0)),
     percepcionEstimada: null,
     montoMinimo,
     faltante,

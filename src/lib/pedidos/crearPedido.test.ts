@@ -177,8 +177,12 @@ describe("enviarPedido", () => {
         UnidadesPorBultoSnapshot: 6,
         CantidadPedida: 5,
         CantidadReservada: 5,
+        PrecioListaSnapshot: 10_500,
         PrecioUnitario: 10_500,
         Subtotal: 52_500,
+        PromocionId: null,
+        PromocionCantidadId: null,
+        PorcentajeDescuento: null,
       },
     ]);
 

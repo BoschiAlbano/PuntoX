@@ -59,7 +59,7 @@ export const listarProveedoresDirectorioQuerySchema = z.object({
 
 export type ListarProveedoresDirectorioQuery = z.infer<typeof listarProveedoresDirectorioQuerySchema>;
 
-/** GET /api/marketplace/productos?q=&categoriaId=&proveedorId=&marca=&soloMisProveedores=&entreganEnMiZona=&orden=&page=&limit= */
+/** GET /api/marketplace/productos?q=&categoriaId=&proveedorId=&marca=&soloMisProveedores=&entreganEnMiZona=&enPromocion=&orden=&page=&limit= */
 export const listarProductosMarketplaceQuerySchema = z.object({
   q: busquedaDirectorioSchema,
   categoriaId: z.preprocess(vacioAUndefined, idQuerySchema.optional()),
@@ -70,9 +70,16 @@ export const listarProductosMarketplaceQuerySchema = z.object({
   ),
   soloMisProveedores: booleanoQuerySchema,
   entreganEnMiZona: booleanoQuerySchema,
+  enPromocion: booleanoQuerySchema,
   orden: z.preprocess(vacioAUndefined, z.enum(["az", "nuevos"], { message: "Orden inválido" }).optional()),
   page: listarProveedoresDirectorioQuerySchema.shape.page,
   limit: listarProveedoresDirectorioQuerySchema.shape.limit,
 });
 
 export type ListarProductosMarketplaceQuery = z.infer<typeof listarProductosMarketplaceQuerySchema>;
+
+/** GET /api/marketplace/promociones?page=&limit= (SPEC-PROV-013) */
+export const listarPromocionesTiendaQuerySchema = listarProveedoresDirectorioQuerySchema.pick({
+  page: true,
+  limit: true,
+});

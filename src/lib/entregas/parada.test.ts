@@ -1384,3 +1384,53 @@ describe("cantidades con 3 decimales (SPEC-STOCK-002, A7)", () => {
     expect(h.registrarBaja).toHaveBeenCalledWith(h.tx, expect.objectContaining({ cantidad: 0.005 }));
   });
 });
+
+describe("dos renglones del mismo artículo (SPEC-PROV-013)", () => {
+  // 10 en promoción a $80 (el de menor Id) y 2 a lista a $100
+  beforeEach(() => {
+    const [d] = pedido().Detalles;
+    h.tx.pedidoB2B.findFirst.mockResolvedValue(
+      pedido({ Detalles: [{ ...d, CantidadFacturada: "10" }, { ...d, Id: 101n, CantidadFacturada: "2" }] }),
+    );
+    const [l] = origen().DetalleComprobante;
+    h.tx.comprobante.findFirst.mockResolvedValue(
+      origen({
+        SubTotal: "1000",
+        DetalleComprobante: [
+          { ...l, Cantidad: "10", Precio: "80", SubTotal: "800" },
+          { ...l, Id: 901n, Cantidad: "2", Precio: "100", SubTotal: "200" },
+        ],
+      }),
+    );
+  });
+
+  const parcial = (renglones: { detalleId: bigint; cantidadEntregada: number }[]) =>
+    marcarParada({
+      ...base,
+      resultado: "ENTREGADO_PARCIAL",
+      renglones: renglones.map((r) => ({ ...r, motivo: "ROTURA" as const })),
+    });
+
+  it("faltan 2 de un renglón: una sola NC por 2, desde el de mayor precio, y una baja", async () => {
+    await parcial([{ detalleId: 100n, cantidadEntregada: 8 }]);
+
+    expect(h.acreditar).toHaveBeenCalledTimes(1);
+    expect(h.acreditar.mock.calls[0][1].items).toEqual([{ detalleId: 901, cantidad: 2 }]);
+    expect(h.registrarBaja).toHaveBeenCalledTimes(1);
+    const entregado = h.tx.detallePedidoB2B.update.mock.calls.map((c) => c[0].data.CantidadEntregada);
+    expect(entregado).toEqual([8, 2]);
+  });
+
+  it("falta en los dos renglones: la misma NC acredita la suma", async () => {
+    await parcial([
+      { detalleId: 100n, cantidadEntregada: 8 },
+      { detalleId: 101n, cantidadEntregada: 1 },
+    ]);
+
+    expect(h.acreditar).toHaveBeenCalledTimes(1);
+    expect(h.acreditar.mock.calls[0][1].items).toEqual([
+      { detalleId: 901, cantidad: 2 },
+      { detalleId: 900, cantidad: 1 },
+    ]);
+  });
+});

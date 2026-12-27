@@ -341,6 +341,7 @@ describe("GET comunicados", () => {
     FechaProgramada: new Date("2026-12-28T00:00:00Z"),
     FechaEnvio: null,
     Automatico: false,
+    Promocion: null,
     ...o,
   });
   const esperado = {
@@ -360,6 +361,7 @@ describe("GET comunicados", () => {
     fechaProgramada: "2026-12-28",
     fechaEnvio: null,
     automatico: false,
+    dePromocion: false,
     metricas: null,
   };
   beforeEach(() => {
@@ -407,6 +409,15 @@ describe("GET comunicados", () => {
     expect(await res.json()).toEqual({ ...esperado, cupo: { limite: 3, usados: 0, quedan: 3 } });
     db.comunicadoProveedor.findFirst.mockResolvedValue(null);
     expect((await GET(pedir("GET", undefined, "?Id=5"))).status).toBe(404);
+  });
+
+  it("dice si es el aviso de una promoción por su relación, no por el tipo", async () => {
+    const leer = async (o: object) => {
+      db.comunicadoProveedor.findFirst.mockResolvedValue(fila(o));
+      return (await (await GET(pedir("GET", undefined, "?Id=5"))).json()).dePromocion;
+    };
+    expect(await leer({ Tipo: "PROMOCION" })).toBe(false);
+    expect(await leer({ Tipo: "AVISO", Promocion: { Id: 9n } })).toBe(true);
   });
 
   it.each(["?estado=OTRO", "?tipo=OTRO", "?Id=abc"])("400 con %s", async (query) => {

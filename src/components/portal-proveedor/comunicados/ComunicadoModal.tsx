@@ -43,6 +43,7 @@ import {
 import { SelectorAudiencia, type RefsPorAudiencia } from "./SelectorAudiencia";
 import {
   DIAS_MAX_PROGRAMAR,
+  MOTIVO_SIN_CLIENTES,
   MOTIVO_SIN_TIENDAS,
   TEXTO_TIPO,
   plural,
@@ -148,7 +149,10 @@ function Formulario({ inicial, onClose, trabajando }: PropsContenido & { inicial
   const refsElegidas = audiencia === "SEGUIDORES" || audiencia === "CLIENTES" ? [] : refs[audiencia];
   const audienciaCompleta = audiencia === "SEGUIDORES" || audiencia === "CLIENTES" || refsElegidas.length > 0;
   const alcance = useAlcance({ tipo, audiencia, refIds: refsElegidas.map((r) => r.id) }, audienciaCompleta);
-  const tiendas = alcance.data?.tiendas;
+  // El aviso de una promoción les llega solo a clientes, igual que en el envío (SPEC-PROV-013 D11)
+  const dePromocion = inicial?.dePromocion ?? false;
+  const tiendas = dePromocion ? alcance.data?.clientes : alcance.data?.tiendas;
+  const motivoSinTiendas = dePromocion ? MOTIVO_SIN_CLIENTES : MOTIVO_SIN_TIENDAS[audiencia];
   const alcanceListo = tiendas !== undefined && !alcance.isFetching && !alcance.isError;
 
   const cuerpo: CuerpoComunicado = {
@@ -211,7 +215,7 @@ function Formulario({ inicial, onClose, trabajando }: PropsContenido & { inicial
   const revisar = () => {
     if (!validar(cuando === "PROGRAMAR")) return;
     if (cuando === "ENVIAR" && tiendas === 0) {
-      setError(`No le llega a ninguna tienda. ${MOTIVO_SIN_TIENDAS[audiencia]}`);
+      setError(`No le llega a ninguna tienda. ${motivoSinTiendas}`);
       return;
     }
     // El número que se confirma es el de este momento
@@ -284,7 +288,7 @@ function Formulario({ inicial, onClose, trabajando }: PropsContenido & { inicial
         ) : tiendas === 0 ? (
           <>
             <p className="font-bold text-amber-700">No le llega a ninguna tienda</p>
-            <p>{MOTIVO_SIN_TIENDAS[audiencia]}</p>
+            <p>{motivoSinTiendas}</p>
           </>
         ) : (
           <p>
@@ -524,6 +528,11 @@ function Formulario({ inicial, onClose, trabajando }: PropsContenido & { inicial
             }}
             isDisabled={ocupado}
           />
+          {dePromocion && (
+            <p className="text-xs text-slate-500">
+              Es el aviso de una promoción: les llega solo a tus clientes, aunque elijas todos tus seguidores.
+            </p>
+          )}
           {errores.audienciaRefIds && (
             <p role="alert" className="text-sm text-red-600">
               {errores.audienciaRefIds}

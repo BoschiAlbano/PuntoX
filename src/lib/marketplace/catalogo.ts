@@ -18,6 +18,14 @@ import { listaParaCliente } from "./publicacion";
 import { precioDeFila } from "./precioTienda";
 import { whereArticuloConCategoriaValida } from "./categorias";
 import { whereProveedoresDelDirectorio } from "./directorio";
+import { calcularTramos } from "./promociones";
+import {
+  promocionesPorProveedor,
+  type ClientePromociones,
+  type DbPromocionesVigentes,
+  type PromocionesDeArticulo,
+  type PromocionVigente,
+} from "./promocionesVigentes";
 import {
   disponibleEnDeposito,
   estadoStock,
@@ -41,7 +49,8 @@ export type Db = Pick<
   | "articuloStock"
   | "marca"
   | "rubro"
->;
+> &
+  DbPromocionesVigentes;
 
 /** D7: la tienda ve el catálogo con estos estados del vínculo (la suspensión no lo oculta). */
 const ESTADOS_VISIBLES = ["APROBADO", "SUSPENDIDO"] as const;
@@ -67,6 +76,10 @@ export interface ProveedorVisible {
   depositoId: number | null;
   /** Lista de precios que le corresponde a esta tienda (D12); `null` si el proveedor no tiene listas. */
   lista: { Id: number; Nombre: string } | null;
+  /** Interno, para las promociones por zona o localidad: no sale en ninguna respuesta. */
+  personaClienteId: number | null;
+  /** Interno: `SucursalEntregaId` del vínculo. No sale en ninguna respuesta. */
+  sucursalVinculoId: number | null;
 }
 
 /** Filtros del catálogo (los valida `catalogoQuerySchema`). */
@@ -79,6 +92,19 @@ export interface FiltrosCatalogo {
   rubroId?: number;
   /** `az` (por defecto) o `nuevos` (D14). */
   orden?: "az" | "nuevos";
+}
+
+/** Promoción que baja el precio del ítem para la cantidad mínima (SPEC-PROV-013 D12). */
+export interface PromocionItem {
+  nombre: string;
+  /** Precio final de la unidad de venta, con IVA. */
+  precio: number;
+  /** `null` con precio especial. */
+  porcentaje: number | null;
+  /** Último día, incluido: "AAAA-MM-DD". */
+  fechaHasta: string;
+  /** `null` = sin máximo por pedido. */
+  maximoPorPedido: number | null;
 }
 
 /** Un artículo del catálogo tal como lo ve la tienda: lista cerrada de campos (R1). */
@@ -105,6 +131,10 @@ export interface ItemCatalogo {
   precioPorUnidad: number;
   /** Solo si la tienda es Responsable Inscripta; si no, `null`. */
   precioSinIva: number | null;
+  /** `null` si ninguna baja el precio. `precio` sigue siendo el de lista. */
+  promocion: PromocionItem | null;
+  /** "Llevando 6: -10 %", de menor a mayor cantidad. */
+  promoCantidad: { cantidad: number; porcentaje: number }[];
   stock: { tipo: TipoEstadoStock; cantidad?: number; texto: string };
 }
 
@@ -132,6 +162,8 @@ export interface ResultadoCatalogo {
   sinProveedores: boolean;
 }
 
+const numeroONull = (valor: unknown): number | null => (valor === null ? null : Number(valor));
+
 const texto = (valor: string | null | undefined): string | null => {
   const limpio = valor?.trim();
   return limpio ? limpio : null;
@@ -158,6 +190,8 @@ export async function proveedoresVisibles(
     orderBy: { Id: "asc" },
     select: {
       ProveedorTenantId: true,
+      PersonaClienteId: true,
+      SucursalEntregaId: true,
       Estado: true,
       MotivoEstado: true,
       ProveedorTenant: {
@@ -212,8 +246,119 @@ export async function proveedoresVisibles(
       disponible: !bloqueada && !tenant.EstaEliminado && depositoId !== null,
       depositoId: depositoId === null ? null : Number(depositoId),
       lista: lista ? { Id: Number(lista.Id), Nombre: lista.Nombre } : null,
+      personaClienteId: v.PersonaClienteId === null ? null : Number(v.PersonaClienteId),
+      sucursalVinculoId: Number(v.SucursalEntregaId),
     };
   });
+}
+
+// ─── Promociones (SPEC-PROV-013: D2, D12, PD10) ──────────────────────────────
+
+/** Datos del cliente con los que se decide qué promociones le tocan. */
+const comoClientePromociones = (p: ProveedorVisible): ClientePromociones => ({
+  personaClienteId: p.personaClienteId,
+  listaId: p.lista?.Id ?? null,
+  sucursalVinculoId: p.sucursalVinculoId,
+});
+
+/** Promoción que se aplica al llevar la cantidad mínima, o `null` si ninguna baja el precio. */
+function rebajaDe(params: {
+  precioLista: number;
+  cantidadMinima: number;
+  promos: PromocionesDeArticulo | undefined;
+}): { promocion: PromocionVigente; precio: number } | null {
+  const { precioLista, cantidadMinima, promos } = params;
+  if (!promos?.promociones.length) return null;
+  const [tramo] = calcularTramos({
+    precioLista,
+    cantidad: cantidadMinima,
+    promociones: promos.promociones,
+    promosCantidad: promos.promosCantidad,
+  });
+  const promocion = promos.promociones.find((p) => p.id === tramo.promocionId);
+  return promocion ? { promocion, precio: tramo.precioUnitario } : null;
+}
+
+/** Lista por defecto de cada proveedor, por id de comercio. Sin proveedores no consulta. */
+async function listasPorDefecto(
+  db: Pick<Db, "listaPrecio">,
+  tenantIds: readonly number[],
+): Promise<Map<number, bigint>> {
+  if (tenantIds.length === 0) return new Map();
+  const listas = await db.listaPrecio.findMany({
+    where: { TenantId: { in: tenantIds.map((id) => BigInt(id)) }, EstaEliminado: false },
+    select: { Id: true, TenantId: true, Nombre: true, PorDefecto: true, EstaEliminado: true },
+  });
+  return new Map(
+    tenantIds.flatMap((id) => {
+      const lista = listaParaCliente({
+        listaCliente: null,
+        listas: listas.filter((l) => Number(l.TenantId) === id),
+      });
+      return lista ? [[id, BigInt(lista.Id)] as const] : [];
+    }),
+  );
+}
+
+type ArticuloRebajado = { promocion: PromocionVigente; precioLista: number; precio: number };
+
+/**
+ * Artículos que de verdad bajan de precio, por proveedor y por artículo. No mira si la tienda
+ * puede ver la publicación: eso lo suma quien llama. La cantidad de consultas es fija.
+ */
+async function articulosRebajados(
+  db: Db,
+  proveedores: readonly { proveedorTenantId: number; cliente: ClientePromociones | null }[],
+  ahora: Date,
+): Promise<Map<number, Map<number, ArticuloRebajado>>> {
+  const resultado = new Map<number, Map<number, ArticuloRebajado>>();
+  const vigentes = await promocionesPorProveedor(db, { proveedores, ahora });
+  const conPromos = proveedores.filter((p) => vigentes.get(p.proveedorTenantId)?.size);
+  if (conPromos.length === 0) return resultado;
+
+  const articuloIds = conPromos.flatMap((p) => [...vigentes.get(p.proveedorTenantId)!.keys()]);
+  const [promos, listas] = await Promise.all([
+    // Con los artículos, suma las promociones por cantidad: compiten por el menor precio (D6)
+    promocionesPorProveedor(db, { proveedores: conPromos, articuloIds, ahora }),
+    listasPorDefecto(db, conPromos.filter((p) => !p.cliente).map((p) => p.proveedorTenantId)),
+  ]);
+  const consultas = conPromos.flatMap((p) => {
+    const lista = p.cliente ? p.cliente.listaId : listas.get(p.proveedorTenantId);
+    if (lista === null || lista === undefined) return [];
+    return [
+      {
+        TenantId: BigInt(p.proveedorTenantId),
+        ListaPrecioId: BigInt(lista),
+        ArticuloId: { in: [...vigentes.get(p.proveedorTenantId)!.keys()].map((id) => BigInt(id)) },
+      },
+    ];
+  });
+  if (consultas.length === 0) return resultado;
+
+  const precios = await db.precioLista.findMany({
+    where: { OR: consultas },
+    select: {
+      TenantId: true,
+      ArticuloId: true,
+      PrecioFinal: true,
+      Articulo: { select: { Publicacion: { select: { CantidadMinima: true } } } },
+    },
+  });
+  for (const fila of precios) {
+    if (!fila.Articulo.Publicacion) continue;
+    const tenantId = Number(fila.TenantId);
+    const articuloId = Number(fila.ArticuloId);
+    const precioLista = precioDeFila(fila);
+    const rebaja = rebajaDe({
+      precioLista,
+      cantidadMinima: fila.Articulo.Publicacion.CantidadMinima,
+      promos: promos.get(tenantId)?.get(articuloId),
+    });
+    if (!rebaja) continue;
+    const delProveedor = resultado.get(tenantId) ?? new Map<number, ArticuloRebajado>();
+    resultado.set(tenantId, delProveedor.set(articuloId, { ...rebaja, precioLista }));
+  }
+  return resultado;
 }
 
 /** Proveedor del que se pueden mostrar artículos: disponible, con depósito y con lista. */
@@ -399,7 +544,7 @@ export async function armarCatalogo(
 
   // Precio de la lista del proveedor y stock del depósito, solo de los artículos de la página
   const porProveedor = new Map(visibles.map((p) => [BigInt(p.proveedorTenantId), p]));
-  const [precios, stocks, configTienda] = await Promise.all([
+  const [precios, stocks, configTienda, promos] = await Promise.all([
     db.precioLista.findMany({
       where: {
         OR: publicaciones.map((pub) => ({
@@ -430,6 +575,13 @@ export async function armarCatalogo(
       orderBy: { Id: "desc" },
       select: { CondicionIva: { select: { Descripcion: true } } },
     }),
+    promocionesPorProveedor(db, {
+      proveedores: [...new Set(publicaciones.map((pub) => pub.TenantId))].map((id) => ({
+        proveedorTenantId: id,
+        cliente: comoClientePromociones(porProveedor.get(id)!),
+      })),
+      articuloIds: publicaciones.map((pub) => pub.ArticuloId),
+    }),
   ]);
   const tiendaEsRI = esResponsableInscripto(configTienda?.CondicionIva?.Descripcion);
 
@@ -444,7 +596,14 @@ export async function armarCatalogo(
     const stockFila = stocks.find((s) => s.ArticuloId === pub.ArticuloId && s.SucursalId === depositoId);
 
     data.push(
-      itemDeCliente({ pub, proveedor, precioFila, stockFila, tiendaEsRI }),
+      itemDeCliente({
+        pub,
+        proveedor,
+        precioFila,
+        stockFila,
+        tiendaEsRI,
+        promos: promos.get(proveedor.proveedorTenantId)?.get(Number(pub.ArticuloId)),
+      }),
     );
   }
 
@@ -499,12 +658,14 @@ function itemDeCliente(params: {
   precioFila: Parameters<typeof precioDeFila>[0];
   stockFila: StockFila;
   tiendaEsRI: boolean;
+  promos: PromocionesDeArticulo | undefined;
 }): ItemCatalogo {
-  const { pub, proveedor, precioFila, stockFila, tiendaEsRI } = params;
+  const { pub, proveedor, precioFila, stockFila, tiendaEsRI, promos } = params;
   const articulo = pub.Articulo;
   const precio = precioDeFila(precioFila);
   const alicuota = Number(articulo.Iva.Porcentaje);
   const estado = estadoDeLaFila(pub, stockFila, pub.MostrarStock);
+  const rebaja = rebajaDe({ precioLista: precio, cantidadMinima: pub.CantidadMinima, promos });
   return {
     publicacionId: Number(pub.Id),
     articuloId: Number(pub.ArticuloId),
@@ -522,6 +683,20 @@ function itemDeCliente(params: {
     precio,
     precioPorUnidad: precioPorUnidad(precio, pub.UnidadesPorBulto),
     precioSinIva: tiendaEsRI ? precioSinIva(precio, alicuota) : null,
+    // Campo por campo: `PromocionVigente` trae `unidadesRestantes`, que la tienda no ve
+    promocion: rebaja
+      ? {
+          nombre: rebaja.promocion.nombre,
+          precio: rebaja.precio,
+          porcentaje: numeroONull(rebaja.promocion.porcentaje),
+          fechaHasta: rebaja.promocion.fechaHasta,
+          maximoPorPedido: numeroONull(rebaja.promocion.topePorPedido),
+        }
+      : null,
+    promoCantidad: (promos?.promosCantidad ?? [])
+      .map((p) => ({ cantidad: Number(p.cantidad), porcentaje: Number(p.porcentaje) }))
+      .filter((p) => p.porcentaje > 0)
+      .sort((a, b) => a.cantidad - b.cantidad),
     stock: {
       tipo: estado.tipo,
       ...(estado.cantidad !== undefined ? { cantidad: estado.cantidad } : {}),
@@ -562,6 +737,10 @@ export interface ItemCatalogoNoCliente {
   precioReferencia?: number;
   /** Solo sin `precioReferencia`: el proveedor oculta sus precios, o no cargó el de este producto. */
   motivoSinReferencia?: "OCULTOS" | "NO_CARGADO";
+  /** Una promoción para todos los clientes baja su precio (SPEC-PROV-013 D2). */
+  enPromocion: boolean;
+  /** Solo junto a `precioReferencia` y si la promoción lo baja. */
+  precioPromocion?: number;
   /** Binario: "poca cantidad" se muestra como disponible y nunca hay cantidad. */
   stock: { tipo: "DISPONIBLE" | "SIN_STOCK"; texto: string };
 }
@@ -579,6 +758,8 @@ export interface FiltrosCatalogoGeneral {
   soloMisProveedores?: boolean;
   /** Solo los que reparten en la localidad de la tienda (se ignora sin `localidadId`, F4). */
   entreganEnMiZona?: boolean;
+  /** Solo los que bajan de precio con una promoción (SPEC-PROV-013 D12). */
+  enPromocion?: boolean;
   orden?: "az" | "nuevos";
   /**
    * Solo estos artículos (SPEC-PROV-012): los de una novedad y los avisos de reposición. Es interno:
@@ -732,14 +913,36 @@ export async function armarCatalogoGeneral(
   };
   if (clientesElegibles.length === 0 && noClientesElegibles.length === 0) return vacio;
 
+  // "En promoción": los artículos que bajan, cada uno en el bloque de su proveedor (R8)
+  const rebajados = filtros.enPromocion
+    ? await articulosRebajados(
+        db,
+        [
+          ...clientes
+            .filter((p) => comoElegible(p) !== null)
+            .map((p) => ({ proveedorTenantId: p.proveedorTenantId, cliente: comoClientePromociones(p) })),
+          ...noClientesElegibles.map((n) => ({ proveedorTenantId: n.proveedorTenantId, cliente: null })),
+        ],
+        ahora,
+      )
+    : null;
+  if (rebajados?.size === 0) return vacio;
+  const pasaPromocion = (p: { proveedorTenantId: number }) =>
+    rebajados === null || rebajados.has(p.proveedorTenantId);
+  const enPromocion = (t: bigint): Prisma.PublicacionArticuloWhereInput =>
+    rebajados === null
+      ? {}
+      : { ArticuloId: { in: [...rebajados.get(Number(t))!.keys()].map((id) => BigInt(id)) } };
+
   // Un bloque por proveedor: el cliente sin exigir categoría; el que explora, con categoría válida
   const enCategoria = (t: bigint): Prisma.ArticuloWhereInput[] =>
     filtros.categoriaId === undefined ? [] : [whereArticuloEnCategoria(t, filtros.categoriaId)];
   const bloques: Prisma.PublicacionArticuloWhereInput[] = [
-    ...clientesElegibles.map((e) => {
+    ...clientesElegibles.filter(pasaPromocion).map((e) => {
       const t = BigInt(e.proveedorTenantId);
       return {
         TenantId: t,
+        ...enPromocion(t),
         Visibilidad: { in: ["SOLO_CLIENTES", "PUBLICA"] as ("SOLO_CLIENTES" | "PUBLICA")[] },
         Articulo: {
           AND: [
@@ -749,10 +952,11 @@ export async function armarCatalogoGeneral(
         },
       };
     }),
-    ...noClientesElegibles.map((n) => {
+    ...noClientesElegibles.filter(pasaPromocion).map((n) => {
       const t = BigInt(n.proveedorTenantId);
       return {
         TenantId: t,
+        ...enPromocion(t),
         Visibilidad: "PUBLICA" as const,
         // F3: sin categoría válida, el producto no aparece para quien explora
         Articulo: { AND: [{ TenantId: t }, whereArticuloConCategoriaValida(t), ...enCategoria(t)] },
@@ -836,36 +1040,43 @@ export async function armarCatalogoGeneral(
   );
   if (publicaciones.length === 0) return { ...vacio, pagination };
 
-  // Lista por defecto de los no clientes que muestran precio de referencia
-  const conReferencia = noClientes.filter((n) => n.preciosPublicos === "LISTA_POR_DEFECTO");
-  const listasReferencia = conReferencia.length
-    ? await db.listaPrecio.findMany({
-        where: { TenantId: { in: conReferencia.map((n) => BigInt(n.proveedorTenantId)) }, EstaEliminado: false },
-        select: { Id: true, TenantId: true, Nombre: true, PorDefecto: true, EstaEliminado: true },
-      })
-    : [];
-  const listaDeReferencia = new Map(
-    conReferencia.map((n) => [
-      n.proveedorTenantId,
-      listaParaCliente({
-        listaCliente: null,
-        listas: listasReferencia.filter((l) => Number(l.TenantId) === n.proveedorTenantId),
+  // Lista por defecto de los no clientes que muestran precio de referencia, y promociones de la página
+  const conReferencia = noClientes
+    .filter((n) => n.preciosPublicos === "LISTA_POR_DEFECTO")
+    .map((n) => n.proveedorTenantId);
+  const [listasReferencia, promos] = await Promise.all([
+    listasPorDefecto(db, conReferencia),
+    promocionesPorProveedor(db, {
+      proveedores: [...new Set(publicaciones.map((pub) => pub.TenantId))].map((id) => {
+        const cliente = clientePorTenant.get(id);
+        return { proveedorTenantId: id, cliente: cliente ? comoClientePromociones(cliente) : null };
       }),
-    ]),
+      articuloIds: publicaciones.map((pub) => pub.ArticuloId),
+      ahora,
+    }),
+  ]);
+  const promosDe = (pub: { TenantId: bigint; ArticuloId: bigint }) =>
+    promos.get(Number(pub.TenantId))?.get(Number(pub.ArticuloId));
+  // Con precios ocultos, la lista se lee solo para saber si la promoción baja el precio
+  const listasOcultas = await listasPorDefecto(
+    db,
+    noClientes
+      .filter((n) => n.preciosPublicos === "OCULTOS" && promos.get(n.proveedorTenantId)?.size)
+      .map((n) => n.proveedorTenantId),
   );
 
   /** Lista que se usa para el precio de cada publicación de la página (o `null` si no lleva precio). */
-  const listaDe = (tenantId: bigint): bigint | null => {
-    const cliente = clientePorTenant.get(tenantId);
+  const listaDe = (pub: { TenantId: bigint; ArticuloId: bigint }): bigint | null => {
+    const cliente = clientePorTenant.get(pub.TenantId);
     if (cliente) return cliente.lista ? BigInt(cliente.lista.Id) : null;
-    const lista = listaDeReferencia.get(Number(tenantId));
-    return lista ? BigInt(lista.Id) : null;
+    const id = Number(pub.TenantId);
+    return listasReferencia.get(id) ?? (promosDe(pub) ? (listasOcultas.get(id) ?? null) : null);
   };
   const depositoDe = (tenantId: bigint): bigint =>
     BigInt(clientePorTenant.get(tenantId)?.depositoId ?? noClientePorTenant.get(tenantId)!.depositoId);
 
   const consultasPrecio = publicaciones.flatMap((pub) => {
-    const lista = listaDe(pub.TenantId);
+    const lista = listaDe(pub);
     return lista === null ? [] : [{ ArticuloId: pub.ArticuloId, ListaPrecioId: lista }];
   });
   const [precios, stocks, configTienda] = await Promise.all([
@@ -895,7 +1106,7 @@ export async function armarCatalogoGeneral(
 
   const data: ItemCatalogoGeneral[] = [];
   for (const pub of publicaciones) {
-    const lista = listaDe(pub.TenantId);
+    const lista = listaDe(pub);
     const precioFila =
       lista === null
         ? undefined
@@ -910,7 +1121,7 @@ export async function armarCatalogoGeneral(
       if (!precioFila) continue;
       data.push({
         relacion: "CLIENTE",
-        ...itemDeCliente({ pub, proveedor: cliente, precioFila, stockFila, tiendaEsRI }),
+        ...itemDeCliente({ pub, proveedor: cliente, precioFila, stockFila, tiendaEsRI, promos: promosDe(pub) }),
       });
       continue;
     }
@@ -920,6 +1131,12 @@ export async function armarCatalogoGeneral(
     // RANGO: nunca hay cantidad. "Pocas" se muestra como disponible (R3).
     const estado = estadoDeLaFila(pub, stockFila, "RANGO");
     const disponible = estado.tipo !== "SIN_STOCK";
+    const precioLista = precioFila ? precioDeFila(precioFila) : null;
+    const rebaja =
+      precioLista === null
+        ? null
+        : rebajaDe({ precioLista, cantidadMinima: pub.CantidadMinima, promos: promosDe(pub) });
+    const ocultos = proveedor.preciosPublicos === "OCULTOS";
     const categoria = articulo.Rubro.CategoriaMarketplace[0]?.Categoria ?? null;
     data.push({
       relacion: "NO_CLIENTE",
@@ -932,9 +1149,10 @@ export async function armarCatalogoGeneral(
       rubro: articulo.Rubro.Descripcion,
       categoria: categoria ? { id: Number(categoria.Id), nombre: categoria.Nombre } : null,
       unidadVenta: { nombre: pub.NombreUnidadVenta, unidades: pub.UnidadesPorBulto },
-      ...(precioFila
-        ? { precioReferencia: precioDeFila(precioFila) }
-        : { motivoSinReferencia: proveedor.preciosPublicos === "OCULTOS" ? "OCULTOS" : "NO_CARGADO" }),
+      ...(precioLista !== null && !ocultos
+        ? { precioReferencia: precioLista, ...(rebaja ? { precioPromocion: rebaja.precio } : {}) }
+        : { motivoSinReferencia: ocultos ? "OCULTOS" : "NO_CARGADO" }),
+      enPromocion: rebaja !== null,
       stock: {
         tipo: disponible ? "DISPONIBLE" : "SIN_STOCK",
         texto: disponible ? "Disponible" : "Sin stock",
@@ -943,4 +1161,122 @@ export async function armarCatalogoGeneral(
   }
 
   return { data, pagination, filtros: filtrosSalida, zonaDisponible };
+}
+
+// ─── Promociones de la tienda (SPEC-PROV-013: D12, R8) ───────────────────────
+
+/** Artículos de muestra de cada promoción. */
+const MUESTRA_PROMOCION = 4;
+
+/** Una promoción para la tienda: lista CERRADA, sin audiencia, tope total ni unidades. */
+export interface PromocionTienda {
+  id: number;
+  proveedor: { id: number; nombre: string };
+  nombre: string;
+  tipo: PromocionVigente["tipo"];
+  /** `null` con precio especial. */
+  porcentaje: number | null;
+  /** Último día, incluido: "AAAA-MM-DD". */
+  fechaHasta: string;
+  /** Artículos que esta tienda ve y que bajan con esta promoción. */
+  cantidadArticulos: number;
+  /** Hasta 4, por descripción. */
+  articulos: {
+    publicacionId: number;
+    articuloId: number;
+    descripcion: string;
+    foto: string | null;
+    unidadVenta: { nombre: string; unidades: number };
+    /** De lista, con IVA. */
+    precio: number;
+    precioPromocion: number;
+  }[];
+}
+
+/**
+ * Promociones vigentes de los proveedores de los que la tienda es cliente, primero la que termina
+ * antes. Si dos alcanzan el mismo artículo, cuenta en la que se le aplica (D5). Una promoción sin
+ * artículos visibles que bajen no sale. Son pocas por tienda: se ordenan y paginan en memoria.
+ */
+export async function listarPromocionesTienda(
+  db: Db,
+  params: { tiendaTenantId: number | bigint; page: number; limit: number; ahora?: Date },
+): Promise<{ data: PromocionTienda[]; total: number }> {
+  const ahora = params.ahora ?? new Date();
+  const visibles = (await proveedoresVisibles(db, params.tiendaTenantId, ahora)).filter(
+    (p) => comoElegible(p) !== null,
+  );
+  if (visibles.length === 0) return { data: [], total: 0 };
+
+  const rebajados = await articulosRebajados(
+    db,
+    visibles.map((p) => ({ proveedorTenantId: p.proveedorTenantId, cliente: comoClientePromociones(p) })),
+    ahora,
+  );
+  const conRebaja = visibles.filter((p) => rebajados.has(p.proveedorTenantId));
+  if (conRebaja.length === 0) return { data: [], total: 0 };
+
+  const publicaciones = await db.publicacionArticulo.findMany({
+    where: {
+      AND: [
+        wherePublicaciones(conRebaja.map(comoElegible).filter((e): e is Elegible => e !== null)),
+        {
+          OR: conRebaja.map((p) => ({
+            TenantId: BigInt(p.proveedorTenantId),
+            ArticuloId: { in: [...rebajados.get(p.proveedorTenantId)!.keys()].map((id) => BigInt(id)) },
+          })),
+        },
+      ],
+    },
+    orderBy: [{ Articulo: { Descripcion: "asc" } }, { Id: "asc" }],
+    select: {
+      Id: true,
+      TenantId: true,
+      ArticuloId: true,
+      NombreUnidadVenta: true,
+      UnidadesPorBulto: true,
+      Articulo: { select: { Descripcion: true, Foto: true } },
+    },
+  });
+
+  const proveedores = new Map(conRebaja.map((p) => [p.proveedorTenantId, p]));
+  const porPromocion = new Map<number, PromocionTienda>();
+  for (const pub of publicaciones) {
+    const proveedor = proveedores.get(Number(pub.TenantId));
+    const rebaja = rebajados.get(Number(pub.TenantId))?.get(Number(pub.ArticuloId));
+    if (!proveedor || !rebaja) continue;
+    const { promocion } = rebaja;
+    let salida = porPromocion.get(promocion.id);
+    if (!salida) {
+      salida = {
+        id: promocion.id,
+        proveedor: { id: proveedor.proveedorTenantId, nombre: proveedor.nombre },
+        nombre: promocion.nombre,
+        tipo: promocion.tipo,
+        porcentaje: numeroONull(promocion.porcentaje),
+        fechaHasta: promocion.fechaHasta,
+        cantidadArticulos: 0,
+        articulos: [],
+      };
+      porPromocion.set(promocion.id, salida);
+    }
+    salida.cantidadArticulos += 1;
+    if (salida.articulos.length < MUESTRA_PROMOCION) {
+      salida.articulos.push({
+        publicacionId: Number(pub.Id),
+        articuloId: Number(pub.ArticuloId),
+        descripcion: pub.Articulo.Descripcion,
+        foto: texto(pub.Articulo.Foto),
+        unidadVenta: { nombre: pub.NombreUnidadVenta, unidades: pub.UnidadesPorBulto },
+        precio: rebaja.precioLista,
+        precioPromocion: rebaja.precio,
+      });
+    }
+  }
+
+  const ordenadas = [...porPromocion.values()].sort(
+    (a, b) => a.fechaHasta.localeCompare(b.fechaHasta) || a.id - b.id,
+  );
+  const desde = (params.page - 1) * params.limit;
+  return { data: ordenadas.slice(desde, desde + params.limit), total: ordenadas.length };
 }

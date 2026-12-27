@@ -6,6 +6,8 @@
  * monto mínimo, lo que debe la tienda "Según {proveedor}", la condición de pago, la
  * sucursal de entrega, la forma de entrega (solo si el proveedor ofrece retiro), las notas y
  * "Enviar pedido", deshabilitado con el motivo. No hay percepción: se calcula en la factura.
+ * SPEC-PROV-013 (D7): muestra lo que ahorra y manda el total que se ve. Si subió, el servidor no
+ * crea el pedido: se avisa, se vuelve a validar y la tienda decide si lo envía de nuevo.
  */
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -86,6 +88,8 @@ export function SeccionCarrito({ proveedorId }: { proveedorId: number }) {
         sucursalEntregaId: sucursalId,
         notas: notas.trim() || undefined,
         formaEntrega: entrega,
+        // Sin una validación pendiente (`motivoBloqueo`), es el de estos renglones
+        totalVisto: data.total,
       },
       {
         onSuccess: ({ pedido }) => {
@@ -145,8 +149,15 @@ export function SeccionCarrito({ proveedorId }: { proveedorId: number }) {
             articuloId={r.articuloId}
             cantidad={r.cantidad}
             validado={validadoPorArticulo.get(r.articuloId)}
-            onCantidad={(cantidad) => fijarCantidad(proveedorId, r.articuloId, cantidad)}
-            onQuitar={() => quitar(proveedorId, r.articuloId)}
+            onCantidad={(cantidad) => {
+              // El aviso del envío anterior nombra un total que ya no es el de este carrito
+              setErrorEnvio(null);
+              fijarCantidad(proveedorId, r.articuloId, cantidad);
+            }}
+            onQuitar={() => {
+              setErrorEnvio(null);
+              quitar(proveedorId, r.articuloId);
+            }}
           />
         ))}
       </ul>
@@ -163,6 +174,11 @@ export function SeccionCarrito({ proveedorId }: { proveedorId: number }) {
                 {formatearPesos(data.total)}
               </span>
             </div>
+            {(data.ahorroTotal ?? 0) > 0 && (
+              <p data-testid="ahorro-carrito" className="text-right text-sm font-bold text-emerald-700">
+                Ahorrás {formatearPesos(data.ahorroTotal ?? 0)}
+              </p>
+            )}
             {data.entrega?.texto && (
               <p
                 data-testid="entrega-carrito"

@@ -589,9 +589,15 @@ export const TIPOS_FACTURA: readonly number[] = [
 /**
  * Pasa las diferencias del pedido (por artículo) a los renglones del comprobante de venta, con
  * los precios de ese comprobante. Si el artículo está en más de un renglón, empieza por el de
- * mayor precio, como el cálculo de la NC.
+ * mayor precio, como el cálculo de la NC. Con `restantes` (si ya pudo haber otra NC), de esos
+ * renglones usa solo lo que queda sin acreditar.
  */
-export function itemsDeAcreditacion(filas: FilaEntrega[], origen: OrigenPedido): PedidoNotaCredito[] {
+export function itemsDeAcreditacion(
+  filas: FilaEntrega[],
+  origen: OrigenPedido,
+  restantes?: PedidoNotaCredito[],
+): PedidoNotaCredito[] {
+  const disponible = restantes && new Map(restantes.map((i) => [i.detalleId, i.cantidad]));
   const porArticulo = new Map<string, number>();
   for (const f of filas) {
     if (f.diferencia <= 0) continue;
@@ -607,7 +613,11 @@ export function itemsDeAcreditacion(filas: FilaEntrega[], origen: OrigenPedido):
     );
     for (const linea of lineas) {
       if (resto <= TOLERANCIA) break;
-      const usar = Math.min(resto, Number(linea.Cantidad));
+      // Con un solo renglón no hay de dónde elegir: el tope lo controla el cálculo de la NC
+      const tope =
+        disponible && lineas.length > 1 ? (disponible.get(Number(linea.Id)) ?? 0) : Number(linea.Cantidad);
+      const usar = Math.min(resto, tope);
+      if (usar <= 0) continue;
       items.push({ detalleId: Number(linea.Id), cantidad: usar });
       resto = redondearCantidad(resto - usar);
     }

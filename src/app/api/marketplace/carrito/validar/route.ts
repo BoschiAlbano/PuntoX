@@ -9,6 +9,12 @@
  * puede retirar) con la sucursal y la forma de entrega que está eligiendo. La fecha siempre la
  * calcula el servidor (R3): el esquema estricto rechaza una fecha en el body.
  *
+ * SPEC-PROV-013 (D7): cada renglón suma `precioLista`, `tramos: [{ cantidad, precioUnitario, subtotal,
+ * promocion (nombre o null), porcentaje }]`, `promocion: { nombre, hasta, topePorPedido } | null` y
+ * `ahorro`; el resultado suma `ahorroTotal`. Con rebaja, `precioUnitario` es el del primer tramo. Una
+ * promoción por cantidad llega con `promocion: null` y su `porcentaje`. Nunca se informa el tope
+ * total, lo que queda ni a quién apunta la promoción.
+ *
  * Solo para tiendas. El comercio sale de la sesión; el body no trae precios ni totales
  * (el esquema es estricto y los rechaza). Sin vínculo con el proveedor: 404; con un
  * vínculo que no deja pedir: 409 (lo resuelve `validarCarrito`).

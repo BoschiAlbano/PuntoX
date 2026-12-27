@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useMemo, memo, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Heart, Megaphone, Newspaper, PackageCheck, Tags } from "lucide-react";
+import { BadgePercent, Heart, Megaphone, Newspaper, PackageCheck, Tags } from "lucide-react";
 import { SucursalSelector } from "@/components/sucursal";
 import {
   SidebarBrand,
@@ -199,6 +199,12 @@ const menuSections: MenuSection[] = [
         icon: <Megaphone className="w-5 h-5" strokeWidth={2} />,
         label: "Comunicados",
         href: "/portal-proveedor/comunicados",
+      },
+      {
+        // Mismo permiso que Comunicados: `comunicados:page` (SPEC-PROV-013, PD14)
+        icon: <BadgePercent className="w-5 h-5" strokeWidth={2} />,
+        label: "Promociones",
+        href: "/portal-proveedor/promociones",
       },
     ],
   },
@@ -536,6 +542,12 @@ const menuSections: MenuSection[] = [
         icon: <Newspaper className="w-5 h-5" strokeWidth={2} />,
         label: "Novedades",
         href: "/compras/marketplace/novedades",
+      },
+      {
+        // Solo tiendas (SPEC-PROV-013): pide `marketplace:page`
+        icon: <BadgePercent className="w-5 h-5" strokeWidth={2} />,
+        label: "Promociones",
+        href: "/compras/marketplace/promociones",
       },
       {
         // Solo tiendas (SPEC-PROV-003, PD10): rutaPermitida lo oculta a los proveedores

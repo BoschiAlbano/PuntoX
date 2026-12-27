@@ -73,6 +73,19 @@ export function sePuedeCancelarPedido(estado: EstadoPedidoDto): boolean {
   return estado === "EN_REVISION" || estado === "PENDIENTE";
 }
 
+/**
+ * "Promo: Semana de la galletita (-20 %)", "Promo: Galletitas" con precio especial o "Por
+ * cantidad (-10 %)" (SPEC-PROV-013, §5.4). `null` a precio de lista.
+ */
+export function textoPromocion(
+  nombre: string | null | undefined,
+  porcentaje: number | null | undefined,
+): string | null {
+  const rebaja = porcentaje ? ` (-${String(porcentaje).replace(".", ",")} %)` : "";
+  if (nombre) return `Promo: ${nombre}${rebaja}`;
+  return rebaja ? `Por cantidad${rebaja}` : null;
+}
+
 /** "1 artículo" / "3 artículos". */
 export function textoArticulos(cantidad: number): string {
   return `${cantidad} ${cantidad === 1 ? "artículo" : "artículos"}`;

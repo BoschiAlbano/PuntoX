@@ -116,6 +116,7 @@ beforeEach(() => {
   base.comunicado = {
     Id: ID, TenantId: PROV, Tipo: "NOVEDAD", Titulo: "Llegó mercadería", Mensaje: "Pasá a ver",
     Audiencia: "SEGUIDORES", AudienciaRefIds: [], Estado: "BORRADOR", FechaProgramada: null, FechaEnvio: null,
+    Promocion: null,
   };
   base.destinatarios = [];
   base.avisos = [];
@@ -176,6 +177,15 @@ describe("enviarComunicado manual", () => {
     await expect(enviar()).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  it("`soloProgramado`: 409 si volvió a borrador; programado, respeta el cupo de hoy", async () => {
+    await expect(enviar({ soloProgramado: true })).rejects.toMatchObject({ statusCode: 409 });
+    expect(base.comunicado.Estado).toBe("BORRADOR");
+    base.comunicado.Estado = "PROGRAMADO";
+    vi.mocked(cupoDelDia).mockResolvedValueOnce({ limite: 3, usados: 3, quedan: 0 });
+    await expect(enviar({ soloProgramado: true })).rejects.toMatchObject({ statusCode: 429 });
+    expect(await enviar({ soloProgramado: true })).toMatchObject({ alcanzados: 2 });
+  });
+
   it("409 si el estado cambió entre la lectura y la actualización", async () => {
     vi.mocked(prisma.comunicadoProveedor.updateMany).mockResolvedValueOnce({ count: 0 });
     await expect(enviar()).rejects.toMatchObject({ statusCode: 409 });
@@ -219,6 +229,50 @@ describe("enviarComunicado desde la tarea", () => {
     await expect(enviar({ desdeTarea: true })).rejects.toMatchObject({ statusCode: 409 });
     programar("2026-12-27");
     await expect(enviar({ desdeTarea: true })).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
+
+describe("aviso de una promoción: solo clientes (SPEC-PROV-013 D11)", () => {
+  const dia = new Date("2026-12-26T00:00:00Z");
+  const programado = { Estado: "PROGRAMADO", FechaProgramada: dia };
+  const alcanzadas = () => base.destinatarios.map((d) => d.TiendaTenantId);
+  beforeEach(() => {
+    Object.assign(base.comunicado, { Tipo: "PROMOCION", Audiencia: "LOCALIDADES", AudienciaRefIds: [3n], Promocion: { Id: 9n } });
+    vi.mocked(resolverAudiencia).mockResolvedValue([
+      { tiendaTenantId: 100n, esCliente: true },
+      { tiendaTenantId: 101n, esCliente: false },
+    ]);
+  });
+
+  it.each([
+    ["al guardar la promoción", programado, { soloProgramado: true }],
+    ["en la tarea diaria", programado, { desdeTarea: true }],
+    ["a mano desde Comunicados", {}, {}],
+    ["a mano y con la audiencia y el tipo cambiados", { Tipo: "AVISO", Audiencia: "SEGUIDORES", AudienciaRefIds: [] }, {}],
+  ])("%s", async (_n, comunicado, opciones) => {
+    Object.assign(base.comunicado, comunicado);
+    expect(await enviar(opciones)).toEqual({ alcanzados: 1, pendientes: 0 });
+    expect(alcanzadas()).toEqual([100n]);
+    expect(base.avisos.map((a) => a.TenantId)).toEqual([100n]);
+  });
+
+  it("sin clientes, 400 y no sale aunque haya otros seguidores", async () => {
+    vi.mocked(resolverAudiencia).mockResolvedValue([{ tiendaTenantId: 101n, esCliente: false }]);
+    await expect(enviar()).rejects.toMatchObject({ statusCode: 400 });
+    expect(base.comunicado.Estado).toBe("BORRADOR");
+  });
+
+  it("un comunicado PROMOCION sin promoción les llega a todos, como siempre", async () => {
+    base.comunicado.Promocion = null;
+    expect(await enviar()).toEqual({ alcanzados: 2, pendientes: 0 });
+    expect(alcanzadas()).toEqual([100n, 101n]);
+  });
+
+  it("lee la relación de la base", async () => {
+    await enviar();
+    expect(vi.mocked(prisma.comunicadoProveedor.findFirst).mock.calls[0][0]?.select).toMatchObject({
+      Promocion: { select: { Id: true } },
+    });
   });
 });
 

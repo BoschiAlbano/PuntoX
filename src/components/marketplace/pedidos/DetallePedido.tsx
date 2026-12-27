@@ -13,6 +13,7 @@
  * de tiempo con los hechos de la entrega.
  * SPEC-PROV-009 (D1, D15, D16): "Contar / Confirmar recepción" antes de confirmar y, después, "Recibido el …",
  * el estado de la diferencia, "Registrar pago", "Registrar nota de crédito" y el saldo según el proveedor.
+ * SPEC-PROV-013 (D7): cada renglón muestra su promoción y el precio de lista tachado.
  */
 import { useState } from "react";
 import Link from "next/link";
@@ -22,6 +23,7 @@ import {
   usePedidoTienda,
   usePuedeEscribirMarketplace,
   type PedidoTiendaDetalleDto,
+  type RenglonPedidoTiendaDto,
 } from "@/hooks/useMarketplace";
 import { colorEstadoPagoFactura, textoEstadoPagoFactura } from "@/lib/pedidos/estadoPago";
 import { formatearPesos } from "@/lib/pedidos/numero";
@@ -29,6 +31,7 @@ import { formatearFecha, formatearFechaHora } from "../presentacion";
 import { nombreUnidadVenta } from "../TarjetaCatalogo";
 import { BotonRepetirPedido } from "./BotonRepetirPedido";
 import { CancelarPedidoModal } from "./CancelarPedidoModal";
+import { PrecioConLista } from "./PrecioConLista";
 import { RecepcionDelPedido } from "./RecepcionDelPedido";
 import {
   AVISO_RESERVA_VENCIDA,
@@ -41,6 +44,7 @@ import {
   TEXTO_FACTURA_CORRIGIENDO,
   textoCondicionPago,
   textoEventoTienda,
+  textoPromocion,
   type DiferenciaFacturado,
 } from "./presentacion";
 
@@ -134,6 +138,12 @@ function TarjetaFactura({ factura }: { factura: NonNullable<PedidoTiendaDetalleD
   );
 }
 
+/** "Promo: Semana de la galletita (-20 %)"; nada a precio de lista (SPEC-PROV-013, §5.4). */
+function PromocionDelRenglon({ renglon }: { renglon: RenglonPedidoTiendaDto }) {
+  const texto = textoPromocion(renglon.promocion?.nombre, renglon.porcentaje);
+  return texto && <p className="break-words text-xs font-bold text-emerald-700">{texto}</p>;
+}
+
 /** Lo facturado frente a lo pedido, con los agregados y las diferencias marcadas (D10). */
 function TablaFacturado({ pedido }: { pedido: PedidoTiendaDetalleDto }) {
   return (
@@ -161,6 +171,7 @@ function TablaFacturado({ pedido }: { pedido: PedidoTiendaDetalleDto }) {
                 <td className="py-2 pr-2">
                   <p className="break-words font-bold text-slate-800">{r.descripcion}</p>
                   <p className="text-xs text-slate-400">{nombreUnidadVenta(r.unidadVenta)}</p>
+                  <PromocionDelRenglon renglon={r} />
                   {diferencia !== "IGUAL" && (
                     <span className={`text-xs font-bold ${CLASE_DIFERENCIA[diferencia]}`}>
                       {TEXTO_DIFERENCIA[diferencia]}
@@ -171,7 +182,9 @@ function TablaFacturado({ pedido }: { pedido: PedidoTiendaDetalleDto }) {
                 <td className={`px-2 text-right font-bold ${CLASE_DIFERENCIA[diferencia]}`}>
                   {r.cantidadFacturada}
                 </td>
-                <td className="pl-2 text-right">{formatearPesos(r.precioUnitario)}</td>
+                <td className="pl-2 text-right">
+                  <PrecioConLista precio={r.precioUnitario} precioLista={r.precioLista} />
+                </td>
               </tr>
             );
           })}
@@ -381,6 +394,7 @@ export default function DetallePedido({ id }: { id: number }) {
                     <td className="py-2 pr-2">
                       <p className="break-words font-bold text-slate-800">{r.descripcion}</p>
                       <p className="text-xs text-slate-400">{nombreUnidadVenta(r.unidadVenta)}</p>
+                      <PromocionDelRenglon renglon={r} />
                     </td>
                     <td className="px-2 text-right">{r.cantidad}</td>
                     <td className="px-2 text-right">{pendiente ? r.reservada : "—"}</td>
@@ -389,7 +403,9 @@ export default function DetallePedido({ id }: { id: number }) {
                     >
                       {r.aReponer > 0 ? r.aReponer : "—"}
                     </td>
-                    <td className="px-2 text-right">{formatearPesos(r.precioUnitario)}</td>
+                    <td className="px-2 text-right">
+                      <PrecioConLista precio={r.precioUnitario} precioLista={r.precioLista} />
+                    </td>
                     <td className="pl-2 text-right font-bold">{formatearPesos(r.subtotal)}</td>
                   </tr>
                 ))}

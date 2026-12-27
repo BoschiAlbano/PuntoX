@@ -71,11 +71,14 @@ import * as novedadesTienda from "./marketplace/novedades/route";
 import * as comunicadosProveedor from "./portal-proveedor/comunicados/route";
 import * as audienciaComunicado from "./portal-proveedor/comunicados/audiencia/route";
 import * as imagenComunicado from "./portal-proveedor/comunicados/imagen/route";
+import * as promocionesProveedor from "./portal-proveedor/promociones/route";
+import * as superposicionesPromocion from "./portal-proveedor/promociones/superposiciones/route";
 import * as proveedoresSeguidos from "./marketplace/seguidos/route";
 import * as categoriasMarketplace from "./marketplace/categorias/route";
 import * as categoriasProveedor from "./portal-proveedor/categorias/route";
 import * as bajaRubro from "./portal-proveedor/rubros/baja/route";
 import * as explorarProductos from "./marketplace/productos/route";
+import * as promocionesTienda from "./marketplace/promociones/route";
 import * as explorarProveedores from "./marketplace/proveedores/route";
 import * as verificacionPerfil from "./portal-proveedor/perfil/verificacion/route";
 import * as carritoTienda from "./marketplace/carrito/validar/route";
@@ -278,6 +281,12 @@ const casos: [string, Handler, string, string][] = [
   ["DELETE comunicado", comunicadosProveedor.DELETE, "DELETE", SET_PERMISSIONS.COMUNICADOS],
   ["POST audiencia del comunicado", audienciaComunicado.POST, "POST", GET_PERMISSIONS.COMUNICADOS],
   ["POST imagen del comunicado", imagenComunicado.POST, "POST", SET_PERMISSIONS.COMUNICADOS],
+  // PROV-013 T07: promociones del proveedor (tipoComercio PROVEEDOR)
+  ["GET promociones", promocionesProveedor.GET, "GET", GET_PERMISSIONS.COMUNICADOS],
+  ["POST promoción", promocionesProveedor.POST, "POST", SET_PERMISSIONS.COMUNICADOS],
+  ["PATCH promoción", promocionesProveedor.PATCH, "PATCH", SET_PERMISSIONS.COMUNICADOS],
+  ["DELETE promoción", promocionesProveedor.DELETE, "DELETE", SET_PERMISSIONS.COMUNICADOS],
+  ["POST superposiciones de promociones", superposicionesPromocion.POST, "POST", GET_PERMISSIONS.COMUNICADOS],
   ["GET novedades de la tienda", novedadesTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   ["PATCH novedad leída o clic", novedadesTienda.PATCH, "PATCH", GET_PERMISSIONS.MARKETPLACE],
   // PROV-012 T09: "Avisame cuando haya" (tipoComercio TIENDA)
@@ -290,6 +299,8 @@ const casos: [string, Handler, string, string][] = [
   ["GET impacto de baja de rubro", bajaRubro.GET, "GET", GET_PERMISSIONS.PRODUCTOS],
   ["POST baja de rubro", bajaRubro.POST, "POST", SET_PERMISSIONS.PRODUCTOS],
   ["GET catálogo general", explorarProductos.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
+  // PROV-013 T09: promociones de los proveedores de la tienda (tipoComercio TIENDA)
+  ["GET promociones de la tienda", promocionesTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],
   // PROV-005 T07: carrito y pedidos de la tienda (tipoComercio TIENDA)
   ["POST validar carrito", carritoTienda.POST, "POST", GET_PERMISSIONS.MARKETPLACE],
   ["GET pedidos de la tienda", pedidosTienda.GET, "GET", GET_PERMISSIONS.MARKETPLACE],

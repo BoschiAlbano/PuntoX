@@ -135,6 +135,23 @@ describe("CatalogoGeneral", () => {
     });
   });
 
+  it("'En promoción' viaja en la consulta y '?enPromocion=true' lo abre activado (SPEC-PROV-013)", async () => {
+    const fetchMock = simularApi(ruta(respuesta([cliente(1)])));
+    const { unmount } = renderConQuery(<CatalogoGeneral />);
+    await screen.findByText("Artículo 1");
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain("enPromocion");
+    fireEvent.click(screen.getByRole("switch", { name: "En promoción" }));
+    await vi.waitFor(() => expect(String(fetchMock.mock.lastCall?.[0])).toContain("enPromocion=true"));
+    unmount();
+
+    fetchMock.mockClear();
+    nav.query = "proveedor=100&enPromocion=true";
+    renderConQuery(<CatalogoGeneral />);
+    await screen.findByText("Artículo 1");
+    expect(screen.getByRole("switch", { name: "En promoción" })).toBeChecked();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("enPromocion=true");
+  });
+
   it("pide 24 por página y orden A-Z por defecto", async () => {
     const fetchMock = simularApi(ruta(respuesta([cliente(1)])));
     renderConQuery(<CatalogoGeneral />);

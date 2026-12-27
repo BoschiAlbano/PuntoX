@@ -6,6 +6,18 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 27/12/2026 — Promociones del proveedor (SPEC-PROV-013)
+
+Spec [SPEC-PROV-013](../Specs/portal-proveedores/promociones-proveedor/spec.md); [módulo](modules/promociones.md).
+- **Proveedor › Promociones:** un porcentaje o un precio especial por artículo, con fechas, para todos los clientes o por zona, localidad o lista, y con topes por pedido y en total. Se puede pausar, reanudar y terminar hoy, y muestra lo vendido con cada una.
+- **Aviso:** al crearla se puede avisar a los clientes que lo siguen; cuenta para el límite diario de comunicados.
+- **Tienda:** precio tachado, descuento y fecha en el catálogo y en Novedades, filtro "En promoción", y las promociones en el inicio y en su página.
+- **Carrito y pedido:** el descuento se aplica solo y se ve cuánto se ahorra. Lo que pasa el tope va al precio de siempre, en otro renglón. Si el precio subió con el carrito abierto, avisa y no envía el pedido.
+- **Factura, entrega y recepción** respetan el precio del pedido aunque la promoción haya terminado.
+- **Carrito en celular:** la cantidad y el subtotal pasan debajo del artículo, para que el texto tenga lugar.
+- **Base de prueba:** migración `20261227120000_promociones_proveedor` aplicada el 27/12/2026.
+- **Pruebas:** 12254 unitarios en verde y 0 fallos; concurrencia 16/16; E2E, 299 en verde y 1 salteado (5.10) en tres corridas (ver [TESTING](TESTING.md)).
+
 ## 26/12/2026 — Seguir proveedores y comunicados (SPEC-PROV-012)
 
 Spec [SPEC-PROV-012](../Specs/portal-proveedores/seguir-comunicados/spec.md); [módulo](modules/comunicados.md).

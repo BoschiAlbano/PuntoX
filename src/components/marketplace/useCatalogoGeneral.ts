@@ -27,6 +27,10 @@ export interface ItemGeneralNoClienteDto {
   precioReferencia?: number;
   /** Por qué no hay precio de referencia. */
   motivoSinReferencia?: "OCULTOS" | "NO_CARGADO";
+  /** Una promoción para todos los clientes baja su precio (SPEC-PROV-013, D2). */
+  enPromocion: boolean;
+  /** Solo junto a `precioReferencia`. */
+  precioPromocion?: number;
   stock: { tipo: "DISPONIBLE" | "SIN_STOCK"; texto: string };
 }
 
@@ -50,6 +54,7 @@ export interface ConsultaCatalogoGeneral {
   marca?: string;
   soloMisProveedores?: boolean;
   entreganEnMiZona?: boolean;
+  enPromocion?: boolean;
   orden?: "az" | "nuevos";
   page?: number;
   limit?: number;
@@ -76,6 +81,7 @@ export function useCatalogoGeneral(consulta: ConsultaCatalogoGeneral) {
       if (consulta.proveedorId) params.set("proveedorId", String(consulta.proveedorId));
       if (consulta.soloMisProveedores) params.set("soloMisProveedores", "true");
       if (consulta.entreganEnMiZona) params.set("entreganEnMiZona", "true");
+      if (consulta.enPromocion) params.set("enPromocion", "true");
       params.set("orden", consulta.orden ?? "az");
       params.set("page", String(consulta.page ?? 1));
       params.set("limit", String(consulta.limit ?? 24));

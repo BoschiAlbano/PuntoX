@@ -3,9 +3,10 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import InicioMarketplace from "./InicioMarketplace";
-import { renderConQuery, respuestaJson, simularApi } from "./test-utils";
+import { promocionTienda } from "./fixtures-promociones";
+import { renderConQuery, respuestaError, respuestaJson, simularApi } from "./test-utils";
 
 vi.mock("./Catalogo", () => ({ default: () => <div>catalogo-clientes</div> }));
 
@@ -53,6 +54,45 @@ describe("InicioMarketplace", () => {
     const url = String(fetchMock.mock.calls[0][0]);
     expect(url).toContain("soloMiZona=true");
     expect(url).toContain("limit=8");
+  });
+
+  describe("Promociones (SPEC-PROV-013, D12)", () => {
+    const sinZona = ruta({
+      data: [],
+      pagination: { total: 0, page: 1, limit: 8, totalPages: 0 },
+      zonaDisponible: true,
+      aviso: null,
+    });
+    const promociones = (respuesta: () => Promise<unknown>) => (url: string) =>
+      url.startsWith("/api/marketplace/promociones") ? respuesta() : undefined;
+
+    it("muestra hasta 8, con el acceso a todas", async () => {
+      const fetchMock = simularApi(sinZona, promociones(() => respuestaJson({
+        data: [promocionTienda()],
+        pagination: { total: 1, page: 1, limit: 8, totalPages: 1 },
+      })));
+      renderConQuery(<InicioMarketplace />);
+      expect(await screen.findByRole("heading", { level: 2, name: "Promociones" })).toBeInTheDocument();
+      expect(screen.getAllByTestId("tarjeta-promocion")).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Ver todas las promociones" })).toHaveAttribute(
+        "href",
+        "/compras/marketplace/promociones",
+      );
+      expect(fetchMock.mock.calls.map(([u]) => String(u))).toContain("/api/marketplace/promociones?page=1&limit=8");
+    });
+
+    it.each([
+      ["no hay", () => respuestaJson({ data: [], pagination: { total: 0, page: 1, limit: 8, totalPages: 0 } })],
+      ["falla", () => respuestaError(500, "Error")],
+    ])("si %s, la sección no se muestra", async (_caso, respuesta) => {
+      const pedida = vi.fn(respuesta);
+      simularApi(sinZona, promociones(pedida));
+      renderConQuery(<InicioMarketplace />);
+      await waitFor(() => expect(pedida).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.getByText("catalogo-clientes")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Promociones" })).toBeNull();
+    });
   });
 
   it("sin localidad no muestra la franja de zona", async () => {

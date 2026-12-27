@@ -10,10 +10,13 @@ import { useState } from "react";
 import { Button } from "@heroui/react";
 import { Package, ShoppingCart } from "lucide-react";
 import type { ItemCatalogoDto, TipoStockCatalogo } from "@/hooks/useMarketplace";
+import { precioPorUnidad, precioSinIva } from "@/lib/marketplace/importes";
 import { pluralUnidad } from "@/lib/marketplace/stock";
+import { textoCantidad } from "@/lib/stock/cantidad";
 import { BotonAvisame } from "./BotonAvisame";
 import { ControlCantidad, cantidadValida } from "./carrito/ControlCantidad";
 import { cantidadAjustada } from "./pedidos/repetirPedido";
+import { MarcaPromo, PrecioTachado, RotuloPrecioPromo, textoHasta, textoPromoCantidad } from "./PrecioPromocion";
 
 /** Lo que necesita la tarjeta de un `ItemCatalogoDto` (la vista previa puede no tener todo). */
 export type ItemTarjetaCatalogo = Pick<
@@ -28,7 +31,10 @@ export type ItemTarjetaCatalogo = Pick<
   | "precioPorUnidad"
   | "precioSinIva"
   | "stock"
-> & { proveedor?: ItemCatalogoDto["proveedor"] | null; publicacionId?: number };
+> &
+  Partial<Pick<ItemCatalogoDto, "publicacionId" | "alicuotaIva" | "promocion" | "promoCantidad">> & {
+    proveedor?: ItemCatalogoDto["proveedor"] | null;
+  };
 
 interface Props {
   item: ItemTarjetaCatalogo;
@@ -67,7 +73,15 @@ const COLOR_STOCK: Record<TipoStockCatalogo, string> = {
 };
 
 export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCarrito = 0 }: Props) {
-  const { unidadVenta } = item;
+  const { unidadVenta, promocion, promoCantidad = [] } = item;
+  // Con promoción, el precio por unidad y sin IVA son los del precio que se paga, no los de lista
+  const porUnidadFinal = promocion ? precioPorUnidad(promocion.precio, unidadVenta.unidades) : item.precioPorUnidad;
+  const sinIvaFinal =
+    promocion && item.precioSinIva != null
+      ? item.alicuotaIva === undefined
+        ? null
+        : precioSinIva(promocion.precio, item.alicuotaIva)
+      : item.precioSinIva;
   const nombreCaja = unidadVenta.nombre.trim().toLowerCase();
   const porUnidad = unidadVenta.unidades > 1;
 
@@ -119,19 +133,38 @@ export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCa
         </p>
 
         <div>
-          <p className="text-lg font-extrabold text-[#0066FF]">
-            {formatearPrecio(item.precio)} la {nombreCaja}
+          {promocion && (
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <PrecioTachado>{formatearPrecio(item.precio)}</PrecioTachado>
+              <MarcaPromo porcentaje={promocion.porcentaje} />
+            </p>
+          )}
+          <p className="relative text-lg font-extrabold text-[#0066FF]">
+            {promocion && <RotuloPrecioPromo />}
+            {formatearPrecio(promocion?.precio ?? item.precio)} la {nombreCaja}
           </p>
           {porUnidad && (
             <p className="text-xs text-slate-500">
-              ({formatearPrecio(item.precioPorUnidad)} por unidad)
+              ({formatearPrecio(porUnidadFinal)} por unidad)
             </p>
           )}
-          {item.precioSinIva !== null && item.precioSinIva !== undefined && (
+          {sinIvaFinal !== null && sinIvaFinal !== undefined && (
             <p className="text-xs font-medium text-slate-600">
-              Sin IVA: {formatearPrecio(item.precioSinIva)}
+              Sin IVA: {formatearPrecio(sinIvaFinal)}
             </p>
           )}
+          {promocion && (
+            <p data-testid="vigencia-promo" className="text-xs font-medium text-slate-600">
+              {textoHasta(promocion.fechaHasta)}
+              {promocion.maximoPorPedido !== null &&
+                ` · Máx. ${textoCantidad(promocion.maximoPorPedido)} por pedido`}
+            </p>
+          )}
+          {promoCantidad.map((p) => (
+            <p key={p.cantidad} data-testid="promo-cantidad" className="text-xs font-bold text-orange-700">
+              {textoPromoCantidad(p)}
+            </p>
+          ))}
         </div>
 
         {(item.cantidadMinima > 1 || item.multiploVenta > 1) && (

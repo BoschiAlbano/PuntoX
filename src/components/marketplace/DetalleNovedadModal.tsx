@@ -14,6 +14,7 @@ import { BotonAvisame } from "./BotonAvisame";
 import { AvisoError } from "./estados";
 import { modalClassNames } from "./modalEstilos";
 import { LogoProveedor } from "./PerfilProveedorCard";
+import { MarcaPromo, PrecioTachado, RotuloPrecioPromo, textoHasta } from "./PrecioPromocion";
 import { formatearFechaHora } from "./presentacion";
 import { formatearPrecio, nombreUnidadVenta } from "./TarjetaCatalogo";
 import { NOMBRE_TIPO } from "./tiposComunicado";
@@ -39,6 +40,33 @@ function textoPrecio(item: ItemGeneralDto): string {
   return item.motivoSinReferencia === "OCULTOS" ? "El precio lo ven los clientes" : "Precio no disponible";
 }
 
+/** Los dos precios y la marca (SPEC-PROV-013, D12); quien no es cliente ve lo que muestra el proveedor. */
+function PromocionArticulo({ item }: { item: ItemGeneralDto }) {
+  const esCliente = item.relacion === "CLIENTE";
+  if (esCliente ? !item.promocion : !item.enPromocion) return null;
+  const lista = esCliente ? item.precio : item.precioReferencia;
+  const final = esCliente ? item.promocion?.precio : item.precioPromocion;
+  return (
+    <p data-testid="promocion-novedad" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+      {lista !== undefined && final !== undefined && (
+        <>
+          <PrecioTachado>{formatearPrecio(lista)}</PrecioTachado>
+          <span className="relative text-sm font-extrabold text-[#0066FF]">
+            <RotuloPrecioPromo />
+            {formatearPrecio(final)}
+          </span>
+        </>
+      )}
+      {esCliente ? <MarcaPromo porcentaje={item.promocion?.porcentaje} /> : <MarcaPromo texto="En promoción" />}
+      {esCliente && item.promocion && <span>{textoHasta(item.promocion.fechaHasta)}</span>}
+    </p>
+  );
+}
+
+/** El precio de lista ya va tachado en `PromocionArticulo`: no se repite. */
+const tienePrecioPromo = (item: ItemGeneralDto) =>
+  item.relacion === "CLIENTE" ? !!item.promocion : item.precioPromocion !== undefined;
+
 function FilaArticulo({ item, onVer }: { item: ItemGeneralDto; onVer: () => void }) {
   const sinStock = item.stock.tipo === "SIN_STOCK";
   return (
@@ -56,8 +84,12 @@ function FilaArticulo({ item, onVer }: { item: ItemGeneralDto; onVer: () => void
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 break-words text-sm font-bold text-slate-800">{item.descripcion}</p>
           <p className="text-xs text-slate-500">
-            {nombreUnidadVenta(item.unidadVenta)} · {textoPrecio(item)}
+            {nombreUnidadVenta(item.unidadVenta)}
+            {tienePrecioPromo(item)
+              ? item.relacion === "NO_CLIENTE" && " · Precio de referencia"
+              : ` · ${textoPrecio(item)}`}
           </p>
+          <PromocionArticulo item={item} />
           <p className={`text-xs font-bold ${sinStock ? "text-rose-600" : "text-emerald-600"}`}>{item.stock.texto}</p>
         </div>
         <Link

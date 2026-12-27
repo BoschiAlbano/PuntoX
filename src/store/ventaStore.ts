@@ -39,6 +39,10 @@ export interface Item extends Producto {
   porcentajeDescuentoAplicado?: number;
   precioOverride?: number; // Precio fijado manualmente o congelado al deshabilitar promo
   ingresadoPorBalanza?: boolean;
+  /** Pedido con promoción (SPEC-PROV-013 D8): precio del renglón del pedido, sin promo automática. */
+  precioPedido?: number;
+  /** Nombre de la promoción del pedido que fijó `precioPedido`. */
+  promocionPedido?: string;
 }
 
 /** Una línea de pago con su detalle (SPEC-PAGO-001). */
@@ -59,7 +63,7 @@ export interface PedidoEnVenta {
   depositoNombre: string;
   /** De dónde se abrió el POS: del detalle del pedido o de Caja › Cobros. */
   desde: "caja" | "pedido";
-  /** Cantidad pedida por artículo (`ArticuloId`), para "pedido: N" y la marca "Agregado". */
+  /** Cantidad pedida por `Id` de renglón (ver `idsDeRenglones`), para "pedido: N" y la marca "Agregado". */
   cantidadesPedidas: Record<number, number>;
   /** Cantidad reservada por artículo: se suma al disponible del POS. */
   cantidadesReservadas: Record<number, number>;
@@ -289,7 +293,8 @@ export const useVentaStore = create<VentaState>()(
         const { items, listaPrecios } = get();
         set({
           items: items.map((item) => {
-            if (item.Id === id) {
+            // El precio del pedido no se cambia por la promo automática (SPEC-PROV-013 D8)
+            if (item.Id === id && item.precioPedido == null) {
               if (enablePromo) {
                 // Remove override and let calcularPrecio decide
                 const { precioFinal, esPromo, porcentajeDescuentoAplicado } = calcularPrecio(item, item.cantidad, listaPrecios);

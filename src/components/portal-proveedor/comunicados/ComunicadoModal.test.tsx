@@ -58,6 +58,7 @@ const GUARDADO = {
   fechaProgramada: null as string | null,
   fechaEnvio: null,
   automatico: false,
+  dePromocion: false,
   metricas: null,
 };
 
@@ -323,6 +324,29 @@ describe("ComunicadoModal", () => {
     await waitFor(() =>
       expect(pedidos("POST", `${BASE}/audiencia`)).toContainEqual({ tipo: "AVISO", audiencia: "ZONAS", refIds: [4] }),
     );
+  });
+
+  it("el aviso de una promoción cuenta solo clientes; el resto, a todos", async () => {
+    servidor.detalle = { ...GUARDADO, dePromocion: true };
+    abrir(7);
+    expect(await screen.findByText("Le llega a 20 tiendas")).toBeInTheDocument();
+    expect(screen.getByText(/Es el aviso de una promoción/)).toBeInTheDocument();
+  });
+
+  it("un comunicado PROMOCION escrito a mano sigue contando a todos", async () => {
+    abrir(7);
+    expect(await screen.findByText("Le llega a 34 tiendas")).toBeInTheDocument();
+    expect(screen.queryByText(/Es el aviso de una promoción/)).not.toBeInTheDocument();
+  });
+
+  it("si la promoción no llega a ningún cliente no deja enviar, aunque haya otros seguidores", async () => {
+    servidor.detalle = { ...GUARDADO, dePromocion: true };
+    servidor.alcance = () => respuesta({ tiendas: 5, clientes: 0 });
+    const { usuario } = abrir(7);
+    expect(await screen.findByText("No le llega a ninguna tienda")).toBeInTheDocument();
+    await screen.findByText("Te quedan 2 hoy");
+    await usuario.click(boton("Continuar"));
+    expect(screen.queryByRole("button", { name: "Enviar ahora" })).not.toBeInTheDocument();
   });
 
   it("ofrece solo artículos publicados y activos", async () => {

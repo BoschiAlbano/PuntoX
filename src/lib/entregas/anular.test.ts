@@ -5,6 +5,8 @@ import { createError } from "@/lib/errors/types";
 const h = vi.hoisted(() => {
   const tx = {
     $queryRaw: vi.fn(),
+    $executeRaw: vi.fn(),
+    detallePedidoB2B: { findMany: vi.fn() },
     pedidoB2B: { findFirst: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     pedidoB2BEvento: { create: vi.fn() },
     comprobante: { findFirst: vi.fn() },
@@ -96,6 +98,7 @@ beforeEach(() => {
   vi.resetAllMocks();
 
   h.tx.$queryRaw.mockResolvedValue([]);
+  h.tx.detallePedidoB2B.findMany.mockResolvedValue([]);
   h.tx.comprobante_NotaCredito.findMany.mockResolvedValue([]);
   h.tx.comprobante_Devolucion.findMany.mockResolvedValue([]);
   // 1.ª lectura: el pedido con renglones; 2.ª: el estado para transicionar
@@ -362,5 +365,30 @@ describe("anularPedido — controles", () => {
       .mockResolvedValueOnce(estadoLeido("FACTURADO"))
       .mockResolvedValue({ Estado: "EN_REPARTO" });
     await expect(anularPedido(params)).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
+
+describe("anularPedido — tope de la promoción (SPEC-PROV-013, PQ4)", () => {
+  it("devuelve lo pedido en promoción, aunque se haya facturado menos", async () => {
+    h.tx.detallePedidoB2B.findMany.mockResolvedValue([{ PromocionId: 5n, CantidadPedida: "10" }]);
+
+    await anularPedido(params);
+
+    expect(h.tx.detallePedidoB2B.findMany.mock.calls[0][0].where).toEqual({
+      PedidoId: 10n,
+      PromocionId: { not: null },
+      Pedido: { ProveedorTenantId: TENANT },
+    });
+    expect(h.tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(h.tx.$executeRaw.mock.calls[0].slice(1)).toEqual([10, 5n, TENANT]);
+  });
+
+  it("si el pedido ya no se puede anular, no devuelve nada", async () => {
+    h.tx.pedidoB2B.findFirst.mockReset();
+    h.tx.pedidoB2B.findFirst.mockResolvedValue(pedido({ Estado: "ANULADO" }));
+
+    await expect(anularPedido(params)).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(h.tx.$executeRaw).not.toHaveBeenCalled();
   });
 });

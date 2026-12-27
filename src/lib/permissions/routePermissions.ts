@@ -40,6 +40,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/portal-proveedor/reparto": "reparto:page",
   // Comunicados del proveedor a sus seguidores (seguir-comunicados T02)
   "/portal-proveedor/comunicados": "comunicados:page",
+  // Promociones del proveedor (PROV-013 T10): mismo permiso que Comunicados
+  "/portal-proveedor/promociones": "comunicados:page",
   "/analiticas": "analiticas:page",
   "/configuracion": "configuracion:page",
   "/empleados": "empleados:page",

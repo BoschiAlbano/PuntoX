@@ -7,7 +7,7 @@
  * proveedores" y "Entregan en mi zona" (deshabilitado sin localidad, F4).
  *
  * SPEC-PROV-012: al filtrar por un proveedor se lo puede seguir, y `?proveedor=&q=&orden=nuevos` lo abre
- * ya filtrado (los links de una novedad).
+ * ya filtrado (los links de una novedad). SPEC-PROV-013: filtro "En promoción" (`?enPromocion=true`).
  */
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -86,6 +86,7 @@ function Contenido() {
   });
   const [soloMisProveedores, setSoloMisProveedores] = useState(false);
   const [entreganEnMiZona, setEntreganEnMiZona] = useState(false);
+  const [enPromocion, setEnPromocion] = useState(url?.get("enPromocion") === "true");
   const [orden, setOrden] = useState<Orden>(url?.get("orden") === "nuevos" ? "nuevos" : "az");
   const [page, setPage] = useState(1);
   // La última respuesta buena: ante un 429 no se vacía la pantalla
@@ -103,6 +104,7 @@ function Contenido() {
     proveedorId: proveedor === TODOS ? undefined : Number(proveedor),
     soloMisProveedores,
     entreganEnMiZona,
+    enPromocion,
     orden,
     page,
     limit: POR_PAGINA,
@@ -172,7 +174,7 @@ function Contenido() {
         <IconoCarrito />
       </div>
 
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 lg:flex-row lg:items-center">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 lg:flex-row lg:flex-wrap lg:items-center">
         <Select
           aria-label="Filtrar por categoría"
           size="sm"
@@ -232,6 +234,13 @@ function Contenido() {
           onValueChange={(valor) => cambiar(() => setEntreganEnMiZona(valor))}
         >
           Entregan en mi zona
+        </Switch>
+        <Switch
+          size="sm"
+          isSelected={enPromocion}
+          onValueChange={(valor) => cambiar(() => setEnPromocion(valor))}
+        >
+          En promoción
         </Switch>
       </div>
 

@@ -139,8 +139,8 @@ function crearDb(
     fechaSinReparto: { findMany: vi.fn().mockResolvedValue([]) },
     detallePedidoB2B: {
       findMany: vi.fn().mockResolvedValue([
-        { Id: 100n, ArticuloId: 10n, CantidadReservada: "5" },
-        { Id: 101n, ArticuloId: 11n, CantidadReservada: "2" },
+        { Id: 100n, ArticuloId: 10n, CantidadPedida: "5", CantidadReservada: "5", PrecioUnitario: "10500" },
+        { Id: 101n, ArticuloId: 11n, CantidadPedida: "2", CantidadReservada: "2", PrecioUnitario: "9000" },
       ]),
       update: vi.fn().mockResolvedValue({}),
       updateMany: vi.fn().mockResolvedValue({ count: 2 }),
@@ -339,6 +339,16 @@ describe("prepararVentaPedido: opciones", () => {
     expect(opciones.reservaPropia).toEqual(new Map([[10, 5]]));
   });
 
+  it("reservaPropia: dos renglones del mismo artículo suman su reserva (SPEC-PROV-013)", async () => {
+    const pedido = pedidoBase();
+    pedido.Detalles[1].ArticuloId = 10n;
+    const db = crearDb({ pedido });
+
+    const { opciones } = await preparar(db);
+
+    expect(opciones.reservaPropia).toEqual(new Map([[10, 7]]));
+  });
+
   it("reservaPropia: con un combo, la reserva va a sus componentes", async () => {
     const pedido = pedidoBase();
     pedido.Detalles[1] = {
@@ -509,6 +519,54 @@ describe("alConfirmar", () => {
     expect(db.detallePedidoB2B.update).toHaveBeenCalledWith({ where: { Id: 100n }, data: { CantidadFacturada: 5 } });
   });
 
+  // SPEC-PROV-013 PD8: 10 en promoción a $800 y 2 a $1.000 del mismo artículo
+  it.each<[string, Array<[number, number]>, number, number]>([
+    ["todo como se pidió", [[10, 800], [2, 1000]], 10, 2],
+    ["9 al precio de la promoción", [[9, 800], [2, 1000]], 9, 2],
+    ["los renglones en otro orden", [[2, 1000], [9, 800]], 9, 2],
+    ["menos del renglón común", [[10, 800], [1, 1000]], 10, 1],
+    ["sin el renglón de la promoción", [[2, 1000]], 0, 2],
+    ["sin el renglón común", [[10, 800]], 10, 0],
+    ["más en promoción que lo pedido", [[13, 800], [2, 1000]], 13, 2],
+    ["más a precio de lista que lo pedido", [[10, 800], [5, 1000]], 10, 5],
+    ["precio de la promoción cambiado en caja", [[10, 750], [2, 1000]], 10, 2],
+    ["los dos precios cambiados en caja", [[10, 700], [2, 900]], 10, 2],
+    ["los dos cambiados y menos cantidad", [[11, 700]], 10, 1],
+    ["agregado a otro precio: el sobrante va al último", [[10, 800], [2, 1000], [3, 1100]], 10, 5],
+    ["por peso, sin error de coma flotante", [[9.1, 800], [0.1, 1000], [0.2, 1000]], 9.1, 0.3],
+  ])("dos renglones del mismo artículo: %s", async (_caso, ventas, promo, comun) => {
+    const db = crearDb();
+    db.detallePedidoB2B.findMany.mockResolvedValue([
+      { Id: 100n, ArticuloId: 10n, CantidadPedida: "10", CantidadReservada: "10", PrecioUnitario: "800.00" },
+      { Id: 101n, ArticuloId: 10n, CantidadPedida: "2", CantidadReservada: "2", PrecioUnitario: "1000.00" },
+    ]);
+
+    await confirmar(db, { datosVenta: ventaBase({ detalles: ventas.map(([c, p]) => renglon(10, c, p)) }) });
+
+    const facturado = new Map(
+      db.detallePedidoB2B.update.mock.calls.map(([a]) => [a.where.Id, a.data.CantidadFacturada]),
+    );
+    expect(facturado.get(100n) ?? 0).toBe(promo);
+    expect(facturado.get(101n) ?? 0).toBe(comun);
+    // Nada se pierde ni se cuenta dos veces, y no se crea un renglón agregado
+    expect(promo + comun).toBeCloseTo(ventas.reduce((s, [c]) => s + c, 0), 3);
+    expect(db.detallePedidoB2B.createMany).not.toHaveBeenCalled();
+    // La reserva de los dos renglones se libera entera
+    expect(liberar.mock.calls.map(([, p]) => p.cantidad)).toEqual([10, 2]);
+  });
+
+  it("dos renglones con el mismo precio: hasta lo pedido y el sobrante al último", async () => {
+    const db = crearDb();
+    db.detallePedidoB2B.findMany.mockResolvedValue([
+      { Id: 100n, ArticuloId: 10n, CantidadPedida: "10", CantidadReservada: "0", PrecioUnitario: "900" },
+      { Id: 101n, ArticuloId: 10n, CantidadPedida: "2", CantidadReservada: "0", PrecioUnitario: "900" },
+    ]);
+
+    await confirmar(db, { datosVenta: ventaBase({ detalles: [renglon(10, 13, 900)] }) });
+
+    expect(db.detallePedidoB2B.update.mock.calls.map(([a]) => a.data.CantidadFacturada)).toEqual([10, 3]);
+  });
+
   it("un artículo agregado se suma como renglón marcado, con su foto y su precio (D5)", async () => {
     const db = crearDb();
     db.articulo.findMany.mockResolvedValue([
@@ -663,7 +721,7 @@ describe("alConfirmar", () => {
 
 /** Pedido ya facturado, como lo lee `avisarFactura`. */
 function pedidoFacturado(cambios: Record<string, unknown> = {}) {
-  return {
+  const pedido = {
     Id: 55n,
     NumeroPedido: 123,
     TiendaTenantId: 3n,
@@ -678,6 +736,8 @@ function pedidoFacturado(cambios: Record<string, unknown> = {}) {
     ],
     ...cambios,
   };
+  // Un artículo distinto por renglón, salvo que el test diga otra cosa
+  return { ...pedido, Detalles: pedido.Detalles.map((d, i) => ({ ArticuloId: BigInt(i + 1), ...d })) };
 }
 
 function dbAviso(pedido: ReturnType<typeof pedidoFacturado> | null = pedidoFacturado()) {
@@ -824,6 +884,21 @@ describe("avisarFactura", () => {
     expect(notificarAdministradores.mock.calls[0][1].mensaje).toContain(
       "Coca-Cola: 6 (pediste 5), Sprite: sin facturar, Fanta: se agregó 2",
     );
+  });
+
+  it("dos renglones del mismo artículo se cuentan juntos en el aviso (SPEC-PROV-013)", async () => {
+    const db = dbAviso(
+      pedidoFacturado({
+        Detalles: [
+          { ArticuloId: 10n, DescripcionSnapshot: "Coca-Cola", CantidadPedida: "10", CantidadFacturada: "9", AgregadoAlFacturar: false },
+          { ArticuloId: 10n, DescripcionSnapshot: "Coca-Cola", CantidadPedida: "2", CantidadFacturada: "2", AgregadoAlFacturar: false },
+        ],
+      }),
+    );
+
+    await avisar(db);
+
+    expect(notificarAdministradores.mock.calls[0][1].mensaje).toContain("Cambios: Coca-Cola: 11 de 12.");
   });
 
   it("sin cambios, el aviso no trae el bloque de cambios", async () => {
@@ -1062,6 +1137,23 @@ describe("datosParaVenta", () => {
         },
       ],
     });
+  });
+
+  it("informa la promoción solo en el renglón que la tiene (SPEC-PROV-013)", async () => {
+    const pedido = pedidoParaPos();
+    const [a, b] = pedido.Detalles;
+    const db = crearDb({
+      pedido: {
+        ...pedido,
+        Detalles: [{ ...a, Promocion: { Nombre: "Verano" } }, { ...b, ArticuloId: 10n, Promocion: null }],
+      } as never,
+    });
+
+    const { renglones } = await datosParaVenta(db as never, { tenantId: TENANT, pedidoId: 55 });
+
+    expect(renglones[0]).toMatchObject({ articuloId: 10, promocion: { nombre: "Verano" } });
+    expect(renglones[1].articuloId).toBe(10);
+    expect(renglones[1]).not.toHaveProperty("promocion");
   });
 
   it("un pedido sin tienda y sin lista de precios", async () => {

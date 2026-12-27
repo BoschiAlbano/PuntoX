@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PROV-013` |
-| **Versión** | `1.1.2` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-06 |
+| **Versión** | `1.2.1` |
+| **Estado** | 🟢 **IMPLEMENTADA** (27/12/2026). Aprobada (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026. El 27/12/2026 aprobó la 1.2.0 con el [plan](plan.md) y las [tareas](task.md) |
+| **Fecha de actualización** | 2026-12-27 |
 | **Módulos relacionados** | Portal del proveedor (promociones), Marketplace (catálogo, carrito, pedidos), POS en modo pedido, Comunicados |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 16, etapa 3 |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §4.3, §4.2 (tipo `PROMOCION`), §2.6.4 (inicio del Marketplace: promociones destacadas), §8.2 (`PromocionProveedor`, `PromocionProveedorArticulo`; `DetallePedidoB2B.PromocionId`) |
@@ -15,11 +15,13 @@
 ### Historial de cambios
 
 | Versión | Fecha | Cambios |
-| 1.1.2 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D13 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D13 confirmadas y Q1 a Q6 resueltas con la propuesta (la promoción por cantidad vale pero no se suma; la factura respeta el precio del pedido; lo agregado al facturar va a precio de lista; sin promociones en el mostrador; el comunicado cuenta para el límite; sin "llevá 10, pagá 9"). |
 | 1.1.1 | 2026-12-05 | Se actualizan referencias, sin cambiar decisiones; falta que el usuario apruebe el texto. La autoventa (spec 22) se descartó: los pedidos de la calle con promociones son solo de la spec 19. Que el pedido ya enviado conserva su precio cuando termina una promoción queda también en [flujo-y-reglas](../flujo-y-reglas.md) §6.7. |
+| 1.1.2 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
+| 1.2.0 | 2026-12-27 | **Aprobada por Albano con el plan.** Cinco decisiones: si el total subió desde lo que mostraba el carrito, el pedido no se envía y se avisa (D7); el pedido interno lleva las mismas promociones (D7); quien no es cliente ve solo las de todos los clientes (D2); anular devuelve las unidades del tope, facturar menos no (D4); lo que pasa el tope paga el precio por cantidad si el total pedido lo alcanza (D4, D6). Faltantes corregidos: dos renglones del mismo artículo en la factura, el POS y la recepción (D8), `PromocionCantidadId` sin relación, topes con 3 decimales, nombre de 80, hasta 200 artículos y 90 días (D1), zona por la sucursal del vínculo (D2), qué pasa con el aviso si la promoción cambia (D11). |
+| 1.2.1 | 2026-12-27 | Precisiones de la implementación, sin cambiar decisiones: el filtro "En promoción" está solo en el catálogo general (D12); el aviso de una promoción llega solo a clientes que siguen al proveedor, también por localidad (D11); reanudar no vuelve a programar el aviso, y si cambia el inicio el aviso se mueve al día nuevo (D11); un solo mensaje cuando cambia el precio o se agota el tope (D7). En la recepción, los dos renglones de un artículo llevan la misma asociación, factor y porcentajes. Limitaciones en el [módulo](../../../docs/modules/promociones.md). |
 
 ---
 
@@ -82,17 +84,17 @@ Relevado el 04/12/2026:
 
 | # | Tema | Decisión | Estado |
 |---|---|---|---|
-| D1 | Qué es | `PromocionProveedor` en el comercio del proveedor: nombre, **tipo** (`PORCENTAJE` o `PRECIO_ESPECIAL`), **vigencia** (desde y hasta, días completos en hora Argentina, de las 00:00 a las 23:59) y artículos (`PromocionProveedorArticulo`):<br>• con **porcentaje**, uno solo para todos los artículos (de 1 a 90 %);<br>• con **precio especial**, uno por artículo, con IVA y por unidad de venta (la caja).<br>Solo artículos publicados. | ✅ Confirmada (04/12/2026) |
-| D2 | Para quién | **Audiencia**, la misma de los comunicados (spec 15) pero solo entre **clientes**: `CLIENTES` (todos), `ZONAS`, `LOCALIDADES` o `LISTA_PRECIO`. Una tienda que no es cliente ve la marca "En promoción" en lo público (y el precio, si el proveedor muestra precios, spec 14), pero no puede comprar sin vínculo. | ✅ Confirmada (04/12/2026) |
+| D1 | Qué es | `PromocionProveedor` en el comercio del proveedor: nombre, **tipo** (`PORCENTAJE` o `PRECIO_ESPECIAL`), **vigencia** (desde y hasta, días completos en hora Argentina, de las 00:00 a las 23:59) y artículos (`PromocionProveedorArticulo`):<br>• con **porcentaje**, uno solo para todos los artículos (de 1 a 90 %);<br>• con **precio especial**, uno por artículo, con IVA y por unidad de venta (la caja).<br>Solo artículos publicados.<br>Nombre de hasta 80 caracteres (es el título del comunicado), hasta 200 artículos, y empieza como mucho 90 días más adelante. | ✅ Confirmada (04/12/2026) |
+| D2 | Para quién | **Audiencia**, la misma de los comunicados (spec 15) pero solo entre **clientes**: `CLIENTES` (todos), `ZONAS`, `LOCALIDADES` o `LISTA_PRECIO`. Una tienda que no es cliente ve la marca "En promoción" en lo público (y el precio, si el proveedor muestra precios, spec 14), pero no puede comprar sin vínculo. Quien no es cliente ve solo las promociones para **todos los clientes** (PQ3 del plan). La zona y la localidad de un cliente salen de la sucursal de su vínculo, igual que en los comunicados: no cambian al elegir otra sucursal en el carrito. | ✅ Confirmada (04/12/2026) |
 | D3 | Precio con promoción | **Porcentaje:** precio de la lista del cliente × (1 − %). **Precio especial:** el precio especial, salvo que la lista del cliente ya sea más barata. La promoción **nunca sube** un precio. Se redondea a centavos. | ✅ Confirmada (04/12/2026) |
-| D4 | Topes | Opcionales:<br>• **por pedido**: hasta cuántas unidades de cada artículo van con promoción en un pedido;<br>• **total**: unidades en promoción entre todos los pedidos.<br>Lo que pasa el tope va en un **segundo renglón** al precio de lista ("10 con promoción + 2 sin promoción"). Al enviar el pedido, el total se descuenta de forma atómica (`UnidadesUsadas`); si se agotó mientras la tienda armaba el carrito, el carrito lo avisa y recalcula. Un pedido cancelado o rechazado devuelve sus unidades. | ✅ Confirmada (04/12/2026) |
+| D4 | Topes | Opcionales:<br>• **por pedido**: hasta cuántas unidades de cada artículo van con promoción en un pedido;<br>• **total**: unidades en promoción entre todos los pedidos.<br>Lo que pasa el tope va en un **segundo renglón** sin esta promoción ("10 con promoción + 2 sin promoción"). Al enviar el pedido, el total se descuenta de forma atómica (`UnidadesUsadas`); si se agotó mientras la tienda armaba el carrito, el carrito lo avisa y recalcula. Un pedido cancelado o rechazado devuelve sus unidades. También las devuelve un pedido **anulado** después de facturar; facturar menos no las devuelve, y tampoco una reserva de stock vencida (PQ4). Un pedido en revisión toma sus unidades al enviarse. El segundo renglón lleva el precio por cantidad de D6 si el **total** pedido lo alcanza (PQ5). | ✅ Confirmada (04/12/2026) |
 | D5 | Dos promociones en el mismo artículo | Si para un cliente hay más de una vigente, se aplica la de **menor precio**, una sola. Al crear una promoción que se superpone con otra en fechas, artículos y audiencia, la pantalla avisa ("Yerba 1 kg ya está en 'Semana del mate' del 05/12 al 10/12"). | ✅ Confirmada (04/12/2026) |
-| D6 | Con la promoción por cantidad de hoy | En el carrito también se aplica la **promoción por cantidad** del artículo (E1), como en el mostrador. Si un renglón alcanza las dos, se toma el **menor precio**; **no se suman** (Q1). | ✅ Confirmada (04/12/2026) |
-| D7 | Carrito y pedido | `carrito/validar` (spec 8) calcula el precio con promoción en el servidor y devuelve, por renglón, el precio de lista, el precio final, la promoción, el ahorro y el tope. El **monto mínimo** se compara con el total **con** los descuentos (lo que la tienda paga). Cada renglón del pedido guarda: `PrecioListaSnapshot`, `PrecioUnitario` (final), `PromocionId` o `PromocionCantidadId`, y el porcentaje aplicado. | ✅ Confirmada (04/12/2026) |
-| D8 | El pedido respeta la promoción | Un pedido enviado dentro de la vigencia **conserva sus precios** aunque se facture después de que termine, o aunque el proveedor la pause o la cambie. Al facturar (spec 9), el POS en modo pedido carga el precio del renglón como **precio fijo** y **no aplica** encima la promoción por cantidad (no hay doble descuento). | ✅ Confirmada (04/12/2026) |
+| D6 | Con la promoción por cantidad de hoy | En el carrito también se aplica la **promoción por cantidad** del artículo (E1), como en el mostrador. Si un renglón alcanza las dos, se toma el **menor precio**; **no se suman** (Q1). La cantidad que cuenta es la total pedida del artículo. El catálogo la muestra ("Llevando 6: -10 %"). | ✅ Confirmada (04/12/2026) |
+| D7 | Carrito y pedido | `carrito/validar` (spec 8) calcula el precio con promoción en el servidor y devuelve, por renglón, el precio de lista, el precio final, la promoción, el ahorro y el tope. El **monto mínimo** se compara con el total **con** los descuentos (lo que la tienda paga). Cada renglón del pedido guarda: `PrecioListaSnapshot`, `PrecioUnitario` (final), `PromocionId` o `PromocionCantidadId`, y el porcentaje aplicado. El carrito manda el **total que mostraba**: si el del servidor es mayor, el pedido no se envía (409), avisa y recalcula (PQ1). El pedido que carga el proveedor lleva las mismas promociones (PQ2). | ✅ Confirmada (04/12/2026) |
+| D8 | El pedido respeta la promoción | Un pedido enviado dentro de la vigencia **conserva sus precios** aunque se facture después de que termine, o aunque el proveedor la pause o la cambie. Al facturar (spec 9), el POS en modo pedido carga el precio del renglón como **precio fijo** y **no aplica** encima la promoción por cantidad (no hay doble descuento). Con dos renglones del mismo artículo, la factura, el POS, la entrega y la recepción tratan cada uno con su cantidad y su precio. | ✅ Confirmada (04/12/2026) |
 | D9 | Lo que se agrega al facturar | Un artículo que el proveedor agrega en el POS al facturar (spec 9) toma el precio de la lista del cliente, como ahora, y la promoción por cantidad del POS de siempre. Las promociones de esta spec no se aplican ahí: el proveedor puede bajar el precio a mano con sus permisos (Q3). | ✅ Confirmada (04/12/2026) |
-| D10 | Estados | Se calculan con las fechas y el interruptor `EstaActiva`: **Programada** (empieza más adelante), **Vigente**, **Agotada** (llegó al tope total), **Pausada** (apagada a mano) y **Terminada**. Una promoción que ya tiene pedidos no se borra: se pausa o se termina. Mientras está vigente se pueden cambiar la fecha de fin, los topes y el interruptor. Lo demás se cambia solo si todavía no empezó. | ✅ Confirmada (04/12/2026) |
-| D11 | Comunicado | La opción **"Avisar a mis seguidores"** crea un comunicado `PROMOCION` (spec 15) con:<br>• el nombre, los artículos y la vigencia ("20 % hasta el 13/12");<br>• la audiencia de la promoción.<br>Sale **el día que empieza** a las 8:00, o enseguida si ya empezó. **Cuenta para el límite diario** de comunicados manuales, porque lo decide el proveedor (Q5). | ✅ Confirmada (04/12/2026) |
+| D10 | Estados | Se calculan con las fechas y el interruptor `EstaActiva`: **Programada** (empieza más adelante), **Vigente**, **Agotada** (llegó al tope total), **Pausada** (apagada a mano) y **Terminada**. Una promoción que ya tiene pedidos no se borra: se pausa o se termina. Mientras está vigente se pueden cambiar la fecha de fin, los topes y el interruptor. Lo demás se cambia solo si todavía no empezó. "Terminar hoy" la deja vigente hasta las 23:59; para cortarla en el momento se pausa. El tope total no puede quedar por debajo de lo usado. | ✅ Confirmada (04/12/2026) |
+| D11 | Comunicado | La opción **"Avisar a mis seguidores"** crea un comunicado `PROMOCION` (spec 15) con:<br>• el nombre, los artículos y la vigencia ("20 % hasta el 13/12");<br>• la audiencia de la promoción.<br>Sale **el día que empieza** a las 8:00, o enseguida si ya empezó. **Cuenta para el límite diario** de comunicados manuales, porque lo decide el proveedor (Q5).<br>Se puede elegir otro día. Llega a los clientes de la audiencia que siguen al proveedor. Si la promoción se pausa, se termina o se borra antes de que salga, vuelve a borrador; si cambia el inicio, se mueve. | ✅ Confirmada (04/12/2026) |
 | D12 | En la tienda | En el catálogo y en la página del proveedor:<br>• el precio de lista tachado y el precio con promoción;<br>• la marca "-20 %" o "Promo";<br>• "Hasta el 13/12" y, si hay tope, "Máx. 10 por pedido".<br>El filtro **"En promoción"** en el catálogo general. En el inicio del Marketplace, la sección **"Promociones"** (hasta 8) de sus proveedores, y la página `/compras/marketplace/promociones` con todas las que le corresponden. | ✅ Confirmada (04/12/2026) |
 | D13 | Resultados | En la promoción:<br>• **unidades vendidas** con la promoción (de los pedidos facturados);<br>• **pedidos**;<br>• **importe descontado** (lista − final);<br>• **unidades usadas del tope**.<br>Se calculan de los renglones de los pedidos. | ✅ Confirmada (04/12/2026) |
 
@@ -110,35 +112,48 @@ enum TipoPromocionProveedor {
 
 /// En el comercio del proveedor (SPEC-PROV-013 D1)
 model PromocionProveedor {
-  Id                    BigInt                 @id @default(autoincrement())
+  Id                    BigInt                       @id @default(autoincrement())
+  /// El comercio proveedor
   TenantId              BigInt
-  Nombre                String                 @db.VarChar(100)
+  Nombre                String                       @db.VarChar(80)
   Tipo                  TipoPromocionProveedor
-  Porcentaje            Decimal?               @db.Decimal(5, 2)   // con PORCENTAJE
-  FechaDesde            DateTime               @db.Date
-  FechaHasta            DateTime               @db.Date
-  Audiencia             AudienciaComunicado    // spec 15, sin SEGUIDORES
+  /// Solo con PORCENTAJE
+  Porcentaje            Decimal?                     @db.Decimal(5, 2)
+  /// Días completos en hora Argentina, los dos incluidos (R4)
+  FechaDesde            DateTime                     @db.Date
+  FechaHasta            DateTime                     @db.Date
+  /// CLIENTES, LOCALIDADES, ZONAS o LISTA_PRECIO (D2)
+  Audiencia             AudienciaComunicado
   AudienciaRefIds       BigInt[]
-  TopeUnidadesPorPedido Decimal?               @db.Decimal(18, 2)
-  TopeUnidadesTotal     Decimal?               @db.Decimal(18, 2)
-  UnidadesUsadas        Decimal                @default(0) @db.Decimal(18, 2)
-  EstaActiva            Boolean                @default(true)
-  ComunicadoId          BigInt?
+  /// De cada artículo, por pedido
+  TopeUnidadesPorPedido Decimal?                     @db.Decimal(18, 3)
+  /// Entre todos los artículos y pedidos
+  TopeUnidadesTotal     Decimal?                     @db.Decimal(18, 3)
+  /// Se suma al enviar el pedido, con una actualización condicional (R6)
+  UnidadesUsadas        Decimal                      @default(0) @db.Decimal(18, 3)
+  EstaActiva            Boolean                      @default(true)
+  ComunicadoId          BigInt?                      @unique
+  /// Sin relación a Usuario, como ComunicadoProveedor
   UsuarioCreadorId      BigInt?
-  FechaCreacion         DateTime               @default(now())
-  EstaEliminado         Boolean                @default(false)
-
-  Articulos PromocionProveedorArticulo[]
+  FechaCreacion         DateTime                     @default(now())
+  EstaEliminado         Boolean                      @default(false)
+  Tenant                Tenant                       @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  Comunicado            ComunicadoProveedor?         @relation(fields: [ComunicadoId], references: [Id], onDelete: SetNull)
+  Articulos             PromocionProveedorArticulo[]
+  DetallesPedido        DetallePedidoB2B[]
 
   @@index([TenantId, FechaDesde, FechaHasta])
 }
 
 model PromocionProveedorArticulo {
-  Id             BigInt   @id @default(autoincrement())
+  Id             BigInt             @id @default(autoincrement())
   TenantId       BigInt
   PromocionId    BigInt
   ArticuloId     BigInt
-  PrecioEspecial Decimal? @db.Decimal(18, 2) // con PRECIO_ESPECIAL, con IVA
+  /// Solo con PRECIO_ESPECIAL: con IVA, por unidad de venta
+  PrecioEspecial Decimal?           @db.Decimal(18, 2)
+  Promocion      PromocionProveedor @relation(fields: [PromocionId], references: [Id], onDelete: Cascade)
+  Articulo       Articulo           @relation(fields: [ArticuloId], references: [Id], onDelete: Cascade)
 
   @@unique([PromocionId, ArticuloId])
   @@index([TenantId, ArticuloId])
@@ -148,7 +163,7 @@ model DetallePedidoB2B {
   // ...campos de las specs 8 a 13
   PrecioListaSnapshot  Decimal? @db.Decimal(18, 2)
   PromocionId          BigInt?
-  PromocionCantidadId  BigInt?
+  PromocionCantidadId  BigInt?  // sin relación: guardar el producto las borra y recrea
   PorcentajeDescuento  Decimal? @db.Decimal(5, 2)
 }
 ```
@@ -227,12 +242,22 @@ Feature: Promociones del proveedor
   Scenario: Tope por pedido
     Given un tope de 10 cajas por pedido
     When la tienda pide 12
-    Then el carrito muestra 10 con promoción y 2 al precio de lista
+    Then el carrito muestra 10 con promoción y 2 sin promoción
 
   Scenario: Tope total agotado
     Given quedan 5 cajas del tope total
     When dos tiendas envían 5 cajas cada una al mismo tiempo
     Then una recibe la promoción y a la otra el carrito le avisa "Se agotó la promoción" y recalcula
+
+  Scenario: El precio subió antes de enviar
+    Given el carrito muestra $80.000 con la promoción
+    When la promoción termina y la tienda envía el pedido
+    Then no se crea, avisa que cambiaron los precios y recalcula
+
+  Scenario: Lo que pasa el tope con promoción por cantidad
+    Given un tope de 10 cajas al 20 % y "llevando 6, 10 % off"
+    When la tienda pide 12
+    Then 10 van al 20 % y 2 al 10 %
 
   Scenario: Pedido cancelado devuelve el tope
     When la tienda cancela un pedido con 10 cajas en promoción
