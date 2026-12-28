@@ -9,11 +9,10 @@
  *   el link. El CUIT que cuenta es el guardado del cliente; si no es válido, avisa
  *   que hay que cargarlo.
  */
-import { Button, Card, Chip, CardBody, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger } from "@heroui/react";
-import { ChevronDown, Link2, Mail, MessageCircle, Copy } from "lucide-react";
+import { Card, Chip, CardBody } from "@heroui/react";
+import { Link2 } from "lucide-react";
+import { BotonInvitar } from "@/components/portal-proveedor/vinculos/BotonInvitar";
 import { cuitInvitable } from "@/components/portal-proveedor/vinculos/formato";
-import { useEnviarInvitacion } from "@/components/portal-proveedor/vinculos/useEnviarInvitacion";
-import type { CanalInvitacion } from "@/components/portal-proveedor/vinculos/useVinculos";
 import type { Cliente } from "@/lib/validations/cliente.schema";
 
 /** Estados con los que el cliente ya no se puede invitar (D3) o está en trámite. */
@@ -32,14 +31,9 @@ const ESTADO_FICHA: Record<string, { texto: string; color: "primary" | "success"
 };
 
 export function SeccionPuntoX({ cliente }: { cliente: Cliente }) {
-  const { enviar, isPending } = useEnviarInvitacion();
   const estado = cliente.VinculoPuntoX?.estado;
   const muestraEstado = !!estado && ESTADOS_QUE_MUESTRAN_ESTADO.includes(estado);
   const puedeInvitar = cuitInvitable(cliente.Dni);
-
-  const invitar = (canal: CanalInvitacion) => {
-    void enviar(cliente.Id, canal);
-  };
 
   return (
     <Card className="shadow-sm border border-slate-200/60 bg-white" data-testid="seccion-puntox">
@@ -61,32 +55,7 @@ export function SeccionPuntoX({ cliente }: { cliente: Cliente }) {
                 Tienda en PuntoX · Cancelada. Podés invitarla de nuevo.
               </p>
             )}
-            <Dropdown placement="bottom-start">
-              <DropdownTrigger>
-                <Button
-                  variant="flat"
-                  className="font-semibold"
-                  isLoading={isPending}
-                  endContent={<ChevronDown size={16} aria-hidden />}
-                >
-                  Invitar a PuntoX
-                </Button>
-              </DropdownTrigger>
-              <DropdownMenu
-                aria-label="Cómo invitar a la tienda"
-                onAction={(key) => invitar(String(key) as CanalInvitacion)}
-              >
-                <DropdownItem key="WHATSAPP" startContent={<MessageCircle size={16} aria-hidden />}>
-                  WhatsApp
-                </DropdownItem>
-                <DropdownItem key="EMAIL" startContent={<Mail size={16} aria-hidden />}>
-                  Email
-                </DropdownItem>
-                <DropdownItem key="LINK" startContent={<Copy size={16} aria-hidden />}>
-                  Copiar link
-                </DropdownItem>
-              </DropdownMenu>
-            </Dropdown>
+            <BotonInvitar clienteId={cliente.Id} />
             <p className="text-xs text-slate-400">
               Le mandás un link para que compre por PuntoX. Vence a los 30 días.
             </p>

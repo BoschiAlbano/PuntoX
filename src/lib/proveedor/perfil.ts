@@ -2,6 +2,7 @@ import prisma from "@/DB/prisma";
 import { createError } from "@/lib/errors/types";
 import { assertSucursalActivaDelTenant } from "@/lib/tenant/pertenencia";
 import { depositoEnUso } from "@/lib/proveedor/depositoEnUso";
+import { asegurarPerfilesPreventa } from "@/lib/preventa/perfiles";
 import {
   faltaParaVerificar,
   TRANSICIONES_VERIFICACION,
@@ -39,6 +40,8 @@ export interface PerfilProveedorDto {
   mostrarEnDirectorio: boolean;
   /** Qué precios ve quien no es cliente. */
   preciosPublicos: "OCULTOS" | "LISTA_POR_DEFECTO";
+  /** Usa el módulo de preventa (SPEC-CALLE-001 D1); apagado por defecto. */
+  moduloPreventaActivo: boolean;
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -84,6 +87,7 @@ const SELECT_PERFIL = {
   RevisarTodosLosPedidos: true,
   PermiteRetiro: true,
   DiasVigenciaReserva: true,
+  ModuloPreventaActivo: true,
   DepositoPedidos: { select: { Nombre: true } },
 } as const;
 
@@ -98,6 +102,7 @@ type FilaPerfil = {
   RevisarTodosLosPedidos: boolean;
   PermiteRetiro: boolean;
   DiasVigenciaReserva: number;
+  ModuloPreventaActivo: boolean;
   DepositoPedidos: { Nombre: string };
   EstadoVerificacion: EstadoVerif;
   ObservacionVerificacion: string | null;
@@ -118,6 +123,7 @@ const PEDIDOS_POR_DEFECTO = {
   observacionVerificacion: null,
   mostrarEnDirectorio: false,
   preciosPublicos: "OCULTOS",
+  moduloPreventaActivo: false,
 } as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
@@ -146,6 +152,7 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     observacionVerificacion: fila.ObservacionVerificacion,
     mostrarEnDirectorio: fila.MostrarEnDirectorio,
     preciosPublicos: fila.PreciosPublicos,
+    moduloPreventaActivo: fila.ModuloPreventaActivo === true,
   };
 }
 
@@ -310,6 +317,9 @@ function datosDePedidos(datos: PerfilProveedorInput) {
       ? { MostrarEnDirectorio: datos.mostrarEnDirectorio }
       : {}),
     ...(datos.preciosPublicos !== undefined ? { PreciosPublicos: datos.preciosPublicos } : {}),
+    ...(datos.moduloPreventaActivo !== undefined
+      ? { ModuloPreventaActivo: datos.moduloPreventaActivo }
+      : {}),
   };
 }
 
@@ -323,6 +333,8 @@ function datosDePedidos(datos: PerfilProveedorInput) {
  * - D16 (PROV-005): el depósito no se cambia mientras tenga pedidos abiertos (400
  *   con el texto de `depositoEnUso`). Volver a guardar el mismo depósito no cuenta.
  * - R7: se escribe siempre con el `tenantId` de la sesión.
+ * - Prender la preventa crea en la misma transacción los perfiles que falten
+ *   (SPEC-CALLE-001 D3): si algo falla, el módulo tampoco queda prendido.
  * - Un proveedor viejo sin perfil lo recibe acá: se crea con el depósito pedido
  *   o, si no vino, con Casa Central (la sucursal principal activa).
  */
@@ -354,7 +366,7 @@ export async function guardarPerfilProveedor(
         if (uso.enUso) throw createError.validation(uso.mensaje!);
       }
 
-      return tx.perfilProveedor.update({
+      const guardado = await tx.perfilProveedor.update({
         where: { TenantId },
         data: {
           ...(datos.descripcion !== undefined ? { Descripcion: datos.descripcion } : {}),
@@ -365,6 +377,9 @@ export async function guardarPerfilProveedor(
         },
         select: SELECT_PERFIL,
       });
+      // El update ya tomó la fila del perfil: dos activaciones a la vez van de a una (R2)
+      if (datos.moduloPreventaActivo) await asegurarPerfilesPreventa(tx, TenantId);
+      return guardado;
     }
 
     // Sin perfil: el depósito pedido o Casa Central / la sucursal principal
@@ -385,7 +400,7 @@ export async function guardarPerfilProveedor(
       depositoId = principal.Id;
     }
 
-    return tx.perfilProveedor.create({
+    const creado = await tx.perfilProveedor.create({
       data: {
         TenantId,
         Descripcion: datos.descripcion ?? null,
@@ -394,6 +409,8 @@ export async function guardarPerfilProveedor(
       },
       select: SELECT_PERFIL,
     });
+    if (datos.moduloPreventaActivo) await asegurarPerfilesPreventa(tx, TenantId);
+    return creado;
   });
 
   return aPerfilDto(fila);

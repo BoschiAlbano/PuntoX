@@ -66,6 +66,7 @@ const { estado } = vi.hoisted(() => ({
     permisos: null as string[] | null,
     // Tipo del comercio (`undefined` = comercio sin tipo, como las tiendas de antes)
     tipo: undefined as string | undefined,
+    preventa: false,
     // Fuerza el rol de administrador; `null` = lo deduce de `permisos`
     admin: null as boolean | null,
     superAdmin: false,
@@ -98,7 +99,11 @@ vi.mock("@/store/useUserStore", () => ({
                   : ruta.startsWith("/compras/marketplace")
                     ? estado.permisos.includes("marketplace:page")
                     : estado.permisos.includes("ventas:page")),
-    tenant: { OnboardingCompleto: true, Tipo: estado.tipo }, // sin esto los links apuntan a "#"
+    tenant: {
+      OnboardingCompleto: true,
+      Tipo: estado.tipo,
+      PerfilProveedor: { ModuloPreventaActivo: estado.preventa },
+    }, // sin esto los links apuntan a "#"
     isSuperAdmin: estado.superAdmin,
     // `permisos = null` simula un ADMINISTRADOR (acceso a todo)
     isAdministrador: estado.admin ?? estado.permisos === null,
@@ -116,6 +121,7 @@ describe("Sidebar", () => {
     vi.clearAllMocks();
     estado.permisos = null;
     estado.tipo = undefined;
+    estado.preventa = false;
     estado.admin = null;
     estado.superAdmin = false;
     resumenPedidos.valor = undefined;
@@ -723,6 +729,26 @@ describe("Sidebar", () => {
         render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
         expect(consultasNovedades.every((enabled) => enabled === false)).toBe(true);
       });
+    });
+
+    it("Preventa se ve solo en un proveedor con el módulo prendido (SPEC-CALLE-001 R1)", () => {
+      const seccion = () => screen.queryByRole("button", { name: /^preventa$/i });
+      estado.tipo = "PROVEEDOR";
+      const { unmount } = render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(seccion()).toBeNull();
+      unmount();
+
+      estado.preventa = true;
+      const prendido = render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(seccion()).not.toBeNull();
+      expect(screen.getByRole("link", { name: /ruta del día/i })).toHaveAttribute(
+        "href", "/portal-proveedor/preventa/ruta",
+      );
+      prendido.unmount();
+
+      estado.tipo = "TIENDA";
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(seccion()).toBeNull();
     });
 
     it("un empleado de un proveedor no ve la sección Proveedor", () => {

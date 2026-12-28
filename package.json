@@ -36,6 +36,7 @@
     "framer-motion": "^12.23.25",
     "html5-qrcode": "^2.3.8",
     "lucide-react": "^0.561.0",
+    "maplibre-gl": "^6.23.1",
     "next": "^16.1.6",
     "qrcode": "^1.5.4",
     "qrcode.react": "^4.2.0",

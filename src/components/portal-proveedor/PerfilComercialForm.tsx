@@ -25,6 +25,7 @@ import {
   cambiosDeDirectorio,
   type BorradorDirectorio,
 } from "./SeccionDirectorioPerfil";
+import { SeccionPreventaPerfil } from "./SeccionPreventaPerfil";
 import {
   usePerfilProveedor,
   type CambiosPerfilProveedor,
@@ -110,6 +111,8 @@ export function PerfilComercialForm() {
   const [pedidosBorrador, setPedidosBorrador] = useState<BorradorPedidos>({});
   const [directorioBorrador, setDirectorioBorrador] = useState<BorradorDirectorio>({});
 
+  const [preventaBorrador, setPreventaBorrador] = useState<boolean | null>(null);
+
   const descripcionGuardada = data?.perfil.descripcion ?? "";
   const descripcion = descripcionBorrador ?? descripcionGuardada;
   const depositoGuardado = data?.perfil.depositoPedidosId ?? null;
@@ -124,7 +127,10 @@ export function PerfilComercialForm() {
   const pedidosConErrores = Object.keys(erroresDePedidos(pedidosBorrador)).length > 0;
   const cambiosDir = data ? cambiosDeDirectorio(data.perfil, directorioBorrador) : {};
   const directorioCambio = Object.keys(cambiosDir).length > 0;
-  const hayCambios = descripcionCambio || depositoCambio || pedidosCambio || directorioCambio;
+  const preventaGuardada = data?.perfil.moduloPreventaActivo ?? false;
+  const preventaCambio = preventaBorrador !== null && preventaBorrador !== preventaGuardada;
+  const hayCambios =
+    descripcionCambio || depositoCambio || pedidosCambio || directorioCambio || preventaCambio;
 
   // En el onboarding, avisa al asistente que hay cambios sin guardar
   useReportDirty("perfil-comercial", hayCambios);
@@ -179,6 +185,7 @@ export function PerfilComercialForm() {
     if (depositoCambio && depositoBorrador !== null) {
       cambios.depositoPedidosId = depositoBorrador;
     }
+    if (preventaCambio) cambios.moduloPreventaActivo = preventaBorrador;
     Object.assign(cambios, cambiosPedidos, cambiosDir);
     guardar.mutate(cambios, {
       onSuccess: () => {
@@ -186,6 +193,7 @@ export function PerfilComercialForm() {
         setDepositoBorrador(null);
         setPedidosBorrador({});
         setDirectorioBorrador({});
+        setPreventaBorrador(null);
         addToast({
           title: "Perfil comercial guardado",
           description: "Los cambios se guardaron correctamente.",
@@ -293,6 +301,12 @@ export function PerfilComercialForm() {
         hayCambiosSinGuardar={hayCambios}
         onPedirVerificacion={handlePedirVerificacion}
         pidiendo={pedirVerificacion.isPending}
+      />
+
+      <SeccionPreventaPerfil
+        activo={preventaBorrador ?? preventaGuardada}
+        guardado={preventaGuardada}
+        onChange={setPreventaBorrador}
       />
 
       <div className="flex justify-end pb-6">

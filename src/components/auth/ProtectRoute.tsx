@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browserClient";
-import { rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { modulosActivos, rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
 import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 export default function ProtectRoute({
@@ -24,6 +24,7 @@ export default function ProtectRoute({
     isAdministrador,
   } = useUserStore();
   const tipoComercio = tipoComercioDe(tenant?.Tipo);
+  const activos = useMemo(() => modulosActivos(tenant), [tenant]);
   const { seguridad, isLoadingSeguridad } = useConfiguracion({ enableSeguridad: true });
   const [authorized, setAuthorized] = useState(false);
   const [checkingMfa, setCheckingMfa] = useState(true);
@@ -122,7 +123,7 @@ export default function ProtectRoute({
 
     // Pantalla de otro tipo de comercio, o de administrador sin serlo (SPEC-PROV-002)
     const isAllowed =
-      rutaPermitida(tipoComercio, pathname) &&
+      rutaPermitida(tipoComercio, pathname, activos) &&
       (!rutaSoloAdministrador(pathname) || isSuperAdmin || isAdministrador) &&
       canAccessRoute(pathname);
 
@@ -139,6 +140,7 @@ export default function ProtectRoute({
     router,
     checkingMfa,
     tipoComercio,
+    activos,
     isSuperAdmin,
     isAdministrador,
   ]);

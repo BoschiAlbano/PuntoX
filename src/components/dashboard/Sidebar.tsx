@@ -1,7 +1,19 @@
 "use client";
 import { useState, useEffect, useMemo, memo, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { BadgePercent, Heart, Megaphone, Newspaper, PackageCheck, Tags } from "lucide-react";
+import {
+  BadgePercent,
+  Gauge,
+  Heart,
+  MapPinned,
+  Megaphone,
+  Newspaper,
+  PackageCheck,
+  Route,
+  Tags,
+  UserRoundCheck,
+  Users,
+} from "lucide-react";
 import { SucursalSelector } from "@/components/sucursal";
 import {
   SidebarBrand,
@@ -13,7 +25,7 @@ import {
 import { useUserStore } from "@/store/useUserStore";
 import { useQuery } from "@tanstack/react-query";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
-import { rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { modulosActivos, rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
 import { PEDIDOS_RESUMEN_QUERY_KEY } from "@/components/portal-proveedor/pedidos/claves";
 import {
   pedirSinConfirmar,
@@ -205,6 +217,37 @@ const menuSections: MenuSection[] = [
         icon: <BadgePercent className="w-5 h-5" strokeWidth={2} />,
         label: "Promociones",
         href: "/portal-proveedor/promociones",
+      },
+    ],
+  },
+  {
+    // Módulo opcional (SPEC-CALLE-001): se ve solo con la preventa prendida
+    title: "Preventa",
+    items: [
+      {
+        icon: <Gauge className="w-5 h-5" strokeWidth={2} />,
+        label: "Panel de preventa",
+        href: "/portal-proveedor/preventa",
+      },
+      {
+        icon: <Users className="w-5 h-5" strokeWidth={2} />,
+        label: "Cartera",
+        href: "/portal-proveedor/preventa/cartera",
+      },
+      {
+        icon: <Route className="w-5 h-5" strokeWidth={2} />,
+        label: "Ruta del día",
+        href: "/portal-proveedor/preventa/ruta",
+      },
+      {
+        icon: <MapPinned className="w-5 h-5" strokeWidth={2} />,
+        label: "Zonas de venta",
+        href: "/portal-proveedor/preventa/zonas",
+      },
+      {
+        icon: <UserRoundCheck className="w-5 h-5" strokeWidth={2} />,
+        label: "Preventistas",
+        href: "/portal-proveedor/preventa/preventistas",
       },
     ],
   },
@@ -991,6 +1034,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   const isOnboardingComplete = tenant?.OnboardingCompleto;
   // Qué pantallas ofrece el menú según el tipo de comercio (vacío = tienda)
   const tipoComercio = tipoComercioDe(tenant?.Tipo);
+  const activos = useMemo(() => modulosActivos(tenant), [tenant]);
 
   // Número de pedidos en revisión junto a "Pedidos": solo un proveedor con acceso a la pantalla
   // (SPEC-PROV-005, PD8). Si la API no lo da (sin permiso de lectura), no se muestra nada.
@@ -1065,7 +1109,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
         items: section.items
           .filter((item) => {
             // Las pantallas de otro tipo de comercio no se muestran (SPEC-PROV-002)
-            if (!rutaPermitida(tipoComercio, item.href)) return false;
+            if (!rutaPermitida(tipoComercio, item.href, activos)) return false;
             // Pantallas sin permiso propio que ve solo el administrador
             if (rutaSoloAdministrador(item.href)) {
               return isSuperAdmin || isAdministrador;
@@ -1123,6 +1167,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
     isSuperAdmin,
     isAdministrador,
     tipoComercio,
+    activos,
   ]);
 
   // Prefetch todas las rutas disponibles al montar el componente para navegación instantánea

@@ -24,6 +24,9 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **15** — Seguir y comunicados  | [README-fase-15.md](README-fase-15.md) | `15-seguir-comunicados.spec.ts` | 11 | ✅ Completada (11/11; SPEC-PROV-012) |
 | **16** — Promociones | [README-fase-16.md](README-fase-16.md) | `16-promociones.spec.ts` | 11 (con su preparación) | ✅ Completada (11/11; SPEC-PROV-013) |
 | **17** — Cambios de precio | [README-fase-17.md](README-fase-17.md) | `17-cambios-precio.spec.ts` | 7 (con su preparación) | ✅ Completada (7/7; SPEC-PREC-001) |
+| **18** — Preventa | [README-fase-18.md](README-fase-18.md) | `18-preventa.spec.ts` | 8 (con su preparación) | ✅ Completada (8/8; SPEC-CALLE-001) |
+
+**Corrida de cierre de SPEC-CALLE-001** (28/12/2026, Chromium, un worker): **315 tests en 1,4 h: 314 en verde, 1 salteado (5.10) y 0 fallaron**.
 
 **Corrida de cierre de SPEC-PREC-001** (28/12/2026, Chromium, un worker): **292 tests en 1,3 h: 288 en verde, 1 salteado (5.10), falló el 15.9 y 2 no corrieron. Era un defecto real en celular: los títulos largos ensanchaban la tabla de Comunicados. Corregido, la fase 15 pasó 11/11 y la 17, 7/7**.
 

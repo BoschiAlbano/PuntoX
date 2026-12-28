@@ -73,6 +73,9 @@ export default function RolesCRUD() {
                   <span className="font-semibold text-slate-800">
                     {item.nombre}
                   </span>
+                  {item.predefinido && (
+                    <span className="text-[10px] font-medium text-[#0066FF]">Predefinido</span>
+                  )}
                   {esRolSistema(item) && (
                     <span className="text-[10px] font-medium text-amber-500">
                       Sistema

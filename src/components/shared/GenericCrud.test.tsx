@@ -3,8 +3,10 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
+import { useGenericApi } from "@/hooks/useGenericApi";
 import GenericCrud from "./GenericCrud";
 
 vi.mock("@heroui/react", async () => {
@@ -71,4 +73,38 @@ describe("GenericCrud", () => {
     );
     expect(screen.getByPlaceholderText(/buscar/i)).toBeInTheDocument();
   });
+
+  it("con fetchAllIds, 'todos los resultados' trae los ids de una vez; un filtro propio reinicia la selección", async () => {
+    const user = userEvent.setup();
+    const base = vi.mocked(useGenericApi).getMockImplementation()!;
+    vi.mocked(useGenericApi).mockImplementation(((...args: Parameters<typeof useGenericApi>) => ({
+      ...base(...args),
+      data: [{ Id: 1 }, { Id: 2 }],
+      paginationMeta: { page: 1, limit: 10, total: 30, totalPages: 3 },
+    })) as never);
+    const fetchAllIds = vi.fn().mockResolvedValue(["1", "2", "3"]);
+    const onAction = vi.fn();
+    const crud = (zonaId: number) => (
+      <GenericCrud
+        apiPath="/api/x" queryKey="x" columns={columns} renderCell={(i: any) => <span>Fila {i.Id}</span>}
+        FormComponent={mockForm as any} enableBulkActions showBulkSoftDelete={false}
+        getApiExtraParams={() => ({ zonaId })} fetchAllIds={fetchAllIds}
+        bulkActionsDropdown={[{ key: "a", label: "Asignar", onAction }]}
+      />
+    );
+    const queryClient = new QueryClient();
+    const envolver = (id: number) => <QueryClientProvider client={queryClient}>{crud(id)}</QueryClientProvider>;
+    const { rerender } = render(envolver(1));
+    await user.click(screen.getAllByRole("checkbox")[0]);
+    await user.click(await screen.findByRole("button", { name: "Seleccionar los 30" }));
+    await user.click(screen.getAllByRole("button", { name: /^más opciones/i })[0]);
+    await user.click(await screen.findByRole("menuitem", { name: "Asignar", hidden: true }));
+    await waitFor(() => expect(onAction).toHaveBeenCalled());
+    expect(fetchAllIds).toHaveBeenCalledTimes(1);
+    expect(onAction.mock.calls[0][0]).toMatchObject({ ids: ["1", "2", "3"], totalCount: 30 });
+
+    await act(async () => rerender(envolver(2)));
+    await waitFor(() => expect(screen.getAllByRole("checkbox").every((c) => !(c as HTMLInputElement).checked)).toBe(true));
+    vi.mocked(useGenericApi).mockImplementation(base);
+  }, 15000);
 });

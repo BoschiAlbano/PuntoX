@@ -143,6 +143,11 @@ interface GenericCrudProps<T> {
     label: string;
     onAction: (context: BulkSelectionContext<T>) => void;
   }>;
+  /**
+   * Trae en un solo pedido los ids de todos los resultados, para `bulkActionsDropdown`. Con esto
+   * se ofrece "Seleccionar los N" y no se recorren las páginas: `items` trae solo los seleccionados de la página actual.
+   */
+  fetchAllIds?: (params: { q: string }) => Promise<string[]>;
   /** Filtro "Bajo stock": cuando se provee, se muestra el botón. Si además pasa lowStockApiParam, se filtra en el backend. */
   lowStockFilterFn?: (item: T) => boolean;
   /** Si true y hay lowStockFilterFn, envía bajoStock=true al API (solo aplica a endpoints que lo soporten) */
@@ -199,6 +204,7 @@ export default function GenericCrud<T extends { Id: number | string }>({
   showEditInPreview = true,
   enableBulkActions = false,
   bulkActionsDropdown,
+  fetchAllIds,
   lowStockFilterFn,
   lowStockApiParam = false,
   getApiExtraParams,
@@ -317,6 +323,18 @@ export default function GenericCrud<T extends { Id: number | string }>({
     }
   }, [lowStockOnly]);
 
+  // Los filtros propios de cada pantalla también vuelven a la primera página
+  const extraParamsSignature = getApiExtraParams
+    ? JSON.stringify(getApiExtraParams({ lowStockOnly }))
+    : "";
+  const prevExtraParamsSignature = useRef(extraParamsSignature);
+  useEffect(() => {
+    if (prevExtraParamsSignature.current !== extraParamsSignature) {
+      prevExtraParamsSignature.current = extraParamsSignature;
+      setPage(1);
+    }
+  }, [extraParamsSignature]);
+
   // Refleja page/limit/orden/búsqueda en la URL (replace, no push, para no
   // ensuciar el historial con cada cambio). Omite cada param si está en su
   // valor por defecto, para mantener la URL limpia.
@@ -382,8 +400,8 @@ export default function GenericCrud<T extends { Id: number | string }>({
         sortColumn: String(sortDescriptor?.column ?? ""),
         sortDirection: String(sortDescriptor?.direction ?? ""),
         limit,
-      }),
-    [debouncedSearch, lowStockOnly, sortDescriptor, limit],
+      }) + extraParamsSignature,
+    [debouncedSearch, lowStockOnly, sortDescriptor, limit, extraParamsSignature],
   );
 
   // Resetear selección cuando cambian filtros
@@ -981,6 +999,28 @@ export default function GenericCrud<T extends { Id: number | string }>({
         </Button>
       </div> */}
 
+      {/* La tabla selecciona por página: acá se pasa a todos los resultados de la búsqueda */}
+      {fetchAllIds && hasSelection && paginationMeta.total > pageIds.size && (
+        <div
+          role="status"
+          className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700"
+        >
+          <span>
+            {effectiveSelectedCount === paginationMeta.total
+              ? `Están seleccionados los ${paginationMeta.total} resultados.`
+              : `${effectiveSelectedCount} de ${paginationMeta.total} resultados seleccionados.`}
+          </span>
+          {effectiveSelectedCount < paginationMeta.total && (
+            <Button size="sm" variant="light" color="primary" onPress={handleScaleToAllMatching}>
+              Seleccionar los {paginationMeta.total}
+            </Button>
+          )}
+          <Button size="sm" variant="light" onPress={clearSelection}>
+            Deseleccionar
+          </Button>
+        </div>
+      )}
+
       <GenericTable
         data={sortedItems}
         columns={columns}
@@ -1076,12 +1116,28 @@ export default function GenericCrud<T extends { Id: number | string }>({
                 ...a,
                 onClick: async () => {
                   try {
-                    const ctx = await getBulkSelectionContext();
+                    const ctx: BulkSelectionContext<T> = fetchAllIds
+                      ? {
+                          ids:
+                            selectionMode === "manual"
+                              ? [...selectedIds]
+                              : (await fetchAllIds({ q: debouncedSearch })).filter(
+                                  (id) => !excludedIds.has(id),
+                                ),
+                          items: selectedItemsOnPage,
+                          totalCount: effectiveSelectedCount,
+                          mode: selectionMode,
+                          clearSelection,
+                        }
+                      : await getBulkSelectionContext();
                     a.onAction(ctx);
                   } catch (err) {
                     addToast({
                       title: "Error",
-                      description: "No se pudo cargar la selección",
+                      description:
+                        fetchAllIds && err instanceof Error
+                          ? err.message
+                          : "No se pudo cargar la selección",
                       color: "danger",
                     });
                   }

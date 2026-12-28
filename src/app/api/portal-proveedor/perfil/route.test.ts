@@ -18,6 +18,9 @@ vi.mock("@/DB/prisma", () => {
     publicacionArticulo: { findFirst: vi.fn() },
     sucursal: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
     pedidoB2B: { count: vi.fn() },
+    perfiles: { findMany: vi.fn(), create: vi.fn() },
+    permiso: { createMany: vi.fn(), findMany: vi.fn() },
+    perfilPermiso: { createMany: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   };
@@ -434,6 +437,59 @@ describe("perfil: directorio y verificación (SPEC-PROV-011)", () => {
   it("PATCH no acepta cambiar el estado de verificación", async () => {
     const res = await PATCH(patchReq({ estadoVerificacion: "VERIFICADO" }));
     expect(res.status).toBe(400);
+    expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH moduloPreventaActivo (SPEC-CALLE-001 D1, D3)", () => {
+  const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
+
+  beforeEach(() => {
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
+      TenantId: 3n,
+      DepositoPedidosId: 5n,
+    } as never);
+    vi.mocked(prisma.perfilProveedor.update).mockResolvedValue({
+      ...filaPerfil,
+      ModuloPreventaActivo: true,
+    } as never);
+    db.perfiles.findMany.mockResolvedValue([]);
+    db.perfiles.create.mockResolvedValue({ Id: 50n, Descripcion: "x" });
+    db.permiso.findMany.mockResolvedValue([{ Id: 1n }]);
+  });
+
+  it("al prenderlo guarda y crea los dos perfiles del comercio de la sesión", async () => {
+    const res = await PATCH(patchReq({ moduloPreventaActivo: true }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).perfil.moduloPreventaActivo).toBe(true);
+    expect(prisma.perfilProveedor.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { TenantId: 3n }, data: { ModuloPreventaActivo: true } }),
+    );
+    expect(db.perfiles.create.mock.calls.map(([a]) => [a.data.TenantId, a.data.Clave])).toEqual([
+      [3n, "PREVENTISTA"],
+      [3n, "REPARTIDOR"],
+    ]);
+  });
+
+  it("al apagarlo no toca los perfiles", async () => {
+    expect((await PATCH(patchReq({ moduloPreventaActivo: false }))).status).toBe(200);
+    expect(db.perfiles.create).not.toHaveBeenCalled();
+  });
+
+  it("guardar otro dato no crea perfiles", async () => {
+    expect((await PATCH(patchReq({ descripcion: "Hola" }))).status).toBe(200);
+    expect(db.perfiles.findMany).not.toHaveBeenCalled();
+  });
+
+  it("si falla la creación de un perfil, falla todo", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.perfiles.create.mockRejectedValue(new Error("base caída"));
+    expect((await PATCH(patchReq({ moduloPreventaActivo: true }))).status).toBe(500);
+  });
+
+  it("solo el administrador", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue(ctx({ isAdministrador: false }));
+    expect((await PATCH(patchReq({ moduloPreventaActivo: true }))).status).toBe(403);
     expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
   });
 });

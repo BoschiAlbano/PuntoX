@@ -50,6 +50,12 @@ import * as vinculosProveedor from "./portal-proveedor/vinculos/route";
 import * as seguidoresProveedor from "./portal-proveedor/seguidores/route";
 import * as invitacionesProveedor from "./portal-proveedor/invitaciones/route";
 import * as publicacionesProveedor from "./portal-proveedor/publicaciones/route";
+import * as preventistasPreventa from "./portal-proveedor/preventa/preventistas/route";
+import * as zonasVenta from "./portal-proveedor/preventa/zonas/route";
+import * as carteraPreventa from "./portal-proveedor/preventa/cartera/route";
+import * as rutaPreventa from "./portal-proveedor/preventa/ruta/route";
+import * as ubicacionPreventa from "./portal-proveedor/preventa/ubicacion/route";
+import * as panelPreventa from "./portal-proveedor/preventa/panel/route";
 import * as zonasReparto from "./portal-proveedor/reparto/zonas/route";
 import * as configuracionReparto from "./portal-proveedor/reparto/configuracion/route";
 import * as vistaPreviaReparto from "./portal-proveedor/reparto/vista-previa/route";
@@ -289,6 +295,19 @@ const casos: [string, Handler, string, string][] = [
   ["DELETE comunicado", comunicadosProveedor.DELETE, "DELETE", SET_PERMISSIONS.COMUNICADOS],
   ["POST audiencia del comunicado", audienciaComunicado.POST, "POST", GET_PERMISSIONS.COMUNICADOS],
   ["POST imagen del comunicado", imagenComunicado.POST, "POST", SET_PERMISSIONS.COMUNICADOS],
+  // CALLE-001: preventa (tipoComercio PROVEEDOR)
+  ["GET preventistas", preventistasPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["PATCH acceso al depósito", preventistasPreventa.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
+  ["GET zonas de venta", zonasVenta.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["POST zona de venta", zonasVenta.POST, "POST", SET_PERMISSIONS.PREVENTA],
+  ["PATCH zona de venta", zonasVenta.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
+  ["DELETE zona de venta", zonasVenta.DELETE, "DELETE", SET_PERMISSIONS.PREVENTA],
+  ["GET cartera", carteraPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["PATCH cartera", carteraPreventa.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
+  ["GET ruta del día", rutaPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["PATCH orden de la ruta", rutaPreventa.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
+  ["POST ubicación de un cliente", ubicacionPreventa.POST, "POST", SET_PERMISSIONS.PREVENTA],
+  ["GET panel de preventa", panelPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
   // PROV-013 T07: promociones del proveedor (tipoComercio PROVEEDOR)
   ["GET promociones", promocionesProveedor.GET, "GET", GET_PERMISSIONS.COMUNICADOS],
   ["POST promoción", promocionesProveedor.POST, "POST", SET_PERMISSIONS.COMUNICADOS],

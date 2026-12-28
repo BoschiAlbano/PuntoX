@@ -39,7 +39,9 @@ describe("permisos por tipo de comercio", () => {
       d.module !== "entregas" &&
       d.module !== "reparto" &&
       d.module !== "comunicados" &&
-      d.module !== "marketplace",
+      d.module !== "marketplace" &&
+      // Módulo opcional de preventa (SPEC-CALLE-001): sus tests, en modulos.test.ts
+      !("requiere" in d),
   ) as DefinicionPermiso[];
 
   it("los 17 módulos de siempre no declaran `tipos` (sirven a los dos)", () => {

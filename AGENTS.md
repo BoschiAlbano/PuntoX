@@ -15,7 +15,7 @@ Este documento resume convenciones, arquitectura de componentes, hooks, base de 
 - **[docs/modules/README.md](docs/modules/README.md)** — Un documento por módulo de negocio.
 - **[docs/guias/README.md](docs/guias/README.md)** — Patrones transversales: CRUD y tablas, rendimiento, imágenes, SEO.
 - **docs/negocio/** — Investigación del rubro, impuestos (Ingresos Brutos) y ejemplos prácticos del Portal de Proveedores.
-- **[docs/TESTING.md](docs/TESTING.md)** — Vitest + las fases E2E 0 a 17 de Playwright.
+- **[docs/TESTING.md](docs/TESTING.md)** — Vitest + las fases E2E 0 a 18 de Playwright.
 - **[DESIGN.md](DESIGN.md)** — Sistema de diseño visual Kinetic Retail Ops (tokens, colores, tipografía).
 - **[Specs/README.md](Specs/README.md)** — Specs SDD (una carpeta por spec con `spec.md`, `plan.md` y `task.md`) y el equipo de agentes.
 
@@ -116,7 +116,7 @@ Al cambiar búsqueda, filtros o página, la selección se reinicia automáticame
 
 - Unitarios junto al código (`*.test.ts(x)`); referencia para tests de API: `src/app/api/marcas/route.test.ts` (mockear `getAuthContext` y Prisma, usar el `handleError` real).
 - Antes de dar algo por terminado: `pnpm test`, `npx tsc --noEmit` y `npx eslint src --quiet` sin errores.
-- E2E: las fases 0 a 17 de `e2e/journey/` sobre el comercio de prueba; ver [docs/TESTING.md](docs/TESTING.md).
+- E2E: las fases 0 a 18 de `e2e/journey/` sobre el comercio de prueba; ver [docs/TESTING.md](docs/TESTING.md).
 
 ---
 
