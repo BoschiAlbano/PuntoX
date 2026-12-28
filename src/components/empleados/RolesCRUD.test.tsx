@@ -2,8 +2,8 @@
  * Tests mínimos para RolesCRUD: render sin crash y muestra botón de crear rol.
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { screen, within } from "@testing-library/react";
 import { renderWithQueryClient } from "@/test/render";
 import RolesCRUD from "./RolesCRUD";
 
@@ -52,6 +52,25 @@ vi.mock("@/lib/auth/errorHandler", () => ({ handleError: vi.fn() }));
 
 describe("RolesCRUD", () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("marca los roles que creó un módulo (SPEC-CALLE-001)", async () => {
+    const rol = (Id: number, nombre: string, predefinido: boolean) => ({
+      Id, nombre, predefinido, tipo: "EMPLEADO", descripcion: null, usuarios: 0, permisos: [],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: [rol(1, "Preventista", true), rol(2, "Mostrador", false)],
+        pagination: { total: 2, page: 1, limit: 10, totalPages: 1 },
+      }),
+    })));
+    renderWithQueryClient(<RolesCRUD />);
+    expect(await screen.findAllByText("Mostrador")).not.toHaveLength(0);
+    // La copia para imprimir repite cada fila: se mira la tabla
+    expect(within(screen.getByRole("grid")).getAllByText("Predefinido")).toHaveLength(1);
+  });
 
   it("renderiza sin crash y muestra botón de crear rol", () => {
     renderWithQueryClient(<RolesCRUD />);

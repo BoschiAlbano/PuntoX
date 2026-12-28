@@ -53,6 +53,7 @@ const routeNames: Record<string, string> = {
   "/configuracion/notificaciones": "Notificaciones",
   "/configuracion/seguridad": "Seguridad",
   "/configuracion/fiscal": "Facturación",
+  "/portal-proveedor/preventa/zonas": "Zonas de venta",
 };
 
 // ─── Accent color del shell ──────────────────────────────────────────────────

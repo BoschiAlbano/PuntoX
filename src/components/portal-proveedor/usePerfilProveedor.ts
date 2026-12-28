@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { extractErrorMessage } from "@/lib/auth/errorHandler";
+import { useUserStore } from "@/store/useUserStore";
 import type {
   PerfilProveedorCompletoDto,
   PerfilProveedorDto,
@@ -25,6 +26,8 @@ export interface CambiosPerfilProveedor {
   // Directorio (SPEC-PROV-011): aparecer en el directorio y qué precios ve quien no es cliente
   mostrarEnDirectorio?: boolean;
   preciosPublicos?: "OCULTOS" | "LISTA_POR_DEFECTO";
+  // Módulo de preventa (SPEC-CALLE-001)
+  moduloPreventaActivo?: boolean;
 }
 
 export const PERFIL_PROVEEDOR_QUERY_KEY = ["portal-proveedor", "perfil"] as const;
@@ -68,12 +71,24 @@ export function usePerfilProveedor() {
       const body = (await res.json()) as { perfil: PerfilProveedorDto };
       return body.perfil;
     },
-    onSuccess: (perfil) => {
+    onSuccess: (perfil, cambios) => {
       // El PATCH devuelve el perfil ya guardado: se vuelca en la caché sin releer
       queryClient.setQueryData<PerfilProveedorCompletoDto>(
         PERFIL_PROVEEDOR_QUERY_KEY,
         (anterior) => (anterior ? { ...anterior, perfil } : anterior),
       );
+      // El menú Preventa aparece o se va en el momento, sin volver a iniciar sesión
+      if (cambios.moduloPreventaActivo !== undefined) {
+        useUserStore.setState(({ tenant }) => ({
+          tenant: tenant && {
+            ...tenant,
+            PerfilProveedor: {
+              ...tenant.PerfilProveedor,
+              ModuloPreventaActivo: perfil.moduloPreventaActivo,
+            },
+          },
+        }));
+      }
     },
   });
 

@@ -5,6 +5,7 @@ import { Button, Input, Select, SelectItem, Textarea } from "@heroui/react";
 import { ShieldCheck } from "lucide-react";
 import { TIPO_PERFIL, type TipoPerfil } from "@/lib/constants/comprobantes";
 import {
+  modulosActivos,
   modulosDePermisos,
   tipoComercioDe,
   type DefinicionPermiso,
@@ -19,6 +20,8 @@ export type RolItem = {
   descripcion: string | null;
   usuarios: number;
   permisos: string[];
+  /** Lo creó un módulo (preventa): se edita como cualquiera. */
+  predefinido?: boolean;
 };
 
 // ─── Constantes ────────────────────────────────────────────────────────────────
@@ -218,10 +221,11 @@ export default function RolForm({
 }: RolFormProps) {
   const [formData, setFormData] = useState<Partial<RolItem>>(rolPorDefecto);
   // Solo los módulos del tipo de comercio de la sesión (R5); sin tipo = tienda (R8).
-  const tipoComercio = useUserStore((s) => s.tenant?.Tipo);
+  // Los de preventa, solo con el módulo prendido (SPEC-CALLE-001 R1).
+  const tenant = useUserStore((s) => s.tenant);
   const modulos = useMemo(
-    () => modulosDePermisos(tipoComercioDe(tipoComercio)),
-    [tipoComercio],
+    () => modulosDePermisos(tipoComercioDe(tenant?.Tipo), undefined, modulosActivos(tenant)),
+    [tenant],
   );
 
   const isEdit = !!initialData;

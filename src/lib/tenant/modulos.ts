@@ -11,6 +11,7 @@ import {
   modulosDePermisos as modulosDePermisosDe,
   clavesDeTipo as clavesDeTipoDe,
   type DefinicionPermiso,
+  type ModuloOpcional,
   type TipoComercio,
 } from "@/lib/constants/permissions";
 
@@ -34,6 +35,26 @@ export const PREFIJOS_EXCLUSIVOS: readonly {
   { prefijo: "/compras/marketplace", tipo: "TIENDA" },
 ];
 
+/** Pantallas de un módulo opcional: existen solo si el comercio lo prendió (SPEC-CALLE-001 R1). */
+const PREFIJOS_MODULO: readonly { prefijo: string; modulo: ModuloOpcional }[] = [
+  { prefijo: "/portal-proveedor/preventa", modulo: "PREVENTA" },
+];
+
+/**
+ * Módulos opcionales prendidos del comercio de la sesión (`tenant` de `/api/auth/me`).
+ * Es el único lugar del frontend que lo mira.
+ */
+export function modulosActivos(tenant: unknown): ModuloOpcional[] {
+  const t = tenant as
+    | { Tipo?: unknown; PerfilProveedor?: { ModuloPreventaActivo?: unknown } | null }
+    | null
+    | undefined;
+  return tipoComercioDe(t?.Tipo) === "PROVEEDOR" &&
+    t?.PerfilProveedor?.ModuloPreventaActivo === true
+    ? ["PREVENTA"]
+    : [];
+}
+
 /** Normaliza cualquier valor al tipo de comercio; vacío o desconocido = `TIENDA` (R8). */
 export function tipoComercioDe(valor: unknown): TipoComercio {
   return valor === "PROVEEDOR" ? "PROVEEDOR" : "TIENDA";
@@ -47,25 +68,30 @@ function normalizarRuta(ruta: string): string {
 
 /**
  * ¿Esta ruta es para este tipo de comercio? Los prefijos exclusivos se comparan
- * por segmento (`/portal-proveedores-x` no cuenta como `/portal-proveedor`).
+ * por segmento (`/portal-proveedores-x` no cuenta como `/portal-proveedor`). Las de
+ * un módulo opcional piden además que esté en `activos`.
  */
-export function rutaPermitida(tipo: unknown, ruta: string): boolean {
+export function rutaPermitida(
+  tipo: unknown,
+  ruta: string,
+  activos: readonly ModuloOpcional[] = [],
+): boolean {
   const tipoNormal = tipoComercioDe(tipo);
   const limpia = normalizarRuta(ruta);
-  return PREFIJOS_EXCLUSIVOS.every(({ prefijo, tipo: tipoDelPrefijo }) => {
-    const coincide = limpia === prefijo || limpia.startsWith(`${prefijo}/`);
-    return !coincide || tipoDelPrefijo === tipoNormal;
-  });
+  const cae = (prefijo: string) => limpia === prefijo || limpia.startsWith(`${prefijo}/`);
+  return (
+    PREFIJOS_EXCLUSIVOS.every((p) => !cae(p.prefijo) || p.tipo === tipoNormal) &&
+    PREFIJOS_MODULO.every((p) => !cae(p.prefijo) || activos.includes(p.modulo))
+  );
 }
 
 /** Definiciones de permisos visibles para el tipo (los 17 módulos comunes sirven a los dos). */
 export function modulosDePermisos(
   tipo: unknown,
   definiciones?: Readonly<Record<string, DefinicionPermiso>>,
+  activos: readonly ModuloOpcional[] = [],
 ): DefinicionPermiso[] {
-  return definiciones
-    ? modulosDePermisosDe(tipoComercioDe(tipo), definiciones)
-    : modulosDePermisosDe(tipoComercioDe(tipo));
+  return modulosDePermisosDe(tipoComercioDe(tipo), definiciones, activos);
 }
 
 /** Claves `page/get/set` permitidas para el tipo. */

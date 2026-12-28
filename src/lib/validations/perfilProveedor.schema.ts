@@ -80,6 +80,10 @@ export const perfilProveedorSchema = z
     preciosPublicos: z
       .enum(["OCULTOS", "LISTA_POR_DEFECTO"], { message: "El modo de precios no es válido" })
       .optional(),
+    /** Prende o apaga el módulo de preventa (SPEC-CALLE-001 D1). */
+    moduloPreventaActivo: z
+      .boolean({ message: "Indicá si usás el módulo de preventa" })
+      .optional(),
   })
   .strict()
   .refine((datos) => Object.values(datos).some((valor) => valor !== undefined), {

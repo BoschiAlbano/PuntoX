@@ -127,7 +127,7 @@ Todas las specs están aprobadas (06/12/2026). Lo que falta en cada una es su **
 | 16 | 16 · [promociones-proveedor](promociones-proveedor/spec.md) | Promociones en el carrito, el pedido y la factura. | Pasos 7 y 15 | 🟢 [plan](promociones-proveedor/plan.md) y [tareas](promociones-proveedor/task.md); implementada y cerrada el 27/12/2026; migración aplicada en la base de prueba; [módulo](../../docs/modules/promociones.md) |
 | 17 | 17 · [precios-programados](precios-programados/spec.md) | Cambios de precio con fecha y su comunicado. | Paso 15 | 🟢 [plan](precios-programados/plan.md) y [tareas](precios-programados/task.md); implementada y cerrada el 28/12/2026; migración aplicada en la base de prueba; [módulo](../../docs/modules/cambios-precio.md) |
 | **Etapa 4 — Módulo de calle** | | | | |
-| 18 | 18 · [preventa-cartera](preventa-cartera/spec.md) | Módulo, perfiles, permisos, zonas de venta, cartera y panel. | Paso 8 | ⚪ |
+| 18 | 18 · [preventa-cartera](preventa-cartera/spec.md) | Módulo, perfiles, permisos, zonas de venta, cartera y panel. | Paso 8 | 🟢 [plan](preventa-cartera/plan.md) y [tareas](preventa-cartera/task.md); implementada y cerrada el 28/12/2026; migración aplicada en la base de prueba; [módulo](../../docs/modules/preventa.md) |
 | 19 | 19 · [calle-preventista](calle-preventista/spec.md), parte 1 | `/calle`: ruta, ficha, visitas, pedido del preventista y devolución. | Paso 18 | ⚪ |
 | 20 | 20 · [calle-reparto-caja](calle-reparto-caja/spec.md) | Repartidor en el teléfono, cobros a rendir y rendición al cajero de turno. | Pasos 11 y 19 | ⚪ |
 | 21 | 19 · [calle-preventista](calle-preventista/spec.md), parte 2 | Carga, entrega en el momento, remito de entrega y cobro al entregar (D20). | Paso 20 | ⚪ |

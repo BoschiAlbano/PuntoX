@@ -9,6 +9,7 @@ import {
 import {
   PREFIJOS_EXCLUSIVOS,
   clavesDeTipo,
+  modulosActivos,
   modulosDePermisos,
   pasosOnboarding,
   rutaPermitida,
@@ -66,7 +67,7 @@ describe("rutaPermitida", () => {
 
   it("el proveedor puede usar todo lo de la tienda más /portal-proveedor", () => {
     for (const ruta of rutasDelDashboard().filter((r) => exclusivaDe(r) !== "TIENDA")) {
-      expect(rutaPermitida("PROVEEDOR", ruta), ruta).toBe(true);
+      expect(rutaPermitida("PROVEEDOR", ruta, ["PREVENTA"]), ruta).toBe(true);
     }
     expect(rutaPermitida("PROVEEDOR", "/portal-proveedor")).toBe(true);
     expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/perfil")).toBe(true);
@@ -165,9 +166,46 @@ describe("pasosOnboarding", () => {
   });
 });
 
+/** Módulos que piden la preventa activa (SPEC-CALLE-001 D2). */
+const PREVENTA = ["preventa", "calle_preventa", "calle_reparto"];
+
+describe("preventa, módulo opcional (SPEC-CALLE-001 D1, D2, R1)", () => {
+  const proveedor = (activo: unknown) => ({
+    Tipo: "PROVEEDOR",
+    PerfilProveedor: { ModuloPreventaActivo: activo },
+  });
+
+  it("está activo solo si un proveedor lo prendió", () => {
+    expect(modulosActivos(proveedor(true))).toEqual(["PREVENTA"]);
+    expect(modulosActivos(proveedor(false))).toEqual([]);
+    expect(modulosActivos({ Tipo: "PROVEEDOR", PerfilProveedor: null })).toEqual([]);
+    expect(modulosActivos({ ...proveedor(true), Tipo: "TIENDA" })).toEqual([]);
+    expect(modulosActivos(null)).toEqual([]);
+    expect(modulosActivos(undefined)).toEqual([]);
+  });
+
+  it("sus permisos se ofrecen solo con el módulo activo, y nunca a una tienda", () => {
+    const de = (tipo: string, activos: "PREVENTA"[]) =>
+      modulosDePermisos(tipo, undefined, activos)
+        .map((m) => m.module)
+        .filter((m) => PREVENTA.includes(m));
+    expect(de("PROVEEDOR", ["PREVENTA"])).toEqual(PREVENTA);
+    expect(de("PROVEEDOR", [])).toEqual([]);
+    expect(de("TIENDA", ["PREVENTA"])).toEqual([]);
+  });
+
+  it("sus pantallas existen solo con el módulo activo", () => {
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/preventa/cartera", ["PREVENTA"])).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/preventa")).toBe(false);
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/preventa/zonas?x=1")).toBe(false);
+    expect(rutaPermitida("TIENDA", "/portal-proveedor/preventa", ["PREVENTA"])).toBe(false);
+    expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/pedidos")).toBe(true);
+  });
+});
+
 describe("módulos de permisos por tipo", () => {
   it("R8: la tienda obtiene los 17 módulos de siempre más marketplace (51 claves, sin vinculos, publicaciones, pedidos_b2b, entregas, reparto ni comunicados)", () => {
-    const soloProveedor = ["vinculos", "publicaciones", "pedidos_b2b", "entregas", "reparto", "comunicados"];
+    const soloProveedor = ["vinculos", "publicaciones", "pedidos_b2b", "entregas", "reparto", "comunicados", ...PREVENTA];
     const modulos = modulosDePermisos("TIENDA").map((m) => m.module);
     expect(modulos).toEqual([
       ...PERMISSION_MODULES.filter((m) => !soloProveedor.includes(m)),
@@ -188,7 +226,8 @@ describe("módulos de permisos por tipo", () => {
           !c.startsWith("pedidos_b2b:") &&
           !c.startsWith("entregas:") &&
           !c.startsWith("reparto:") &&
-          !c.startsWith("comunicados:"),
+          !c.startsWith("comunicados:") &&
+          !PREVENTA.includes(c.split(":")[0]),
       ),
     );
     expect(clavesDeTipo("TIENDA")).toHaveLength(51);
@@ -205,7 +244,9 @@ describe("módulos de permisos por tipo", () => {
     expect(modulos).toContain("pedidos_b2b");
     expect(modulos).not.toContain("marketplace");
     expect(clavesDeTipo("PROVEEDOR")).toEqual(
-      ALL_PERMISSIONS.filter((c) => !c.startsWith("marketplace:")),
+      ALL_PERMISSIONS.filter(
+        (c) => !c.startsWith("marketplace:") && !PREVENTA.includes(c.split(":")[0]),
+      ),
     );
     expect(clavesDeTipo("PROVEEDOR")).toHaveLength(66);
   });

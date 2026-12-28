@@ -30,7 +30,8 @@ type AccionAuditoria =
   | "DESHABILITAR_CATEGORIA_MKT"
   | "REASIGNAR_CATEGORIA_MKT"
   | "REHABILITAR_CATEGORIA_MKT"
-  | "BAJA_RUBRO";
+  | "BAJA_RUBRO"
+  | "DAR_ACCESO_DEPOSITO";
 
 type SeveridadAuditoria = "INFO" | "WARNING" | "CRITICAL";
 

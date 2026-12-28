@@ -12,6 +12,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import type { TenantUser } from "@/types/auth";
 import { RUTA_SUSCRIPCION_VENCIDA, useUserStore } from "@/store/useUserStore";
 import { clearAllClientState, getStoredSesionId } from "@/lib/auth/clearClientState";
+import { vaAlMismoOrigen } from "@/lib/auth/mismoOrigen";
 import { usePathname } from "next/navigation";
 
 type AuthStatus = "loading" | "authenticated" | "unauthenticated";
@@ -92,8 +93,8 @@ export const SessionProviderComponent = ({
       const publicPaths = ["/signin", "/signup", "/new-tenant", "/api/auth"];
       const isPublicPath = publicPaths.some((path) => url.includes(path));
 
-      // Si es una ruta pública, no interceptar
-      if (isPublicPath) {
+      // Si es una ruta pública o un pedido a otro sitio, no interceptar
+      if (isPublicPath || !vaAlMismoOrigen(url, window.location.href)) {
         return originalFetch(...args);
       }
 

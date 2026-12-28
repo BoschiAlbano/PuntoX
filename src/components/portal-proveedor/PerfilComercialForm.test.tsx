@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useUserStore } from "@/store/useUserStore";
 import { PerfilComercialForm } from "./PerfilComercialForm";
 
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
@@ -242,6 +243,22 @@ describe("PerfilComercialForm", () => {
     expect(
       await screen.findByText("Esta función es solo para proveedores"),
     ).toBeInTheDocument();
+  });
+
+  it("prender la preventa se guarda y el menú lo sabe sin reiniciar la sesión (SPEC-CALLE-001 D1)", async () => {
+    useUserStore.setState({ tenant: { Tipo: "PROVEEDOR" } as never });
+    const fetchMock = montar();
+    const interruptor = await screen.findByRole("switch", { name: "Usar el módulo de preventa" });
+    expect(interruptor).not.toBeChecked();
+    fireEvent.click(interruptor);
+    fireEvent.click(botonGuardar());
+    await waitFor(() =>
+      expect(useUserStore.getState().tenant?.PerfilProveedor?.ModuloPreventaActivo).toBe(true),
+    );
+    expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ moduloPreventaActivo: true });
+    // Apagarlo avisa que se oculta y que no se borra nada
+    fireEvent.click(interruptor);
+    expect(screen.getByText(/se conservan/)).toBeInTheDocument();
   });
 
   describe("sección Pedidos (SPEC-PROV-005)", () => {

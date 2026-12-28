@@ -149,3 +149,63 @@ export async function resumenVentas(params: {
     n(devuelto._sum.Costo),
   );
 }
+
+/** Lo vendido a un cliente: mismo criterio que `resumenVentas()`. */
+export interface VentasDeCliente {
+  clienteId: number;
+  /** Ventas + ND − NC − devoluciones. */
+  vendido: number;
+  /** Cantidad de ventas (sin notas). */
+  ventas: number;
+  /** Fecha de su última venta en el período; `null` si solo tuvo notas. */
+  ultimaVenta: Date | null;
+}
+
+/**
+ * Ventas netas por cliente, en una sola consulta (SPEC-CALLE-001 PD10). Las notas y devoluciones
+ * no guardan el cliente: se llega por el comprobante que corrigen (y, si una Nota de Crédito
+ * corrige una Nota de Débito, por el de esta). `desde` inclusive, `hasta` exclusivo.
+ */
+export async function ventasPorCliente(params: {
+  tenantId: bigint;
+  desde?: Date;
+  hasta?: Date;
+}): Promise<VentasDeCliente[]> {
+  const desde = params.desde ?? new Date(0);
+  const hasta = params.hasta ?? new Date("9999-01-01T00:00:00Z");
+  const filas = await prisma.$queryRaw<
+    { ClienteId: bigint; Vendido: unknown; Ventas: number; UltimaVenta: Date | null }[]
+  >`
+    SELECT x."ClienteId",
+           SUM(CASE WHEN x."TipoComprobante" = ANY(${[...TIPOS_CREDITO_VENTA]}::int[])
+                    THEN -x."Total" ELSE x."Total" END) AS "Vendido",
+           (COUNT(*) FILTER (WHERE x."TipoComprobante" = ANY(${TIPOS_VENTA}::int[])))::int AS "Ventas",
+           MAX(x."Fecha") FILTER (WHERE x."TipoComprobante" = ANY(${TIPOS_VENTA}::int[])) AS "UltimaVenta"
+    FROM (
+      SELECT c."TipoComprobante", c."Total", c."Fecha",
+             COALESCE(f."ClienteId", p."ClienteId", r."ClienteId") AS "ClienteId"
+      FROM "Comprobante" c
+      LEFT JOIN "Comprobante_NotaCredito" nc ON nc."Id" = c."Id"
+      LEFT JOIN "Comprobante_Devolucion" dv ON dv."Id" = c."Id"
+      LEFT JOIN "Comprobante_NotaDebito" nd
+        ON nd."Id" = COALESCE(nc."ComprobanteId", dv."ComprobanteId", c."Id")
+      LEFT JOIN "Comprobante_Factura" f
+        ON f."Id" = COALESCE(nd."ComprobanteId", nc."ComprobanteId", dv."ComprobanteId", c."Id")
+      LEFT JOIN "Comprobante_Presupuesto" p
+        ON p."Id" = COALESCE(nd."ComprobanteId", nc."ComprobanteId", dv."ComprobanteId", c."Id")
+      LEFT JOIN "Comprobante_Remito" r
+        ON r."Id" = COALESCE(nd."ComprobanteId", nc."ComprobanteId", dv."ComprobanteId", c."Id")
+      WHERE c."TenantId" = ${params.tenantId}
+        AND c."EstaEliminado" = false
+        AND c."TipoComprobante" = ANY(${TIPOS_VENTA_NETA}::int[])
+        AND c."Fecha" >= ${desde} AND c."Fecha" < ${hasta}
+    ) x
+    WHERE x."ClienteId" IS NOT NULL
+    GROUP BY x."ClienteId"`;
+  return filas.map((f) => ({
+    clienteId: Number(f.ClienteId),
+    vendido: centavos(n(f.Vendido)),
+    ventas: f.Ventas,
+    ultimaVenta: f.UltimaVenta,
+  }));
+}

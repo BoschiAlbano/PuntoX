@@ -14,6 +14,7 @@ import {
 } from "@/lib/constants/comprobantes";
 import { moduloDeClave } from "@/lib/constants/permissions";
 import { tipoComercioDe } from "@/lib/tenant/modulos";
+import { moduloPreventaActivo } from "@/lib/preventa/modulo";
 
 // Conjunto de todas las claves válidas del sistema de permisos
 const CLAVES_VALIDAS = new Set<string>(ALL_PERMISSIONS);
@@ -61,6 +62,35 @@ function rechazarClavesDeOtroTipo(
   );
 }
 
+/** ¿La clave es de un módulo opcional (preventa)? */
+const esDeModuloOpcional = (clave: string) => !!moduloDeClave(clave)?.requiere;
+
+/**
+ * Permisos de un módulo opcional apagado (SPEC-CALLE-001 R1): no se ven en pantalla, así que un
+ * rol no puede sumarlos (400) pero conserva los que ya tenía. Con el módulo prendido, o si no hay
+ * ninguno de por medio, devuelve lo pedido sin consultar nada.
+ */
+async function resolverClavesOpcionales(
+  tenantId: number,
+  pedidas: string[],
+  actuales: string[] = [],
+): Promise<{ claves: string[]; error?: NextResponse }> {
+  if (![...pedidas, ...actuales].some(esDeModuloOpcional)) return { claves: pedidas };
+  if (await moduloPreventaActivo(tenantId)) return { claves: pedidas };
+
+  const nueva = pedidas.find((c) => esDeModuloOpcional(c) && !actuales.includes(c));
+  if (nueva) {
+    return {
+      claves: pedidas,
+      error: NextResponse.json(
+        { error: `El permiso ${nueva} necesita el módulo de preventa activo` },
+        { status: 400 },
+      ),
+    };
+  }
+  return { claves: [...new Set([...pedidas, ...actuales.filter(esDeModuloOpcional)])] };
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await getAuthContext({
@@ -98,6 +128,7 @@ export async function GET(req: NextRequest) {
           Id: true,
           Descripcion: true,
           Tipo: true,
+          Clave: true,
           PerfilUsuario: { select: { Usuario_Id: true } },
           PerfilPermiso: {
             select: {
@@ -118,6 +149,8 @@ export async function GET(req: NextRequest) {
       nombre: rol.Descripcion,
       tipo: mapRolTipo(rol.Tipo as string | undefined),
       descripcion: null as string | null,
+      // Creado por PuntoX al prender un módulo (SPEC-CALLE-001 D3)
+      predefinido: !!rol.Clave,
       usuarios: rol.PerfilUsuario.length,
       permisos: rol.PerfilPermiso.filter(
         (pp) => !pp.Permiso?.EstaEliminado,
@@ -192,6 +225,12 @@ export async function POST(req: NextRequest) {
       tipoComercio,
     );
     if (ajenas) return ajenas;
+
+    const opcionales = await resolverClavesOpcionales(
+      tenantId,
+      permisosSolicitados.map((p) => p.trim()),
+    );
+    if (opcionales.error) return opcionales.error;
 
     const existing = await prisma.perfiles.findFirst({
       where: {
@@ -444,7 +483,7 @@ export async function PATCH(req: NextRequest) {
       ]),
     );
 
-    const permisosUnicos = Array.from(
+    const permisosPedidos = Array.from(
       new Set(
         permisosSolicitados.map((p) => p.trim()).filter((p) => p.length > 0),
       ),
@@ -452,10 +491,20 @@ export async function PATCH(req: NextRequest) {
 
     // R5: antes de escribir nada, ninguna clave puede ser de otro tipo de comercio.
     const ajenas = rechazarClavesDeOtroTipo(
-      permisosUnicos,
+      permisosPedidos,
       tipoComercio,
     );
     if (ajenas) return ajenas;
+
+    const opcionales = await resolverClavesOpcionales(
+      tenantId,
+      permisosPedidos,
+      rolExistente.PerfilPermiso.filter((pp) => !pp.Permiso?.EstaEliminado).map(
+        (pp) => pp.Permiso?.Clave ?? "",
+      ),
+    );
+    if (opcionales.error) return opcionales.error;
+    const permisosUnicos = opcionales.claves;
 
     const updated = await prisma.$transaction(async (tx) => {
       // Lock exclusivo de autorización del rol: espera a las escrituras de caja en

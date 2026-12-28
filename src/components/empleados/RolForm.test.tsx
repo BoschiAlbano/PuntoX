@@ -159,7 +159,8 @@ describe("RolForm — módulos por tipo de comercio (R5)", () => {
           d.module !== "pedidos_b2b" &&
           d.module !== "entregas" &&
           d.module !== "reparto" &&
-          d.module !== "comunicados",
+          d.module !== "comunicados" &&
+          !("requiere" in d),
       )
       .map((d) => d.label);
     expect(modulosMostrados()).toEqual(esperados);

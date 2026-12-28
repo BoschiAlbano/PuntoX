@@ -6,7 +6,7 @@
  * zona libera sus localidades; reactivarla la deja sin localidades ("Cargá sus localidades").
  */
 import { useState } from "react";
-import { Chip, addToast } from "@heroui/react";
+import { addToast } from "@heroui/react";
 import GenericCrud from "@/components/shared/GenericCrud";
 import ConfirmModal from "@/components/shared/ConfirmModal";
 import StatusBadge from "@/components/shared/StatusBadge";
@@ -17,6 +17,7 @@ import {
   type Zona,
   type ZonaRow,
 } from "./tipos";
+import { ChipsDias } from "./ChipsDias";
 import ZonaForm from "./ZonaForm";
 import { URL_ZONAS, ZONAS_QUERY_KEY, useCambiarEstadoZona, usePermisoReparto } from "./useReparto";
 
@@ -32,19 +33,6 @@ const aFilas = (data: unknown): ZonaRow[] =>
   Array.isArray(data)
     ? data.map((z: Zona) => ({ ...z, Id: z.id, EstaEliminado: z.estaEliminado }))
     : [];
-
-/** Los días de reparto como chips: "Lun", "Mar"… */
-function ChipsDias({ dias }: { dias: number[] }) {
-  return (
-    <div className="flex flex-wrap gap-1">
-      {DIAS_SEMANA.filter((d) => dias.includes(d.valor)).map((d) => (
-        <Chip key={d.valor} size="sm" variant="flat" color="primary" title={d.largo}>
-          {d.corto}
-        </Chip>
-      ))}
-    </div>
-  );
-}
 
 export function ZonasCRUD() {
   const { puedeEscribir } = usePermisoReparto();

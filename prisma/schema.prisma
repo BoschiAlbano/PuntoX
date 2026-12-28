@@ -54,6 +54,8 @@ model PerfilProveedor {
   MostrarEnDirectorio        Boolean            @default(false)
   /// Qué precios ve quien no es cliente
   PreciosPublicos            PreciosPublicos    @default(OCULTOS)
+  /// Módulo opcional de preventa (SPEC-CALLE-001 D1)
+  ModuloPreventaActivo       Boolean            @default(false)
   Tenant                     Tenant             @relation(fields: [TenantId], references: [Id])
   DepositoPedidos            Sucursal           @relation(fields: [DepositoPedidosId], references: [Id])
 
@@ -547,6 +549,9 @@ model Tenant {
   CambiosPrecio             CambioPrecio[]
   ComunicadosRecibidos      ComunicadoDestinatario[]
   AvisosReposicion          AvisoReposicion[]
+  /// Preventa (SPEC-CALLE-001)
+  ZonasVenta                ZonaVenta[]
+  CarterasClientes          CarteraCliente[]
 
   @@index([PlanId])
 }
@@ -1630,11 +1635,14 @@ model Perfiles {
   /// Tenant dueÃ±o de este perfil
   TenantId         BigInt
   Tipo             PerfilTipo         @default(EMPLEADO)
+  /// Perfil predefinido del sistema: PREVENTISTA o REPARTIDOR (SPEC-CALLE-001 D3)
+  Clave            String?            @db.VarChar(30)
   FormularioPerfil FormularioPerfil[]
   PerfilPermiso    PerfilPermiso[]
   PerfilUsuario    PerfilUsuario[]
   Tenant           Tenant             @relation(fields: [TenantId], references: [Id])
 
+  @@unique([TenantId, Clave])
   @@index([TenantId])
 }
 
@@ -1725,6 +1733,8 @@ model Persona_Cliente {
   Vinculo                     VinculoComercial?
   InvitacionesVinculo         InvitacionVinculo[]
   PedidosB2B                  PedidoB2B[]
+  /// Preventista, zona y días de visita (SPEC-CALLE-001)
+  Cartera                     CarteraCliente?
 
   @@index([CondicionIvaId])
   @@index([Id])
@@ -1917,6 +1927,9 @@ model Usuario {
   TransferenciasEnviadas               TransferenciaStock[]         @relation("TransferenciaEnvio")
   TransferenciasRecibidas              TransferenciaStock[]         @relation("TransferenciaRecepcion")
   TransferenciasAnuladas               TransferenciaStock[]         @relation("TransferenciaAnulacion")
+  /// Como preventista (SPEC-CALLE-001)
+  ZonasVenta                           ZonaVenta[]
+  Cartera                              CarteraCliente[]
 
   @@index([TenantId])
   @@index([EmpleadoId])
@@ -2811,6 +2824,7 @@ model ZonaReparto {
   Localidades   ZonaRepartoLocalidad[]
   Pedidos       PedidoB2B[]
   Repartos      Reparto[]
+  ZonasVenta    ZonaVenta[]
 
   @@index([TenantId])
 }
@@ -3095,4 +3109,56 @@ model DetalleTransferenciaStock {
   @@unique([TransferenciaId, ArticuloId])
   @@index([TenantId, ArticuloId])
   @@index([ArticuloId])
+}
+
+/// Por dónde pasa el preventista (SPEC-CALLE-001 D5). El nombre es único entre las activas:
+/// se controla al guardar.
+model ZonaVenta {
+  Id                   BigInt           @id @default(autoincrement())
+  TenantId             BigInt
+  Nombre               String           @db.VarChar(80)
+  /// Preventista sugerido para los clientes de la zona
+  PreventistaUsuarioId BigInt?
+  /// 1 = lunes … 7 = domingo
+  DiasVisita           Int[]
+  /// Zona de reparto de la que se muestran los días de entrega
+  ZonaRepartoId        BigInt?
+  EstaEliminado        Boolean          @default(false)
+  Tenant               Tenant           @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  Preventista          Usuario?         @relation(fields: [PreventistaUsuarioId], references: [Id], onDelete: SetNull)
+  ZonaReparto          ZonaReparto?     @relation(fields: [ZonaRepartoId], references: [Id], onDelete: SetNull)
+  Clientes             CarteraCliente[]
+
+  @@index([TenantId])
+  @@index([PreventistaUsuarioId])
+  @@index([ZonaRepartoId])
+}
+
+/// Quién visita a cada cliente, qué días y dónde queda (SPEC-CALLE-001 D6). 1:1 con el cliente.
+model CarteraCliente {
+  PersonaClienteId     BigInt          @id
+  TenantId             BigInt
+  PreventistaUsuarioId BigInt?
+  ZonaVentaId          BigInt?
+  /// 1 = lunes … 7 = domingo
+  DiasVisita           Int[]
+  /// Cada 1, 2 o 4 semanas
+  FrecuenciaSemanas    Int             @default(1)
+  /// Desde qué semana se cuenta la frecuencia
+  FechaReferencia      DateTime        @db.Date
+  OrdenRuta            Int?
+  Latitud              Decimal?        @db.Decimal(9, 6)
+  Longitud             Decimal?        @db.Decimal(9, 6)
+  HorarioAtencion      String?         @db.VarChar(150)
+  Observaciones        String?         @db.VarChar(500)
+  FechaActualizacion   DateTime        @updatedAt
+  Tenant               Tenant          @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  PersonaCliente       Persona_Cliente @relation(fields: [PersonaClienteId], references: [Id], onDelete: Cascade)
+  Preventista          Usuario?        @relation(fields: [PreventistaUsuarioId], references: [Id], onDelete: SetNull)
+  ZonaVenta            ZonaVenta?      @relation(fields: [ZonaVentaId], references: [Id], onDelete: Restrict)
+
+  @@index([TenantId, PreventistaUsuarioId])
+  @@index([TenantId, ZonaVentaId])
+  @@index([PreventistaUsuarioId])
+  @@index([ZonaVentaId])
 }

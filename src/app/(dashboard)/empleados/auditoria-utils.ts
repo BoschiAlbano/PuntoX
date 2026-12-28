@@ -90,6 +90,8 @@ export function formatearAccion(auditoria: AuditoriaRegistro): string {
       return empleado ? `Invitación enviada a: ${empleado.nombre}` : "Invitación enviada";
     case "CREAR_ROL":
       return "Se creó un nuevo rol";
+    case "DAR_ACCESO_DEPOSITO":
+      return "Se dio acceso al depósito de pedidos";
     case "EDITAR_ROL":
       return "Rol editado";
     case "ELIMINAR_ROL":

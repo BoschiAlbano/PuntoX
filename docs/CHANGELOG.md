@@ -6,6 +6,20 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 28/12/2026 — Preventa: zonas, cartera y ruta (SPEC-CALLE-001)
+
+Spec [SPEC-CALLE-001](../Specs/portal-proveedores/preventa-cartera/spec.md); [módulo](modules/preventa.md).
+- **Módulo opcional del proveedor:** se prende y se apaga en Perfil comercial. Al prenderlo aparecen el menú Preventa y los roles Preventista y Repartidor; al apagarlo no se borra nada.
+- **Zonas de venta:** con días de visita y preventista. Al cambiarlas, pregunta si pasar el cambio a sus clientes.
+- **Cartera:** preventista, días, frecuencia y ubicación de cada cliente, con asignación a muchos a la vez.
+- **Ruta del día:** los clientes que tocan, en orden y en el mapa.
+- **Panel:** clientes, visitas de hoy, vendido, deuda vencida y sin compras en 30 días, por preventista.
+- **Mapa:** MapLibre con OpenFreeMap, sin costo. La ubicación se carga con un link de Google Maps, buscando la dirección o moviendo el punto.
+- **Listados:** donde está disponible, vuelve la opción de seleccionar todos los resultados de la búsqueda.
+- **Corrección:** el número de sucursal ya no se agrega a los pedidos del navegador a otros sitios.
+- **Base de prueba:** migración `20261228210000_preventa_cartera` aplicada el 28/12/2026.
+- **Pruebas:** unitarios, 12688 pasaron, 239 salteados y 0 fallaron (673 archivos, con `--maxWorkers=4`); E2E, 314 en verde y 1 salteado (5.10) (ver [TESTING](TESTING.md)). Sin medir con 2.000 clientes.
+
 ## 28/12/2026 — Cambios de precio programados (SPEC-PREC-001)
 
 Spec [SPEC-PREC-001](../Specs/portal-proveedores/precios-programados/spec.md); [módulo](modules/cambios-precio.md).

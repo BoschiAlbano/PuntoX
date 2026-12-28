@@ -23,6 +23,8 @@ export async function GET() {
         Tenant: {
           include: {
             Plan: true,
+            // Módulos opcionales del proveedor (SPEC-CALLE-001 D1)
+            PerfilProveedor: { select: { ModuloPreventaActivo: true } },
             _count: {
               select: {
                 // Igual que el límite del servidor (lib/planes/features.ts)

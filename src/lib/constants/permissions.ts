@@ -12,6 +12,9 @@
 export type TipoComercio = "TIENDA" | "PROVEEDOR";
 
 /** Forma mínima de una definición de módulo. `tipos` ausente = sirve a los dos tipos. */
+/** Módulos opcionales que el comercio prende o apaga (SPEC-CALLE-001 D1). */
+export type ModuloOpcional = "PREVENTA";
+
 export interface DefinicionPermiso {
   module: string;
   label: string;
@@ -19,6 +22,8 @@ export interface DefinicionPermiso {
   get: string;
   set?: string;
   tipos?: readonly TipoComercio[];
+  /** Solo se ofrece con ese módulo opcional prendido. */
+  requiere?: ModuloOpcional;
 }
 
 export const PERMISSION_DEFINITIONS = {
@@ -236,6 +241,39 @@ export const PERMISSION_DEFINITIONS = {
     tipos: ["PROVEEDOR"],
   },
   /**
+   * Preventa (SPEC-CALLE-001, D2): zonas de venta, cartera, ruta y panel, para la
+   * administración del proveedor. Los tres módulos de calle piden la preventa activa.
+   */
+  PREVENTA: {
+    module: "preventa",
+    label: "Preventa",
+    page: "preventa:page",
+    get: "preventa:get",
+    set: "preventa:set",
+    tipos: ["PROVEEDOR"],
+    requiere: "PREVENTA",
+  },
+  /** Lo que hace el preventista en la calle (SPEC-CALLE-001 D2; lo usa la spec 19). */
+  CALLE_PREVENTA: {
+    module: "calle_preventa",
+    label: "Calle: preventista",
+    page: "calle_preventa:page",
+    get: "calle_preventa:get",
+    set: "calle_preventa:set",
+    tipos: ["PROVEEDOR"],
+    requiere: "PREVENTA",
+  },
+  /** Lo que hace el repartidor en la calle (SPEC-CALLE-001 D2; lo usa la spec 20). */
+  CALLE_REPARTO: {
+    module: "calle_reparto",
+    label: "Calle: repartidor",
+    page: "calle_reparto:page",
+    get: "calle_reparto:get",
+    set: "calle_reparto:set",
+    tipos: ["PROVEEDOR"],
+    requiere: "PREVENTA",
+  },
+  /**
    * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
    * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.
    */
@@ -354,13 +392,17 @@ export const ALL_PERMISSIONS = PERMISSION_MODULES.flatMap((module) =>
 /**
  * Definiciones visibles para un tipo de comercio, en el orden de siempre.
  * Un módulo sin `tipos` sirve a los dos. `definiciones` se inyecta solo en tests.
+ * Los que piden un módulo opcional salen solo si está en `activos`.
  */
 export function modulosDePermisos(
   tipo: TipoComercio,
   definiciones: Readonly<Record<string, DefinicionPermiso>> = PERMISSION_DEFINITIONS,
+  activos: readonly ModuloOpcional[] = [],
 ): DefinicionPermiso[] {
   return Object.values(definiciones).filter(
-    (definicion) => !definicion.tipos || definicion.tipos.includes(tipo),
+    (definicion) =>
+      (!definicion.tipos || definicion.tipos.includes(tipo)) &&
+      (!definicion.requiere || activos.includes(definicion.requiere)),
   );
 }
 

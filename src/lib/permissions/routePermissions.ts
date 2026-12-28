@@ -42,6 +42,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/portal-proveedor/comunicados": "comunicados:page",
   // Promociones del proveedor (PROV-013 T10): mismo permiso que Comunicados
   "/portal-proveedor/promociones": "comunicados:page",
+  // Preventa (SPEC-CALLE-001): además pide el módulo prendido, ver `modulos.ts`
+  "/portal-proveedor/preventa": "preventa:page",
   "/analiticas": "analiticas:page",
   "/configuracion": "configuracion:page",
   "/empleados": "empleados:page",
@@ -69,6 +71,7 @@ export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "entregas:page": "Entregas",
   "reparto:page": "Reparto",
   "comunicados:page": "Comunicados",
+  "preventa:page": "Preventa",
   "analiticas:page": "Analíticas",
   "configuracion:page": "Configuración",
   "empleados:page": "Empleados",

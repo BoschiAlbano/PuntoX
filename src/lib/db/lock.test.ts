@@ -301,6 +301,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
     // como primer lock de su transacción, y no toma ningún otro advisory.
     // SPEC-PROV-012: los cambios de comunicados de un proveedor toman `comunicados:<tenant>` como primer
     // lock de su transacción, y no toman ningún otro advisory.
+    // SPEC-CALLE-001: guardar una zona de venta toma `zona-venta:<tenant>`, y guardar el orden de una
+    // ruta, `ruta-preventa:<tenant>:<preventista>`; cada transacción toma solo el suyo.
     expect(llamadores).toEqual([
       "app/api/admin/tenants/[id]/usuarios/route.ts",
       "app/api/empleados/route.ts",
@@ -313,6 +315,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
       "lib/catalogos/descripcionRepetida.ts",
       "lib/comunicados/envio.ts",
       "lib/marketplace/categoriasLocks.ts",
+      "lib/preventa/cartera.ts",
+      "lib/preventa/zonas.ts",
       "lib/services/contadores.ts",
       "lib/stock/transferencias.ts",
     ]);

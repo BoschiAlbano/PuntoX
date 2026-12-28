@@ -46,6 +46,7 @@ vi.mock("@/lib/constants/permissions", async (importOriginal) => {
 vi.mock("@/DB/prisma", () => ({
   default: {
     tenant: { findUnique: vi.fn() },
+    perfilProveedor: { findUnique: vi.fn() },
     perfiles: {
       findMany: vi.fn(),
       count: vi.fn(), // GET paginado
@@ -889,5 +890,106 @@ describe("POST/PATCH /api/roles - permisos por tipo de comercio", () => {
     const res = await editar(["caja:page", "caja_supervision:get", "comprobantes:set"]);
     expect(res.status).toBe(200);
     expect(tx.permiso.upsert).toHaveBeenCalledTimes(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SPEC-CALLE-001 R1 y C6: permisos de la preventa según esté prendida o no.
+// ---------------------------------------------------------------------------
+describe("roles - permisos del módulo de preventa", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 2,
+      usuarioId: 5,
+      isSuperAdmin: false,
+      isAdministrador: true,
+      permissions: [],
+      tipoComercio: "PROVEEDOR",
+    } as any);
+  });
+
+  const modulo = (activo: boolean) =>
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
+      ModuloPreventaActivo: activo,
+    } as any);
+
+  /** Edita un rol que tiene `actuales` y devuelve la respuesta y las claves que se guardaron. */
+  async function editar(actuales: string[], pedidos: string[]) {
+    const guardadas: string[] = [];
+    vi.mocked(prisma.perfiles.findFirst).mockResolvedValueOnce({
+      Id: 7n,
+      Descripcion: "Preventista",
+      Tipo: "EMPLEADO",
+      PerfilPermiso: actuales.map((Clave) => ({ Permiso: { Clave, EstaEliminado: false } })),
+    } as any);
+    vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) =>
+      fn({
+        $executeRaw: vi.fn(),
+        perfiles: {
+          update: vi.fn(),
+          findFirst: vi.fn(async () => ({
+            Id: 7n, Descripcion: "Preventista", Tipo: "EMPLEADO", PerfilUsuario: [], PerfilPermiso: [],
+          })),
+        },
+        perfilPermiso: { deleteMany: vi.fn(), createMany: vi.fn() },
+        permiso: {
+          upsert: vi.fn(async ({ where }: any) => {
+            guardadas.push(where.Clave);
+            return { Id: 1n, Clave: where.Clave };
+          }),
+        },
+      }),
+    );
+    const res = await PATCH(
+      new NextRequest("http://localhost:3000/api/roles", {
+        method: "PATCH",
+        body: JSON.stringify({ Id: 7, nombre: "Preventista", tipo: "EMPLEADO", permisos: pedidos }),
+      }),
+    );
+    return { res, guardadas };
+  }
+
+  it("prendido: se guarda lo pedido", async () => {
+    modulo(true);
+    const { res, guardadas } = await editar(["calle_preventa:get"], ["calle_preventa:set"]);
+    expect(res.status).toBe(200);
+    expect(guardadas).toEqual(["calle_preventa:set"]);
+  });
+
+  it("apagado: el rol conserva los suyos aunque no lleguen", async () => {
+    modulo(false);
+    const { res, guardadas } = await editar(["calle_preventa:get", "ventas:get"], ["caja:get"]);
+    expect(res.status).toBe(200);
+    expect(guardadas).toEqual(["caja:get", "calle_preventa:get"]);
+  });
+
+  it("apagado: no se pueden sumar, ni al editar ni al crear", async () => {
+    modulo(false);
+    const { res, guardadas } = await editar([], ["preventa:get"]);
+    expect(res.status).toBe(400);
+    expect(guardadas).toEqual([]);
+
+    const alta = await POST(
+      new NextRequest("http://localhost:3000/api/roles", {
+        method: "POST",
+        body: JSON.stringify({ nombre: "Calle", tipo: "EMPLEADO", permisos: ["preventa:get"] }),
+      }),
+    );
+    expect(alta.status).toBe(400);
+  });
+
+  it("sin permisos de preventa de por medio, no consulta el módulo", async () => {
+    await editar(["ventas:get"], ["caja:get"]);
+    expect(prisma.perfilProveedor.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("una tienda no puede guardarlos", async () => {
+    vi.mocked(getAuthContext).mockResolvedValue({
+      tenantId: 2, usuarioId: 5, isAdministrador: true, isSuperAdmin: false, tipoComercio: "TIENDA",
+    } as any);
+    const { res } = await editar([], ["preventa:get"]);
+    expect(res.status).toBe(400);
+    expect(prisma.perfilProveedor.findUnique).not.toHaveBeenCalled();
   });
 });
