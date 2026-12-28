@@ -3,7 +3,8 @@
  *
  * - `GET ?proveedorId=&tipo=&sinLeer=&page=&limit=`: listado, con `sinLeer` y `filtros.proveedores`.
  * - `GET ?soloContador=true`: solo `{ sinLeer }`, para el menú.
- * - `GET ?Id=`: el detalle con sus artículos. No escribe.
+ * - `GET ?Id=&page=&limit=`: el detalle con sus artículos. No escribe. Si avisa un cambio de precio
+ *   (SPEC-PREC-001 D10), `cambioPrecio` trae la fecha, el estado y la tabla paginada con `page` y `limit`.
  * - `PATCH { comunicadoId, accion: "LEER" | "CLIC" }`: con `marketplace:get`, alcanza con poder verlas.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -33,7 +34,9 @@ export async function GET(req: NextRequest) {
 
     if (soloContador) return NextResponse.json({ sinLeer: await contarSinLeer(prisma, tenantId) });
     if (Id !== undefined) {
-      return NextResponse.json(await detalleNovedad(prisma, { tiendaTenantId: tenantId, comunicadoId: Id }));
+      return NextResponse.json(
+        await detalleNovedad(prisma, { tiendaTenantId: tenantId, comunicadoId: Id, page, limit }),
+      );
     }
 
     const { data, total, ...resto } = await listarNovedades(prisma, {

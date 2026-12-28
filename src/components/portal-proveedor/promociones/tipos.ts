@@ -4,7 +4,7 @@
  */
 import type { OpcionAudiencia } from "@/components/portal-proveedor/comunicados/SelectorAudiencia";
 import { plural, textoDia } from "@/components/portal-proveedor/comunicados/tipos";
-import type { ResultadoAviso } from "@/lib/promociones/aviso";
+import type { ResultadoAviso } from "@/lib/comunicados/aviso";
 import type { PromocionDelProveedor, PromocionEnDetalle, Superposicion } from "@/lib/promociones/promociones";
 import type { AUDIENCIAS_PROMOCION } from "@/lib/validations/promociones.schema";
 

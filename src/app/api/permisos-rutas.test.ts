@@ -92,6 +92,9 @@ import * as recepcionTienda from "./marketplace/pedidos/[id]/recepcion/route";
 import * as pagoTienda from "./marketplace/pedidos/[id]/pago/route";
 import * as notaCreditoTienda from "./marketplace/pedidos/[id]/nota-credito/route";
 import * as asociacionesTienda from "./marketplace/asociaciones/route";
+import * as actualizarPrecios from "./precios/actualizar-masivo/route";
+import * as vistaPreviaPrecios from "./precios/actualizar-masivo/vista-previa/route";
+import * as cambiosPrecio from "./precios/cambios/route";
 import * as transferencias from "./sucursales/transferencias/route";
 import * as transferencia from "./sucursales/transferencias/[id]/route";
 import * as imprimirTransferencia from "./sucursales/transferencias/[id]/imprimir/route";
@@ -206,6 +209,11 @@ const casos: [string, Handler, string, string][] = [
     SET_PERMISSIONS.COMPROBANTES,
   ],
   ["POST completar onboarding", onboarding.POST, "POST", SET_PERMISSIONS.CONFIGURACION],
+  // PREC-001 T04: del núcleo, sin filtro por tipo de comercio
+  ["PATCH actualizar precios", actualizarPrecios.PATCH, "PATCH", SET_PERMISSIONS.PRODUCTOS],
+  ["POST vista previa de precios", vistaPreviaPrecios.POST, "POST", GET_PERMISSIONS.PRODUCTOS],
+  ["GET cambios de precio", cambiosPrecio.GET, "GET", GET_PERMISSIONS.PRODUCTOS],
+  ["PATCH cambio de precio", cambiosPrecio.PATCH, "PATCH", SET_PERMISSIONS.PRODUCTOS],
   ["GET base común de artículos", articulosBase.GET, "GET", SET_PERMISSIONS.PRODUCTOS],
   ["PUT nombre del comercio", tenant.PUT, "PUT", SET_PERMISSIONS.CONFIGURACION],
   // CAJA-001 T04: el cambio de permisos y la baja de un rol toman el lock auth-rol

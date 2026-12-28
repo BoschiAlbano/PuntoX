@@ -33,6 +33,7 @@ const routeNames: Record<string, string> = {
   "/productos/rubros": "Rubros",
   "/productos/unidades": "Unidades",
   "/productos/listas-precios": "Listas de Precios",
+  "/productos/cambios-precio": "Cambios de precio",
   "/compras": "Compras",
   "/compras/marketplace/proveedores": "Proveedores",
   "/compras/marketplace/productos": "Todos los productos",

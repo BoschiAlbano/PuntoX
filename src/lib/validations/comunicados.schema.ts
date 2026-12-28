@@ -71,6 +71,16 @@ const refsCorrectas = (audiencia: (typeof AUDIENCIAS_MANUALES)[number], refs: st
   (AUDIENCIAS_CON_REFS as readonly string[]).includes(audiencia) === refs.length > 0;
 const MENSAJE_REFS = "Elegí las localidades, zonas o listas solo cuando la audiencia las necesita";
 
+/** Audiencia del aviso de un cambio de precios programado (SPEC-PREC-001 D10). */
+export const audienciaElegidaSchema = z
+  .strictObject({ audiencia: audienciaManual, audienciaRefIds: refsAudiencia })
+  .refine((d) => refsCorrectas(d.audiencia, d.audienciaRefIds), {
+    message: MENSAJE_REFS,
+    path: ["audienciaRefIds"],
+  });
+
+export type AudienciaElegida = z.infer<typeof audienciaElegidaSchema>;
+
 const camposBorrador = {
   tipo: tipoManual,
   titulo: z

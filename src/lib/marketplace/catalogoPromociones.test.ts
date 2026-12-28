@@ -154,6 +154,7 @@ function crearDb(
     rubro: { findMany: vi.fn(async () => []) },
     promocionProveedor: { findMany: vi.fn(async () => o.promos ?? []) },
     promocionCantidad: { findMany: vi.fn(async () => o.cantidades ?? []) },
+    cambioPrecioDetalle: { findMany: vi.fn(async () => []) },
   };
   return db;
 }

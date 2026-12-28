@@ -4,12 +4,14 @@
  * Un renglón del carrito (SPEC-PROV-005, D3, D4, D23): la cantidad se edita al instante y
  * el precio, el subtotal y el error vienen del servidor en cada validación. Con promoción
  * (SPEC-PROV-013, D4, D7) muestra el precio de lista tachado, el nombre, hasta cuándo vale y el
- * máximo por pedido; si se pasa el máximo, los dos precios con sus cantidades.
+ * máximo por pedido; si se pasa el máximo, los dos precios con sus cantidades. Si su precio de lista
+ * tiene un cambio programado, lo avisa (SPEC-PREC-001, D11).
  */
 import { Button } from "@heroui/react";
 import { Package, Trash2 } from "lucide-react";
 import type { RenglonCarritoValidadoDto } from "@/hooks/useMarketplace";
 import { formatearPesos } from "@/lib/pedidos/numero";
+import { AvisoCambioPrecio } from "../CambioPrecio";
 import { textoHasta } from "../PrecioPromocion";
 import { nombreUnidadVenta } from "../TarjetaCatalogo";
 import { PrecioConLista } from "../pedidos/PrecioConLista";
@@ -35,6 +37,8 @@ export function FilaCarrito({ articuloId, cantidad, validado, onCantidad, onQuit
     ? null
     : textoPromocion(tramos[0]?.promocion, tramos[0]?.porcentaje);
   const promocion = validado?.promocion ?? null;
+  // También con la promoción por cantidad, que no trae nombre
+  const conPromocion = promocion !== null || dosPrecios || textoTramoUnico !== null;
 
   return (
     <li
@@ -92,6 +96,9 @@ export function FilaCarrito({ articuloId, cantidad, validado, onCantidad, onQuit
               {textoHasta(promocion.hasta)}
               {promocion.topePorPedido !== null && ` · Máximo ${promocion.topePorPedido} por pedido`}
             </p>
+          )}
+          {validado?.cambioPrecio && (
+            <AvisoCambioPrecio cambio={validado.cambioPrecio} conPromocion={conPromocion} />
           )}
           {validado && (validado.cantidadMinima > 1 || validado.multiploVenta > 1) && (
             <p className="text-xs text-slate-400">

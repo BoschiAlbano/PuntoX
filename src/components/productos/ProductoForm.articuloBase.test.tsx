@@ -110,6 +110,9 @@ const elegirPorNombre = async (texto = "oreo", nombre = /Oreo 118 g/) => {
 };
 const escrituras = () => llamadas.filter((l) => l.metodo !== "GET");
 
+// Dibuja el formulario entero: con la computadora cargada pasa los 5 s por defecto
+vi.setConfig({ testTimeout: 20_000 });
+
 describe("copiar de la base común", () => {
   it("elegir uno completa todo menos costo, precio y stock, y lleva el foco a Costo", async () => {
     fotos[CODIGO] = Promise.resolve({ found: true, imageBase64: "Rk9UTw==" });

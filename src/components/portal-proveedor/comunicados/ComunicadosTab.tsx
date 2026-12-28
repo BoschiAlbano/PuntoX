@@ -240,7 +240,7 @@ export function ComunicadosTab() {
           switch (columna) {
             case "titulo":
               return (
-                <div className="flex min-w-[140px] flex-col">
+                <div className="flex min-w-[140px] flex-col whitespace-normal">
                   <span className="break-words font-semibold text-slate-800">{c.titulo}</span>
                   <span className="text-[11px] text-slate-400">
                     {TEXTO_TIPO[c.tipo]}

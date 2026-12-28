@@ -14,6 +14,7 @@ import { precioPorUnidad, precioSinIva } from "@/lib/marketplace/importes";
 import { pluralUnidad } from "@/lib/marketplace/stock";
 import { textoCantidad } from "@/lib/stock/cantidad";
 import { BotonAvisame } from "./BotonAvisame";
+import { AvisoCambioPrecio } from "./CambioPrecio";
 import { ControlCantidad, cantidadValida } from "./carrito/ControlCantidad";
 import { cantidadAjustada } from "./pedidos/repetirPedido";
 import { MarcaPromo, PrecioTachado, RotuloPrecioPromo, textoHasta, textoPromoCantidad } from "./PrecioPromocion";
@@ -32,7 +33,7 @@ export type ItemTarjetaCatalogo = Pick<
   | "precioSinIva"
   | "stock"
 > &
-  Partial<Pick<ItemCatalogoDto, "publicacionId" | "alicuotaIva" | "promocion" | "promoCantidad">> & {
+  Partial<Pick<ItemCatalogoDto, "publicacionId" | "alicuotaIva" | "promocion" | "promoCantidad" | "cambioPrecio">> & {
     proveedor?: ItemCatalogoDto["proveedor"] | null;
   };
 
@@ -165,6 +166,7 @@ export function TarjetaCatalogo({ item, mostrarProveedor = true, onAgregar, enCa
               {textoPromoCantidad(p)}
             </p>
           ))}
+          {item.cambioPrecio && <AvisoCambioPrecio cambio={item.cambioPrecio} conPromocion={!!promocion} />}
         </div>
 
         {(item.cantidadMinima > 1 || item.multiploVenta > 1) && (

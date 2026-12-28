@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { armarCatalogoGeneral } from "./catalogo";
+import { armarCatalogoGeneral, articulosDeCambioPrecio } from "./catalogo";
 import { contarSinLeer, detalleNovedad, listarNovedades, registrarAccionNovedad } from "./novedades";
 
 vi.mock("@/DB/prisma", () => ({ default: {} }));
-vi.mock("./catalogo", () => ({ armarCatalogoGeneral: vi.fn() }));
+vi.mock("./catalogo", () => ({ armarCatalogoGeneral: vi.fn(), articulosDeCambioPrecio: vi.fn() }));
 vi.mock("@/lib/supabase/serviceClient", () => ({
   getSupabaseServiceClient: () => ({
     storage: {
@@ -160,7 +160,7 @@ it("contarSinLeer cuenta en la base solo lo de la tienda", async () => {
 });
 
 describe("detalleNovedad", () => {
-  const ver = () => detalleNovedad(comoDb(), { tiendaTenantId: TIENDA, comunicadoId: 5 });
+  const ver = () => detalleNovedad(comoDb(), { tiendaTenantId: TIENDA, comunicadoId: 5, page: 2, limit: 10 });
 
   it("trae los artículos del catálogo, cuenta los ocultos y no escribe", async () => {
     const r = await ver();
@@ -170,7 +170,7 @@ describe("detalleNovedad", () => {
       limit: 20,
     });
     expect(r).toMatchObject({ id: 5, articulos: [{ publicacionId: 1 }], articulosOcultos: 1, verTodos: false });
-    expect(Object.keys(r).sort()).toEqual([...CLAVES_ITEM, "articulos", "articulosOcultos", "esCliente", "verTodos"].sort());
+    expect(Object.keys(r).sort()).toEqual([...CLAVES_ITEM, "articulos", "articulosOcultos", "cambioPrecio", "esCliente", "verTodos"].sort());
     expect(db.comunicadoDestinatario.updateMany).not.toHaveBeenCalled();
     expect(db.notificacion.updateMany).not.toHaveBeenCalled();
   });
@@ -199,6 +199,62 @@ describe("detalleNovedad", () => {
   ])("verTodos con %s y automático %s: %s", async (Tipo, Automatico, esperado) => {
     db.comunicadoDestinatario.findFirst.mockResolvedValue(fila({ Tipo, Automatico }));
     expect((await ver()).verTodos).toBe(esperado);
+  });
+
+  describe("cambio de precio (SPEC-PREC-001 D10, Q9, C2, C5)", () => {
+    const CambioPrecio = {
+      Id: 30n,
+      TenantId: 7n,
+      VigenteDesde: new Date("2027-01-04T00:00:00Z"),
+      Estado: "PROGRAMADO",
+      // Lo que nunca tiene que salir
+      Regla: { valor: 8 },
+      Descripcion: "interna",
+      UsuarioId: 77n,
+    };
+    const con = (cambio: unknown, Tipo = "CAMBIO_PRECIO") =>
+      db.comunicadoDestinatario.findFirst.mockResolvedValue(fila({ Tipo, CambioPrecio: cambio }));
+    const ARTICULO = { publicacionId: 1, precioAnterior: 100, precioNuevo: 108, sube: true };
+
+    it("suma la fecha, el estado y la tabla paginada, con campos cerrados", async () => {
+      con(CambioPrecio);
+      vi.mocked(articulosDeCambioPrecio).mockResolvedValue({ data: [ARTICULO], total: 11 } as never);
+      expect((await ver()).cambioPrecio).toEqual({
+        fecha: "2027-01-04",
+        estado: "PROGRAMADO",
+        articulos: {
+          data: [ARTICULO],
+          pagination: { page: 2, limit: 10, total: 11, totalPages: 2, hasNextPage: false, hasPreviousPage: true },
+        },
+      });
+      expect(articulosDeCambioPrecio).toHaveBeenCalledWith(db, {
+        tiendaTenantId: TIENDA, proveedorId: 7, cambioId: 30n, page: 2, limit: 10,
+      });
+      const { select } = db.comunicadoDestinatario.findFirst.mock.calls[0][0].select.Comunicado;
+      expect(Object.keys(select.CambioPrecio.select).sort()).toEqual(["Estado", "Id", "TenantId", "VigenteDesde"]);
+    });
+
+    it.each(["APLICADO", "CANCELADO"])("dice si está %s", async (Estado) => {
+      con({ ...CambioPrecio, Estado });
+      vi.mocked(articulosDeCambioPrecio).mockResolvedValue({ data: [], total: 0 });
+      expect((await ver()).cambioPrecio?.estado).toBe(Estado);
+    });
+
+    it("quien no es cliente la ve sin tabla", async () => {
+      con(CambioPrecio);
+      vi.mocked(articulosDeCambioPrecio).mockResolvedValue(null);
+      expect((await ver()).cambioPrecio).toEqual({ fecha: "2027-01-04", estado: "PROGRAMADO", articulos: null });
+    });
+
+    it.each([
+      ["manual, sin cambio asociado", null, "CAMBIO_PRECIO"],
+      ["de otro comercio", { ...CambioPrecio, TenantId: 8n }, "CAMBIO_PRECIO"],
+      ["de otro tipo", CambioPrecio, "AVISO"],
+    ])("un comunicado %s sigue como siempre", async (_caso, cambio, tipo) => {
+      con(cambio, tipo);
+      expect((await ver()).cambioPrecio).toBeNull();
+      expect(articulosDeCambioPrecio).not.toHaveBeenCalled();
+    });
   });
 
   it("404 si no la recibió o fue retirada", async () => {

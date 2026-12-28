@@ -1,12 +1,30 @@
 import { useState, useCallback, useMemo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  plural,
+  textoDia,
+  type AudienciaManual,
+} from "@/components/portal-proveedor/comunicados/tipos";
+import { useRefrescarComunicados } from "@/components/portal-proveedor/comunicados/useComunicados";
+import type {
+  CambioAplicadoAhora,
+  CambioProgramado,
+  VistaPreviaCambio,
+} from "@/lib/precios/cambios";
 import {
   TipoAjustePrecio,
   TipoRedondeo,
   TipoObjetivo,
-  ActualizarPreciosMasivoInput,
 } from "@/lib/validations/actualizar-precios.schema";
-import { aplicarRedondeo } from "@/lib/precios/redondeo";
+import {
+  calcularCambio,
+  type RenglonCambioPrecio,
+} from "@/lib/precios/cambioPrecio";
 import { Producto } from "@/lib/validations/producto.schema";
 import { dynamicDataQueryOptions } from "@/lib/react-query/queryDefaults";
 import { addToast } from "@heroui/react";
@@ -27,40 +45,6 @@ export interface ReglaActualizacion {
   redondeoTipo: TipoRedondeo;
 }
 
-// ─── Helpers puros (sin dependencias de hooks) ────────────────────────────
-
-/**
- * Aplica el ajuste a una base (PrecioFinal o PrecioCosto según objetivo).
- * El valor siempre es positivo; el tipo determina dirección e interpretación.
- */
-function aplicarAjustePuro(
-  tipo: TipoAjustePrecio,
-  valor: number,
-  base: number,
-): number | null {
-  switch (tipo) {
-    case "incremento_porcentaje":
-      return base * (1 + valor / 100);
-    case "decremento_porcentaje":
-      return base * (1 - valor / 100);
-    case "incremento_fijo":
-      return base + valor;
-    case "decremento_fijo":
-      return base - valor;
-    default:
-      return null;
-  }
-}
-
-function redondearPrecioPuro(
-  precio: number,
-  redondear: boolean,
-  redondeoTipo: TipoRedondeo,
-): number {
-  if (!redondear) return Math.round(precio * 100) / 100;
-  return aplicarRedondeo(precio, redondeoTipo);
-}
-
 export interface PreviewResumen {
   articulos: number;
   precios: number;
@@ -71,6 +55,101 @@ export interface ProductoPreview extends Producto {
   PrecioCostoOriginal: number;
   EsSimulacion: boolean;
   PreciosListaOriginal: Producto["PreciosLista"];
+}
+
+/** Lo que se elige al confirmar. Sin fecha, se aplica en el momento (SPEC-PREC-001 D1). */
+export interface OpcionesCambio {
+  /** "AAAA-MM-DD" */
+  vigenteDesde?: string;
+  descripcion?: string;
+  /** "Avisar a mis clientes": solo al programar. */
+  aviso?: { audiencia: AudienciaManual; audienciaRefIds: number[] };
+}
+
+type PedidoCambio = ReglaActualizacion & OpcionesCambio & { articuloIds: number[] };
+type RespuestaCambio =
+  | Omit<CambioAplicadoAhora, "motivo">
+  | Omit<CambioProgramado, "motivo">;
+
+const URL_ACTUALIZAR = "/api/precios/actualizar-masivo";
+
+/** Error de la API, con el motivo de cada artículo si lo informa. */
+export class ErrorCambioPrecio extends Error {
+  constructor(
+    mensaje: string,
+    readonly detalles: string[] = [],
+  ) {
+    super(mensaje);
+  }
+}
+
+/**
+ * Los errores llegan como `{ error: { message } }` o `{ error: "texto", detalles }`.
+ * `sinRespuesta`: qué decir si se cortó la conexión o no contestó la API.
+ */
+async function enviar<T>(url: string, init: RequestInit, sinRespuesta: string): Promise<T> {
+  let res: Response;
+  let cuerpo: any;
+  try {
+    res = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      ...init,
+    });
+    cuerpo = await res.json();
+  } catch {
+    throw new ErrorCambioPrecio(sinRespuesta);
+  }
+  if (res.ok) return cuerpo;
+  const error = cuerpo?.error;
+  const mensaje =
+    error?.details?.issues?.[0]?.message ??
+    error?.message ??
+    (typeof error === "string" ? error : null);
+  throw new ErrorCambioPrecio(
+    mensaje || "Ocurrió un error inesperado.",
+    Array.isArray(cuerpo?.detalles) ? cuerpo.detalles : [],
+  );
+}
+
+/** Lo que el navegador no sabe: omitidos, cambios ya programados y alcance del aviso (PD7). */
+export function useVistaPreviaCambio(pedido: PedidoCambio) {
+  return useQuery<VistaPreviaCambio, ErrorCambioPrecio>({
+    queryKey: ["vista-previa-cambio-precio", pedido],
+    enabled: pedido.articuloIds.length > 0,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
+      enviar(
+        `${URL_ACTUALIZAR}/vista-previa`,
+        { method: "POST", body: JSON.stringify(pedido), signal },
+        "No pudimos conectarnos.",
+      ),
+  });
+}
+
+function textoResultado(r: RespuestaCambio): { title: string; description: string } {
+  if ("vigenteDesde" in r) {
+    const alcanzados = r.aviso?.estado === "ENVIADO" ? r.aviso.alcanzados : undefined;
+    return {
+      title: "Cambio programado",
+      description:
+        `El ${textoDia(r.vigenteDesde)} se actualizan los precios de ${plural(r.articulos, "artículo", "artículos")}.` +
+        (alcanzados !== undefined
+          ? ` El aviso le llegó a ${plural(alcanzados, "tienda", "tiendas")}.`
+          : "") +
+        " Lo ves en Cambios de precio.",
+    };
+  }
+  return {
+    title: "Actualización exitosa",
+    description:
+      r.cambioId === null
+        ? "Los artículos ya tenían esos precios: no cambió ninguno."
+        : `Se actualizaron ${plural(r.articulosActualizados, "artículo", "artículos")} y ${plural(r.preciosActualizados, "precio", "precios")}. Lo ves en Cambios de precio.`,
+  };
 }
 
 function sonReglasIguales(
@@ -94,6 +173,7 @@ function sonReglasIguales(
  */
 export function useActualizarPrecios() {
   const queryClient = useQueryClient();
+  const refrescarComunicados = useRefrescarComunicados();
 
   // ─── Estado de Filtros ──────────────────────────────────────────────────
   const [filtros, setFiltros] = useState<FiltrosPrecios>({
@@ -162,24 +242,26 @@ export function useActualizarPrecios() {
 
   // ─── Mutation: Aplicar cambios ──────────────────────────────────────────
   const mutation = useMutation({
-    mutationFn: async (input: ActualizarPreciosMasivoInput) => {
-      const res = await fetch("/api/precios/actualizar-masivo", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw err;
-      }
-      return res.json();
-    },
+    mutationFn: (pedido: PedidoCambio) =>
+      enviar<RespuestaCambio>(
+        URL_ACTUALIZAR,
+        { method: "PATCH", body: JSON.stringify(pedido) },
+        // Repetir a ciegas podría aplicar el ajuste dos veces
+        "No pudimos confirmar si el cambio se guardó. Revisalo en Cambios de precio antes de probar de nuevo.",
+      ),
     onSuccess: (data) => {
-      addToast({
-        title: "Actualización exitosa",
-        description: `Se actualizaron ${data.articulosActualizados} artículos y ${data.preciosActualizados} precios.`,
-        color: "success",
-      });
+      addToast({ ...textoResultado(data), color: "success" });
+      const aviso = "aviso" in data ? data.aviso : null;
+      if (aviso?.problema) {
+        addToast({
+          title: "Revisá el aviso a tus clientes",
+          description: aviso.problema,
+          color: "warning",
+          timeout: 12_000,
+        });
+      }
+      if (aviso) refrescarComunicados();
+      void queryClient.invalidateQueries({ queryKey: ["cambios-precio"] });
       // Invalidar caches
       queryClient.removeQueries({ queryKey: ["articulos-con-precios"] });
       queryClient.removeQueries({ queryKey: ["productos-generic"] });
@@ -187,13 +269,6 @@ export function useActualizarPrecios() {
       // Limpiar selección
       setSeleccionados(new Set());
       setPreviewModo(false);
-    },
-    onError: (error: any) => {
-      addToast({
-        title: "Error al actualizar",
-        description: error.error?.message || "Ocurrió un error inesperado.",
-        color: "danger",
-      });
     },
   });
 
@@ -209,94 +284,51 @@ export function useActualizarPrecios() {
 
     if (!previewModo || !previewRegla) return base;
 
-    return articulosBase.map((articulo) => {
-      // ── Objetivo: COSTO ─────────────────────────────────────────────────
-      if (previewRegla.objetivo === "costo") {
-        const nuevoCostoRaw = aplicarAjustePuro(
-          previewRegla.tipo,
-          previewRegla.valor,
-          articulo.PrecioCosto, // base = PrecioCosto
-        );
+    // Mismo cálculo que el servidor
+    const { renglones } = calcularCambio({
+      articulos: articulosBase.map((a) => ({
+        id: a.Id,
+        costo: a.PrecioCosto,
+        listas: a.PreciosLista.map((pl) => ({
+          listaPrecioId: pl.ListaPrecioId,
+          porcentaje: pl.PorcentajeGanancia,
+          precio: pl.PrecioFinal,
+        })),
+      })),
+      regla: previewRegla,
+    });
 
-        if (nuevoCostoRaw === null || nuevoCostoRaw <= 0) {
-          return {
-            ...articulo,
-            PrecioCostoOriginal: articulo.PrecioCosto,
-            EsSimulacion: false,
-            PreciosListaOriginal: articulo.PreciosLista,
-          };
-        }
+    // Artículo → lista (null = costo) → renglón
+    const porArticulo = new Map<
+      number,
+      Map<number | null, RenglonCambioPrecio<number>>
+    >();
+    for (const renglon of renglones) {
+      const listas = porArticulo.get(renglon.articuloId) ?? new Map();
+      listas.set(renglon.listaPrecioId, renglon);
+      porArticulo.set(renglon.articuloId, listas);
+    }
 
-        const nuevoCosto = redondearPrecioPuro(
-          nuevoCostoRaw,
-          previewRegla.redondear,
-          previewRegla.redondeoTipo,
-        );
-
-        return {
-          ...articulo,
-          PrecioCosto: nuevoCosto,
-          PrecioCostoOriginal: articulo.PrecioCosto,
-          EsSimulacion: true,
-          PreciosListaOriginal: articulo.PreciosLista,
-          PreciosLista: articulo.PreciosLista.map((pl) => ({
-            ...pl,
-            PrecioFinal: redondearPrecioPuro(
-              nuevoCosto * (1 + pl.PorcentajeGanancia / 100),
-              previewRegla.redondear,
-              previewRegla.redondeoTipo,
-            ),
-          })),
-        };
-      }
-
-      // ── Objetivo: LISTAS ─────────────────────────────────────────────────
-      // Igual que el servidor: sin costo no se puede recalcular el precio
-      // desde el % de ganancia, así que el artículo se omite en la preview.
-      if (!(articulo.PrecioCosto > 0)) {
-        return {
-          ...articulo,
-          PrecioCostoOriginal: articulo.PrecioCosto,
-          EsSimulacion: false,
-          PreciosListaOriginal: articulo.PreciosLista,
-        };
-      }
+    return base.map((articulo) => {
+      const cambios = porArticulo.get(articulo.Id);
+      const costo = cambios?.get(null);
+      // En listas, un artículo con costo cuenta como simulado aunque ninguna
+      // de sus listas cambie; sin costo, se omite.
+      const simulado =
+        previewRegla.objetivo === "costo" ? !!costo : articulo.PrecioCosto > 0;
+      if (!simulado) return articulo;
 
       return {
         ...articulo,
-        PrecioCostoOriginal: articulo.PrecioCosto,
         EsSimulacion: true,
-        PreciosListaOriginal: articulo.PreciosLista,
+        PrecioCosto: costo?.precioNuevo ?? articulo.PrecioCosto,
         PreciosLista: articulo.PreciosLista.map((pl) => {
-          // Si es lista específica y no es la seleccionada, no cambiar
-          if (
-            previewRegla.objetivo === "lista_especifica" &&
-            pl.ListaPrecioId !== previewRegla.listaPrecioId
-          ) {
-            return pl;
-          }
-
-          // Ajustar PorcentajeGanancia y recalcular PrecioFinal desde el costo
-          const nuevoPorcRaw = aplicarAjustePuro(
-            previewRegla.tipo,
-            previewRegla.valor,
-            pl.PorcentajeGanancia,
-          );
-          if (nuevoPorcRaw === null || nuevoPorcRaw < 0) return pl;
-
-          const nuevoPorcentaje = Math.round(nuevoPorcRaw * 100) / 100;
-          const nuevoPrecioRaw =
-            articulo.PrecioCosto * (1 + nuevoPorcentaje / 100);
-          const nuevoPrecio = redondearPrecioPuro(
-            nuevoPrecioRaw,
-            previewRegla.redondear,
-            previewRegla.redondeoTipo,
-          );
-
+          const cambio = cambios?.get(pl.ListaPrecioId);
+          if (!cambio) return pl;
           return {
             ...pl,
-            PorcentajeGanancia: nuevoPorcentaje,
-            PrecioFinal: nuevoPrecio,
+            PorcentajeGanancia: cambio.porcentajeNuevo ?? pl.PorcentajeGanancia,
+            PrecioFinal: cambio.precioNuevo,
           };
         }),
       };
@@ -377,7 +409,8 @@ export function useActualizarPrecios() {
     setPreviewRegla(null);
   }, []);
 
-  const aplicarASeleccionados = async () => {
+  /** Lanza `ErrorCambioPrecio` si falla: lo muestra el modal, que sigue abierto. */
+  const aplicarASeleccionados = async (opciones: OpcionesCambio = {}) => {
     if (seleccionados.size === 0) {
       addToast({
         title: "Atención",
@@ -406,14 +439,10 @@ export function useActualizarPrecios() {
     }
 
     await mutation.mutateAsync({
-      articuloIds: Array.from(seleccionados).map((id) => Number(id)),
-      objetivo: regla.objetivo,
-      listaPrecioId: regla.listaPrecioId ?? undefined,
-      tipo: regla.tipo,
-      valor: regla.valor,
-      redondear: regla.redondear,
-      redondeoTipo: regla.redondeoTipo,
-    } as ActualizarPreciosMasivoInput);
+      ...regla,
+      ...opciones,
+      articuloIds: Array.from(seleccionados).map(Number),
+    });
   };
 
   const toggleFiltro = (key: keyof FiltrosPrecios, value: any) => {

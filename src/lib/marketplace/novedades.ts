@@ -4,11 +4,19 @@
  * Solo se ve lo que tiene un `ComunicadoDestinatario` de la tienda de la sesión y sigue `ENVIADO`.
  * Los artículos salen siempre de `catalogo.ts`: precio, stock y visibilidad son los del momento.
  */
-import type { Prisma, PrismaClient, TipoComunicado } from "../../../prisma/generated/prisma";
+import type { EstadoCambioPrecio, Prisma, PrismaClient, TipoComunicado } from "../../../prisma/generated/prisma";
 import { ENTIDAD_COMUNICADO } from "@/lib/comunicados/envio";
 import { urlImagenComunicado } from "@/lib/comunicados/imagen";
 import { createError } from "@/lib/errors/types";
-import { armarCatalogoGeneral, type DbGeneral, type ItemCatalogoGeneral } from "@/lib/marketplace/catalogo";
+import {
+  armarCatalogoGeneral,
+  articulosDeCambioPrecio,
+  type ArticuloCambioPrecio,
+  type DbGeneral,
+  type ItemCatalogoGeneral,
+} from "@/lib/marketplace/catalogo";
+import { createPaginationResponse, type PaginationResult } from "@/lib/pagination";
+import { fechaDbAString } from "@/lib/utils/rangoFechas";
 import type { AccionNovedad } from "@/lib/validations/novedades.schema";
 
 type Id = bigint | number;
@@ -27,6 +35,15 @@ export interface Novedad {
   cantidadArticulos: number;
 }
 
+/** El cambio de precio que avisa una novedad (SPEC-PREC-001 D10, PD11). */
+export interface CambioPrecioNovedad {
+  /** Desde qué día rige: "AAAA-MM-DD". */
+  fecha: string;
+  estado: EstadoCambioPrecio;
+  /** Los que ve la tienda y cambian en su lista, paginados. `null` si no es cliente (C5). */
+  articulos: PaginationResult<ArticuloCambioPrecio> | null;
+}
+
 export interface DetalleNovedad extends Novedad {
   articulos: ItemCatalogoGeneral[];
   /** Enlazados que esta tienda no puede ver ahora. */
@@ -35,6 +52,8 @@ export interface DetalleNovedad extends Novedad {
   esCliente: boolean;
   /** Aviso automático de productos nuevos: puede haber más que los enlazados. */
   verTodos: boolean;
+  /** `null` si la novedad no salió de un cambio de precio cargado en el sistema. */
+  cambioPrecio: CambioPrecioNovedad | null;
 }
 
 export const MENSAJE_NOVEDAD_NO_ENCONTRADA = "No encontramos esta novedad";
@@ -66,6 +85,17 @@ const SELECT_NOVEDAD = {
       FechaEnvio: true,
       Automatico: true,
       Tenant: { select: SELECT_PROVEEDOR },
+    },
+  },
+} satisfies Prisma.ComunicadoDestinatarioSelect;
+
+/** El detalle suma el cambio de precio: ni regla, ni descripción interna, ni usuario (C2). */
+const SELECT_DETALLE = {
+  ...SELECT_NOVEDAD,
+  Comunicado: {
+    select: {
+      ...SELECT_NOVEDAD.Comunicado.select,
+      CambioPrecio: { select: { Id: true, TenantId: true, VigenteDesde: true, Estado: true } },
     },
   },
 } satisfies Prisma.ComunicadoDestinatarioSelect;
@@ -175,21 +205,22 @@ export async function listarNovedades(
   };
 }
 
-/** Una novedad con sus artículos. No la marca leída. 404 si no la recibió o fue retirada. */
+/** Una novedad con sus artículos; `page` y `limit` son de la tabla del cambio de precio. No la marca leída. 404 si no la recibió o fue retirada. */
 export async function detalleNovedad(
   db: DbNovedades & DbGeneral,
-  params: { tiendaTenantId: Id; comunicadoId: Id },
+  params: { tiendaTenantId: Id; comunicadoId: Id; page: number; limit: number },
 ): Promise<DetalleNovedad> {
-  const { tiendaTenantId, comunicadoId } = params;
+  const { tiendaTenantId, comunicadoId, page, limit } = params;
   const fila = await db.comunicadoDestinatario.findFirst({
     where: { ...whereRecibidos(tiendaTenantId), ComunicadoId: BigInt(comunicadoId) },
-    select: SELECT_NOVEDAD,
+    select: SELECT_DETALLE,
   });
   if (!fila) throw createError.notFound(MENSAJE_NOVEDAD_NO_ENCONTRADA);
 
   const novedad = comoNovedad(fila);
-  const { ArticuloIds, Tipo, Automatico } = fila.Comunicado;
-  const [vinculos, articulos] = await Promise.all([
+  const { ArticuloIds, Tipo, Automatico, CambioPrecio, Tenant } = fila.Comunicado;
+  const cambio = Tipo === "CAMBIO_PRECIO" && CambioPrecio?.TenantId === Tenant.Id ? CambioPrecio : null;
+  const [vinculos, articulos, tabla] = await Promise.all([
     db.vinculoComercial.count({
       where: {
         ProveedorTenantId: BigInt(novedad.proveedor.id),
@@ -205,6 +236,15 @@ export async function detalleNovedad(
           filtros: { proveedorId: novedad.proveedor.id, articuloIds: ArticuloIds },
           limit: MAX_ARTICULOS,
         }).then((r) => r.data),
+    cambio
+      ? articulosDeCambioPrecio(db, {
+          tiendaTenantId,
+          proveedorId: novedad.proveedor.id,
+          cambioId: cambio.Id,
+          page,
+          limit,
+        })
+      : null,
   ]);
 
   return {
@@ -213,6 +253,13 @@ export async function detalleNovedad(
     esCliente: vinculos > 0,
     articulosOcultos: Math.max(0, ArticuloIds.length - articulos.length),
     verTodos: Automatico && Tipo === "NUEVO_PRODUCTO",
+    cambioPrecio: cambio
+      ? {
+          fecha: fechaDbAString(cambio.VigenteDesde),
+          estado: cambio.Estado,
+          articulos: tabla && createPaginationResponse(tabla.data, tabla.total, { page, limit }),
+        }
+      : null,
   };
 }
 

@@ -140,6 +140,15 @@ describe("Sidebar", () => {
       await screen.findByRole("link", { name: /^productos$/i }),
     ).toHaveAttribute("href", "/productos");
   });
+
+  it("'Cambios de precio' va después de 'Actualizar Precios' (SPEC-PREC-001)", async () => {
+    render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^artículos$/i }));
+    await screen.findByRole("link", { name: /cambios de precio/i });
+    const rutas = screen.getAllByRole("link").map((l) => l.getAttribute("href"));
+    expect(rutas[rutas.indexOf("/productos/actualizar-precios") + 1]).toBe("/productos/cambios-precio");
+  });
+
   describe("supervisión de caja (CAJA-001 T14)", () => {
     const abrirVentas = () =>
       fireEvent.click(screen.getByRole("button", { name: /^ventas$/i }));

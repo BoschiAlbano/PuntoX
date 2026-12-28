@@ -157,6 +157,14 @@ const STATIC_PAGES: SearchItem[] = [
     href: "/productos/actualizar-precios",
   },
   {
+    id: "p-cambios-precio",
+    type: "page",
+    title: "Cambios de precio",
+    subtitle: "Cambios programados e historial",
+    icon: TrendingUp,
+    href: "/productos/cambios-precio",
+  },
+  {
     id: "p-compras",
     type: "page",
     title: "Compras",

@@ -141,6 +141,7 @@ function crearDb(o: Opciones = {}) {
     rubro: { findMany: vi.fn() },
     promocionProveedor: { findMany: vi.fn().mockResolvedValue([]) },
     promocionCantidad: { findMany: vi.fn().mockResolvedValue([]) },
+    cambioPrecioDetalle: { findMany: vi.fn().mockResolvedValue([]) },
   };
 }
 

@@ -351,6 +351,16 @@ export interface PromocionItemDto {
   maximoPorPedido: number | null;
 }
 
+/** Próximo cambio del precio de lista de la tienda (SPEC-PREC-001, D11). */
+export interface CambioPrecioDto {
+  /** Desde qué día rige: "AAAA-MM-DD". */
+  fecha: string;
+  /** Precio de lista nuevo de la unidad de venta, con IVA. */
+  precio: number;
+  /** `false` = baja. */
+  sube: boolean;
+}
+
 /** Un artículo publicado por un proveedor, como lo ve la tienda (`ItemCatalogo` de la API). */
 export interface ItemCatalogoDto {
   publicacionId: number;
@@ -376,6 +386,8 @@ export interface ItemCatalogoDto {
   promocion: PromocionItemDto | null;
   /** Promociones por cantidad, de menor a mayor. */
   promoCantidad: { cantidad: number; porcentaje: number }[];
+  /** SPEC-PREC-001: `null` si su precio de lista no tiene un cambio programado. */
+  cambioPrecio: CambioPrecioDto | null;
   stock: { tipo: TipoStockCatalogo; cantidad?: number; texto: string };
 }
 
@@ -565,6 +577,8 @@ export interface RenglonCarritoValidadoDto {
   promocion?: { nombre: string; hasta: string; topePorPedido: number | null } | null;
   /** SPEC-PROV-013: lo que ahorra en este renglón frente a la lista. */
   ahorro?: number;
+  /** SPEC-PREC-001: próximo cambio de `precioLista`; `null` si no hay. */
+  cambioPrecio?: CambioPrecioDto | null;
   subtotal: number;
   /** Solo si la publicación muestra el stock exacto (D23). */
   disponible: number | null;

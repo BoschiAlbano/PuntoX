@@ -51,15 +51,20 @@ export function useNovedades(consulta: ConsultaNovedades) {
   });
 }
 
-/** El detalle de una novedad. Al abrirla la marca leída y refresca el menú y la campanita. */
-export function useDetalleNovedad(id: number | null, abierta: boolean) {
+/** Renglones por página de la tabla de un cambio de precio. */
+const ARTICULOS_POR_PAGINA = 10;
+
+/** El detalle de una novedad; `page` es de la tabla del cambio de precio (SPEC-PREC-001). Al abrirla la marca leída y refresca el menú y la campanita. */
+export function useDetalleNovedad(id: number | null, abierta: boolean, page = 1) {
   const queryClient = useQueryClient();
   const consulta = useQuery<DetalleNovedadDto, ErrorApi>({
-    queryKey: [...NOVEDADES_QUERY_KEY, "detalle", id],
+    queryKey: [...NOVEDADES_QUERY_KEY, "detalle", id, page],
+    // Al pasar de página queda la anterior; de otra novedad, no
+    placeholderData: (previa) => (previa?.id === id ? previa : undefined),
     enabled: abierta && id !== null,
     retry: false,
     queryFn: async () => {
-      const res = await fetch(`${RUTA}?Id=${id}`, { credentials: "include" });
+      const res = await fetch(`${RUTA}?Id=${id}&page=${page}&limit=${ARTICULOS_POR_PAGINA}`, { credentials: "include" });
       return leer<DetalleNovedadDto>(res, "No se pudo cargar la novedad");
     },
   });
