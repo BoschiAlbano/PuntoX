@@ -14,7 +14,7 @@ Spec [SPEC-CALLE-001](../Specs/portal-proveedores/preventa-cartera/spec.md); [m�
 - **Cartera:** preventista, días, frecuencia y ubicación de cada cliente, con asignación a muchos a la vez.
 - **Ruta del día:** los clientes que tocan, en orden y en el mapa.
 - **Panel:** clientes, visitas de hoy, vendido, deuda vencida y sin compras en 30 días, por preventista.
-- **Mapa:** MapLibre con OpenFreeMap, sin costo. La ubicación se carga con un link de Google Maps, buscando la dirección o moviendo el punto.
+- **Mapa:** MapLibre con OpenFreeMap, sin costo. La ubicación se carga con un link de Google Maps, buscando la dirección o moviendo el punto. Sin ubicación, se abre en la localidad del proveedor.
 - **Listados:** donde está disponible, vuelve la opción de seleccionar todos los resultados de la búsqueda.
 - **Corrección:** el número de sucursal ya no se agrega a los pedidos del navegador a otros sitios.
 - **Base de prueba:** migración `20261228210000_preventa_cartera` aplicada el 28/12/2026.

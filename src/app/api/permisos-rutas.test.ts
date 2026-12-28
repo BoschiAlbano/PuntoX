@@ -306,6 +306,7 @@ const casos: [string, Handler, string, string][] = [
   ["PATCH cartera", carteraPreventa.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
   ["GET ruta del día", rutaPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
   ["PATCH orden de la ruta", rutaPreventa.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
+  ["GET centro del mapa", ubicacionPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
   ["POST ubicación de un cliente", ubicacionPreventa.POST, "POST", SET_PERMISSIONS.PREVENTA],
   ["GET panel de preventa", panelPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
   // PROV-013 T07: promociones del proveedor (tipoComercio PROVEEDOR)

@@ -37,6 +37,7 @@ Menú **Preventa** (`/portal-proveedor/preventa`): Panel, Cartera, Ruta del día
 - **Mapa:** MapLibre (`src/components/mapa/`) con las calles de OpenFreeMap, gratis y sin clave ni garantía. Se descarga solo donde se usa. Los clientes no viajan al servicio: los puntos se dibujan en el navegador. Los créditos de OpenStreetMap son obligatorios.
 - **Cambiar de servicio:** variable opcional `NEXT_PUBLIC_MAPA_ESTILO_URL`, con la dirección de un estilo de MapLibre. Se lee al compilar.
 - **Buscar por dirección:** Georef (`apis.datos.gob.ar`), desde el servidor. Le llegan solo la dirección, la localidad y la provincia. Propone; la persona elige.
+- **Dónde se abre:** sin ubicación cargada, en la localidad del proveedor (Configuración o, si no, la del depósito de pedidos). Si falta o Georef no responde, en Argentina.
 - **Worker del mapa:** lo sirve PuntoX; `MapaInterno.tsx` le dice a MapLibre dónde está (`setWorkerUrl`). Sin eso el mapa no carga.
 - **Pedidos a otros sitios:** `sessionProvider` agrega `x-sucursal-id` solo a los pedidos a PuntoX (`vaAlMismoOrigen()`). Antes iba a todos, y OpenFreeMap los rechazaba.
 - **Si no responden**, la pantalla lo avisa y se puede guardar igual.

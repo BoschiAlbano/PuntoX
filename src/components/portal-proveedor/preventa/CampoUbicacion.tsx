@@ -12,7 +12,7 @@ import { inputClassNames } from "@/components/portal-proveedor/publicaciones/mod
 import { linkGoogleMaps } from "@/lib/preventa/ubicacion";
 import { MensajeError, mensajeDe } from "./Campos";
 import type { FilaCartera, OpcionUbicacion } from "./tipos";
-import { useBuscarUbicacion } from "./usePreventa";
+import { useBuscarUbicacion, useCentroMapa } from "./usePreventa";
 
 export interface Punto {
   latitud: number;
@@ -33,6 +33,7 @@ export function CampoUbicacion({
   isDisabled?: boolean;
 }) {
   const buscar = useBuscarUbicacion();
+  const { data: centro } = useCentroMapa();
   const [link, setLink] = useState("");
   const [opciones, setOpciones] = useState<OpcionUbicacion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -139,6 +140,7 @@ export function CampoUbicacion({
       <Mapa
         etiqueta={`Ubicación de ${cliente.nombre}`}
         puntos={punto ? [{ id: cliente.id, ...punto, etiqueta: cliente.nombre }] : []}
+        centro={centro}
         onElegir={bloqueado ? undefined : elegir}
         className="h-56"
       />
