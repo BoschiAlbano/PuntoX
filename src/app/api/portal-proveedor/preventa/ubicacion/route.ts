@@ -1,5 +1,8 @@
 /**
- * Propone la ubicación de un cliente (SPEC-CALLE-001 D9); no guarda nada.
+ * Ubicación de los clientes (SPEC-CALLE-001 D9); no guarda nada.
+ *
+ * GET → `{ centro: { latitud, longitud } | null }`: dónde abrir el mapa de un cliente sin
+ * ubicación, el centro de la localidad del proveedor.
  *
  * POST `{ link }` (Google Maps) o `{ direccion, localidadId }` (Georef) →
  * `{ opciones: [{ etiqueta, latitud, longitud }] }`. Sin resultados, `opciones` vacío.
@@ -7,10 +10,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
-import { SET_PERMISSIONS } from "@/lib/constants/comprobantes";
+import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
-import { buscarDireccion } from "@/lib/preventa/georef";
+import { buscarDireccion, centroDeLocalidad } from "@/lib/preventa/georef";
 import { exigirModuloPreventa } from "@/lib/preventa/modulo";
 import { ubicacionDeLink } from "@/lib/preventa/ubicacion";
 import { ubicacionSchema } from "@/lib/validations/preventa.schema";
@@ -20,6 +23,46 @@ const MENSAJES_LINK = {
   SIN_COORDENADAS: "El link no trae una ubicación: abrí el lugar en Google Maps y copiá el link de Compartir",
   SIN_RESPUESTA: "Google Maps no respondió: probá de nuevo o marcá el punto en el mapa",
 } as const;
+
+const SELECT_LOCALIDAD = {
+  select: {
+    Descripcion: true,
+    Departamento: { select: { Descripcion: true, Provincia: { select: { Descripcion: true } } } },
+  },
+} as const;
+
+export async function GET(req: NextRequest) {
+  try {
+    const { tenantId } = await getAuthContext({
+      req,
+      permission: GET_PERMISSIONS.PREVENTA,
+      tipoComercio: "PROVEEDOR",
+    });
+    await exigirModuloPreventa(tenantId);
+    const TenantId = BigInt(tenantId);
+    const [configuracion, perfil] = await Promise.all([
+      prisma.configuracion.findFirst({
+        where: { TenantId },
+        select: { Localidad: SELECT_LOCALIDAD },
+      }),
+      prisma.perfilProveedor.findUnique({
+        where: { TenantId },
+        select: { DepositoPedidos: { select: { Localidad: SELECT_LOCALIDAD } } },
+      }),
+    ]);
+    const localidad = configuracion?.Localidad ?? perfil?.DepositoPedidos.Localidad;
+    const centro = localidad
+      ? await centroDeLocalidad({
+          localidad: localidad.Descripcion,
+          departamento: localidad.Departamento.Descripcion,
+          provincia: localidad.Departamento.Provincia.Descripcion,
+        })
+      : null;
+    return NextResponse.json({ centro });
+  } catch (error) {
+    return handleError(error);
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {

@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
-  default: { perfilProveedor: { findUnique: vi.fn() }, localidad: { findUnique: vi.fn() } },
+  default: { configuracion: { findFirst: vi.fn() }, perfilProveedor: { findUnique: vi.fn() }, localidad: { findUnique: vi.fn() } },
 }));
 const fetchMock = vi.fn();
 const post = (body: unknown) =>
@@ -23,6 +23,51 @@ beforeEach(() => {
   } as never);
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe("GET centro del mapa", () => {
+  const get = () => GET(new NextRequest("http://localhost/api"));
+  const en = (Descripcion: string) => ({
+    Descripcion, Departamento: { Descripcion: "Capital", Provincia: { Descripcion: "Tucumán" } },
+  });
+  const datos = (configuracion: unknown, deposito: unknown) => {
+    vi.mocked(prisma.configuracion.findFirst).mockResolvedValue({ Localidad: configuracion } as never);
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
+      ModuloPreventaActivo: true, DepositoPedidos: { Localidad: deposito },
+    } as never);
+  };
+  beforeEach(() => {
+    fetchMock.mockResolvedValue({
+      ok: true, json: async () => ({ localidades: [{ nombre: "x", centroide: { lat: -26.83, lon: -65.2 } }] }),
+    });
+  });
+
+  it("usa la localidad de Configuración de su comercio", async () => {
+    datos(en("Yerba Buena"), en("Tafí Viejo"));
+    expect(await (await get()).json()).toEqual({ centro: { latitud: -26.83, longitud: -65.2 } });
+    expect(fetchMock.mock.calls[0][0]).toContain("Yerba+Buena");
+    expect(vi.mocked(prisma.configuracion.findFirst).mock.calls[0][0]?.where).toEqual({ TenantId: BigInt(7) });
+  });
+
+  it("si no la cargó, la del depósito; sin ninguna, null y sin salir a la red", async () => {
+    datos(null, en("Tafí Viejo"));
+    await get();
+    expect(fetchMock.mock.calls[0][0]).toContain("Taf%C3%AD+Viejo");
+    fetchMock.mockClear();
+    datos(null, null);
+    expect(await (await get()).json()).toEqual({ centro: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("si Georef no responde, null y no un error; con el módulo apagado, 403", async () => {
+    datos(en("Yerba Buena"), null);
+    fetchMock.mockRejectedValue(new Error("red"));
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ centro: null });
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(null);
+    expect((await get()).status).toBe(403);
+  });
+});
 
 describe("POST ubicación", () => {
   it("lee un link de Google Maps sin salir a la red", async () => {

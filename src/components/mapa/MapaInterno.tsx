@@ -20,6 +20,8 @@ const ESTILO =
 const ESPERA_MS = 15_000;
 const ARGENTINA = { center: [-64, -37] as [number, number], zoom: 3.6 };
 const ZOOM_PUNTO = 15;
+/** Se ve la ciudad entera. */
+const ZOOM_LOCALIDAD = 12;
 
 const TEXTOS = {
   "NavigationControl.ZoomIn": "Acercar",
@@ -45,6 +47,8 @@ export interface PropsMapa {
   puntos: PuntoMapa[];
   /** Con esto, tocar el mapa o arrastrar el pin elige una ubicación. */
   onElegir?: (punto: { latitud: number; longitud: number }) => void;
+  /** Dónde abrir el mapa si no hay puntos; sin esto, en Argentina. */
+  centro?: { latitud: number; longitud: number } | null;
   /** Nombre del mapa para lectores de pantalla. */
   etiqueta: string;
   className?: string;
@@ -59,10 +63,12 @@ function pinNumerado(numero: number): HTMLElement {
   return el;
 }
 
-export default function MapaInterno({ puntos, onElegir, etiqueta, className }: PropsMapa) {
+export default function MapaInterno({ puntos, onElegir, centro, etiqueta, className }: PropsMapa) {
   const contenedor = useRef<HTMLDivElement>(null);
   const mapa = useRef<maplibregl.Map | null>(null);
   const elegir = useRef(onElegir);
+  /** Ya se ubicó en algún lugar o la persona lo movió: el centro no lo vuelve a mover. */
+  const ubicado = useRef(false);
   const [estado, setEstado] = useState<"CARGANDO" | "LISTO" | "ERROR">("CARGANDO");
 
   useEffect(() => {
@@ -89,6 +95,11 @@ export default function MapaInterno({ puntos, onElegir, etiqueta, className }: P
     }
     mapa.current = m;
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    ubicado.current = false;
+    // Solo los movimientos de la persona traen el evento del navegador
+    m.on("movestart", (e) => {
+      if (e.originalEvent) ubicado.current = true;
+    });
     m.on("click", (e) => elegir.current?.({ latitud: e.lngLat.lat, longitud: e.lngLat.lng }));
 
     const limite = setTimeout(() => setEstado((s) => (s === "CARGANDO" ? "ERROR" : s)), ESPERA_MS);
@@ -133,6 +144,7 @@ export default function MapaInterno({ puntos, onElegir, etiqueta, className }: P
       }
       return marca;
     });
+    if (lista.length > 0) ubicado.current = true;
     if (lista.length === 1) {
       m.jumpTo({ center: [lista[0].longitud, lista[0].latitud], zoom: Math.max(m.getZoom(), ZOOM_PUNTO) });
     } else if (lista.length > 1) {
@@ -142,6 +154,15 @@ export default function MapaInterno({ puntos, onElegir, etiqueta, className }: P
     }
     return () => marcas.forEach((marca) => marca.remove());
   }, [clave, editable, estado]);
+
+  // El centro puede llegar después que el mapa
+  const latitudCentro = centro?.latitud;
+  const longitudCentro = centro?.longitud;
+  useEffect(() => {
+    if (!mapa.current || ubicado.current || latitudCentro === undefined || longitudCentro === undefined) return;
+    ubicado.current = true;
+    mapa.current.jumpTo({ center: [longitudCentro, latitudCentro], zoom: ZOOM_LOCALIDAD });
+  }, [latitudCentro, longitudCentro]);
 
   if (estado === "ERROR") {
     return (

@@ -167,6 +167,23 @@ export const useGuardarOrden = () =>
     pedir<{ success: true }>(`${BASE}/ruta`, "No se pudo guardar el orden", cuerpo),
   );
 
+/**
+ * Dónde abrir el mapa de un cliente sin ubicación: la localidad del proveedor. No depende de la
+ * cartera, así que se pide una sola vez y los cambios no la refrescan.
+ */
+export const useCentroMapa = () =>
+  useQuery({
+    queryKey: ["centro-mapa-proveedor"],
+    staleTime: Infinity,
+    queryFn: async () =>
+      (
+        await pedir<{ centro: { latitud: number; longitud: number } | null }>(
+          `${BASE}/ubicacion`,
+          "No se pudo ubicar la localidad del comercio",
+        )
+      ).centro ?? null,
+  });
+
 /** Propone ubicaciones desde un link o una dirección; no guarda. */
 export const useBuscarUbicacion = () =>
   useMutation({
