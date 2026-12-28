@@ -232,6 +232,7 @@ model ComunicadoProveedor {
   Tenant           Tenant                   @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
   Destinatarios    ComunicadoDestinatario[]
   Promocion        PromocionProveedor?
+  CambioPrecio     CambioPrecio?
 
   @@index([TenantId, Estado, FechaProgramada])
   @@index([TenantId, FechaEnvio])
@@ -291,6 +292,76 @@ model PromocionProveedorArticulo {
 
   @@unique([PromocionId, ArticuloId])
   @@index([TenantId, ArticuloId])
+}
+
+/// SPEC-PREC-001 D4
+enum EstadoCambioPrecio {
+  PROGRAMADO
+  APLICADO
+  CANCELADO
+}
+
+/// Cómo terminó cada renglón al aplicarse (SPEC-PREC-001 D7)
+enum ResultadoCambioPrecio {
+  APLICADO
+  HABIA_CAMBIADO
+  OMITIDO
+}
+
+/// Actualización masiva de precios, programada o ya aplicada, de cualquier comercio (SPEC-PREC-001 D2, D3)
+model CambioPrecio {
+  Id                    BigInt                @id @default(autoincrement())
+  TenantId              BigInt
+  /// Número propio por comercio (Tenant.UltimoNumeroCambioPrecio)
+  Numero                Int
+  /// Día en hora Argentina
+  VigenteDesde          DateTime              @db.Date
+  Descripcion           String?               @db.VarChar(200)
+  /// Objetivo, lista, tipo, valor y redondeo, tal como se pidieron
+  Regla                 Json
+  Estado                EstadoCambioPrecio    @default(PROGRAMADO)
+  CantidadArticulos     Int
+  /// Artículos; se completan al terminar de aplicarse
+  Omitidos              Int                   @default(0)
+  HabiaCambiado         Int                   @default(0)
+  /// Con el primer lote aplicado ya no se puede cancelar
+  FechaInicioAplicacion DateTime?
+  FechaAplicacion       DateTime?
+  FechaCancelacion      DateTime?
+  /// Aviso a los clientes, solo proveedor (D10)
+  ComunicadoId          BigInt?               @unique
+  /// Sin relación a Usuario, como ComunicadoProveedor
+  UsuarioId             BigInt
+  FechaCreacion         DateTime              @default(now())
+  Tenant                Tenant                @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  Comunicado            ComunicadoProveedor?  @relation(fields: [ComunicadoId], references: [Id], onDelete: SetNull)
+  Detalles              CambioPrecioDetalle[]
+
+  @@unique([TenantId, Numero])
+  @@index([Estado, VigenteDesde])
+}
+
+/// Un renglón por artículo y lista, o por costo. Nunca apunta a la fila de PrecioLista: la ficha
+/// del producto la borra y la vuelve a crear.
+model CambioPrecioDetalle {
+  Id              BigInt                 @id @default(autoincrement())
+  TenantId        BigInt
+  CambioId        BigInt
+  ArticuloId      BigInt
+  /// Vacío = el costo
+  ListaPrecioId   BigInt?
+  PrecioAnterior  Decimal                @db.Decimal(18, 2)
+  PrecioNuevo     Decimal                @db.Decimal(18, 2)
+  /// Margen de la lista. Vacío en el costo
+  PorcentajeNuevo Decimal?               @db.Decimal(18, 2)
+  AplicadoEn      DateTime?
+  Resultado       ResultadoCambioPrecio?
+  Cambio          CambioPrecio           @relation(fields: [CambioId], references: [Id], onDelete: Cascade)
+  Articulo        Articulo               @relation(fields: [ArticuloId], references: [Id], onDelete: Cascade)
+  ListaPrecio     ListaPrecio?           @relation(fields: [ListaPrecioId], references: [Id], onDelete: Cascade)
+
+  @@index([CambioId, AplicadoEn, ArticuloId])
+  @@index([ArticuloId, ListaPrecioId])
 }
 
 /// Una fila por tienda alcanzada (SPEC-PROV-012 D7, D11, D13)
@@ -464,6 +535,8 @@ model Tenant {
   PedidosB2BTienda          PedidoB2B[]                  @relation("PedidoB2BTienda")
   /// Último número de transferencia de stock usado (SPEC-STOCK-001 C1)
   UltimoNumeroTransferencia Int                          @default(0)
+  /// Último número de cambio de precio (SPEC-PREC-001)
+  UltimoNumeroCambioPrecio  Int                          @default(0)
   TransferenciasStock       TransferenciaStock[]
   DetallesTransferencia     DetalleTransferenciaStock[]
   /// Tiendas que siguen a este proveedor, y proveedores que sigue esta tienda (SPEC-PROV-012)
@@ -471,6 +544,7 @@ model Tenant {
   SeguimientosComoTienda    SeguimientoProveedor[]       @relation("SeguimientoTienda")
   Comunicados               ComunicadoProveedor[]
   PromocionesProveedor      PromocionProveedor[]
+  CambiosPrecio             CambioPrecio[]
   ComunicadosRecibidos      ComunicadoDestinatario[]
   AvisosReposicion          AvisoReposicion[]
 
@@ -655,6 +729,7 @@ model Articulo {
   CombosQueIntegra      ArticuloComboItem[]           @relation("ComboComponent")
   DetallesPedidoB2B     DetallePedidoB2B[]
   PromocionesProveedor  PromocionProveedorArticulo[]
+  CambiosPrecio         CambioPrecioDetalle[]
   /// Asociaciones con artículos de proveedores (SPEC-PROV-009 D3)
   AsociacionesProveedor AsociacionArticuloProveedor[]
   DetallesTransferencia DetalleTransferenciaStock[]
@@ -1678,9 +1753,10 @@ model ListaPrecio {
   Activa        Boolean @default(true)
   EstaEliminado Boolean @default(false)
 
-  Tenant   Tenant            @relation(fields: [TenantId], references: [Id])
-  Precios  PrecioLista[]
-  Clientes Persona_Cliente[]
+  Tenant        Tenant                @relation(fields: [TenantId], references: [Id])
+  Precios       PrecioLista[]
+  Clientes      Persona_Cliente[]
+  CambiosPrecio CambioPrecioDetalle[]
 
   @@index([TenantId])
 }

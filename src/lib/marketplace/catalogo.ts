@@ -18,6 +18,12 @@ import { listaParaCliente } from "./publicacion";
 import { precioDeFila } from "./precioTienda";
 import { whereArticuloConCategoriaValida } from "./categorias";
 import { whereProveedoresDelDirectorio } from "./directorio";
+import {
+  cambiosDeClientes,
+  type CambioPrecioItem,
+  type DbCambiosDePrecio,
+  type ProximoCambio,
+} from "./cambiosDePrecio";
 import { calcularTramos } from "./promociones";
 import {
   promocionesPorProveedor,
@@ -50,7 +56,8 @@ export type Db = Pick<
   | "marca"
   | "rubro"
 > &
-  DbPromocionesVigentes;
+  DbPromocionesVigentes &
+  DbCambiosDePrecio;
 
 /** D7: la tienda ve el catálogo con estos estados del vínculo (la suspensión no lo oculta). */
 const ESTADOS_VISIBLES = ["APROBADO", "SUSPENDIDO"] as const;
@@ -135,6 +142,8 @@ export interface ItemCatalogo {
   promocion: PromocionItem | null;
   /** "Llevando 6: -10 %", de menor a mayor cantidad. */
   promoCantidad: { cantidad: number; porcentaje: number }[];
+  /** Próximo cambio programado de `precio` (SPEC-PREC-001 D11); `null` si no hay. */
+  cambioPrecio: CambioPrecioItem | null;
   stock: { tipo: TipoEstadoStock; cantidad?: number; texto: string };
 }
 
@@ -544,7 +553,7 @@ export async function armarCatalogo(
 
   // Precio de la lista del proveedor y stock del depósito, solo de los artículos de la página
   const porProveedor = new Map(visibles.map((p) => [BigInt(p.proveedorTenantId), p]));
-  const [precios, stocks, configTienda, promos] = await Promise.all([
+  const [precios, stocks, configTienda, promos, proximoCambio] = await Promise.all([
     db.precioLista.findMany({
       where: {
         OR: publicaciones.map((pub) => ({
@@ -582,6 +591,7 @@ export async function armarCatalogo(
       })),
       articuloIds: publicaciones.map((pub) => pub.ArticuloId),
     }),
+    cambiosDeClientes(db, consultasDeCambios(publicaciones, porProveedor)),
   ]);
   const tiendaEsRI = esResponsableInscripto(configTienda?.CondicionIva?.Descripcion);
 
@@ -603,11 +613,24 @@ export async function armarCatalogo(
         stockFila,
         tiendaEsRI,
         promos: promos.get(proveedor.proveedorTenantId)?.get(Number(pub.ArticuloId)),
+        proximoCambio,
       }),
     );
   }
 
   return { data, pagination, filtros: filtrosSalida, sinProveedores };
+}
+
+/** Artículos de la página por proveedor del que es cliente, con su lista. Los demás no entran. */
+function consultasDeCambios(
+  publicaciones: readonly { TenantId: bigint; ArticuloId: bigint }[],
+  clientes: ReadonlyMap<bigint, ProveedorVisible>,
+) {
+  return [...clientes].map(([id, proveedor]) => ({
+    proveedorTenantId: id,
+    listaId: proveedor.lista?.Id ?? null,
+    articuloIds: publicaciones.filter((pub) => pub.TenantId === id).map((pub) => pub.ArticuloId),
+  }));
 }
 
 /** Fila de publicación con lo mínimo que usan los armadores de ítem (`select` de arriba). */
@@ -659,8 +682,9 @@ function itemDeCliente(params: {
   stockFila: StockFila;
   tiendaEsRI: boolean;
   promos: PromocionesDeArticulo | undefined;
+  proximoCambio: ProximoCambio;
 }): ItemCatalogo {
-  const { pub, proveedor, precioFila, stockFila, tiendaEsRI, promos } = params;
+  const { pub, proveedor, precioFila, stockFila, tiendaEsRI, promos, proximoCambio } = params;
   const articulo = pub.Articulo;
   const precio = precioDeFila(precioFila);
   const alicuota = Number(articulo.Iva.Porcentaje);
@@ -697,6 +721,7 @@ function itemDeCliente(params: {
       .map((p) => ({ cantidad: Number(p.cantidad), porcentaje: Number(p.porcentaje) }))
       .filter((p) => p.porcentaje > 0)
       .sort((a, b) => a.cantidad - b.cantidad),
+    cambioPrecio: proximoCambio(pub.ArticuloId, precio),
     stock: {
       tipo: estado.tipo,
       ...(estado.cantidad !== undefined ? { cantidad: estado.cantidad } : {}),
@@ -1044,7 +1069,7 @@ export async function armarCatalogoGeneral(
   const conReferencia = noClientes
     .filter((n) => n.preciosPublicos === "LISTA_POR_DEFECTO")
     .map((n) => n.proveedorTenantId);
-  const [listasReferencia, promos] = await Promise.all([
+  const [listasReferencia, promos, proximoCambio] = await Promise.all([
     listasPorDefecto(db, conReferencia),
     promocionesPorProveedor(db, {
       proveedores: [...new Set(publicaciones.map((pub) => pub.TenantId))].map((id) => {
@@ -1054,6 +1079,7 @@ export async function armarCatalogoGeneral(
       articuloIds: publicaciones.map((pub) => pub.ArticuloId),
       ahora,
     }),
+    cambiosDeClientes(db, consultasDeCambios(publicaciones, clientePorTenant)),
   ]);
   const promosDe = (pub: { TenantId: bigint; ArticuloId: bigint }) =>
     promos.get(Number(pub.TenantId))?.get(Number(pub.ArticuloId));
@@ -1121,7 +1147,15 @@ export async function armarCatalogoGeneral(
       if (!precioFila) continue;
       data.push({
         relacion: "CLIENTE",
-        ...itemDeCliente({ pub, proveedor: cliente, precioFila, stockFila, tiendaEsRI, promos: promosDe(pub) }),
+        ...itemDeCliente({
+          pub,
+          proveedor: cliente,
+          precioFila,
+          stockFila,
+          tiendaEsRI,
+          promos: promosDe(pub),
+          proximoCambio,
+        }),
       });
       continue;
     }
@@ -1161,6 +1195,99 @@ export async function armarCatalogoGeneral(
   }
 
   return { data, pagination, filtros: filtrosSalida, zonaDisponible };
+}
+
+// ─── Novedad de cambio de precio (SPEC-PREC-001: D10, PD11, C2, C5) ──────────
+
+/** Un artículo que cambia de precio en la lista de la tienda: lista CERRADA de campos. */
+export interface ArticuloCambioPrecio {
+  publicacionId: number;
+  descripcion: string;
+  foto: string | null;
+  unidadVenta: { nombre: string; unidades: number };
+  /** De lista, con IVA, como estaba al cargar el cambio. */
+  precioAnterior: number;
+  precioNuevo: number;
+  sube: boolean;
+}
+
+/**
+ * Artículos de un cambio de precio que esta tienda ve en el catálogo y que cambian en SU lista,
+ * por descripción y paginados en la base. `null` si no es cliente del proveedor.
+ */
+export async function articulosDeCambioPrecio(
+  db: Db,
+  params: {
+    tiendaTenantId: number | bigint;
+    proveedorId: number | bigint;
+    cambioId: number | bigint;
+    page: number;
+    limit: number;
+  },
+): Promise<{ data: ArticuloCambioPrecio[]; total: number } | null> {
+  const proveedor = (await proveedoresVisibles(db, params.tiendaTenantId)).find(
+    (p) => p.proveedorTenantId === Number(params.proveedorId),
+  );
+  if (!proveedor) return null;
+  const elegible = comoElegible(proveedor);
+  if (!elegible) return { data: [], total: 0 };
+
+  const enSuLista = {
+    TenantId: BigInt(elegible.proveedorTenantId),
+    CambioId: BigInt(params.cambioId),
+    ListaPrecioId: BigInt(elegible.lista.Id),
+    // Lo omitido al aplicar no cambió de precio (pendiente = `null`)
+    OR: [{ Resultado: null }, { Resultado: { not: "OMITIDO" } }],
+    // Con el redondeo puede cambiar solo el margen: para la tienda no es un cambio
+    NOT: { PrecioNuevo: { equals: db.cambioPrecioDetalle.fields.PrecioAnterior } },
+  } satisfies Prisma.CambioPrecioDetalleWhereInput;
+  const where: Prisma.PublicacionArticuloWhereInput = {
+    AND: [wherePublicaciones([elegible]), { Articulo: { CambiosPrecio: { some: enSuLista } } }],
+  };
+  const [total, publicaciones] = await Promise.all([
+    db.publicacionArticulo.count({ where }),
+    db.publicacionArticulo.findMany({
+      where,
+      orderBy: [{ Articulo: { Descripcion: "asc" } }, { Id: "asc" }],
+      skip: (params.page - 1) * params.limit,
+      take: params.limit,
+      select: {
+        Id: true,
+        NombreUnidadVenta: true,
+        UnidadesPorBulto: true,
+        Articulo: {
+          select: {
+            Descripcion: true,
+            Foto: true,
+            CambiosPrecio: {
+              where: enSuLista,
+              take: 1,
+              select: { PrecioAnterior: true, PrecioNuevo: true },
+            },
+          },
+        },
+      },
+    }),
+  ]);
+
+  const data = publicaciones.flatMap((pub): ArticuloCambioPrecio[] => {
+    const [cambio] = pub.Articulo.CambiosPrecio;
+    if (!cambio) return [];
+    const precioAnterior = redondear2(Number(cambio.PrecioAnterior));
+    const precioNuevo = redondear2(Number(cambio.PrecioNuevo));
+    return [
+      {
+        publicacionId: Number(pub.Id),
+        descripcion: pub.Articulo.Descripcion,
+        foto: texto(pub.Articulo.Foto),
+        unidadVenta: { nombre: pub.NombreUnidadVenta, unidades: pub.UnidadesPorBulto },
+        precioAnterior,
+        precioNuevo,
+        sube: precioNuevo > precioAnterior,
+      },
+    ];
+  });
+  return { data, total };
 }
 
 // ─── Promociones de la tienda (SPEC-PROV-013: D12, R8) ───────────────────────

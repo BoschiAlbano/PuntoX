@@ -22,7 +22,10 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **13** — Viaje completo         | [README-fase-13.md](README-fase-13.md) | `12-viaje-completo.spec.ts`   | 18      | ✅ Completada (18/18)  |
 | **14** — Portal de proveedores  | [README-fase-14.md](README-fase-14.md) | `13-portal-proveedores.spec.ts` | 55 (con su preparación y limpieza) | ✅ Completada (55/55 en dos corridas el 22/12/2026; SPEC-PROV-003 a SPEC-PROV-009) |
 | **15** — Seguir y comunicados  | [README-fase-15.md](README-fase-15.md) | `15-seguir-comunicados.spec.ts` | 11 | ✅ Completada (11/11; SPEC-PROV-012) |
-| **16** — Promociones | [README-fase-16.md](README-fase-16.md) | `16-promociones.spec.ts` | 11 (con su preparación) | ⬜ Escrita, sin correr (SPEC-PROV-013) |
+| **16** — Promociones | [README-fase-16.md](README-fase-16.md) | `16-promociones.spec.ts` | 11 (con su preparación) | ✅ Completada (11/11; SPEC-PROV-013) |
+| **17** — Cambios de precio | [README-fase-17.md](README-fase-17.md) | `17-cambios-precio.spec.ts` | 7 (con su preparación) | ✅ Completada (7/7; SPEC-PREC-001) |
+
+**Corrida de cierre de SPEC-PREC-001** (28/12/2026, Chromium, un worker): **292 tests en 1,3 h: 288 en verde, 1 salteado (5.10), falló el 15.9 y 2 no corrieron. Era un defecto real en celular: los títulos largos ensanchaban la tabla de Comunicados. Corregido, la fase 15 pasó 11/11 y la 17, 7/7**.
 
 **Corrida de cierre de SPEC-FISC-004** (24/12/2026, Chromium, un worker, 59,8 min, base por el puerto 5432): **270 tests; 268 pasaron, 1 salteado (5.10) y 1 falló**. El 8.32 leía tarde una respuesta; corregido el test, la fase 8 completa pasó 26/26.
 

@@ -2,7 +2,7 @@
 
 import { useState, useMemo, Key, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useActualizarPrecios } from "@/hooks/useActualizarPrecios";
+import { useActualizarPrecios, type OpcionesCambio } from "@/hooks/useActualizarPrecios";
 import { PanelRegla } from "./PanelRegla";
 import { ConfirmarModal } from "./ConfirmarModal";
 import {
@@ -270,8 +270,9 @@ export default function ActualizarPreciosContainer() {
     [previewModo],
   );
 
-  const handleConfirm = async () => {
-    await aplicarASeleccionados();
+  // Si falla, el modal muestra el error y no se cierra
+  const handleConfirm = async (opciones: OpcionesCambio) => {
+    await aplicarASeleccionados(opciones);
     setIsConfirmOpen(false);
   };
 
@@ -592,7 +593,8 @@ export default function ActualizarPreciosContainer() {
         onClose={() => setIsConfirmOpen(false)}
         onConfirm={handleConfirm}
         regla={regla}
-        count={seleccionados.size}
+        articuloIds={Array.from(seleccionados, Number)}
+        listas={listas}
         isApplying={isApplying}
       />
     </div>

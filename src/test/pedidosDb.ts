@@ -191,6 +191,7 @@ export function crearDbFalsa(e: Escenario = {}) {
         })),
       ),
     },
+    cambioPrecioDetalle: { findMany: vi.fn().mockResolvedValue([]) },
     zonaRepartoLocalidad: { findMany: vi.fn().mockResolvedValue([]) },
     persona: {
       findMany: vi.fn().mockResolvedValue([]),

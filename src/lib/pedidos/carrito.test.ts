@@ -473,6 +473,43 @@ describe("validarCarrito", () => {
     ).rejects.toMatchObject({ statusCode: 404 });
   });
 
+  describe("cambio de precio programado (SPEC-PREC-001 D11)", () => {
+    const renglones = [{ articuloId: 10, cantidad: 1 }, { articuloId: 11, cantidad: 1 }];
+    const conCambio = () => {
+      const db = crearDbFalsa({ articulos: [articulo(10), articulo(11)], promociones: [{ Id: 5 }] });
+      db.cambioPrecioDetalle.findMany.mockResolvedValue([
+        { ArticuloId: 10n, PrecioNuevo: "10800.00", Cambio: { VigenteDesde: new Date("2027-01-04T00:00:00Z") } },
+      ]);
+      return db;
+    };
+
+    it("el renglón dice a cuánto pasa el precio de lista, aun con promoción (C11), en una consulta", async () => {
+      const db = conCambio();
+      const r = await validarCarrito(db, { ...params, renglones });
+      expect(r.renglones.map((x) => x.cambioPrecio)).toEqual([
+        { fecha: "2027-01-04", precio: 10_800, sube: true },
+        null,
+      ]);
+      expect(r.renglones[0]).toMatchObject({ precioLista: 10_000, precioUnitario: 8_000 });
+      expect(db.cambioPrecioDetalle.findMany).toHaveBeenCalledTimes(1);
+      expect(db.cambioPrecioDetalle.findMany.mock.calls[0][0].where.OR).toEqual([
+        {
+          TenantId: 7n,
+          ListaPrecioId: 1n,
+          ArticuloId: { in: [10n, 11n] },
+          Cambio: { TenantId: 7n, Estado: "PROGRAMADO" },
+        },
+      ]);
+    });
+
+    it("un artículo que ya no está disponible no lo muestra", async () => {
+      const db = conCambio();
+      db.articulo.findMany.mockResolvedValue([]);
+      const r = await validarCarrito(db, { ...params, renglones });
+      expect(r.renglones[0].cambioPrecio).toBeNull();
+    });
+  });
+
   it("no escribe nada", async () => {
     const db = crearDbFalsa();
     await validarCarrito(db, { ...params, renglones: [{ articuloId: 10, cantidad: 1 }] });

@@ -6,6 +6,19 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 28/12/2026 — Cambios de precio programados (SPEC-PREC-001)
+
+Spec [SPEC-PREC-001](../Specs/portal-proveedores/precios-programados/spec.md); [módulo](modules/cambios-precio.md).
+- **Actualizar precios:** además de aplicar ahora, se puede programar el cambio para una fecha, hasta 90 días. Muestra el resumen y avisa si un artículo ya tiene otro cambio programado.
+- **Productos › Cambios de precio:** el historial de los cambios masivos, con el precio de antes y el de después. Uno programado se puede cancelar o aplicar antes.
+- **Se aplica solo** a las 00:05, con un repaso a las 05:00, y avisa en la campanita.
+- **Proveedor:** puede avisar a sus clientes al programarlo; cuenta para el límite diario de comunicados.
+- **Tienda:** "Sube el…" o "Baja el…" en el catálogo y el carrito, y la tabla de precios en Novedades. Los pedidos enviados conservan su precio.
+- **Corrección:** la actualización masiva cambia los artículos siempre en el mismo orden, para que no se trabe con una compra a la vez.
+- **Corrección:** en celular, un título largo corría la pantalla de Comunicados y cerraba el menú "Más opciones".
+- **Base de prueba:** migración `20261228120000_cambios_precio` aplicada el 28/12/2026.
+- **Pruebas:** unitarios, 12477 pasaron, 239 salteados y 0 fallaron (658 archivos, con `--maxWorkers=4`); concurrencia 28/28, con hasta 3.000 renglones (30.000 sin medir); E2E, 291 en verde y 1 salteado (5.10), con la fase 15 repetida tras la corrección de Comunicados (ver [TESTING](TESTING.md)).
+
 ## 27/12/2026 — Promociones del proveedor (SPEC-PROV-013)
 
 Spec [SPEC-PROV-013](../Specs/portal-proveedores/promociones-proveedor/spec.md); [módulo](modules/promociones.md).

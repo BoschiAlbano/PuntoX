@@ -1,4 +1,6 @@
 ﻿import { z } from "zod";
+import { audienciaElegidaSchema } from "./comunicados.schema";
+import { idVinculosSchema } from "./vinculos.schema";
 
 // Ajuste: 4 tipos simples con signo integrado en el nombre
 export const TipoAjustePrecioEnum = z.enum([
@@ -19,6 +21,9 @@ export const TipoObjetivoEnum = z.enum([
 ]);
 export type TipoObjetivo = z.infer<typeof TipoObjetivoEnum>;
 
+/** Un día que existe, "AAAA-MM-DD". El rango (de mañana a 90 días) lo controla `cambios.ts`. */
+const fechaVigenciaSchema = z.iso.date("Fecha inválida");
+
 export const actualizarPreciosMasivoSchema = z.object({
   articuloIds: z
     .array(z.number().int().positive())
@@ -32,8 +37,54 @@ export const actualizarPreciosMasivoSchema = z.object({
     .max(500, "El incremento no puede superar el 500%"),
   redondear: z.boolean().default(false),
   redondeoTipo: TipoRedondeoEnum.default("none"),
+  /** Sin fecha, se aplica en el momento (SPEC-PREC-001 D1). */
+  vigenteDesde: fechaVigenciaSchema.nullish(),
+  descripcion: z
+    .string()
+    .trim()
+    .max(200, "La descripción puede tener hasta 200 caracteres")
+    .nullish()
+    .transform((v) => v || null),
+  /** "Avisar a mis clientes": solo al programar y solo un proveedor (D10). */
+  aviso: audienciaElegidaSchema.optional(),
+}).superRefine((d, ctx) => {
+  if (d.aviso && !d.vigenteDesde) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["aviso"],
+      message: "Solo se puede avisar de un cambio programado: elegí la fecha",
+    });
+  }
+  // Sin este control, se actualizaban todas las listas
+  if (d.objetivo === "lista_especifica" && d.listaPrecioId == null) {
+    ctx.addIssue({ code: "custom", path: ["listaPrecioId"], message: "Elegí la lista de precios" });
+  }
 });
 
 export type ActualizarPreciosMasivoInput = z.infer<
   typeof actualizarPreciosMasivoSchema
 >;
+
+/** PATCH /api/precios/cambios. */
+export const accionCambioPrecioSchema = z.object({
+  id: idVinculosSchema,
+  accion: z.enum(["CANCELAR", "APLICAR_AHORA"], "Acción inválida"),
+});
+
+/** GET /api/precios/cambios. Sin filtros: todos, del más nuevo al más viejo. */
+export const filtrosCambiosPrecioSchema = z.object({
+  estado: z.enum(["PROGRAMADO", "APLICADO", "CANCELADO"], "Estado inválido").optional(),
+  sortBy: z
+    .enum(
+      ["Id", "numero", "fecha", "descripcion", "articulos", "estado", "fechaCreacion"],
+      "Orden inválido",
+    )
+    .default("numero"),
+  sortOrder: z.enum(["asc", "desc"], "Orden inválido").default("desc"),
+});
+export type FiltrosCambiosPrecio = z.infer<typeof filtrosCambiosPrecioSchema>;
+
+/** Filtro del detalle (`?Id=`). */
+export const resultadoCambioPrecioSchema = z
+  .enum(["APLICADO", "HABIA_CAMBIADO", "OMITIDO"], "Resultado inválido")
+  .optional();

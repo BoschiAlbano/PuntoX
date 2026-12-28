@@ -8,6 +8,7 @@
  */
 import prisma from "@/DB/prisma";
 import type { AudienciaComunicado, Prisma } from "../../../prisma/generated/prisma";
+import { comoAviso, SELECT_AVISO, type AvisoGuardado } from "@/lib/comunicados/aviso";
 import { devolverABorradorEnTx, validarRefsAudiencia } from "@/lib/comunicados/comunicados";
 import { bloquearComunicados } from "@/lib/comunicados/envio";
 import { createError } from "@/lib/errors/types";
@@ -16,13 +17,7 @@ import { estadoPromocion, type EstadoPromocion } from "@/lib/marketplace/promoci
 import { milesimas } from "@/lib/stock/cantidad";
 import { fechaArgentina, fechaDbAString, fechaStringADb, sumarDias } from "@/lib/utils/rangoFechas";
 import type { PromocionInput, SuperposicionesInput } from "@/lib/validations/promociones.schema";
-import {
-  comoAviso,
-  SELECT_AVISO,
-  sincronizarAviso,
-  type AvisoGuardado,
-  type PromocionAvisada,
-} from "./aviso";
+import { sincronizarAviso, type PromocionAvisada } from "./aviso";
 import { resultadosDePromociones } from "./resultados";
 
 /** Hasta cuántos días para adelante puede empezar (D1). */

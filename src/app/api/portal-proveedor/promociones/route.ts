@@ -18,7 +18,7 @@ import { GET_PERMISSIONS, SET_PERMISSIONS } from "@/lib/constants/comprobantes";
 import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { createPaginationResponse, parsePaginationParams } from "@/lib/pagination";
-import { completarAviso } from "@/lib/promociones/aviso";
+import { completarAviso } from "@/lib/comunicados/aviso";
 import {
   borrarPromocion,
   cambiarPromocion,

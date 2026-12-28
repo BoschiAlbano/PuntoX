@@ -20,6 +20,11 @@ import type {
   Prisma,
 } from "../../../prisma/generated/prisma";
 import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
+import {
+  cambiosDeClientes,
+  type CambioPrecioItem,
+  type ProximoCambio,
+} from "@/lib/marketplace/cambiosDePrecio";
 import { redondear2 } from "@/lib/marketplace/importes";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 import { preciosDeLista, resolverListaCliente, type ListaTienda } from "@/lib/marketplace/precioTienda";
@@ -67,6 +72,8 @@ export type DbCarrito = Pick<
   | "promocionProveedor"
   | "promocionCantidad"
   | "zonaRepartoLocalidad"
+  // SPEC-PREC-001: próximo cambio de precio en la lista del cliente
+  | "cambioPrecioDetalle"
 >;
 
 /** Código del error de D5 (`400`, con el mínimo y lo que falta en `details`). */
@@ -888,6 +895,8 @@ export interface RenglonValidado {
   aReponer: boolean;
   /** Cuánto quedaría "a reponer", solo con stock exacto; si no, `null`. */
   cantidadAReponer: number | null;
+  /** Próximo cambio programado de `precioLista` (SPEC-PREC-001 D11); `null` si no hay. */
+  cambioPrecio: CambioPrecioItem | null;
   error: ErrorRenglon | null;
 }
 
@@ -955,7 +964,7 @@ export function tramosParaMostrar(tramos: readonly TramoArmado[]): TramoValidado
  * Renglón armado → lo que ve la tienda, sin exponer el stock de más (D23) ni el tope total, lo
  * que queda o la audiencia de la promoción.
  */
-function aRenglonValidado(r: RenglonArmado): RenglonValidado {
+function aRenglonValidado(r: RenglonArmado, proximoCambio: ProximoCambio): RenglonValidado {
   const stockExacto = r.mostrarStock === "EXACTO" && r.disponible !== null;
   return {
     articuloId: r.articuloId,
@@ -975,6 +984,7 @@ function aRenglonValidado(r: RenglonArmado): RenglonValidado {
     disponible: stockExacto ? Math.max(r.disponible as number, 0) : null,
     aReponer: r.aReponer > 0,
     cantidadAReponer: stockExacto && r.aReponer > 0 ? r.aReponer : null,
+    cambioPrecio: proximoCambio(r.articuloId, r.precioLista),
     error: r.error,
   };
 }
@@ -1011,12 +1021,21 @@ export async function validarCarrito(
   },
 ): Promise<ResultadoCarrito> {
   const contexto = await contextoTienda(db, params);
-  const armados = await armarRenglones(db, {
-    contexto,
-    renglones: params.renglones,
-    modo: "TIENDA",
-    ahora: params.ahora,
-  });
+  const [armados, proximoCambio] = await Promise.all([
+    armarRenglones(db, {
+      contexto,
+      renglones: params.renglones,
+      modo: "TIENDA",
+      ahora: params.ahora,
+    }),
+    cambiosDeClientes(db, [
+      {
+        proveedorTenantId: contexto.proveedorTenantId,
+        listaId: contexto.lista.Id,
+        articuloIds: params.renglones.map((r) => r.articuloId),
+      },
+    ]),
+  ]);
   const total = totalDeRenglones(armados);
   const montoMinimo = contexto.perfil.montoMinimo;
   const faltante = Math.max(redondear2(montoMinimo - total), 0);
@@ -1074,7 +1093,7 @@ export async function validarCarrito(
 
   return {
     proveedor: { id: contexto.proveedorTenantId, nombre: contexto.proveedorNombre },
-    renglones: armados.map(aRenglonValidado),
+    renglones: armados.map((r) => aRenglonValidado(r, proximoCambio)),
     total,
     ahorroTotal: redondear2(armados.reduce((suma, r) => (r.error ? suma : suma + r.ahorro), 0)),
     percepcionEstimada: null,

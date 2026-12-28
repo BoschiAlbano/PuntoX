@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-PREC-001` *(núcleo compartido)* |
-| **Versión** | `1.1.0` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD; el plan y las tareas se escriben al empezar a implementarla) |
-| **Fecha de actualización** | 2026-12-04 |
+| **Versión** | `1.2.0` |
+| **Estado** | ✅ **APROBADA** (fase 1 de SDD). El 28/12/2026 el usuario aprobó la 1.2.0 con el [plan](plan.md) y las [tareas](task.md). 🟢 Implementada y cerrada el 28/12/2026 |
+| **Fecha de actualización** | 2026-12-28 |
 | **Módulos relacionados** | Artículos y precios (actualizar precios), Listas de precios, Tareas programadas, Comunicados (solo proveedor), Marketplace (carrito y catálogo) |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 17, etapa 3 |
 | **Borrador de origen** | [portal-proveedores-marketplace.md](../../../docs/archivo/portal-proveedores-marketplace.md) §3.10, §2.2 (núcleo compartido), §2.6.3 (`/productos/precios-programados`), §8.2 (`CambioPrecioProgramado`, `CambioPrecioProgramadoDetalle`), §10.1 (`/api/cron/precios-programados`), §12 ("Cambio de precio programado") · `PROV-D15` |
@@ -18,6 +18,7 @@
 |---|---|---|
 | 1.0.0 | 2026-12-04 | Borrador: relevamiento, decisiones D1 a D12 propuestas y preguntas Q1 a Q6. |
 | 1.1.0 | 2026-12-04 | Spec aprobada por el usuario: D1 a D12 confirmadas y Q1 a Q6 resueltas con la propuesta (precio calculado al programar; se aplica aunque haya cambiado, con marca; aviso en el carrito siempre; 00:05 hora Argentina; historial también de "Aplicar ahora"; núcleo para todos los comercios). |
+| 1.2.0 | 2026-12-28 | Aprobada por el usuario con el plan: Q7 a Q11 (PQ1 a PQ5 del plan) y las once correcciones, en §12.1 y §12.2. Se ajustan los ejemplos (la regla sobre listas mueve el margen, no el precio), D8, D10, el modelo, las rutas y los criterios. |
 
 ---
 
@@ -35,7 +36,7 @@ En el rubro, las listas cambian varias veces por mes y los aumentos sin aviso ge
 - La **tienda cliente**, que quiere saber qué va a subir para comprar antes.
 
 **Éxito:**
-1. El miércoles, "Distribuidora Norte" elige los 40 lácteos, aplica +8 % a todas las listas, redondea a $10 y elige "Programar para el lunes 07/12". Ve la vista previa y marca "Avisar a mis clientes".
+1. El miércoles, "Distribuidora Norte" elige los 40 lácteos, aplica +8 % al costo (las listas suben lo mismo, con su margen) y elige "Programar para el lunes 07/12". Ve la vista previa y marca "Avisar a mis clientes".
 2. Sus clientes reciben "Desde el lunes 07/12 actualizamos los precios de 40 lácteos", con el precio actual y el nuevo de su lista.
 3. "Kiosco Central" ve en el carrito "Sube el 07/12 a $10.800" y envía el pedido el viernes con el precio viejo.
 4. El lunes a la madrugada se aplican los precios; el pedido del viernes conserva su precio.
@@ -84,9 +85,9 @@ Relevado el 04/12/2026:
 | D5 | La tarea diaria | `/api/cron/precios-programados`, programada a las **00:05 hora Argentina** (03:05 UTC). Aplica los `PROGRAMADO` con fecha de hoy o anterior, del más viejo al más nuevo (por fecha y después por número). Si Vercel la corre más tarde dentro de esa hora, no cambia nada. | ✅ Confirmada (04/12/2026) |
 | D6 | Cómo se aplica | Cada renglón del detalle escribe su precio nuevo (en el costo, `PrecioCosto`; en una lista, `PrecioFinal` y `PorcentajeGanancia`) y queda marcado como aplicado. Se trabaja **por lotes** de 500 renglones, cada uno en su transacción. Si la tarea se corta, la próxima corrida sigue desde el primer renglón sin aplicar. El cambio queda `APLICADO` cuando no queda ninguno pendiente. | ✅ Confirmada (04/12/2026) |
 | D7 | Si el precio cambió mientras tanto | Al aplicar, si el precio actual ya no es el **anterior** guardado (por ejemplo, una compra cambió el costo), **igual se aplica el nuevo** y el renglón queda marcado **"Había cambiado"**. La pantalla muestra cuántos. Un artículo dado de baja o una lista borrada se **omiten** y también se cuentan (Q2). | ✅ Confirmada (04/12/2026) |
-| D8 | Dos cambios para el mismo artículo | Se permiten. Al programar, si un artículo ya tiene otro cambio programado, la vista previa lo avisa ("12 artículos ya tienen un cambio programado para el 05/12"). Se aplican en orden (D5), así que gana el último. | ✅ Confirmada (04/12/2026) |
-| D9 | Pantalla "Cambios de precio" | `/productos/cambios-precio` (`GenericTable`):<br>• **listado:** fecha de vigencia, descripción, regla ("+8 % en todas las listas, redondeo a $10"), artículos, estado, usuario y resultados (aplicados, omitidos, "había cambiado");<br>• **detalle:** cada artículo con su precio anterior y el nuevo por lista;<br>• **acciones:** cancelar y aplicar ahora.<br>Permisos: `productos:get` para ver, `productos:set` para programar, cancelar y aplicar. | ✅ Confirmada (04/12/2026) |
-| D10 | Aviso a los clientes (solo proveedor) | Al programar, el proveedor puede marcar **"Avisar a mis clientes"**. Se crea un comunicado `CAMBIO_PRECIO` (spec 15) que:<br>• sale **enseguida**;<br>• va a los **clientes** (se puede elegir otra audiencia);<br>• dice "Desde el lunes 07/12 actualizamos los precios de 40 artículos";<br>• lleva hasta 20 artículos enlazados.<br>En la novedad, la tienda ve **todos** los artículos con su precio actual y el nuevo **de su lista**. Cuenta para el límite diario (como en la spec 16). | ✅ Confirmada (04/12/2026) |
+| D8 | Dos cambios para el mismo artículo | Se permiten. Al programar, si un artículo ya tiene otro cambio programado, la vista previa lo avisa ("12 artículos ya tienen un cambio programado para el 05/12"). Se aplican en orden (D5), así que gana el último: los dos se calculan sobre el precio de hoy y no se suman (Q8). "Aplicar ahora" da el mismo aviso (C1). | ✅ Confirmada (04/12/2026) |
+| D9 | Pantalla "Cambios de precio" | `/productos/cambios-precio` (`GenericTable`):<br>• **listado:** fecha de vigencia, descripción, regla ("+8 % al costo, redondeo a $99"), artículos, estado, usuario y resultados (aplicados, omitidos, "había cambiado");<br>• **detalle:** cada artículo con su precio anterior y el nuevo por lista;<br>• **acciones:** cancelar y aplicar ahora.<br>Permisos: `productos:get` para ver, `productos:set` para programar, cancelar y aplicar. | ✅ Confirmada (04/12/2026) |
+| D10 | Aviso a los clientes (solo proveedor) | Al programar, el proveedor puede marcar **"Avisar a mis clientes"**. Se crea un comunicado `CAMBIO_PRECIO` (spec 15) que:<br>• sale **enseguida**;<br>• va a los **clientes** (se puede elegir otra audiencia; si el cambio es de una sola lista, propone los de esa lista, C4);<br>• dice "Desde el lunes 07/12 actualizamos los precios de 40 artículos";<br>• lleva hasta 20 artículos enlazados.<br>En la novedad, la tienda ve **todos** los artículos con su precio actual y el nuevo **de su lista**. Cuenta para el límite diario (como en la spec 16). | ✅ Confirmada (04/12/2026) |
 | D11 | Aviso en el catálogo y el carrito | Para una tienda cliente, si un artículo tiene un cambio programado en **su lista**, el catálogo y el carrito muestran **"Sube el 07/12 a $10.800"** (o "Baja el…"). El pedido enviado antes de la fecha conserva su precio (spec 8). Si el proveedor no avisó con un comunicado, el aviso en el carrito **igual se muestra** (Q3). | ✅ Confirmada (04/12/2026) |
 | D12 | Promociones | Un precio especial (spec 16) no cambia con un cambio programado. Un porcentaje de promoción se calcula sobre el precio de lista que esté vigente ese día. | ✅ Confirmada (04/12/2026) |
 
@@ -115,9 +116,10 @@ model CambioPrecio {
   CantidadArticulos  Int
   Omitidos           Int                @default(0)
   HabiaCambiado      Int                @default(0)
+  FechaInicioAplicacion DateTime?       // con un lote aplicado ya no se cancela (C7)
   FechaAplicacion    DateTime?
   FechaCancelacion   DateTime?
-  ComunicadoId       BigInt?            // solo proveedor (D10)
+  ComunicadoId       BigInt?            @unique // solo proveedor (D10)
   UsuarioId          BigInt
   FechaCreacion      DateTime           @default(now())
 
@@ -137,10 +139,11 @@ model CambioPrecioDetalle {
   PrecioNuevo      Decimal   @db.Decimal(18, 2)
   PorcentajeNuevo  Decimal?  @db.Decimal(18, 2) // margen de la lista, si cambia
   AplicadoEn       DateTime?
-  Resultado        String?   @db.VarChar(20)    // APLICADO | OMITIDO | HABIA_CAMBIADO
+  Resultado        ResultadoCambioPrecio? // APLICADO | OMITIDO | HABIA_CAMBIADO
+  // Artículo y lista con borrado en cascada (C9)
 
-  @@index([CambioId, AplicadoEn])
-  @@index([TenantId, ArticuloId, ListaPrecioId])
+  @@index([CambioId, AplicadoEn, ArticuloId])
+  @@index([ArticuloId, ListaPrecioId])
 }
 ```
 
@@ -150,10 +153,10 @@ Con el objetivo **costo**, el detalle guarda el costo y también cada lista reca
 
 | Ruta | Métodos | Permiso | Para qué |
 |---|---|---|---|
-| `/api/precios/actualizar-masivo` (existente) | PATCH | `productos:set` | Suma `vigenteDesde?` (vacío = ahora), `descripcion?` y `avisarClientes?` (solo proveedor). El cálculo de hoy pasa a `src/lib/precios/cambioPrecio.ts` y lo usan la vista previa, lo inmediato y lo programado (D2, D3). |
+| `/api/precios/actualizar-masivo` (existente) | PATCH | `productos:set` | Suma `vigenteDesde?` (vacío = ahora), `descripcion?` y `aviso?` con la audiencia (solo proveedor, y pide además `comunicados:set`, C3). El cálculo de hoy pasa a `src/lib/precios/cambioPrecio.ts` y lo usan la vista previa, lo inmediato y lo programado (D2, D3). |
 | `/api/precios/actualizar-masivo/vista-previa` | POST | `productos:get` | Precio anterior y nuevo por artículo y lista, y el aviso de D8, sin guardar. |
 | `/api/precios/cambios` | GET · PATCH | `productos:get` / `productos:set` | Listado y detalle (`?Id=`); `PATCH { id, accion: CANCELAR \| APLICAR_AHORA }` (D4, D9). |
-| `/api/cron/precios-programados` | GET | `CRON_SECRET` | D5 y D6. Idempotente. |
+| `/api/cron/precios-programados` | GET | `CRON_SECRET` | D5 y D6. Idempotente. Corre a las 00:05 y, con `?repaso=1`, a las 05:00 (hora Argentina) para terminar lo que haya quedado. |
 | `/api/marketplace/carrito/validar`, `.../productos`, `.../novedades` (specs 8, 14 y 15) | — | `marketplace:get` | El aviso de D11 y los precios de la novedad (D10), por `catalogo.ts`. |
 
 Las rutas nuevas van a [docs/API.md](../../../docs/API.md) y a `permisos-rutas.test.ts`.
@@ -188,7 +191,7 @@ Feature: Cambios de precio programados
 
   Scenario: Programar un aumento
     Given 40 lácteos y hoy es miércoles 02/12
-    When el comercio aplica +8 % a todas las listas con redondeo y elige "Programar para el 07/12"
+    When el comercio aplica +8 % al costo con redondeo y elige "Programar para el 07/12"
     Then se guarda un cambio PROGRAMADO con el precio anterior y el nuevo de cada artículo y lista
     And los precios de hoy no cambian
 
@@ -237,6 +240,25 @@ Feature: Cambios de precio programados
     When el proveedor programa con "Avisar a mis clientes"
     Then sale enseguida un comunicado CAMBIO_PRECIO a sus clientes
     And cada tienda ve los precios actuales y nuevos de su lista
+
+  Scenario: Avisado y cancelado
+    Given un cambio avisado a los clientes
+    When el proveedor lo cancela antes de la fecha
+    Then la novedad dice "Este cambio se canceló" y el carrito deja de mostrar el aviso
+    And no sale otro comunicado
+
+  Scenario: Aplicar ahora con algo programado
+    Given un artículo con un cambio programado para el lunes
+    When el comercio le aplica otro cambio en el momento
+    Then antes de confirmar ve que el lunes ese precio se va a reemplazar
+
+  Scenario: Aviso al comercio
+    When la tarea diaria termina de aplicar un cambio
+    Then el comercio recibe una notificación con los artículos actualizados, los que habían cambiado y los omitidos
+
+  Scenario: Más de 90 días
+    When se intenta programar para dentro de 91 días
+    Then responde 400
 
   Scenario: Fecha pasada
     When se intenta programar para hoy o una fecha anterior
@@ -314,3 +336,29 @@ El usuario aprobó las seis propuestas.
 | Q4 | ¿A qué hora se aplica? | A las **00:05 hora Argentina**, con la tarea diaria. Por cómo funciona Vercel Hobby, puede correr hasta una hora más tarde. A esa hora casi nadie está vendiendo. |
 | Q5 | ¿Guardamos también los cambios **"Aplicar ahora"**? | **Sí**: así "Cambios de precio" es el historial de todas las actualizaciones masivas, con quién y cuándo. |
 | Q6 | ¿Las tiendas también lo tienen? | **Sí**, es del núcleo: cualquier comercio puede programar. El aviso a clientes es solo para el proveedor. |
+
+### 12.1 Resueltas al aprobar el plan (28/12/2026)
+
+| # | Pregunta | Resolución |
+|---|---|---|
+| Q7 (PQ1) | ¿"+8 % en las listas" sube el precio o el margen? | **El margen, como hoy.** Con costo $1.000 y ganancia 30 %, pasa de $1.300 a $1.324. Para subir todo un 8 % se usa "+8 % al costo" ($1.404). |
+| Q8 (PQ2) | Dos cambios programados para el mismo artículo, ¿se suman? | **No.** Se calculan sobre el precio de hoy y gana el último. La vista previa lo aclara. |
+| Q9 (PQ3) | Si se cancela un cambio ya avisado, ¿qué ven las tiendas? | La novedad dice **"Este cambio se canceló"** y el aviso sale del carrito. No sale otro comunicado. |
+| Q10 (PQ4) | ¿Se le avisa al comercio cuando se aplica solo? | **Sí, en la campanita**, con los que habían cambiado y los omitidos. |
+| Q11 (PQ5) | ¿Hasta cuándo se puede programar? | **Hasta 90 días.** |
+
+### 12.2 Correcciones (28/12/2026)
+
+| # | Corrección |
+|---|---|
+| C1 | "Aplicar ahora" también avisa si el artículo tiene un cambio programado, que después reemplaza ese precio. |
+| C2 | El costo y la regla nunca llegan a las tiendas. |
+| C3 | "Avisar a mis clientes" pide además `comunicados:set`. |
+| C4 | Con un cambio de una sola lista, la audiencia propuesta son los clientes de esa lista. |
+| C5 | En la novedad, cada tienda ve los artículos publicados que puede ver y que cambian en su lista. Quien no es cliente la ve sin importes. Se enlazan hasta 20 artículos publicados; sin ninguno, no se puede avisar. |
+| C6 | El aviso llega a los clientes que siguen al proveedor. |
+| C7 | Un cambio a medio aplicar no se cancela. "Aplicar ahora" sobre uno programado le pone la fecha de hoy: si se corta, lo termina la tarea diaria. |
+| C8 | Un lote no parte un artículo: su costo y sus listas cambian juntos. |
+| C9 | El historial no impide borrar definitivamente un producto: se van sus renglones y quedan los totales. |
+| C10 | Los artículos dados de baja no se programan. En "Aplicar ahora" siguen permitidos, como hoy. |
+| C11 | Con una promoción vigente, el aviso dice "El precio de lista sube el…". |

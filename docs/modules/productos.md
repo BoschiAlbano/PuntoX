@@ -34,7 +34,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 1. **Código interno y código de barras únicos** entre los productos activos del comercio (alta, edición y reactivación), `src/lib/productos/codigos.ts`. `GET /api/productos/ultimo-codigo` sugiere el siguiente libre (cuenta también los eliminados).
 2. **Marcas, rubros y unidades sin nombres repetidos** (sin distinguir mayúsculas, acentos ni espacios); si coincide con uno desactivado, sugiere reactivarlo (`src/lib/catalogos/descripcionRepetida.ts`). Los errores se ven también al crearlos desde el formulario del producto.
 3. **Precios**: cada lista calcula `PrecioFinal = costo × (1 + % / 100)`. Una compra actualiza el costo y recalcula los precios ([modules/compras.md](compras.md)).
-4. **Actualización masiva** (`/productos/actualizar-precios`, `PATCH /api/precios/actualizar-masivo`): ajuste sobre el costo o sobre el **% de ganancia** de las listas de los productos elegidos (el precio final se recalcula desde el costo; sin costo, el artículo se omite), con vista previa y confirmación. El redondeo es compartido entre la ruta y la vista previa (`src/lib/precios/redondeo.ts`).
+4. **Actualización masiva** (`/productos/actualizar-precios`, `PATCH /api/precios/actualizar-masivo`; en el momento o programada, ver [cambios-precio.md](cambios-precio.md)): ajuste sobre el costo o sobre el **% de ganancia** de las listas de los productos elegidos (el precio final se recalcula desde el costo; sin costo, el artículo se omite), con vista previa y confirmación. El redondeo es compartido entre la ruta y la vista previa (`src/lib/precios/redondeo.ts`).
    - **Stock al editar** ([SPEC-COR-001](../../Specs/correcciones-auditoria/spec.md)): el formulario y "Sumar stock" mandan `StockAnterior` y el servidor aplica solo la diferencia; dentro de la venta, un artículo sin stock negativo se descuenta solo si alcanza.
 5. **Límite del plan**: crear artículos o combos controla el máximo de artículos del plan.
 6. **Balanza**: artículos por peso o por unidad con código de barras de báscula (prefijo configurable en Configuración › Ventas).
@@ -52,6 +52,7 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 | `/productos/new`, `/productos/[id]` | `ProductoForm.tsx`, `SeleccionarFotoModal.tsx` |
 | `/productos/promociones-combo` (+ `new`, `[id]`) | `ComboCRUD.tsx`, `ComboForm.tsx` |
 | `/productos/actualizar-precios` | `ActualizarPrecios/` |
+| `/productos/cambios-precio` | `CambiosPrecio/` ([cambios-precio.md](cambios-precio.md)) |
 | `/productos/listas-precios`, `/marcas`, `/rubros`, `/unidades` | CRUD con `GenericCrud` |
 
 ## 5. API
@@ -62,6 +63,8 @@ Artículos y combos, sus catálogos (marcas, rubros, unidades), listas de precio
 | `/api/productos/[id]`, `/con-precios`, `/ultimo-codigo` | GET | `productos:get` |
 | `/api/productos/buscar-foto`, `/buscar-foto-texto` | GET | `productos:get` (30 por minuto por usuario) |
 | `/api/precios/actualizar-masivo` | PATCH | `productos:set` |
+| `/api/precios/actualizar-masivo/vista-previa` | POST | `productos:get` |
+| `/api/precios/cambios` | GET · PATCH | `productos:get` / `productos:set` |
 | `/api/listas-precios`, `/api/marcas`, `/api/rubros`, `/api/unidades-medidas` | GET · POST · PATCH · DELETE | `productos:get` / `productos:set` |
 | `/api/ivas` | GET (· POST · PATCH · DELETE) | `productos:get` (escritura: superadmin) |
 | `/api/articulos-base` | GET | `productos:set` (60 por minuto por usuario) |

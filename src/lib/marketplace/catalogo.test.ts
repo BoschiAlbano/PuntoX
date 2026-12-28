@@ -183,6 +183,7 @@ function crearDb(opciones: Opciones = {}) {
     rubro: { findMany: vi.fn().mockResolvedValue(rubros) },
     promocionProveedor: { findMany: vi.fn().mockResolvedValue([]) },
     promocionCantidad: { findMany: vi.fn().mockResolvedValue([]) },
+    cambioPrecioDetalle: { findMany: vi.fn().mockResolvedValue([]) },
   };
   return db;
 }
@@ -516,6 +517,7 @@ describe("armarCatalogo: el item (R1)", () => {
     expect(Object.keys(item).sort()).toEqual(
       [
         "alicuotaIva",
+        "cambioPrecio",
         "cantidadMinima",
         "codigoBarra",
         "descripcion",
@@ -565,6 +567,7 @@ describe("armarCatalogo: el item (R1)", () => {
       precioSinIva: null,
       promocion: null,
       promoCantidad: [],
+      cambioPrecio: null,
       stock: { tipo: "DISPONIBLE", cantidad: 38, texto: "38 cajas" },
     });
   });

@@ -54,8 +54,16 @@ describe("GET /api/marketplace/novedades", () => {
 
   it("?Id= devuelve el detalle y no registra la lectura", async () => {
     expect(await (await get("?Id=5")).json()).toEqual({ id: 5 });
-    expect(detalleNovedad).toHaveBeenCalledWith({}, { tiendaTenantId: 100, comunicadoId: 5 });
+    expect(detalleNovedad).toHaveBeenCalledWith(
+      {},
+      { tiendaTenantId: 100, comunicadoId: 5, page: 1, limit: expect.any(Number) },
+    );
     expect(registrarAccionNovedad).not.toHaveBeenCalled();
+  });
+
+  it("?Id= con page y limit pagina la tabla del cambio de precio", async () => {
+    await get("?Id=5&page=3&limit=10");
+    expect(detalleNovedad).toHaveBeenCalledWith({}, { tiendaTenantId: 100, comunicadoId: 5, page: 3, limit: 10 });
   });
 
   it("404 y 400", async () => {

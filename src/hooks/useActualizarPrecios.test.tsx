@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { addToast } from "@heroui/react";
 import {
   useActualizarPrecios,
   type ReglaActualizacion,
@@ -178,5 +179,103 @@ describe("useActualizarPrecios - vista previa", () => {
   it("sin vista previa generada, los artículos no se simulan", async () => {
     const hook = await montar();
     expect(hook.result.current.articulosPreview.every((a) => !a.EsSimulacion)).toBe(true);
+  });
+});
+
+describe("useActualizarPrecios - confirmar (SPEC-PREC-001, T08)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const respuesta = (cuerpo: unknown, status = 200) =>
+    ({ ok: status < 400, status, json: async () => cuerpo }) as Response;
+
+  /** Con el artículo 1 elegido y la vista previa al día. */
+  async function listo(responder: () => Response | Promise<Response>) {
+    const hook = await montar();
+    generarPreview(hook, { tipo: "incremento_porcentaje", valor: 10 });
+    act(() => hook.result.current.toggleSeleccion("1"));
+    const anterior = globalThis.fetch;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Promise.resolve().then(responder) : anterior(url, init),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const cuerpos = () =>
+      fetchMock.mock.calls
+        .filter(([, init]) => init?.method === "PATCH")
+        .map(([, init]) => JSON.parse(String(init!.body)));
+    return { hook, cuerpos };
+  }
+
+  const AHORA = { success: true, articulosActualizados: 1, preciosActualizados: 2, cambioId: 9 };
+  const PROGRAMADO = { success: true, cambioId: 9, vigenteDesde: "2026-12-07", articulos: 40, aviso: null };
+
+  it("aplicar ahora no manda fecha ni aviso, avisa y limpia la selección", async () => {
+    const { hook, cuerpos } = await listo(() => respuesta(AHORA));
+    await act(() => hook.result.current.aplicarASeleccionados());
+    expect(cuerpos()).toHaveLength(1);
+    expect(cuerpos()[0]).toMatchObject({ articuloIds: [1], objetivo: "todas_las_listas", valor: 10 });
+    expect(cuerpos()[0]).not.toHaveProperty("vigenteDesde");
+    expect(cuerpos()[0]).not.toHaveProperty("aviso");
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: "Se actualizaron 1 artículo y 2 precios. Lo ves en Cambios de precio.",
+      }),
+    );
+    expect(hook.result.current.seleccionados.size).toBe(0);
+  });
+
+  it("programar manda las opciones y dice qué día se aplica", async () => {
+    const { hook, cuerpos } = await listo(() => respuesta(PROGRAMADO));
+    const opciones = {
+      vigenteDesde: "2026-12-07",
+      descripcion: "Lácteos",
+      aviso: { audiencia: "CLIENTES" as const, audienciaRefIds: [] },
+    };
+    await act(() => hook.result.current.aplicarASeleccionados(opciones));
+    expect(cuerpos()[0]).toMatchObject(opciones);
+    expect(addToast).toHaveBeenCalledTimes(1);
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Cambio programado",
+        description:
+          "El lunes 07/12 se actualizan los precios de 40 artículos. Lo ves en Cambios de precio.",
+      }),
+    );
+  });
+
+  it("si el aviso no salió, lo dice aparte", async () => {
+    const { hook } = await listo(() =>
+      respuesta({
+        ...PROGRAMADO,
+        aviso: { comunicadoId: 3, estado: "BORRADOR", fecha: null, problema: "Quedó en borrador" },
+      }),
+    );
+    await act(() => hook.result.current.aplicarASeleccionados({ vigenteDesde: "2026-12-07" }));
+    expect(addToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ description: "Quedó en borrador", color: "warning" }),
+    );
+  });
+
+  it.each([
+    [{ error: { message: "Sin cupo hoy" } }, "Sin cupo hoy", []],
+    [
+      { error: { message: "Datos inválidos", details: { issues: [{ message: "Fecha inválida" }] } } },
+      "Fecha inválida",
+      [],
+    ],
+    [{ error: "No hay precios", detalles: ["Artículo Id=1: sin costo"] }, "No hay precios", ["Artículo Id=1: sin costo"]],
+  ])("un error lanza su mensaje y conserva la selección: %j", async (cuerpo, message, detalles) => {
+    const { hook } = await listo(() => respuesta(cuerpo, 422));
+    await act(() =>
+      expect(hook.result.current.aplicarASeleccionados()).rejects.toMatchObject({ message, detalles }),
+    );
+    expect(hook.result.current.seleccionados.size).toBe(1);
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it("si se corta la conexión, manda a revisar antes de repetir", async () => {
+    const { hook } = await listo(() => Promise.reject(new TypeError("Failed to fetch")));
+    await act(() =>
+      expect(hook.result.current.aplicarASeleccionados()).rejects.toThrow(/Revisalo en Cambios de precio/),
+    );
   });
 });

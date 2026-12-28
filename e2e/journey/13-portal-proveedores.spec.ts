@@ -121,6 +121,7 @@ const UNIDAD_PUB = "Unidad E2E Pub";
 const CLAVES_ITEM_CATALOGO = [
   "alicuotaIva",
   "articuloId",
+  "cambioPrecio",
   "cantidadMinima",
   "codigoBarra",
   "descripcion",
