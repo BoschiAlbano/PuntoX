@@ -1,21 +1,30 @@
 "use client";
 
-/** Panel de preventa (SPEC-CALLE-001 D11): tarjetas por preventista, avisos y clientes a mirar. */
+/**
+ * Panel de preventa (SPEC-CALLE-001 D11): tarjetas por preventista, avisos y clientes a mirar.
+ * SPEC-CALLE-002 D13 suma lo que pasó en la calle: visitas, motivos, no visitados y el detalle del día.
+ */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Button } from "@heroui/react";
+import { Button, Input } from "@heroui/react";
 import { useCurrency } from "@/hooks/useCurrency";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { formatearFechaCorta } from "@/components/portal-proveedor/reparto/tipos";
+import { fechaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
+import { ActividadPreventistas } from "./ActividadPreventistas";
 import { EstadoConsulta, SelectorOpcion } from "./Campos";
 import { cantidadDeClientes, type PanelPreventa as DatosPanel } from "./tipos";
 import { usePanel } from "./usePreventa";
+import { VisitasDelDia } from "./VisitasDelDia";
 
 const PERIODOS = [
   { clave: "hoy", texto: "Hoy" },
   { clave: "semana", texto: "Esta semana" },
   { clave: "mes", texto: "Este mes" },
 ] as const;
+
+/** Hasta cuántos días atrás se puede mirar un día (el mismo tope del servidor). */
+const DIAS_ATRAS = 30;
 
 const CARTERA = "/portal-proveedor/preventa/cartera";
 const linkCls = "font-semibold text-[#0066FF] hover:underline";
@@ -147,7 +156,17 @@ export function PanelPreventa() {
   const moneda = useCurrency();
   const [periodo, setPeriodo] = useState<string>("semana");
   const [preventistaId, setPreventistaId] = useState<number | null>(null);
-  const consulta = usePanel(periodo, preventistaId);
+  const [hoy] = useState(() => fechaArgentina(new Date()));
+  const [fecha, setFecha] = useState(hoy);
+  const unDia = periodo === "hoy";
+  // Un campo de fecha se puede dejar vacío o con un día fuera del rango mientras se escribe
+  const desde = sumarDias(hoy, -DIAS_ATRAS);
+  const diaElegido = fecha >= desde && fecha <= hoy ? fecha : hoy;
+  const consulta = usePanel(
+    periodo,
+    preventistaId,
+    unDia && diaElegido !== hoy ? diaElegido : undefined,
+  );
   const panel = consulta.data;
   const plata = (n: number) => formatCurrency(n, moneda);
 
@@ -172,6 +191,18 @@ export function PanelPreventa() {
                     {p.texto}
                   </Button>
                 ))}
+                {unDia && (
+                  <Input
+                    type="date"
+                    size="sm"
+                    aria-label="Día"
+                    className="w-40"
+                    value={fecha}
+                    min={desde}
+                    max={hoy}
+                    onValueChange={setFecha}
+                  />
+                )}
                 {consulta.isFetching && (
                   <span role="status" className="text-xs text-slate-500">
                     Actualizando…
@@ -206,6 +237,30 @@ export function PanelPreventa() {
                 &quot;Vendido a su cartera&quot; es todo lo que compraron sus clientes, también en el local,
                 menos las devoluciones.
               </p>
+              <ActividadPreventistas
+                actividad={panel.actividad}
+                periodo={PERIODOS.find((p) => p.clave === panel.periodo)?.texto ?? ""}
+                hoy={panel.fecha}
+              />
+              {unDia ? (
+                <VisitasDelDia
+                  key={diaElegido}
+                  fecha={diaElegido}
+                  preventistas={panel.actividad.preventistas}
+                />
+              ) : (
+                <Button
+                  size="sm"
+                  variant="bordered"
+                  className="self-start"
+                  onPress={() => {
+                    setFecha(hoy);
+                    setPeriodo("hoy");
+                  }}
+                >
+                  Ver las visitas de un día
+                </Button>
+              )}
             </>
           )}
           {panel.preventistas.length > 0 && (
@@ -220,6 +275,24 @@ export function PanelPreventa() {
                 className="sm:max-w-64"
               />
               <div className="grid items-start gap-4 lg:grid-cols-2">
+                {panel.actividad.noVisitados && (
+                  <ListaClientes
+                    titulo="No visitados"
+                    vacio="Se visitaron todos los clientes de la ruta."
+                    total={panel.actividad.noVisitados.total}
+                    filas={panel.actividad.noVisitados.data.map((c) => ({ ...c, dato: "Sin visita" }))}
+                  />
+                )}
+                <ListaClientes
+                  titulo="Tres visitas seguidas sin pedido"
+                  vacio="Ningún cliente tiene tres visitas seguidas sin pedido."
+                  total={panel.actividad.sinPedido.total}
+                  filas={panel.actividad.sinPedido.data.map((c) => ({
+                    ...c,
+                    dato: formatearFechaCorta(c.ultimaVisita),
+                    detalle: "Última visita",
+                  }))}
+                />
                 <ListaClientes
                   titulo="Con deuda vencida"
                   vacio="Ningún cliente tiene deuda vencida."

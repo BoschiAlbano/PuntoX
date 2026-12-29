@@ -8,6 +8,8 @@
  *
  * - `enviarPedido()`: la tienda envía el carrito (T1 o T2).
  * - `crearPedidoInterno()`: el proveedor carga un pedido (T2); con `validar` solo avisa.
+ * - `crearPedidoPreventista()`: el preventista en la calle (T1 o T2), dentro de la transacción de
+ *   `src/lib/calle/pedido.ts`.
  * - `aceptarPedido()`, `rechazarPedido()`: el proveedor (T5, T6).
  * - `cancelarPedido()`: la tienda (T7).
  * - `cambiarFormaEntrega()`: el proveedor, un hecho sin cambio de estado (D17).
@@ -87,12 +89,12 @@ const LARGO_TEXTO = 500;
 type Tx = Prisma.TransactionClient;
 
 /** El estado como se lee en una frase ("pendiente"), igual que los 409 de `estado.ts`. */
-function estadoEnFrase(estado: EstadoPedidoB2B): string {
+export function estadoEnFrase(estado: EstadoPedidoB2B): string {
   const texto = textoEstado(estado);
   return texto.charAt(0).toLowerCase() + texto.slice(1);
 }
 
-function enTransaccion<T>(db: DbPedidos, fn: (tx: Tx) => Promise<T>): Promise<T> {
+export function enTransaccion<T>(db: DbPedidos, fn: (tx: Tx) => Promise<T>): Promise<T> {
   return db.$transaction(async (tx) => {
     await configurarTimeoutLocks(tx);
     return fn(tx);
@@ -186,7 +188,7 @@ export interface ValidacionInterna {
  * Reserva en orden de artículo, para que dos pedidos simultáneos no se bloqueen entre sí.
  * Devuelve lo reservado por id de artículo.
  */
-async function reservarRenglones(
+export async function reservarRenglones(
   tx: Tx,
   params: { proveedorTenantId: number; depositoId: number; armados: readonly RenglonArmado[] },
 ): Promise<Map<number, number>> {
@@ -241,7 +243,7 @@ async function reservarRenglones(
 }
 
 /** Renglones de un pedido recién armado, con lo reservado y lo que queda "a reponer". */
-function renglonesCreados(
+export function renglonesCreados(
   armados: readonly RenglonArmado[],
   reservados: ReadonlyMap<number, number>,
 ): RenglonCreado[] {
@@ -265,7 +267,7 @@ function renglonesCreados(
  * pasa el tope de su promoción se guarda en dos (SPEC-PROV-013, PD5): lo reservado se reparte
  * empezando por el de promoción.
  */
-function detallesDelPedido(
+export function detallesDelPedido(
   armados: readonly RenglonArmado[],
   reservados: ReadonlyMap<number, number>,
 ): Prisma.DetallePedidoB2BUncheckedCreateWithoutPedidoInput[] {
@@ -297,7 +299,7 @@ function detallesDelPedido(
 }
 
 /** Unidades que el pedido lleva con cada promoción del proveedor. */
-function usosDePromocion(armados: readonly RenglonArmado[]): UsoDePromocion[] {
+export function usosDePromocion(armados: readonly RenglonArmado[]): UsoDePromocion[] {
   return armados.flatMap((r) =>
     r.tramos.flatMap((t) =>
       t.promocionId === null
@@ -311,7 +313,7 @@ function usosDePromocion(armados: readonly RenglonArmado[]): UsoDePromocion[] {
  * PQ1: si el total subió desde el que mostraba el carrito, 409 `PRECIOS_CAMBIARON`. Va antes que el
  * monto mínimo y después de los demás errores, que se informan como siempre.
  */
-function controlarTotalVisto(evaluacion: Evaluacion, totalVisto: number | undefined): void {
+export function controlarTotalVisto(evaluacion: Evaluacion, totalVisto: number | undefined): void {
   if (totalVisto === undefined) return;
   if (evaluacion.errores.some((e) => e.codigo !== CODIGO_MONTO_MINIMO)) return;
   if (Math.round(evaluacion.total * 100) <= Math.round(totalVisto * 100)) return;
@@ -334,6 +336,121 @@ function textoSinReserva(
     porArticulo.set(articuloId, { descripcion, aReponer: redondearCantidad(previo + aReponer) });
   }
   return [...porArticulo.values()].map((r) => `${r.aReponer} de ${r.descripcion}`).join(", ");
+}
+
+// ---------------------------------------------------------------------------
+// Guardar un pedido nuevo (tienda, interno y preventista)
+// ---------------------------------------------------------------------------
+
+interface PedidoNuevo {
+  contexto: ContextoPedido;
+  /** Ya sin errores. */
+  evaluacion: Evaluacion;
+  numero: number;
+  accion: "ENVIAR" | "CREAR_INTERNO";
+  origen: "MARKETPLACE" | "INTERNO" | "PREVENTISTA";
+  enRevision: boolean;
+  usuarioId: number | bigint;
+  /** Quién lo tomó, con origen `PREVENTISTA`. */
+  preventistaUsuarioId?: number | bigint;
+  tiendaTenantId: number | bigint | null;
+  sucursalEntregaId: number | bigint | null;
+  condicionPago: CondicionPagoPedido;
+  formaEntrega: FormaEntregaPedido;
+  notas: { NotasTienda: string | null } | { NotasProveedor: string | null };
+  ahora: Date;
+}
+
+/**
+ * Reserva y guarda un pedido ya evaluado, con la foto de cada renglón, dentro de la transacción
+ * del llamador. En revisión no reserva. Es el único alta con reserva: lo comparten la tienda, el
+ * pedido interno y el del preventista (SPEC-CALLE-002, R2).
+ */
+async function guardarPedidoNuevo(tx: Tx, p: PedidoNuevo): Promise<PedidoCreado> {
+  const { contexto, evaluacion, enRevision, ahora } = p;
+  const proveedorTenantId = BigInt(contexto.proveedorTenantId);
+
+  if (enRevision) {
+    // SPEC-PROV-011: en revisión no se reserva, pero el producto no puede darse de baja a mitad del alta
+    await bloquearArticulosParaReserva(
+      tx,
+      contexto.proveedorTenantId,
+      evaluacion.armados.map((r) => r.articuloId),
+    );
+  }
+  const reservados = enRevision
+    ? new Map<number, number>()
+    : await reservarRenglones(tx, {
+        proveedorTenantId: contexto.proveedorTenantId,
+        depositoId: contexto.perfil.depositoId,
+        armados: evaluacion.armados,
+      });
+
+  // SPEC-PROV-007 D3, D8, R3: la fecha y la zona las calcula el servidor (también si va a
+  // revisión), con la sucursal de la tienda si hay; si no, con la localidad del cliente
+  const entrega = await fechaParaPedido(tx, {
+    proveedorTenantId,
+    sucursalEntregaId: p.sucursalEntregaId,
+    personaClienteId: contexto.personaClienteId,
+    formaEntrega: p.formaEntrega,
+    ahora,
+  });
+
+  const motivoRevision = enRevision ? evaluacion.revision.motivo : null;
+  const detalleRevision = enRevision ? evaluacion.revision.detalle : null;
+  const { pedido, estado } = await crearPedidoConEstadoInicial(tx, {
+    accion: p.accion,
+    enRevision,
+    usuarioId: p.usuarioId,
+    detalle: detalleRevision,
+    datos: {
+      ProveedorTenantId: proveedorTenantId,
+      PersonaClienteId: BigInt(contexto.personaClienteId),
+      TiendaTenantId: p.tiendaTenantId === null ? null : BigInt(p.tiendaTenantId),
+      SucursalEntregaId: p.sucursalEntregaId === null ? null : BigInt(p.sucursalEntregaId),
+      NumeroPedido: p.numero,
+      Origen: p.origen,
+      DepositoId: BigInt(contexto.perfil.depositoId),
+      CondicionPago: p.condicionPago,
+      FormaEntrega: p.formaEntrega,
+      FechaEntregaEstimada: entrega.fechaDb,
+      ZonaRepartoId: entrega.zonaIdDb,
+      Total: evaluacion.total,
+      MontoMinimoAplicado: evaluacion.montoMinimo,
+      ...p.notas,
+      // El interno nunca entra en revisión (Q3)
+      ...(p.accion === "ENVIAR" && {
+        MotivoRevision: motivoRevision,
+        DetalleRevision: detalleRevision,
+      }),
+      FechaReserva: enRevision ? null : ahora,
+      // D11: la reserva vence a las 23:59 (hora Argentina) del día de la reserva más los días del perfil
+      ReservaVenceEn: enRevision ? null : await calcularReservaVenceEn(tx, proveedorTenantId, ahora),
+      UsuarioCreadorId: BigInt(p.usuarioId),
+      ...(p.preventistaUsuarioId !== undefined && {
+        PreventistaUsuarioId: BigInt(p.preventistaUsuarioId),
+      }),
+      Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
+    },
+  });
+
+  // R6: al final, así la fila de la promoción queda bloqueada lo menos posible
+  await descontarTope(tx, { proveedorTenantId, usos: usosDePromocion(evaluacion.armados) });
+
+  const renglones = renglonesCreados(evaluacion.armados, reservados);
+  return {
+    id: Number(pedido.Id),
+    numero: p.numero,
+    numeroTexto: formatearNumeroPedido(p.numero),
+    estado,
+    enRevision,
+    motivoRevision,
+    detalleRevision,
+    total: evaluacion.total,
+    montoMinimo: evaluacion.montoMinimo,
+    renglones,
+    hayAReponer: renglones.some((r) => r.aReponer > 0),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -403,79 +520,21 @@ export async function enviarPedido(db: DbPedidos, params: EnviarPedidoParams): P
     controlarTotalVisto(evaluacion, params.totalVisto);
     if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
 
-    const enRevision = evaluacion.revision.motivo !== null;
-    if (enRevision) {
-      // SPEC-PROV-011: en revisión no se reserva, pero el producto no puede darse de baja a mitad del alta
-      await bloquearArticulosParaReserva(
-        tx,
-        contexto.proveedorTenantId,
-        evaluacion.armados.map((r) => r.articuloId),
-      );
-    }
-    const reservados = enRevision
-      ? new Map<number, number>()
-      : await reservarRenglones(tx, {
-          proveedorTenantId: contexto.proveedorTenantId,
-          depositoId: contexto.perfil.depositoId,
-          armados: evaluacion.armados,
-        });
-
-    // SPEC-PROV-007 D8, R3: la fecha y la zona las calcula el servidor (también si va a revisión)
-    const entrega = await fechaParaPedido(tx, {
-      proveedorTenantId,
+    const creado = await guardarPedidoNuevo(tx, {
+      contexto,
+      evaluacion,
+      numero,
+      accion: "ENVIAR",
+      origen: "MARKETPLACE",
+      enRevision: evaluacion.revision.motivo !== null,
+      usuarioId: params.usuarioId,
+      tiendaTenantId,
       sucursalEntregaId: params.sucursalEntregaId,
-      personaClienteId: contexto.personaClienteId,
+      condicionPago: params.condicionPago,
       formaEntrega,
+      notas: { NotasTienda: textoOpcional(params.notas) },
       ahora,
     });
-
-    const { pedido, estado } = await crearPedidoConEstadoInicial(tx, {
-      accion: "ENVIAR",
-      enRevision,
-      usuarioId: params.usuarioId,
-      detalle: evaluacion.revision.detalle,
-      datos: {
-        ProveedorTenantId: proveedorTenantId,
-        PersonaClienteId: BigInt(contexto.personaClienteId),
-        TiendaTenantId: tiendaTenantId,
-        SucursalEntregaId: BigInt(params.sucursalEntregaId),
-        NumeroPedido: numero,
-        Origen: "MARKETPLACE",
-        DepositoId: BigInt(contexto.perfil.depositoId),
-        CondicionPago: params.condicionPago,
-        FormaEntrega: formaEntrega,
-        FechaEntregaEstimada: entrega.fechaDb,
-        ZonaRepartoId: entrega.zonaIdDb,
-        Total: evaluacion.total,
-        MontoMinimoAplicado: evaluacion.montoMinimo,
-        NotasTienda: textoOpcional(params.notas),
-        MotivoRevision: evaluacion.revision.motivo,
-        DetalleRevision: evaluacion.revision.detalle,
-        FechaReserva: enRevision ? null : ahora,
-        // D11: la reserva vence a las 23:59 (hora Argentina) del día de la reserva más los días del perfil
-        ReservaVenceEn: enRevision ? null : await calcularReservaVenceEn(tx, proveedorTenantId, ahora),
-        UsuarioCreadorId: BigInt(params.usuarioId),
-        Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
-      },
-    });
-
-    // R6: al final, así la fila de la promoción queda bloqueada lo menos posible
-    await descontarTope(tx, { proveedorTenantId, usos: usosDePromocion(evaluacion.armados) });
-
-    const renglones = renglonesCreados(evaluacion.armados, reservados);
-    const creado: PedidoCreado = {
-      id: Number(pedido.Id),
-      numero,
-      numeroTexto: formatearNumeroPedido(numero),
-      estado,
-      enRevision,
-      motivoRevision: evaluacion.revision.motivo,
-      detalleRevision: evaluacion.revision.detalle,
-      total: evaluacion.total,
-      montoMinimo: evaluacion.montoMinimo,
-      renglones,
-      hayAReponer: renglones.some((r) => r.aReponer > 0),
-    };
     return { creado, nombreCliente: contexto.cliente.nombre };
   });
 
@@ -535,6 +594,33 @@ function avisosDeEvaluacion(
   return avisos;
 }
 
+/** Lo que se muestra de un pedido evaluado, sin guardarlo. */
+export function validacionDe(contexto: ContextoPedido, evaluacion: Evaluacion): ValidacionInterna {
+  return {
+    puedeGuardar: evaluacion.errores.length === 0,
+    errores: evaluacion.errores,
+    avisos: avisosDeEvaluacion(evaluacion.revision, evaluacion.armados),
+    renglones: evaluacion.armados.map((r) => ({
+      articuloId: r.articuloId,
+      descripcion: r.descripcion,
+      cantidad: r.cantidad,
+      precioUnitario: r.precioUnitario,
+      precioLista: r.precioLista,
+      tramos: tramosParaMostrar(r.tramos),
+      ahorro: r.ahorro,
+      subtotal: r.subtotal,
+      disponible: r.disponible,
+      aReponer: r.aReponer,
+      error: r.error?.texto ?? null,
+    })),
+    total: evaluacion.total,
+    montoMinimo: evaluacion.montoMinimo,
+    faltante: evaluacion.faltante,
+    cliente: { id: contexto.personaClienteId, nombre: contexto.cliente.nombre },
+    tiendaVinculada: contexto.vinculo !== null,
+  };
+}
+
 /**
  * El proveedor carga un pedido `INTERNO` para un cliente suyo (D10, Q3).
  *
@@ -565,29 +651,7 @@ export async function crearPedidoInterno(
     });
     return {
       guardado: false,
-      validacion: {
-        puedeGuardar: evaluacion.errores.length === 0,
-        errores: evaluacion.errores,
-        avisos: avisosDeEvaluacion(evaluacion.revision, evaluacion.armados),
-        renglones: evaluacion.armados.map((r) => ({
-          articuloId: r.articuloId,
-          descripcion: r.descripcion,
-          cantidad: r.cantidad,
-          precioUnitario: r.precioUnitario,
-          precioLista: r.precioLista,
-          tramos: tramosParaMostrar(r.tramos),
-          ahorro: r.ahorro,
-          subtotal: r.subtotal,
-          disponible: r.disponible,
-          aReponer: r.aReponer,
-          error: r.error?.texto ?? null,
-        })),
-        total: evaluacion.total,
-        montoMinimo: evaluacion.montoMinimo,
-        faltante: evaluacion.faltante,
-        cliente: { id: contexto.personaClienteId, nombre: contexto.cliente.nombre },
-        tiendaVinculada: contexto.vinculo !== null,
-      },
+      validacion: validacionDe(contexto, evaluacion),
     };
   }
 
@@ -606,64 +670,21 @@ export async function crearPedidoInterno(
     if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
 
     // Q3: el interno no entra en revisión, aunque haya motivos: se avisaron antes de guardar
-    const reservados = await reservarRenglones(tx, {
-      proveedorTenantId: contexto.proveedorTenantId,
-      depositoId: contexto.perfil.depositoId,
-      armados: evaluacion.armados,
-    });
-
-    // SPEC-PROV-007 D3, D8, R3: la sucursal del vínculo si hay; si no, la localidad del cliente
-    const entrega = await fechaParaPedido(tx, {
-      proveedorTenantId,
-      sucursalEntregaId: contexto.vinculo?.sucursalEntregaId ?? null,
-      personaClienteId: contexto.personaClienteId,
-      formaEntrega,
-      ahora,
-    });
-
-    const { pedido, estado } = await crearPedidoConEstadoInicial(tx, {
+    const creado = await guardarPedidoNuevo(tx, {
+      contexto,
+      evaluacion,
+      numero,
       accion: "CREAR_INTERNO",
+      origen: "INTERNO",
       enRevision: false,
       usuarioId: params.usuarioId,
-      datos: {
-        ProveedorTenantId: proveedorTenantId,
-        PersonaClienteId: BigInt(contexto.personaClienteId),
-        TiendaTenantId: contexto.vinculo ? BigInt(contexto.vinculo.tiendaTenantId) : null,
-        SucursalEntregaId: contexto.vinculo ? BigInt(contexto.vinculo.sucursalEntregaId) : null,
-        NumeroPedido: numero,
-        Origen: "INTERNO",
-        DepositoId: BigInt(contexto.perfil.depositoId),
-        CondicionPago: params.condicionPago,
-        FormaEntrega: formaEntrega,
-        FechaEntregaEstimada: entrega.fechaDb,
-        ZonaRepartoId: entrega.zonaIdDb,
-        Total: evaluacion.total,
-        MontoMinimoAplicado: evaluacion.montoMinimo,
-        NotasProveedor: textoOpcional(params.notas),
-        FechaReserva: ahora,
-        ReservaVenceEn: await calcularReservaVenceEn(tx, proveedorTenantId, ahora),
-        UsuarioCreadorId: BigInt(params.usuarioId),
-        Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
-      },
+      tiendaTenantId: contexto.vinculo?.tiendaTenantId ?? null,
+      sucursalEntregaId: contexto.vinculo?.sucursalEntregaId ?? null,
+      condicionPago: params.condicionPago,
+      formaEntrega,
+      notas: { NotasProveedor: textoOpcional(params.notas) },
+      ahora,
     });
-
-    // R6: al final, así la fila de la promoción queda bloqueada lo menos posible
-    await descontarTope(tx, { proveedorTenantId, usos: usosDePromocion(evaluacion.armados) });
-
-    const renglones = renglonesCreados(evaluacion.armados, reservados);
-    const creado: PedidoCreado = {
-      id: Number(pedido.Id),
-      numero,
-      numeroTexto: formatearNumeroPedido(numero),
-      estado,
-      enRevision: false,
-      motivoRevision: null,
-      detalleRevision: null,
-      total: evaluacion.total,
-      montoMinimo: evaluacion.montoMinimo,
-      renglones,
-      hayAReponer: renglones.some((r) => r.aReponer > 0),
-    };
     return { creado, avisos: avisosDeEvaluacion(evaluacion.revision, evaluacion.armados), contexto };
   });
 
@@ -679,6 +700,68 @@ export async function crearPedidoInterno(
     });
   }
   return { guardado: true, pedido: creado, avisos };
+}
+
+// ---------------------------------------------------------------------------
+// Pedido del preventista (SPEC-CALLE-002)
+// ---------------------------------------------------------------------------
+
+export interface PedidoPreventistaParams {
+  proveedorTenantId: number | bigint;
+  /** El preventista de la sesión; que el cliente sea de su cartera lo controla el llamador. */
+  usuarioId: number | bigint;
+  clienteId: number | bigint;
+  renglones: readonly RenglonEntrada[];
+  condicionPago: CondicionPagoPedido;
+  formaEntrega: FormaEntregaPedido;
+  notas?: string | null;
+  /** Total que mostraba el teléfono, solo para comparar. */
+  totalVisto?: number;
+}
+
+/** Lo que vería el preventista si lo enviara ahora, sin guardar nada. */
+export async function validarPedidoPreventista(
+  db: DbCarrito,
+  params: PedidoPreventistaParams,
+): Promise<ValidacionInterna & { detalleRevision: string | null }> {
+  const contexto = await contextoInterno(db, params);
+  const evaluacion = await evaluarPedido(db, { ...params, contexto, modo: "PREVENTISTA" });
+  return {
+    ...validacionDe(contexto, evaluacion),
+    detalleRevision: evaluacion.revision.detalle,
+  };
+}
+
+/**
+ * Crea el pedido `PREVENTISTA` dentro de la transacción del llamador (D7, R2, R3): los artículos
+ * del pedido interno, con la condición de pago, el total a la vista y la revisión del de la
+ * tienda. Con un motivo queda `EN_REVISION`: el preventista no lo puede aceptar.
+ */
+export async function crearPedidoPreventista(tx: Tx, params: PedidoPreventistaParams) {
+  const ahora = new Date();
+  const contexto = await contextoInterno(tx, params);
+  const numero = await tomarNumeroPedido(tx, BigInt(params.proveedorTenantId));
+  const evaluacion = await evaluarPedido(tx, { ...params, contexto, modo: "PREVENTISTA", ahora });
+  controlarTotalVisto(evaluacion, params.totalVisto);
+  if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
+
+  const pedido = await guardarPedidoNuevo(tx, {
+    contexto,
+    evaluacion,
+    numero,
+    accion: "ENVIAR",
+    origen: "PREVENTISTA",
+    enRevision: evaluacion.revision.motivo !== null,
+    usuarioId: params.usuarioId,
+    preventistaUsuarioId: params.usuarioId,
+    tiendaTenantId: contexto.vinculo?.tiendaTenantId ?? null,
+    sucursalEntregaId: contexto.vinculo?.sucursalEntregaId ?? null,
+    condicionPago: params.condicionPago,
+    formaEntrega: params.formaEntrega,
+    notas: { NotasProveedor: textoOpcional(params.notas) },
+    ahora,
+  });
+  return { pedido, contexto };
 }
 
 // ---------------------------------------------------------------------------
@@ -738,6 +821,8 @@ export async function aceptarPedido(
   const proveedorTenantId = BigInt(params.proveedorTenantId);
 
   const { resultado, tiendaTenantId, nombreProveedor } = await enTransaccion(db, async (tx) => {
+    // SPEC-CALLE-002 D12: si el preventista le está agregando artículos, espera y los lee
+    await tx.$queryRaw`SELECT "Id" FROM "PedidoB2B" WHERE "Id" = ${BigInt(params.pedidoId)} AND "ProveedorTenantId" = ${proveedorTenantId} FOR UPDATE`;
     const pedido = await leerPedidoConRenglones(tx, {
       Id: BigInt(params.pedidoId),
       ProveedorTenantId: proveedorTenantId,

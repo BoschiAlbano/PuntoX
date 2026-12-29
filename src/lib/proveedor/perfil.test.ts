@@ -81,6 +81,7 @@ describe("leerPerfilProveedor", () => {
         mostrarEnDirectorio: true,
         preciosPublicos: "LISTA_POR_DEFECTO",
         moduloPreventaActivo: false,
+        avisarVisita: false,
       },
       comercio: {
         razonSocial: "Distribuidora SA",
@@ -138,6 +139,7 @@ describe("leerPerfilProveedor", () => {
         mostrarEnDirectorio: false,
         preciosPublicos: "OCULTOS",
         moduloPreventaActivo: false,
+        avisarVisita: false,
       },
       comercio: null,
       sucursales: [],

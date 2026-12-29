@@ -1,14 +1,23 @@
 /**
- * Fase 18 — SPEC-CALLE-001: módulo de preventa (18.1 a 18.7). Usa solo el proveedor E2E, que crea la fase 14.
+ * Fase 18 — SPEC-CALLE-001 y SPEC-CALLE-002: módulo de preventa (18.1 a 18.7) y el preventista en la calle
+ * (18.8 a 18.12). Usa solo el proveedor E2E, que crea la fase 14, y su artículo "E2E Pub Alfajor Triple".
  *
  * El proveedor prende el módulo → da acceso al depósito al preventista → crea una zona → le asigna tres
  * clientes → carga una ubicación → reordena la ruta de hoy → mira el panel → cambia los días de la zona →
  * apaga el módulo, que se oculta sin perder nada.
  *
+ * El preventista, en un teléfono: inicia sesión y cae en su ruta → registra una visita lejos del cliente →
+ * busca a uno fuera de ruta y le toma un pedido, que sigue al recargar → la administración lo ve en Pedidos y
+ * en el panel → un cliente ajeno le da 404 → con el módulo apagado, la pantalla lo explica.
+ *
+ * La ubicación del teléfono la pone la prueba: no depende del GPS ni de la cámara.
+ *
  * No depende del servicio de mapas ni del buscador de direcciones: ninguna comprobación los mira.
  *
  * Es repetible el mismo día. Al terminar, aun si falla, borra sus zonas y clientes, bloquea al preventista y
  * deja el módulo como estaba. Si la corrida se mata, la preparación de la siguiente limpia los restos.
+ * Un cliente con pedidos no se puede borrar: "Despensa Calle E2E" es permanente, sale de la cartera y sus
+ * pedidos quedan rechazados.
  */
 import { expect, type APIResponse, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { test, loginAsE2EProveedor, credenciales } from "../fixtures/auth";
@@ -18,10 +27,21 @@ import { elegirOpcion } from "../fixtures/pagos";
 const PREFIJO = "E2E F18";
 const ZONA = `${PREFIJO} Centro`;
 const CLIENTES = ["Almacén", "Bazar", "Kiosco"].map((n) => `${PREFIJO} ${n}`);
-const EMPLEADO = { nombre: "Juan", apellido: "Preventista F18", usuario: "preventista_f18_e2e" };
+/** Exclusivo de la fase: con clientes cargados a mano, los números del panel no darían. */
+const EMPLEADO = { nombre: "Marcos", apellido: "Calle E2E", usuario: "preventista_calle_e2e" };
 const NOMBRE_EMPLEADO = `${EMPLEADO.nombre} ${EMPLEADO.apellido}`;
 const UBICACION = { latitud: -38.7183, longitud: -62.2663 };
 
+/** Recibe los pedidos de la fase. No empieza con el prefijo: la limpieza no lo borra. */
+const COMPRADOR = "Despensa Calle E2E";
+/** Lo crea la fase 14, con stock y precio. */
+const ARTICULO = "E2E Pub Alfajor Triple";
+const TELEFONO = { width: 360, height: 780 };
+/** A 1,2 km del cliente con ubicación. */
+const LEJOS = { latitude: UBICACION.latitud + 0.0108, longitude: UBICACION.longitud };
+const NOTA = `${PREFIJO} vuelve el lunes`;
+
+const API_PEDIDOS = "/api/portal-proveedor/pedidos";
 const BASE = "/api/portal-proveedor/preventa";
 const API_PERFIL = "/api/portal-proveedor/perfil";
 const PANTALLA = "/portal-proveedor/preventa";
@@ -49,6 +69,10 @@ let contexto: BrowserContext;
 let page: Page;
 let usuarioId = 0;
 let moduloOriginal: boolean | null = null;
+let contraEntregaOriginal: boolean | null = null;
+let compradorId = 0;
+/** El teléfono del preventista. */
+let telefono: Page;
 
 /* ------------------------------ API ------------------------------ */
 
@@ -97,6 +121,46 @@ async function borrarClientes() {
     if (!c.EstaEliminado) await json(await page.request.delete(`/api/clientes?Id=${c.Id}`));
     await json(await page.request.delete(`/api/clientes?Id=${c.Id}&permanente=true`));
   }
+}
+
+/** El cliente permanente que recibe los pedidos, activo y fuera de la cartera. */
+async function prepararComprador(datos: Record<string, unknown>) {
+  const url = `/api/clientes?q=${encodeURIComponent(COMPRADOR)}&limit=20&incluirInactivos=true`;
+  const buscarlo = async () =>
+    (await leer<{ data: { Id: number; Nombre: string; EstaEliminado: boolean }[] }>(url)).data.find(
+      (c) => c.Nombre === COMPRADOR,
+    );
+  let comprador = await buscarlo();
+  if (!comprador) {
+    await json(
+      await page.request.post("/api/clientes", {
+        data: { ...datos, Nombre: COMPRADOR, Mail: "despensa-calle@puntox-test.com" },
+      }),
+    );
+    comprador = (await buscarlo())!;
+  } else if (comprador.EstaEliminado) {
+    await json(await page.request.delete(`/api/clientes?Id=${comprador.Id}`));
+  }
+  compradorId = comprador.Id;
+}
+
+const pedidosDelComprador = async () =>
+  (
+    await leer<{ data: { id: number; estado: string; origen: string; preventista?: string; numeroTexto: string }[] }>(
+      `${API_PEDIDOS}?clienteId=${compradorId}&estado=EN_REVISION,PENDIENTE&limit=100`,
+    )
+  ).data;
+
+/** Rechaza los pedidos abiertos, para liberar lo reservado, y saca al cliente de la cartera. */
+async function soltarComprador() {
+  if (!compradorId) return;
+  for (const { id } of await pedidosDelComprador()) {
+    await json(
+      await page.request.patch(API_PEDIDOS, { data: { id, accion: "RECHAZAR", motivo: "Prueba E2E" } }),
+    );
+  }
+  expect(await pedidosDelComprador(), "pedidos de la fase sin rechazar").toEqual([]);
+  await json(await page.request.patch(`${BASE}/cartera`, { data: { accion: "QUITAR", ids: [compradorId] } }));
 }
 
 /** Necesita el módulo prendido y sus clientes ya borrados. */
@@ -194,9 +258,58 @@ async function abrirCartera() {
 }
 const filaDe = (nombre: string) => page.getByRole("grid").getByRole("row").filter({ hasText: nombre });
 
+/* ------------------------------ Teléfono ------------------------------ */
+
+async function entrarComoPreventista() {
+  await telefono.goto("/signin");
+  await expect(async () => {
+    await telefono.getByLabel(/nombre de usuario/i).fill(EMPLEADO.usuario);
+    await telefono.getByLabel("Contraseña", { exact: true }).fill(credenciales.e2eAdminPassword);
+    await Promise.all([
+      telefono.waitForRequest((r) => r.url().endsWith("/api/auth/login"), { timeout: 5000 }),
+      telefono.getByRole("button", { name: /ingresar|iniciar sesi[oó]n/i }).click({ timeout: 5000 }),
+    ]);
+  }).toPass({ timeout: 25000 });
+}
+
+/** Captura del teléfono: nada se desborda a 360 px y lo que se toca mide 44 px o más (T09). */
+async function capturarTelefono(nombre: string) {
+  await telefono.waitForTimeout(600);
+  await telefono.screenshot({ path: `${CARPETA_CAPTURAS}/${nombre}-telefono.png` });
+  const { sobra, chicos } = await telefono.evaluate(() => {
+    const visible = (e: Element) => e.getClientRects().length > 0;
+    return {
+      sobra: [document.documentElement, ...document.querySelectorAll("main")].map((e) => e.scrollWidth - e.clientWidth),
+      chicos: [...document.querySelectorAll("main a, main button, nav a, [role=dialog] section button")]
+        // El botón de limpiar vive adentro del campo, que ya es alto; la cruz del modal es de HeroUI
+        .filter((e) => visible(e) && !e.closest("[data-slot=input-wrapper]") && e.getAttribute("aria-label") !== "Close")
+        .filter((e) => Math.round(e.getBoundingClientRect().height) < 44)
+        .map((e) => (e.getAttribute("aria-label") ?? e.textContent ?? "").trim()),
+    };
+  });
+  expect(Math.max(...sobra), `${nombre}: se desborda a lo ancho`).toBeLessThanOrEqual(1);
+  expect(chicos, `${nombre}: botones de menos de 44 px`).toEqual([]);
+}
+
+/** Toca y espera lo que respondió la API de la calle. */
+async function alResponderElTelefono<T>(ruta: string, accion: () => Promise<unknown>): Promise<T> {
+  const [respuesta] = await Promise.all([
+    telefono.waitForResponse(
+      (r) => {
+        const url = new URL(r.url());
+        return r.request().method() === "POST" && url.pathname === ruta && !url.searchParams.has("validar");
+      },
+      { timeout: 60000 },
+    ),
+    accion(),
+  ]);
+  expect(respuesta.status(), `${ruta}: ${await respuesta.text()}`).toBeLessThan(300);
+  return (await respuesta.json()) as T;
+}
+
 /* ------------------------------ La fase ------------------------------ */
 
-test.describe.serial("Fase 18 — SPEC-CALLE-001: módulo de preventa", () => {
+test.describe.serial("Fase 18 — SPEC-CALLE-001 y 002: módulo de preventa y calle", () => {
   test.beforeAll(async ({ browser }, testInfo) => {
     test.setTimeout(120_000);
     contexto = await browser.newContext({
@@ -205,6 +318,14 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001: módulo de preventa", () => {
     });
     page = await contexto.newPage();
     await loginAsE2EProveedor(page);
+    const delTelefono = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+      viewport: TELEFONO,
+      hasTouch: true,
+      geolocation: LEJOS,
+      permissions: ["geolocation"],
+    });
+    telefono = await delTelefono.newPage();
   });
 
   test.afterAll(async () => {
@@ -220,6 +341,7 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001: módulo de preventa", () => {
     if (moduloOriginal !== null) {
       const original = moduloOriginal;
       await paso("prender para limpiar", () => fijarModulo(true));
+      await paso("pedidos y cartera del comprador", soltarComprador);
       await paso("clientes", borrarClientes);
       await paso("zonas", borrarZonas);
       if (usuarioId) {
@@ -232,6 +354,12 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001: módulo de preventa", () => {
         expect(await moduloActivo()).toBe(original);
       });
     }
+    if (contraEntregaOriginal !== null) {
+      await paso("contra entrega como estaba", async () =>
+        json(await page.request.patch(API_PERFIL, { data: { aceptaContraEntrega: contraEntregaOriginal } })),
+      );
+    }
+    await telefono?.context().close().catch(() => undefined);
     await contexto?.close().catch(() => undefined);
     expect(fallas, "la limpieza quedó incompleta").toEqual([]);
   });
@@ -258,6 +386,18 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001: módulo de preventa", () => {
           },
         }),
       );
+    }
+    await prepararComprador({
+      Apellido: "-",
+      Direccion: "Calle Test 10",
+      LocalidadId: localidad.Id,
+      CondicionIvaId: condicion.id,
+    });
+    await soltarComprador();
+    const { perfil } = await leer<{ perfil: { aceptaContraEntrega: boolean } }>(API_PERFIL);
+    if (!perfil.aceptaContraEntrega) {
+      contraEntregaOriginal = false;
+      await json(await page.request.patch(API_PERFIL, { data: { aceptaContraEntrega: true } }));
     }
     const rol = (await rolesDelModulo()).find((r) => r.nombre.startsWith("Preventista"));
     expect(rol, "prender el módulo crea el rol Preventista").toBeTruthy();
@@ -415,5 +555,128 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001: módulo de preventa", () => {
     expect(await cartera()).toEqual(guardada);
     expect(await rutaDeHoy()).toEqual(orden);
     expect(await rolesDelModulo()).toEqual(roles);
+  });
+
+  test("18.8 el preventista inicia sesión en el teléfono y cae en su ruta de hoy", async () => {
+    test.setTimeout(180_000);
+    await entrarComoPreventista();
+    await telefono.waitForURL((url) => url.pathname === "/calle", { timeout: 60000 });
+    await expect(telefono.getByText("0 de 3", { exact: true })).toBeVisible({ timeout: 60000 });
+    const lista = telefono.getByRole("list", { name: "Clientes de hoy" }).getByRole("listitem");
+    await expect(lista).toHaveCount(3);
+    // El mismo orden que dejó la oficina
+    const orden = await rutaDeHoy();
+    for (const [i, nombre] of orden.entries()) await expect(lista.nth(i)).toContainText(nombre);
+    await capturarTelefono("08-ruta");
+    await telefono.getByRole("link", { name: "Más" }).click();
+    await expect(telefono.getByRole("button", { name: "Cerrar sesión" })).toBeVisible({ timeout: 60000 });
+    await capturarTelefono("09-mas");
+  });
+
+  test("18.9 registra una visita sin pedido: avisa que está lejos y deja guardar", async () => {
+    test.setTimeout(180_000);
+    await telefono.goto("/calle");
+    await telefono.getByRole("link", { name: new RegExp(CLIENTES[1]) }).click({ timeout: 60000 });
+    await expect(telefono.getByRole("heading", { name: new RegExp(CLIENTES[1]) })).toBeVisible({ timeout: 60000 });
+    await capturarTelefono("10-ficha");
+    await telefono.getByRole("button", { name: "Registrar visita" }).click();
+    await expect(telefono.getByText(/Estás a 1,2 km de/)).toBeVisible({ timeout: 30000 });
+    await telefono.getByRole("radio", { name: "Sin pedido" }).click();
+    await telefono.getByRole("radio", { name: "Tiene stock" }).click();
+    await telefono.getByRole("textbox", { name: /Notas/ }).fill(NOTA);
+    await capturarTelefono("11-visita");
+    const visita = await alResponderElTelefono<{ lejos: boolean; resultado: string }>("/api/calle/visitas", () =>
+      telefono.getByRole("button", { name: "Guardar visita" }).click(),
+    );
+    expect(visita).toMatchObject({ lejos: true, resultado: "SIN_PEDIDO" });
+    await telefono.getByRole("link", { name: "Volver a la ruta" }).click();
+    await expect(telefono.getByText("1 de 3", { exact: true })).toBeVisible({ timeout: 60000 });
+    await expect(telefono.getByRole("link", { name: new RegExp(CLIENTES[1]) })).toContainText("Sin pedido");
+  });
+
+  test("18.10 le toma un pedido a un cliente fuera de ruta; el borrador sigue al recargar", async () => {
+    test.setTimeout(240_000);
+    await json(
+      await page.request.patch(`${BASE}/cartera`, {
+        data: { accion: "ASIGNAR", ids: [compradorId], preventistaId: usuarioId, diasVisita: [OTRO_DIA] },
+      }),
+    );
+    await telefono.goto("/calle");
+    await telefono.getByRole("searchbox", { name: "Buscar otro cliente" }).fill(COMPRADOR, { timeout: 60000 });
+    await telefono.getByRole("link", { name: new RegExp(COMPRADOR) }).click({ timeout: 60000 });
+    await telefono.getByRole("link", { name: "Tomar pedido" }).click({ timeout: 60000 });
+    await telefono.getByRole("searchbox", { name: "Buscar artículo" }).fill(ARTICULO, { timeout: 60000 });
+    await telefono.getByRole("button", { name: `Agregar ${ARTICULO}` }).click({ timeout: 60000 });
+    const cantidad = telefono.getByRole("textbox", { name: `Cantidad de ${ARTICULO}` });
+    await expect(cantidad).toBeVisible();
+    const pedida = await cantidad.inputValue();
+
+    await telefono.reload();
+    await expect(cantidad).toHaveValue(pedida, { timeout: 60000 });
+    const enviar = telefono.getByRole("button", { name: "Enviar pedido" });
+    // Si no llega al mínimo del proveedor, suma hasta llegar
+    await expect(telefono.getByText(/^\$/).first()).toBeVisible({ timeout: 60000 });
+    for (let i = 0; i < 20 && (await telefono.getByText(/· faltan/).isVisible()); i++) {
+      await telefono.getByRole("button", { name: `Sumar ${ARTICULO}` }).click();
+      await telefono.waitForTimeout(1500);
+    }
+    await expect(enviar).toBeEnabled({ timeout: 60000 });
+    await capturarTelefono("12-pedido");
+    const enviado = await alResponderElTelefono<{ id: number; numeroTexto: string }>("/api/calle/pedidos", () =>
+      enviar.click(),
+    );
+    await expect(telefono.getByText(`Pedido ${enviado.numeroTexto} enviado`)).toBeVisible({ timeout: 30000 });
+    await capturarTelefono("13-enviado");
+
+    await telefono.goto("/calle/mas");
+    await telefono.getByRole("button", { name: new RegExp(enviado.numeroTexto) }).click({ timeout: 60000 });
+    await expect(telefono.getByRole("link", { name: "Agregar a este pedido" })).toBeVisible({ timeout: 60000 });
+
+    expect((await pedidosDelComprador()).find((p) => p.id === enviado.id)).toMatchObject({
+      origen: "PREVENTISTA",
+      preventista: NOMBRE_EMPLEADO,
+    });
+  });
+
+  test("18.11 la oficina ve el pedido y las visitas; un cliente ajeno le da 404 al preventista", async () => {
+    test.setTimeout(240_000);
+    const [pedido] = await pedidosDelComprador();
+    await page.goto(`/portal-proveedor/pedidos/${pedido.id}`);
+    await expect(page.getByText(`Preventista: ${NOMBRE_EMPLEADO}`)).toBeVisible({ timeout: 60000 });
+    await expect(page.getByText("Pedido tomado por el preventista")).toBeVisible();
+
+    const verElDia = async () => {
+      await page.goto(PANTALLA);
+      await page.getByRole("button", { name: "Hoy", exact: true }).click({ timeout: 60000 });
+      await expect(page.getByText(NOTA)).toBeVisible({ timeout: 60000 });
+    };
+    await verElDia();
+    const visitas = page.getByRole("region", { name: /Visitas del día/ });
+    await expect(visitas.getByText("A 1,2 km del cliente")).toBeVisible();
+    await expect(visitas.getByRole("link", { name: pedido.numeroTexto })).toBeVisible();
+    await expect(page.getByRole("row", { name: new RegExp(NOMBRE_EMPLEADO) })).toContainText("1 de 3");
+    await capturar("14-panel-dia", visitas, verElDia);
+
+    // Sale de la cartera: deja de ser suyo
+    await json(await page.request.patch(`${BASE}/cartera`, { data: { accion: "QUITAR", ids: [compradorId] } }));
+    expect((await telefono.request.get(`/api/calle/clientes/${compradorId}`)).status()).toBe(404);
+    // Ni entra a las pantallas de la oficina
+    expect((await telefono.request.get(`${BASE}/cartera`)).status()).toBe(403);
+    await telefono.goto("/dashboard");
+    await telefono.waitForURL((url) => url.pathname === "/calle", { timeout: 60000 });
+  });
+
+  test("18.12 con el módulo apagado, la calle lo explica y deja cerrar sesión", async () => {
+    test.setTimeout(180_000);
+    await fijarModulo(false);
+    await telefono.goto("/calle");
+    await expect(telefono.getByRole("heading", { name: "La pantalla de calle está apagada" })).toBeVisible({
+      timeout: 60000,
+    });
+    expect(new URL(telefono.url()).pathname).toBe("/calle");
+    await capturarTelefono("15-apagado");
+    await telefono.getByRole("button", { name: "Cerrar sesión" }).click();
+    await telefono.waitForURL((url) => url.pathname.startsWith("/signin"), { timeout: 60000 });
+    await fijarModulo(true);
   });
 });

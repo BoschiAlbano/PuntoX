@@ -24,7 +24,9 @@ Este directorio contiene los specs E2E del flujo completo del usuario ("journey"
 | **15** — Seguir y comunicados  | [README-fase-15.md](README-fase-15.md) | `15-seguir-comunicados.spec.ts` | 11 | ✅ Completada (11/11; SPEC-PROV-012) |
 | **16** — Promociones | [README-fase-16.md](README-fase-16.md) | `16-promociones.spec.ts` | 11 (con su preparación) | ✅ Completada (11/11; SPEC-PROV-013) |
 | **17** — Cambios de precio | [README-fase-17.md](README-fase-17.md) | `17-cambios-precio.spec.ts` | 7 (con su preparación) | ✅ Completada (7/7; SPEC-PREC-001) |
-| **18** — Preventa | [README-fase-18.md](README-fase-18.md) | `18-preventa.spec.ts` | 8 (con su preparación) | ✅ Completada (8/8; SPEC-CALLE-001) |
+| **18** — Preventa | [README-fase-18.md](README-fase-18.md) | `18-preventa.spec.ts` | 13 (con su preparación) | ✅ Completada (13/13; SPEC-CALLE-001 y SPEC-CALLE-002) |
+
+**Corrida de cierre de SPEC-CALLE-002, parte 1** (28/12/2026, Chromium, un worker): 320 tests, corridos en tandas: 319 en verde y 1 salteado (5.10). El 15.9 falló en la primera corrida por un defecto real en celular (una tabla ancha corría la pantalla), se corrigió en `CrudPageTabs` y la fase 15 pasó completa. La fase 18 suma 5 tests.
 
 **Corrida de cierre de SPEC-CALLE-001** (28/12/2026, Chromium, un worker): **315 tests en 1,4 h: 314 en verde, 1 salteado (5.10) y 0 fallaron**.
 

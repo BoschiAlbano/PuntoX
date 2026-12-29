@@ -54,6 +54,8 @@ export interface PedidoFila {
   /** `null` si el cliente no usa PuntoX. */
   tienda: { id: number; nombre: string } | null;
   origen: OrigenPedido;
+  /** Quién lo tomó, solo en los de la calle (SPEC-CALLE-002). */
+  preventista?: string;
   estado: EstadoPedido;
   estadoTexto: string;
   total: number;
@@ -292,6 +294,10 @@ export const TEXTO_ORIGEN: Record<OrigenPedido, string> = {
   AUTOVENTA: "Autoventa",
 };
 
+/** "Preventista: Juan" o el origen solo. */
+export const textoOrigen = (p: { origen: OrigenPedido; preventista?: string }) =>
+  p.preventista ? `${TEXTO_ORIGEN[p.origen]}: ${p.preventista}` : TEXTO_ORIGEN[p.origen];
+
 export const TEXTO_FORMA_ENTREGA: Record<FormaEntrega, string> = {
   REPARTO: "Reparto",
   RETIRO: "Retiro en el local",
@@ -313,6 +319,8 @@ export const TEXTO_MOTIVO_REVISION: Record<MotivoRevision, string> = {
 /** Texto de lo que pasó en el pedido, para la línea de tiempo. */
 const TEXTO_ACCION: Record<string, string> = {
   ENVIAR: "Pedido enviado por la tienda",
+  // SPEC-CALLE-002 (preventista en la calle)
+  AGREGAR: "Se agregaron artículos",
   CREAR_INTERNO: "Pedido cargado por el proveedor",
   ACEPTAR: "Pedido aceptado",
   RECHAZAR: "Pedido rechazado",
@@ -344,7 +352,9 @@ const TEXTO_ACCION: Record<string, string> = {
 };
 
 /** "ARMAR_CARGA" → "Armar carga" para las acciones sin texto propio. */
-export function textoAccion(accion: string): string {
+export function textoAccion(accion: string, lado?: AutorPedido["lado"]): string {
+  // Lo envía la tienda o, en la calle, el preventista
+  if (accion === "ENVIAR" && lado === "PROVEEDOR") return "Pedido tomado por el preventista";
   const conocido = TEXTO_ACCION[accion];
   if (conocido) return conocido;
   const legible = accion.toLowerCase().replace(/_/g, " ");

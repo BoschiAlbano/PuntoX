@@ -202,8 +202,11 @@ export function evaluarRenglon(entrada: EntradaRenglon): EvaluacionRenglon {
 // Contexto del proveedor y del cliente
 // ---------------------------------------------------------------------------
 
-/** Quién arma el pedido: la tienda (con vínculo) o el proveedor (pedido interno). */
-export type ModoPedido = "TIENDA" | "INTERNO";
+/**
+ * Quién arma el pedido: la tienda (con vínculo), el proveedor (pedido interno) o su preventista,
+ * que vende los mismos artículos que el interno pero con las condiciones de pago de la tienda.
+ */
+export type ModoPedido = "TIENDA" | "INTERNO" | "PREVENTISTA";
 
 export interface ContextoPedido {
   proveedorTenantId: number;
@@ -481,6 +484,13 @@ export interface RenglonArmado {
   aReponer: number;
 }
 
+/** Lo que un pedido ya enviado lleva de un artículo, cuando se le agrega más (SPEC-CALLE-002 D12). */
+export interface YaEnPedido {
+  cantidad: number;
+  /** Unidades por promoción: el tope por pedido cuenta también las anteriores. */
+  porPromocion: ReadonlyMap<number, number>;
+}
+
 /** Junta los renglones repetidos del mismo artículo, conservando el orden. */
 function consolidar(renglones: readonly RenglonEntrada[]): RenglonEntrada[] {
   const porArticulo = new Map<number, number>();
@@ -495,7 +505,10 @@ function consolidar(renglones: readonly RenglonEntrada[]): RenglonEntrada[] {
  * promoción, así que lo que queda se consume entre renglones, en el orden en que vienen: con los
  * mismos renglones, el carrito y el envío dan igual.
  */
-function calculadorDeTramos(promociones: ReadonlyMap<number, PromocionesDeArticulo>) {
+function calculadorDeTramos(
+  promociones: ReadonlyMap<number, PromocionesDeArticulo>,
+  yaEnPedido?: ReadonlyMap<number, YaEnPedido>,
+) {
   const restantes = new Map<number, number>();
 
   return (r: {
@@ -511,11 +524,14 @@ function calculadorDeTramos(promociones: ReadonlyMap<number, PromocionesDeArticu
       promociones: [],
       promosCantidad: [],
     };
+    const previas = yaEnPedido?.get(r.articuloId)?.porPromocion;
     const tramos = calcularTramos({
       precioLista: r.precioLista,
       cantidad: r.cantidad,
       promociones: propias.map((p) => ({
         ...p,
+        topePorPedido:
+          p.topePorPedido === null ? null : Number(p.topePorPedido) - (previas?.get(p.id) ?? 0),
         unidadesRestantes: restantes.get(p.id) ?? p.unidadesRestantes,
       })),
       promosCantidad,
@@ -545,7 +561,7 @@ function calculadorDeTramos(promociones: ReadonlyMap<number, PromocionesDeArticu
  *
  * - `TIENDA`: solo artículos con publicación visible para clientes y precio en la lista
  *   (como el catálogo, R3 de la spec 7). Sin eso: "ya no está disponible".
- * - `INTERNO` (D10): cualquier artículo activo por unidad, publicado o no; los publicados
+ * - `INTERNO` (D10) y `PREVENTISTA`: cualquier artículo activo por unidad, publicado o no; los publicados
  *   respetan su mínimo y múltiplo.
  */
 export async function armarRenglones(
@@ -555,6 +571,8 @@ export async function armarRenglones(
     renglones: readonly RenglonEntrada[];
     modo: ModoPedido;
     ahora?: Date;
+    /** Al agregar a un pedido: el mínimo y el tope por pedido cuentan lo que ya tenía. */
+    yaEnPedido?: ReadonlyMap<number, YaEnPedido>;
   },
 ): Promise<RenglonArmado[]> {
   const { contexto, modo } = params;
@@ -612,7 +630,7 @@ export async function armarRenglones(
     }),
   ]);
   const porId = new Map(articulos.map((a) => [Number(a.Id), a]));
-  const tramosDe = calculadorDeTramos(promociones);
+  const tramosDe = calculadorDeTramos(promociones, params.yaEnPedido);
 
   return renglones.map(({ articuloId, cantidad }): RenglonArmado => {
     const articulo = porId.get(articuloId);
@@ -665,10 +683,13 @@ export async function armarRenglones(
       : { nombre: "Unidad", unidades: 1 };
     // El proveedor ve su propio stock exacto; la tienda, lo que decide la publicación (`TIENDA-1`)
     const mostrarStock: "EXACTO" | "RANGO" =
-      modo === "INTERNO" ? "EXACTO" : (publicacion?.MostrarStock ?? "RANGO");
+      modo !== "TIENDA" ? "EXACTO" : (publicacion?.MostrarStock ?? "RANGO");
     const disponible = disponibles.get(articuloId)?.disponible ?? (articulo.DescuentaStock ? 0 : null);
     const permitePedirSinStock = publicacion?.PermitePedirSinStock ?? false;
-    const cantidadMinima = publicacion?.CantidadMinima ?? 1;
+    const cantidadMinima = Math.max(
+      (publicacion?.CantidadMinima ?? 1) - (params.yaEnPedido?.get(articuloId)?.cantidad ?? 0),
+      1,
+    );
     const multiploVenta = publicacion?.MultiploVenta ?? 1;
 
     const evaluacion = evaluarRenglon({
@@ -752,6 +773,31 @@ export interface Evaluacion {
   situacion: SituacionCliente;
 }
 
+/** Motivos de revisión de un pedido por `total` en este contexto (D7). */
+export function revisionDe(p: {
+  contexto: ContextoPedido;
+  situacion: SituacionCliente;
+  condicionPago: CondicionPagoPedido;
+  total: number;
+}): ResultadoRevision {
+  const { contexto, situacion } = p;
+  return motivosRevision({
+    vinculo: contexto.vinculo ? { estado: contexto.vinculo.estado } : null,
+    cliente: {
+      TieneLimiteCompra: contexto.cliente.tieneLimiteCompra,
+      MontoMaximoCtaCte: contexto.cliente.montoMaximoCtaCte,
+    },
+    estadoCta: situacion.estadoCta,
+    perfil: {
+      DiasToleranciaDeudaVencida: contexto.perfil.diasToleranciaDeudaVencida,
+      RevisarTodosLosPedidos: contexto.perfil.revisarTodos,
+    },
+    condicionPago: p.condicionPago,
+    total: p.total,
+    enCursoCtaCte: situacion.enCursoCtaCte,
+  });
+}
+
 /**
  * Controla el pedido completo en el servidor (R2): condición de pago permitida (D6),
  * retiro (R11), renglones (D4), monto mínimo (D5) y motivos de revisión (D7).
@@ -774,12 +820,13 @@ export async function evaluarPedido(db: DbCarrito, datos: DatosEvaluacion): Prom
           : "El cliente no tiene la cuenta corriente activa",
     });
   }
-  if (modo === "TIENDA") {
+  if (modo !== "INTERNO") {
+    const quien = modo === "TIENDA" ? "Este proveedor" : "La distribuidora";
     if (condicionPago === "CONTRA_ENTREGA" && !contexto.perfil.aceptaContraEntrega) {
-      errores.push({ codigo: "CONDICION_NO_ACEPTADA", texto: "Este proveedor no acepta pago contra entrega" });
+      errores.push({ codigo: "CONDICION_NO_ACEPTADA", texto: `${quien} no acepta pago contra entrega` });
     }
     if (condicionPago === "ANTICIPADO" && !contexto.perfil.aceptaAnticipado) {
-      errores.push({ codigo: "CONDICION_NO_ACEPTADA", texto: "Este proveedor no acepta pago anticipado" });
+      errores.push({ codigo: "CONDICION_NO_ACEPTADA", texto: `${quien} no acepta pago anticipado` });
     }
   }
 
@@ -817,21 +864,7 @@ export async function evaluarPedido(db: DbCarrito, datos: DatosEvaluacion): Prom
   }
 
   const situacion = await leerSituacionCliente(db, contexto.proveedorTenantId, contexto.personaClienteId);
-  const revision = motivosRevision({
-    vinculo: contexto.vinculo ? { estado: contexto.vinculo.estado } : null,
-    cliente: {
-      TieneLimiteCompra: contexto.cliente.tieneLimiteCompra,
-      MontoMaximoCtaCte: contexto.cliente.montoMaximoCtaCte,
-    },
-    estadoCta: situacion.estadoCta,
-    perfil: {
-      DiasToleranciaDeudaVencida: contexto.perfil.diasToleranciaDeudaVencida,
-      RevisarTodosLosPedidos: contexto.perfil.revisarTodos,
-    },
-    condicionPago,
-    total,
-    enCursoCtaCte: situacion.enCursoCtaCte,
-  });
+  const revision = revisionDe({ contexto, situacion, condicionPago, total });
 
   return { armados, total, montoMinimo, faltante, errores, revision, situacion };
 }

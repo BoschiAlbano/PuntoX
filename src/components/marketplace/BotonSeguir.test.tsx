@@ -129,6 +129,7 @@ describe("BotonSeguir", () => {
       "Promociones",
       "Cambios de precio",
       "Avisos",
+      "Visitas",
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
     await waitFor(() => expect(llamadas(fetchMock, "PATCH")).toHaveLength(1));

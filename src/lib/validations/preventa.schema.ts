@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { FRECUENCIAS } from "@/lib/preventa/ruta";
-import { fechaStringADb } from "@/lib/utils/rangoFechas";
+import { fechaArgentina, fechaStringADb, sumarDias } from "@/lib/utils/rangoFechas";
 
 /** Tope de clientes de una acción masiva (PD7). */
 export const MAX_CLIENTES_POR_ACCION = 2000;
@@ -213,11 +213,32 @@ export const reordenarRutaSchema = z
 
 export const PERIODOS_PANEL = ["hoy", "semana", "mes"] as const;
 
-export const panelPreventaSchema = z.object({
-  periodo: opcional(z.enum(PERIODOS_PANEL, { message: "El período es hoy, semana o mes" })).transform(
-    (v) => v ?? "semana",
-  ),
+/** Los previstos salen de la cartera actual: más atrás dejarían de decir la verdad (PQ5). */
+export const DIAS_ATRAS_PANEL = 30;
+
+const diaDelPanelSchema = fechaSchema.refine(
+  (f) => {
+    const hoy = fechaArgentina(new Date());
+    return f <= hoy && f >= sumarDias(hoy, -DIAS_ATRAS_PANEL);
+  },
+  { message: `Elegí un día de los últimos ${DIAS_ATRAS_PANEL}` },
+);
+
+export const panelPreventaSchema = z
+  .object({
+    periodo: opcional(z.enum(PERIODOS_PANEL, { message: "El período es hoy, semana o mes" })),
+    /** Un día en particular, en vez del período */
+    fecha: opcional(diaDelPanelSchema),
+    preventistaId: opcional(idSchema),
+  })
+  .transform((v) => ({ ...v, periodo: v.fecha ? "hoy" : (v.periodo ?? "semana") }) as const);
+
+export const visitasDelDiaSchema = z.object({
+  fecha: opcional(diaDelPanelSchema),
   preventistaId: opcional(idSchema),
+  page: z.coerce.number({ message: "Página inválida" }).int().min(1).default(1),
+  /** Con tope bajo: cada foto lleva su link firmado */
+  limit: z.coerce.number({ message: "Límite inválido" }).int().min(1).max(100).default(20),
 });
 
 export type ZonaVentaInput = z.output<typeof crearZonaVentaSchema>;

@@ -245,6 +245,19 @@ describe("PerfilComercialForm", () => {
     ).toBeInTheDocument();
   });
 
+  it("el aviso de la víspera se ofrece con la preventa prendida y se guarda solo (SPEC-CALLE-002 D11)", async () => {
+    const fetchMock = montar();
+    const preventa = await screen.findByRole("switch", { name: "Usar el módulo de preventa" });
+    const nombre = "Avisar a los clientes la víspera de la visita";
+    expect(screen.queryByRole("switch", { name: nombre })).toBeNull();
+    fireEvent.click(preventa);
+    fireEvent.click(screen.getByRole("switch", { name: nombre }));
+    fireEvent.click(botonGuardar());
+    await waitFor(() => expect(patchs(fetchMock)).toHaveLength(1));
+    expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ moduloPreventaActivo: true, avisarVisita: true });
+    expect(screen.queryByText(/llega más/)).toBeNull();
+  });
+
   it("prender la preventa se guarda y el menú lo sabe sin reiniciar la sesión (SPEC-CALLE-001 D1)", async () => {
     useUserStore.setState({ tenant: { Tipo: "PROVEEDOR" } as never });
     const fetchMock = montar();

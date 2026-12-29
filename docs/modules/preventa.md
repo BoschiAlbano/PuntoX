@@ -1,10 +1,12 @@
-# Módulo: preventa (zonas, cartera y ruta)
+# Módulo: preventa (zonas, cartera, ruta y calle)
 
 Spec [SPEC-CALLE-001](../../Specs/portal-proveedores/preventa-cartera/spec.md) · [plan](../../Specs/portal-proveedores/preventa-cartera/plan.md) · [tareas](../../Specs/portal-proveedores/preventa-cartera/task.md)
 
-> **Estado (28/12/2026):** implementado y cerrado. Migración `20261228210000_preventa_cartera` aplicada en la base de prueba el 28/12/2026.
+Spec [SPEC-CALLE-002](../../Specs/portal-proveedores/calle-preventista/spec.md), parte 1 · [plan](../../Specs/portal-proveedores/calle-preventista/plan.md) · [tareas](../../Specs/portal-proveedores/calle-preventista/task.md)
 
-Módulo opcional de los proveedores, incluido en el plan. Organiza a los clientes por zona, preventista y día de visita. La pantalla para trabajar en la calle es de la spec 19.
+> **Estado (28/12/2026):** zonas, cartera y ruta, implementado y cerrado. La calle (`/calle`), parte 1 implementada y cerrada; sin probar en un teléfono real. Migraciones `20261228210000_preventa_cartera` y `20261228230000_calle_preventista` aplicadas en la base de prueba el 28/12/2026.
+
+Módulo opcional de los proveedores, incluido en el plan. Organiza a los clientes por zona, preventista y día de visita. El preventista trabaja desde el teléfono, en `/calle` (sección 8).
 
 ## 1. Reglas de negocio
 
@@ -22,7 +24,8 @@ Módulo opcional de los proveedores, incluido en el plan. Organiza a los cliente
 ## 2. Datos (Prisma)
 
 - `ZonaVenta` y `CarteraCliente` (un registro por cliente; se borra con él).
-- `PerfilProveedor.ModuloPreventaActivo` y `Perfiles.Clave`, que marca los roles predefinidos.
+- `Visita` (una por cliente, preventista y día) y `OperacionCalle` (clave de cada envío).
+- `PerfilProveedor.ModuloPreventaActivo`, `PerfilProveedor.AvisarVisita` y `Perfiles.Clave`, que marca los roles predefinidos.
 
 ## 3. Permisos
 
@@ -30,7 +33,7 @@ Módulo opcional de los proveedores, incluido en el plan. Organiza a los cliente
 
 ## 4. Pantallas
 
-Menú **Preventa** (`/portal-proveedor/preventa`): Panel, Cartera, Ruta del día, Zonas de venta y Preventistas. En Cartera, "Seleccionar los N" marca todos los resultados de la búsqueda, hasta 2.000.
+Menú **Preventa** (`/portal-proveedor/preventa`): Panel (con las visitas de cada día), Cartera, Ruta del día, Zonas de venta y Preventistas. En Cartera, "Seleccionar los N" marca todos los resultados de la búsqueda, hasta 2.000.
 
 ## 5. Mapa y direcciones
 
@@ -53,3 +56,30 @@ Menú **Preventa** (`/portal-proveedor/preventa`): Panel, Cartera, Ruta del día
 ## 7. Pruebas
 
 Unitarios junto al código y la fase E2E 18 (`e2e/journey/18-preventa.spec.ts`). Tiempos en la base de prueba desde una PC, con ~65 ms por consulta: cartera 1,35 s, ruta 1,2 s, panel 2,2 s. Sin medir con 2.000 clientes.
+
+## 8. El preventista en la calle (`/calle`)
+
+**Quién entra:** un usuario con `calle_preventa`, el módulo prendido y acceso al depósito de pedidos. Quien solo tiene permisos de calle cae en `/calle` al iniciar sesión. Cada uno ve **solo su cartera**, también el administrador.
+
+**Pantallas:** Ruta, Clientes y Más (mis pedidos, mi perfil y cerrar sesión); ficha del cliente, visita y pedido.
+
+**Visitas**
+- Una por cliente, preventista y día; registrar de nuevo la cambia. El resultado es sin pedido (con motivo), cerrado o no atendió. "Con pedido" lo pone solo el envío de un pedido, también al agregar a uno previo.
+- Guarda la ubicación solo al registrar; no hay seguimiento. A más de 300 m avisa y deja seguir. Sin permiso de ubicación, se guarda igual.
+- La foto se achica en el teléfono y queda en una carpeta privada.
+
+**Pedidos**
+- Origen `PREVENTISTA`, con las mismas reglas que los demás ([pedidos-b2b.md](pedidos-b2b.md)). El preventista no decide la revisión: si hay un motivo, el pedido queda en revisión. Desde esta pantalla la entrega es siempre a domicilio.
+- **Sin duplicados:** cada envío lleva una clave (`OperacionCalle`). Si se corta la señal, reintentar no lo repite.
+- **Borrador:** queda en el teléfono, separado por comercio, usuario y cliente. Sin conexión no se puede enviar.
+- **Agregar a un pedido previo:** lo nuevo va con el precio de hoy. Si el pedido ya estaba aceptado y pasaría a revisión, ofrece hacer uno aparte. Avisa a la administración y a la tienda; el evento no aparece en la línea de tiempo de la tienda.
+
+**Aviso de visita:** en Perfil comercial, apagado por defecto. Le avisa a cada tienda la víspera ([comunicados.md](comunicados.md)).
+
+**Oficina:** el panel muestra visitados sobre previstos, no visitados, resultados, visitas lejos y clientes con tres visitas seguidas sin pedido. Los previstos y no visitados se ven por día, hasta 30 días atrás.
+
+**Todavía no:** devoluciones desde la calle (espera la spec 13); carga, entrega en el momento y cobro (parte 2, después de la spec 20); trabajar sin señal (spec 24).
+
+**Código:** `src/lib/calle/`, `src/lib/pedidos/agregar.ts`, `src/components/calle/`, `src/store/useBorradorCalle.ts`. Toda ruta de `/api/calle` empieza con `contextoCalle()`.
+
+**Para probar en un teléfono** hace falta https: sin eso el navegador no da la ubicación ni la cámara.

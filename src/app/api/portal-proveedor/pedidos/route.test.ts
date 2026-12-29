@@ -371,6 +371,19 @@ describe("GET /api/portal-proveedor/pedidos: facturados y reserva (SPEC-PROV-006
     expect(data[2]).toMatchObject({ estado: "FACTURADO", estadoTexto: "Facturado", reservaVenceEn: null, reservaVencida: false });
   });
 
+  it("SPEC-CALLE-002: filtra por preventista y dice quién lo tomó", async () => {
+    db.pedidoB2B.count.mockResolvedValue(2);
+    db.pedidoB2B.findMany.mockResolvedValue([fila({ Origen: "PREVENTISTA", PreventistaUsuarioId: 40n }), fila()]);
+    db.usuario.findMany.mockResolvedValue([
+      { Id: 40n, Nombre: "juan", Persona_Empleado: { Persona: { Nombre: "Juan", Apellido: "Díaz" } } },
+    ]);
+    const { data } = await (await GET(get("?preventistaId=40"))).json();
+    expect(db.pedidoB2B.findMany.mock.calls[0][0].where).toMatchObject({ ProveedorTenantId: T, PreventistaUsuarioId: 40n });
+    expect(db.usuario.findMany.mock.calls[0][0].where).toEqual({ TenantId: T, Id: { in: [40n] } });
+    expect(data[0].preventista).toBe("Juan Díaz");
+    expect(data[1]).not.toHaveProperty("preventista");
+  });
+
   describe("?porVencerHoy=true", () => {
     beforeEach(() => {
       vi.useFakeTimers();

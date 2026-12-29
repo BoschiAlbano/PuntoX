@@ -112,6 +112,7 @@ export function PerfilComercialForm() {
   const [directorioBorrador, setDirectorioBorrador] = useState<BorradorDirectorio>({});
 
   const [preventaBorrador, setPreventaBorrador] = useState<boolean | null>(null);
+  const [avisarBorrador, setAvisarBorrador] = useState<boolean | null>(null);
 
   const descripcionGuardada = data?.perfil.descripcion ?? "";
   const descripcion = descripcionBorrador ?? descripcionGuardada;
@@ -129,8 +130,15 @@ export function PerfilComercialForm() {
   const directorioCambio = Object.keys(cambiosDir).length > 0;
   const preventaGuardada = data?.perfil.moduloPreventaActivo ?? false;
   const preventaCambio = preventaBorrador !== null && preventaBorrador !== preventaGuardada;
+  const avisarGuardado = data?.perfil.avisarVisita ?? false;
+  const avisarCambio = avisarBorrador !== null && avisarBorrador !== avisarGuardado;
   const hayCambios =
-    descripcionCambio || depositoCambio || pedidosCambio || directorioCambio || preventaCambio;
+    descripcionCambio ||
+    depositoCambio ||
+    pedidosCambio ||
+    directorioCambio ||
+    preventaCambio ||
+    avisarCambio;
 
   // En el onboarding, avisa al asistente que hay cambios sin guardar
   useReportDirty("perfil-comercial", hayCambios);
@@ -186,6 +194,7 @@ export function PerfilComercialForm() {
       cambios.depositoPedidosId = depositoBorrador;
     }
     if (preventaCambio) cambios.moduloPreventaActivo = preventaBorrador;
+    if (avisarCambio) cambios.avisarVisita = avisarBorrador;
     Object.assign(cambios, cambiosPedidos, cambiosDir);
     guardar.mutate(cambios, {
       onSuccess: () => {
@@ -194,6 +203,7 @@ export function PerfilComercialForm() {
         setPedidosBorrador({});
         setDirectorioBorrador({});
         setPreventaBorrador(null);
+        setAvisarBorrador(null);
         addToast({
           title: "Perfil comercial guardado",
           description: "Los cambios se guardaron correctamente.",
@@ -307,6 +317,8 @@ export function PerfilComercialForm() {
         activo={preventaBorrador ?? preventaGuardada}
         guardado={preventaGuardada}
         onChange={setPreventaBorrador}
+        avisarVisita={avisarBorrador ?? avisarGuardado}
+        onAvisarVisita={setAvisarBorrador}
       />
 
       <div className="flex justify-end pb-6">

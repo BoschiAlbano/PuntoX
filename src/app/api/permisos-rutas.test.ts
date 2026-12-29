@@ -56,6 +56,15 @@ import * as carteraPreventa from "./portal-proveedor/preventa/cartera/route";
 import * as rutaPreventa from "./portal-proveedor/preventa/ruta/route";
 import * as ubicacionPreventa from "./portal-proveedor/preventa/ubicacion/route";
 import * as panelPreventa from "./portal-proveedor/preventa/panel/route";
+import * as visitasPreventa from "./portal-proveedor/preventa/visitas/route";
+import * as rutaCalle from "./calle/ruta/route";
+import * as clientesCalle from "./calle/clientes/route";
+import * as fichaCalle from "./calle/clientes/[id]/route";
+import * as ubicacionCalle from "./calle/clientes/[id]/ubicacion/route";
+import * as visitasCalle from "./calle/visitas/route";
+import * as articulosCalle from "./calle/articulos/route";
+import * as pedidosCalle from "./calle/pedidos/route";
+import * as pedidoCalle from "./calle/pedidos/[id]/route";
 import * as zonasReparto from "./portal-proveedor/reparto/zonas/route";
 import * as configuracionReparto from "./portal-proveedor/reparto/configuracion/route";
 import * as vistaPreviaReparto from "./portal-proveedor/reparto/vista-previa/route";
@@ -309,6 +318,18 @@ const casos: [string, Handler, string, string][] = [
   ["GET centro del mapa", ubicacionPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
   ["POST ubicación de un cliente", ubicacionPreventa.POST, "POST", SET_PERMISSIONS.PREVENTA],
   ["GET panel de preventa", panelPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["GET visitas del día", visitasPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  // CALLE-002: el preventista en la calle (tipoComercio PROVEEDOR)
+  ["GET ruta de hoy", rutaCalle.GET, "GET", GET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET clientes de mi cartera", clientesCalle.GET, "GET", GET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET ficha del cliente", conId(fichaCalle.GET), "GET", GET_PERMISSIONS.CALLE_PREVENTA],
+  ["PUT ubicación del cliente", conId(ubicacionCalle.PUT), "PUT", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["POST visita", visitasCalle.POST, "POST", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET artículos para un cliente", articulosCalle.GET, "GET", GET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET mis pedidos", pedidosCalle.GET, "GET", GET_PERMISSIONS.CALLE_PREVENTA],
+  ["POST pedido del preventista", pedidosCalle.POST, "POST", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET pedido", conId(pedidoCalle.GET), "GET", GET_PERMISSIONS.CALLE_PREVENTA],
+  ["PATCH agregar a un pedido", conId(pedidoCalle.PATCH), "PATCH", SET_PERMISSIONS.CALLE_PREVENTA],
   // PROV-013 T07: promociones del proveedor (tipoComercio PROVEEDOR)
   ["GET promociones", promocionesProveedor.GET, "GET", GET_PERMISSIONS.COMUNICADOS],
   ["POST promoción", promocionesProveedor.POST, "POST", SET_PERMISSIONS.COMUNICADOS],

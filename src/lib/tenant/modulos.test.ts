@@ -133,6 +133,7 @@ describe("rutaPermitida", () => {
     expect(PREFIJOS_EXCLUSIVOS).toEqual([
       { prefijo: "/portal-proveedor", tipo: "PROVEEDOR" },
       { prefijo: "/compras/marketplace", tipo: "TIENDA" },
+      { prefijo: "/calle", tipo: "PROVEEDOR" },
     ]);
   });
 });
@@ -200,6 +201,15 @@ describe("preventa, módulo opcional (SPEC-CALLE-001 D1, D2, R1)", () => {
     expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/preventa/zonas?x=1")).toBe(false);
     expect(rutaPermitida("TIENDA", "/portal-proveedor/preventa", ["PREVENTA"])).toBe(false);
     expect(rutaPermitida("PROVEEDOR", "/portal-proveedor/pedidos")).toBe(true);
+  });
+});
+
+describe("pantallas de calle (SPEC-CALLE-002 D1)", () => {
+  it("son solo del proveedor, y con el módulo apagado abren igual para mostrar el mensaje", () => {
+    expect(rutaPermitida("PROVEEDOR", "/calle/clientes/7", ["PREVENTA"])).toBe(true);
+    expect(rutaPermitida("PROVEEDOR", "/calle")).toBe(true);
+    expect(rutaPermitida("TIENDA", "/calle", ["PREVENTA"])).toBe(false);
+    expect(rutaPermitida("TIENDA", "/calles")).toBe(true);
   });
 });
 

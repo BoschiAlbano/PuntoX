@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { LineaDeTiempo, textoAutorPedido } from "./LineaDeTiempo";
-import type { EventoPedido } from "./tipos";
+import { textoAccion, type EventoPedido } from "./tipos";
 
 const evento = (id: number, extra: Partial<EventoPedido> = {}): EventoPedido => ({
   id,
@@ -82,6 +82,12 @@ describe("LineaDeTiempo", () => {
   it("una acción sin texto propio se escribe legible", () => {
     render(<LineaDeTiempo eventos={[evento(1, { accion: "PAPELES_ENTREGADOS", lado: "PROVEEDOR", usuario: "Ana" })]} />);
     expect(screen.getByRole("listitem")).toHaveTextContent("Papeles entregados");
+  });
+
+  it("distingue el pedido que mandó la tienda del que tomó el preventista (SPEC-CALLE-002)", () => {
+    expect(textoAccion("ENVIAR", "TIENDA")).toBe("Pedido enviado por la tienda");
+    expect(textoAccion("ENVIAR", "PROVEEDOR")).toBe("Pedido tomado por el preventista");
+    expect(textoAccion("AGREGAR", "PROVEEDOR")).toBe("Se agregaron artículos");
   });
 
   it("textoAutorPedido: proveedor, tienda y sistema", () => {

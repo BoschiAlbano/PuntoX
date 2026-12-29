@@ -616,6 +616,11 @@ export async function DELETE(req: NextRequest) {
         where: { TenantId: tenantId },
       });
 
+      // Las visitas del preventista no dejan borrar a su usuario (SPEC-CALLE-002)
+      await tx.visita.deleteMany({
+        where: { TenantId: tenantId },
+      });
+
       // 21. Eliminar usuarios de la base de datos
       await tx.usuario.deleteMany({
         where: { TenantId: tenantId },

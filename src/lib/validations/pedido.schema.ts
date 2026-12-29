@@ -58,8 +58,8 @@ export const ESTADOS_PEDIDO = [
 ] as const;
 export const ORIGENES_PEDIDO = ["MARKETPLACE", "INTERNO", "PREVENTISTA", "AUTOVENTA"] as const;
 
-const condicionPagoSchema = z.enum(CONDICIONES_PAGO, { message: "Condición de pago inválida" });
-const formaEntregaSchema = z.enum(FORMAS_ENTREGA, { message: "Forma de entrega inválida" });
+export const condicionPagoSchema = z.enum(CONDICIONES_PAGO, { message: "Condición de pago inválida" });
+export const formaEntregaSchema = z.enum(FORMAS_ENTREGA, { message: "Forma de entrega inválida" });
 
 /** Un renglón: solo artículo y cantidad entera (en la unidad de venta). El precio nunca llega (R2). */
 export const renglonPedidoSchema = z
@@ -74,7 +74,7 @@ export const renglonPedidoSchema = z
   .strict();
 
 /** Renglones sin artículos repetidos (el carrito tiene uno por artículo). */
-const renglonesSchema = z
+export const renglonesSchema = z
   .array(renglonPedidoSchema, { message: "Los artículos tienen que ser una lista" })
   .max(MAXIMO_RENGLONES_PEDIDO, { message: `Un pedido admite hasta ${MAXIMO_RENGLONES_PEDIDO} artículos` })
   .refine((lista) => new Set(lista.map((r) => r.articuloId)).size === lista.length, {
@@ -170,6 +170,8 @@ export const listarPedidosProveedorQuerySchema = z.object({
   origen: z.enum(ORIGENES_PEDIDO, { message: "Origen inválido" }).optional(),
   q: z.string().trim().max(100, { message: "La búsqueda es demasiado larga" }).optional(),
   clienteId: idSchema.optional(),
+  /** SPEC-CALLE-002: los que tomó ese preventista. */
+  preventistaId: idSchema.optional(),
   porVencerHoy: booleanoQuery,
   paraVenta: booleanoQuery,
   zonaId: idSchema.optional(),

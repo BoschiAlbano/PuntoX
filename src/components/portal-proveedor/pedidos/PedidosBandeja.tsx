@@ -12,6 +12,7 @@
  * (entregados y entregados parcial), No entregados y Anulados.
  * SPEC-PROV-009 (D11, §5.4): el filtro "Con diferencias" (en todas las pestañas) y la marca
  * "Diferencia informada" en la fila de un pedido con una diferencia sin resolver.
+ * SPEC-CALLE-002 (§5.4): el origen "Preventista: Juan" y el filtro por preventista.
  */
 import { useState } from "react";
 import Link from "next/link";
@@ -34,6 +35,9 @@ import CrudPageTabs, { type CrudTabItem } from "@/components/shared/CrudPageTabs
 import GenericCrud from "@/components/shared/GenericCrud";
 import { useCurrency } from "@/hooks/useCurrency";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
+import { usePreventistas } from "@/components/portal-proveedor/preventa/usePreventa";
+import { modulosActivos } from "@/lib/tenant/modulos";
+import { useUserStore } from "@/store/useUserStore";
 import { useZonasActivas } from "@/components/portal-proveedor/reparto/useReparto";
 import { BuscadorCliente, type ClienteElegido } from "./BuscadorCliente";
 import { EstadoPedidoChip } from "./EstadoPedidoChip";
@@ -44,6 +48,7 @@ import {
   formatearDiaMes,
   formatearFechaHora,
   textoEntregaCorto,
+  textoOrigen,
   type EstadoPedido,
   type OrigenPedido,
   type PedidoFila,
@@ -84,6 +89,8 @@ interface Filtros {
   cliente: ClienteElegido | null;
   /** Zona de reparto (SPEC-PROV-007). */
   zonaId: number | null;
+  /** Quién tomó el pedido en la calle (SPEC-CALLE-002). */
+  preventistaId: number | null;
   orden: OrdenPedidos;
   /** Solo en Pendientes: los pedidos cuya reserva vence hoy (D12). */
   porVencerHoy: boolean;
@@ -95,10 +102,22 @@ const SIN_FILTROS: Filtros = {
   origen: null,
   cliente: null,
   zonaId: null,
+  preventistaId: null,
   orden: "RECIENTES",
   porVencerHoy: false,
   conDiferencias: false,
 };
+
+/** Los preventistas para filtrar: con la preventa apagada o sin su permiso, ninguno. */
+function usePreventistasParaFiltrar() {
+  const activa = useUserStore((s) => modulosActivos(s.tenant).includes("PREVENTA"));
+  const puedeVer = useUserStore(
+    (s) =>
+      s.roles.some((r) => r.Tipo === "ADMINISTRADOR" || r.Tipo === "SUPERADMIN") ||
+      s.permissions.includes("preventa:get"),
+  );
+  return usePreventistas(activa && puedeVer).data?.data ?? [];
+}
 
 /** Filtros por origen y cliente (los mismos en todas las pestañas). */
 function FiltrosPedidos({
@@ -112,6 +131,7 @@ function FiltrosPedidos({
 }) {
   // Sin permiso de reparto (o sin zonas) no hay nada para filtrar y el filtro no se ofrece
   const { data: zonas = [] } = useZonasActivas();
+  const preventistas = usePreventistasParaFiltrar();
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Select
@@ -145,6 +165,24 @@ function FiltrosPedidos({
         >
           {zonas.map((z) => (
             <SelectItem key={String(z.id)}>{z.nombre}</SelectItem>
+          ))}
+        </Select>
+      )}
+      {preventistas.length > 0 && (
+        <Select
+          aria-label="Filtrar por preventista"
+          placeholder="Todos los preventistas"
+          size="sm"
+          variant="bordered"
+          className="w-52"
+          selectedKeys={filtros.preventistaId !== null ? [String(filtros.preventistaId)] : []}
+          onSelectionChange={(keys) => {
+            const clave = [...keys][0];
+            onChange({ ...filtros, preventistaId: clave ? Number(clave) : null });
+          }}
+        >
+          {preventistas.map((p) => (
+            <SelectItem key={String(p.id)}>{p.nombre}</SelectItem>
           ))}
         </Select>
       )}
@@ -195,6 +233,7 @@ function FiltrosPedidos({
       {(filtros.origen ||
         filtros.cliente ||
         filtros.zonaId !== null ||
+        filtros.preventistaId !== null ||
         filtros.orden !== "RECIENTES" ||
         filtros.conDiferencias ||
         (estado === "PENDIENTE" && filtros.porVencerHoy)) && (
@@ -254,6 +293,7 @@ function TablaPedidos({
           ...(filtros.origen ? { origen: filtros.origen } : {}),
           ...(filtros.cliente ? { clienteId: filtros.cliente.id } : {}),
           ...(filtros.zonaId !== null ? { zonaId: filtros.zonaId } : {}),
+          ...(filtros.preventistaId !== null ? { preventistaId: filtros.preventistaId } : {}),
           ...(filtros.orden !== "RECIENTES"
             ? { sortBy: "fechaEntrega", sortOrder: filtros.orden === "ENTREGA_ASC" ? "asc" : "desc" }
             : {}),
@@ -277,7 +317,7 @@ function TablaPedidos({
           mapItem: (p) => ({
             Pedido: p.numeroTexto,
             Cliente: p.cliente.nombre,
-            Origen: TEXTO_ORIGEN[p.origen],
+            Origen: textoOrigen(p),
             Estado: p.estadoTexto,
             Entrega: TEXTO_FORMA_ENTREGA[p.formaEntrega],
             EntregaEstimada: textoEntregaCorto(p.entrega),
@@ -306,7 +346,7 @@ function TablaPedidos({
                 </div>
               );
             case "origen":
-              return <span className="text-sm text-slate-600">{TEXTO_ORIGEN[item.origen]}</span>;
+              return <span className="text-sm text-slate-600">{textoOrigen(item)}</span>;
             case "estado":
               return (
                 <div className="flex flex-col items-start gap-1">

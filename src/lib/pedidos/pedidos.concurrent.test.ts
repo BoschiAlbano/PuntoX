@@ -1341,6 +1341,40 @@ describe.skipIf(!ACTIVO)(
         }
       });
 
+      it("el preventista agrega mientras la caja factura: nunca queda algo agregado sin control ni reservado (SPEC-CALLE-002)", async () => {
+        const { agregarAlPedido } = await import("@/lib/pedidos/agregar");
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          const id = await pedidoPendiente(5, 2);
+          const agregar = () =>
+            correr(() =>
+              prisma.$transaction(
+                (tx) =>
+                  agregarAlPedido(tx, {
+                    proveedorTenantId: F.proveedorId,
+                    pedidoId: BigInt(id),
+                    usuarioId: F.admin.id,
+                    renglones: [{ articuloId: Number(F.articuloId), cantidad: 1 }],
+                  }),
+                { timeout: 30_000, maxWait: 20_000 },
+              ),
+            );
+          const [factura, agregado] = await Promise.all([facturarPedidoPOS(id, { cantidad: 2 }), agregar()]);
+          anotar(`6c ronda ${ronda}, facturar y agregar a la vez: ${resumen([factura, agregado])}`);
+
+          expect(factura.ok, JSON.stringify(factura.body)).toBe(true);
+          if (!agregado.ok) verificarPerdedor(agregado, /factur/i, `6c ronda ${ronda}`);
+          const guardado = await pedidoDe(id);
+          expect(guardado.Estado).toBe("FACTURADO");
+          expect(guardado.Detalles.reduce((t, d) => t + Number(d.CantidadPedida), 0)).toBe(agregado.ok ? 3 : 2);
+          expect(await contarComprobantes()).toBe(1);
+          // Lo que no entró en la factura no queda reservado
+          expect(await estadoStock()).toEqual({ stock: 3, reservada: 0, disponible: 3 });
+          // Con el pedido ya facturado, siempre 409
+          verificarPerdedor(await agregar(), /factur/i, `6c ronda ${ronda}, después`);
+        }
+      });
+
       it("ráfaga de 3 facturaciones: una gana y las otras dan 409 (nunca 500), sin doble descuento", async () => {
         const id = await pedidoPendiente(5, 2);
         const res = await Promise.all([

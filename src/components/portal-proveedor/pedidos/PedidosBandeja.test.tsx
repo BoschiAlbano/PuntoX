@@ -14,7 +14,7 @@ const { push, useGenericApi, datos, usuario } = vi.hoisted(() => ({
   push: vi.fn(),
   useGenericApi: vi.fn(),
   datos: { porEstado: {} as Record<string, unknown[]> },
-  usuario: { puedeEscribir: true },
+  usuario: { puedeEscribir: true, preventa: false },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -27,7 +27,7 @@ vi.mock("@/hooks/useCurrency", () => ({ useCurrency: () => "ARS" }));
 vi.mock("@/store/useUserStore", () => ({
   useUserStore: (selector: (s: unknown) => unknown) =>
     selector({
-      tenant: { Tipo: "PROVEEDOR" },
+      tenant: { Tipo: "PROVEEDOR", PerfilProveedor: { ModuloPreventaActivo: usuario.preventa } },
       roles: usuario.puedeEscribir ? [{ Tipo: "ADMINISTRADOR" }] : [{ Tipo: "EMPLEADO" }],
       permissions: [],
     }),
@@ -75,6 +75,7 @@ describe("PedidosBandeja", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     usuario.puedeEscribir = true;
+    usuario.preventa = false;
     zonasActivas = [
       { id: 5, nombre: "Centro" },
       { id: 6, nombre: "Zona sur" },
@@ -134,6 +135,9 @@ describe("PedidosBandeja", () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url.startsWith("/api/portal-proveedor/pedidos/resumen")) return respuesta({ enRevision: 2 });
       if (url.startsWith("/api/portal-proveedor/reparto/zonas")) return respuesta({ data: zonasActivas });
+      if (url.startsWith("/api/portal-proveedor/preventa/preventistas")) {
+        return respuesta({ data: [{ id: 2, nombre: "Juan", clientes: 4, tieneAccesoDeposito: true }] });
+      }
       if (url.startsWith("/api/clientes")) {
         return respuesta({
           data: [{ Id: 77, Nombre: "Ana", Apellido: "Gómez", Dni: "30111222", Persona_Cliente: {} }],
@@ -171,6 +175,26 @@ describe("PedidosBandeja", () => {
     expect(t.getByText("Tienda 1")).toBeInTheDocument();
     expect(t.getByText("En revisión")).toBeInTheDocument();
     expect(t.getByText("Deuda vencida")).toBeInTheDocument();
+  });
+
+  it("con la preventa prendida dice quién tomó el pedido y filtra por preventista (SPEC-CALLE-002)", async () => {
+    usuario.preventa = true;
+    datos.porEstado.EN_REVISION = [fila(1, { estado: "EN_REVISION", origen: "PREVENTISTA", preventista: "Juan" })];
+    const user = userEvent.setup();
+    renderPantalla();
+    expect(tabla().getByText("Preventista: Juan")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /Filtrar por preventista/ }));
+    await user.click(await screen.findByRole("option", { name: "Juan" }));
+    expect(useGenericApi).toHaveBeenLastCalledWith(
+      expect.objectContaining({ extraParams: expect.objectContaining({ preventistaId: 2 }) }),
+    );
+  });
+
+  it("con la preventa apagada no pide los preventistas ni ofrece el filtro", async () => {
+    renderPantalla();
+    await screen.findByRole("tab", { name: /en revisión \(2\)/i });
+    expect(screen.queryByRole("button", { name: /Filtrar por preventista/ })).toBeNull();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("preventistas"))).toBe(false);
   });
 
   it("muestra la columna 'Entrega' con reparto o retiro, el total y la fecha en hora Argentina", () => {

@@ -55,8 +55,7 @@ const COLOR_ESTADO = {
 } as const satisfies Record<EstadoComunicado, string>;
 
 const ESTADOS = Object.keys(TEXTO_ESTADO) as EstadoComunicado[];
-/** `VISITA` todavía no existe para el proveedor. */
-const TIPOS = (Object.keys(TEXTO_TIPO) as TipoComunicado[]).filter((t) => t !== "VISITA");
+const TIPOS = Object.keys(TEXTO_TIPO) as TipoComunicado[];
 
 function textoFecha(c: Comunicado): string {
   if (c.estado === "PROGRAMADO" && c.fechaProgramada) return `Sale el ${textoDia(c.fechaProgramada)}`;

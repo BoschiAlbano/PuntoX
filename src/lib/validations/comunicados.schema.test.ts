@@ -4,8 +4,8 @@ import { preferenciasSeguimientoSchema, TIPOS_SILENCIABLES } from "./comunicados
 const valido = (v: unknown) => preferenciasSeguimientoSchema.safeParse(v).success;
 
 describe("preferenciasSeguimientoSchema (SPEC-PROV-012 D2)", () => {
-  it("los tipos silenciables no incluyen REPOSICION ni VISITA", () => {
-    expect([...TIPOS_SILENCIABLES]).toEqual(["NUEVO_PRODUCTO", "PROMOCION", "CAMBIO_PRECIO", "AVISO"]);
+  it("se silencia todo menos REPOSICION; las visitas, desde SPEC-CALLE-002 D11", () => {
+    expect([...TIPOS_SILENCIABLES]).toEqual(["NUEVO_PRODUCTO", "PROMOCION", "CAMBIO_PRECIO", "AVISO", "VISITA"]);
   });
 
   it.each([
@@ -21,7 +21,6 @@ describe("preferenciasSeguimientoSchema (SPEC-PROV-012 D2)", () => {
     [{}],
     [{ silenciado: "true" }],
     [{ tiposSilenciados: ["REPOSICION"] }],
-    [{ tiposSilenciados: ["VISITA"] }],
     [{ tiposSilenciados: ["AVISO", "AVISO"] }],
     [{ silenciado: true, tiendaTenantId: 9 }],
   ])("rechaza %j", (v) => expect(valido(v)).toBe(false));

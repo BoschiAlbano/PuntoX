@@ -101,7 +101,7 @@ function datosDeCartera(p: PersonaLeida, c: CarteraLeida | null) {
 
 /* ------------------------------ Listado ------------------------------ */
 
-function filtrosDePersona(tenantId: bigint, f: FiltrosCartera): Prisma.PersonaWhereInput {
+function filtrosDePersona(tenantId: bigint, f: Partial<FiltrosCartera>): Prisma.PersonaWhereInput {
   const cartera: Prisma.CarteraClienteWhereInput = {
     ...(f.zonaId !== undefined && { ZonaVentaId: BigInt(f.zonaId) }),
     ...(f.preventistaId !== undefined && { PreventistaUsuarioId: BigInt(f.preventistaId) }),
@@ -163,7 +163,10 @@ export async function localidadesDeCartera(tenantId: bigint) {
 }
 
 /** Una página de la cartera, con saldo y vínculo leídos en una consulta para toda la página. */
-export async function listarCartera(tenantId: bigint, f: FiltrosCartera) {
+export async function listarCartera(
+  tenantId: bigint,
+  f: Partial<FiltrosCartera> & Pick<FiltrosCartera, "page" | "limit">,
+) {
   const where = filtrosDePersona(tenantId, f);
   const [total, personas, preventistas] = await Promise.all([
     prisma.persona.count({ where }),

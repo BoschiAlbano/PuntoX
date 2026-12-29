@@ -56,6 +56,19 @@ export interface DatosRevision {
 }
 
 /**
+ * Lo que el cliente todavía puede comprar a cuenta corriente: límite − saldo − pedidos sin
+ * facturar. Puede dar negativo. La usan el control de revisión y la ficha de la calle, para que
+ * la ficha nunca diga que alcanza cuando el pedido va a quedar en revisión (SPEC-CALLE-002 D4).
+ */
+export function creditoDisponible(d: {
+  limite: Importe;
+  saldo: number;
+  enCursoCtaCte: number;
+}): number {
+  return redondear2(Number(d.limite) - d.saldo - d.enCursoCtaCte);
+}
+
+/**
  * D7: motivos de revisión de un pedido, con el detalle de cada uno.
  *
  * - `VINCULO_SUSPENDIDO`: el vínculo está suspendido.
@@ -83,8 +96,11 @@ export function motivosRevision(datos: DatosRevision): ResultadoRevision {
   }
 
   if (datos.condicionPago === "CTA_CTE" && datos.cliente.TieneLimiteCompra) {
-    const limite = Number(datos.cliente.MontoMaximoCtaCte);
-    const disponible = redondear2(limite - datos.estadoCta.saldo - datos.enCursoCtaCte);
+    const disponible = creditoDisponible({
+      limite: datos.cliente.MontoMaximoCtaCte,
+      saldo: datos.estadoCta.saldo,
+      enCursoCtaCte: datos.enCursoCtaCte,
+    });
     if (datos.total > disponible) {
       todos.push({
         motivo: "SUPERA_CREDITO",

@@ -1,9 +1,9 @@
 /**
- * Panel de preventa (SPEC-CALLE-001 D11, R7, C4, C8). Una consulta por dato para toda la cartera
+ * Panel de preventa (SPEC-CALLE-001 D11, R7, C4, C8; SPEC-CALLE-002 D13). Una consulta por dato para toda la cartera
  * y después se agrupa: la cantidad de consultas no depende de cuántos clientes haya.
  *
  * "Vendido a su cartera" es todo lo que compraron sus clientes de hoy, también en el local. No es
- * lo que vendió el preventista: eso llega con la spec 19.
+ * lo que vendió el preventista: eso está en `actividad` (visitas y pedidos que tomó).
  */
 import prisma from "@/DB/prisma";
 import { ventasPorCliente } from "@/lib/analiticas/ventas";
@@ -21,6 +21,7 @@ import { nombreCliente } from "@/lib/vinculos/nombreCliente";
 import { clientesDeCartera } from "./cartera";
 import { SELECT_NOMBRE_USUARIO, nombreDeUsuario, preventistasDelComercio } from "./preventistas";
 import { diaDeSemana, tocaVisita } from "./ruta";
+import { ESTADOS_QUE_NO_SUMAN, actividadPreventa } from "./visitas";
 
 /** Un cliente "sin compras" lleva más de estos días sin comprar. */
 export const DIAS_SIN_COMPRAS = 30;
@@ -43,6 +44,8 @@ const centavos = (v: number) => Math.round(v * 100) / 100;
 export async function panelPreventa(params: {
   tenantId: bigint;
   periodo: PeriodoPanel;
+  /** Un día pasado en vez del período: "AAAA-MM-DD" */
+  fecha?: string;
   /** Solo las tablas de clientes; las tarjetas son siempre de todos. */
   preventistaId?: number;
   ahora?: Date;
@@ -50,7 +53,10 @@ export async function panelPreventa(params: {
   const { tenantId, periodo } = params;
   const ahora = params.ahora ?? new Date();
   const hoy = fechaArgentina(ahora);
-  const rango = rangoDelPeriodo(periodo, ahora);
+  const rango = params.fecha
+    ? { desde: parseFechaDesde(params.fecha), hasta: parseFechaDesde(sumarDias(params.fecha, 1)) }
+    : rangoDelPeriodo(periodo, ahora);
+  const dia = params.fecha ?? hoy;
 
   const [preventistas, cartera, clientesTotales, ventas, historial, pedidos] = await Promise.all([
     preventistasDelComercio(prisma, tenantId),
@@ -76,7 +82,7 @@ export async function panelPreventa(params: {
       where: {
         ProveedorTenantId: tenantId,
         FechaCreacion: { gte: rango.desde, lt: rango.hasta },
-        Estado: { notIn: ["CANCELADO", "RECHAZADO", "ANULADO"] },
+        Estado: { notIn: [...ESTADOS_QUE_NO_SUMAN] },
       },
       _count: { _all: true },
     }),
@@ -99,6 +105,15 @@ export async function panelPreventa(params: {
     const estado = estados.get(c.PersonaClienteId.toString());
     const ultima = ultimaVentaA.get(id) ?? null;
     const ultimaCompra = ultima ? fechaArgentina(ultima) : null;
+    const toca = (fecha: string) =>
+      tocaVisita(
+        {
+          diasVisita: c.DiasVisita,
+          frecuenciaSemanas: c.FrecuenciaSemanas,
+          fechaReferencia: fechaDbAString(c.FechaReferencia),
+        },
+        fecha,
+      );
     return {
       id,
       nombre: nombreCliente(c.PersonaCliente.Persona),
@@ -106,14 +121,8 @@ export async function panelPreventa(params: {
         id: Number(c.Preventista.Id),
         nombre: nombreDeUsuario(c.Preventista),
       },
-      visitaHoy: tocaVisita(
-        {
-          diasVisita: c.DiasVisita,
-          frecuenciaSemanas: c.FrecuenciaSemanas,
-          fechaReferencia: fechaDbAString(c.FechaReferencia),
-        },
-        hoy,
-      ),
+      visitaHoy: toca(hoy),
+      previsto: toca(dia),
       vendido: vendidoA.get(id) ?? 0,
       pedidos: pedidosDe.get(id) ?? 0,
       vencido: estado?.vencido ?? 0,
@@ -134,6 +143,23 @@ export async function panelPreventa(params: {
   const sumar = (lista: Cliente[], de: (c: Cliente) => number) =>
     centavos(lista.reduce((total, c) => total + de(c), 0));
 
+  const actividad = await actividadPreventa({
+    tenantId,
+    desde: periodo === "hoy" ? dia : fechaArgentina(rango.desde),
+    hasta: dia,
+    rango,
+    preventistas,
+    previstos:
+      periodo === "hoy"
+        ? new Map(
+            [...porPreventista].map(([id, suyos]) => [
+              id,
+              suyos.filter((c) => c.previsto).map((c) => c.id),
+            ]),
+          )
+        : null,
+  });
+
   const deLaTabla = clientes.filter(
     (c) => params.preventistaId === undefined || c.preventista?.id === params.preventistaId,
   );
@@ -148,9 +174,27 @@ export async function panelPreventa(params: {
     preventista: c.preventista?.nombre ?? null,
   });
 
+  const noVisitados =
+    actividad.noVisitados && deLaTabla.filter((c) => actividad.noVisitados!.includes(c.id));
+  const sinPedido = deLaTabla
+    .filter((c) => actividad.sinPedido.has(c.id))
+    .map((c) => ({ ...nombres(c), ultimaVisita: actividad.sinPedido.get(c.id)! }))
+    .sort((a, b) => a.ultimaVisita.localeCompare(b.ultimaVisita));
+
   return {
     periodo,
     fecha: hoy,
+    /** Lo que pasó en la calle en el período, o en `dia` si es uno solo (SPEC-CALLE-002 D13) */
+    actividad: {
+      dia: periodo === "hoy" ? dia : null,
+      preventistas: actividad.preventistas,
+      /** `null` en semana y mes: se calculan con la cartera actual (PQ5) */
+      noVisitados: noVisitados && {
+        total: noVisitados.length,
+        data: noVisitados.slice(0, MAX_FILAS_PANEL).map(nombres),
+      },
+      sinPedido: { total: sinPedido.length, data: sinPedido.slice(0, MAX_FILAS_PANEL) },
+    },
     preventistas: preventistas.map((p) => {
       const suyos = porPreventista.get(p.id) ?? [];
       const deudores = suyos.filter((c) => c.vencido > 0);

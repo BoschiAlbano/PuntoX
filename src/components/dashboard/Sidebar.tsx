@@ -10,6 +10,7 @@ import {
   Newspaper,
   PackageCheck,
   Route,
+  Smartphone,
   Tags,
   UserRoundCheck,
   Users,
@@ -35,6 +36,7 @@ import {
   NOVEDADES_SIN_LEER_QUERY_KEY,
   pedirNovedadesSinLeer,
 } from "@/components/marketplace/claves-novedades";
+import { RUTA_CALLE } from "@/lib/calle/acceso";
 import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 type MenuSection = SidebarMenuSection;
@@ -248,6 +250,12 @@ const menuSections: MenuSection[] = [
         icon: <UserRoundCheck className="w-5 h-5" strokeWidth={2} />,
         label: "Preventistas",
         href: "/portal-proveedor/preventa/preventistas",
+      },
+      {
+        // La pantalla de teléfono del preventista (SPEC-CALLE-002)
+        icon: <Smartphone className="w-5 h-5" strokeWidth={2} />,
+        label: "Calle",
+        href: "/calle",
       },
     ],
   },
@@ -1110,6 +1118,8 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
           .filter((item) => {
             // Las pantallas de otro tipo de comercio no se muestran (SPEC-PROV-002)
             if (!rutaPermitida(tipoComercio, item.href, activos)) return false;
+            // `/calle` se puede abrir con el módulo apagado (explica qué pasa), pero no se ofrece
+            if (item.href === RUTA_CALLE && !activos.includes("PREVENTA")) return false;
             // Pantallas sin permiso propio que ve solo el administrador
             if (rutaSoloAdministrador(item.href)) {
               return isSuperAdmin || isAdministrador;

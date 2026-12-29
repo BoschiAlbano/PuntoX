@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useUserStore } from "@/store/useUserStore";
 import ProtectRoute from "@/components/auth/ProtectRoute";
+import { soloDeCalle } from "@/lib/calle/acceso";
 import { useAuthTransition } from "@/components/auth/AuthTransitionContext";
 import { redirect, usePathname } from "next/navigation";
 import Sidebar from "@/components/dashboard/Sidebar";
@@ -23,6 +24,8 @@ export default function DashboardLayout({
     roles,
     tenant,
     isSuperAdmin,
+    isAdministrador,
+    permissions,
   } = useUserStore();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [show, setShow] = useState(true);
@@ -62,7 +65,12 @@ export default function DashboardLayout({
     return redirect("/onboarding");
   }
 
-  if (!branches.length && roles.some((role) => role.Tipo !== "SUPERADMIN")) {
+  // A quien solo tiene calle se lo explica `/calle`, que también le dice a quién pedirle acceso
+  if (
+    !branches.length &&
+    roles.some((role) => role.Tipo !== "SUPERADMIN") &&
+    !soloDeCalle({ tenant, permissions, isAdministrador, isSuperAdmin })
+  ) {
     return redirect("/not-branches");
   }
 

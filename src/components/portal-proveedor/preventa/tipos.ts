@@ -3,10 +3,13 @@ import type { FilaCartera as CarteraServidor } from "@/lib/preventa/cartera";
 import type { leerRuta } from "@/lib/preventa/cartera";
 import type { PreventistaAsignado } from "@/lib/preventa/preventistas";
 import type { listarPreventistas } from "@/lib/preventa/preventistas";
+import type { VisitaDelDia as VisitaServidor } from "@/lib/preventa/visitas";
 import type { FilaZonaVenta } from "@/lib/preventa/zonas";
 import { DIAS_SEMANA } from "@/components/portal-proveedor/reparto/tipos";
 
 export type { PanelPreventa } from "@/lib/preventa/panel";
+/** Una fila de "Visitas del día": la fecha llega como texto. */
+export type VisitaDelDia = Omit<VisitaServidor, "fechaHora"> & { fechaHora: string };
 export type ZonaVenta = FilaZonaVenta;
 export type ZonaVentaRow = ZonaVenta & { Id: number; EstaEliminado: boolean };
 export type FilaCartera = CarteraServidor;

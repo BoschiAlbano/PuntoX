@@ -6,9 +6,15 @@ import { idVinculosSchema } from "./vinculos.schema";
 
 /**
  * Tipos de comunicado que una tienda puede silenciar (D2). `REPOSICION` no: la tienda la pidió para
- * un artículo (PQ1). `VISITA` la define la spec 19.
+ * un artículo (PQ1). `VISITA` sí (SPEC-CALLE-002 D11).
  */
-export const TIPOS_SILENCIABLES = ["NUEVO_PRODUCTO", "PROMOCION", "CAMBIO_PRECIO", "AVISO"] as const;
+export const TIPOS_SILENCIABLES = [
+  "NUEVO_PRODUCTO",
+  "PROMOCION",
+  "CAMBIO_PRECIO",
+  "AVISO",
+  "VISITA",
+] as const;
 
 export type TipoSilenciable = (typeof TIPOS_SILENCIABLES)[number];
 
@@ -29,7 +35,7 @@ export type PreferenciasSeguimientoInput = z.infer<typeof preferenciasSeguimient
 
 /* ------------------------- Comunicados del proveedor ------------------------- */
 
-/** Tipos que se eligen a mano (D5). `REPOSICION` es automático y `VISITA`, de la spec 19. */
+/** Tipos que se eligen a mano (D5). `REPOSICION` y `VISITA` son automáticos. */
 export const TIPOS_COMUNICADO_MANUAL = [
   "AVISO",
   "NUEVO_PRODUCTO",

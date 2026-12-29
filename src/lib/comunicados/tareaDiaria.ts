@@ -1,7 +1,8 @@
 /**
- * Tarea diaria de comunicados (SPEC-PROV-012: D6, D7, D9, D10, PD7, PQ3).
+ * Tarea diaria de comunicados (SPEC-PROV-012: D6, D7, D9, D10, PD7, PQ3; SPEC-CALLE-002: D11).
  *
- * Orden: programados de hoy o atrasados, productos nuevos, reposición y envíos sin terminar.
+ * Orden: programados de hoy o atrasados, productos nuevos, reposición, visitas de mañana y envíos
+ * sin terminar.
  * Un proveedor que falla no frena a los demás y correrla dos veces no repite nada.
  */
 import prisma from "@/DB/prisma";
@@ -11,6 +12,7 @@ import { estadoSuscripcion, suscripcionBloqueada } from "@/lib/suscripcion/venci
 import { fechaArgentina, fechaStringADb } from "@/lib/utils/rangoFechas";
 import { enviarProductosNuevos, enviarReposiciones, type ResultadoAutomaticos } from "./automaticos";
 import { enviarComunicado, notificarPendientes } from "./envio";
+import { enviarAvisosDeVisita } from "./visitas";
 
 /** No empieza nada nuevo pasado este tiempo; la función de Vercel corta a los 60 s. */
 export const MS_TAREA = 50_000;
@@ -21,6 +23,8 @@ export interface ResultadoTareaDiaria {
   devueltosABorrador: number;
   productosNuevos: number;
   reposiciones: number;
+  /** Avisos "Mañana pasa Juan": uno por preventista. */
+  avisosDeVisita: number;
   /** Envíos sin terminar que quedaron completos. */
   enviosCompletados: number;
   errores: number;
@@ -60,6 +64,7 @@ export async function correrTareaDiaria(ahora: Date = new Date()): Promise<Resul
   const reposiciones = await parte("reposición", sinAutomaticos, () =>
     enviarReposiciones({ ahora, hasta })
   );
+  const visitas = await parte("visitas", sinAutomaticos, () => enviarAvisosDeVisita({ ahora, hasta }));
   const pendientes = await parte("envíos sin terminar", { completados: 0, errores: 0 }, () =>
     completarEnvios(hasta)
   );
@@ -69,6 +74,7 @@ export async function correrTareaDiaria(ahora: Date = new Date()): Promise<Resul
     devueltosABorrador: programados.devueltos,
     productosNuevos: nuevos.comunicados,
     reposiciones: reposiciones.comunicados,
+    avisosDeVisita: visitas.comunicados,
     enviosCompletados: pendientes.completados,
     errores,
     cortada: Date.now() >= hasta.getTime(),
