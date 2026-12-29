@@ -66,7 +66,7 @@ e2e/journey/          🎭 Estado y checklists de las fases E2E 0 a 18 (en la ra
 | 🚚 Zonas de reparto y fecha de entrega (zonas, horario de corte, fechas sin reparto, fecha en el carrito y el pedido, aviso de facturado con el día) | [modules/reparto.md](modules/reparto.md) |
 | 📋 Entregas, hoja de carga y cobro de lo entregado (cargas, paradas, parciales con NC, entregar en el local, pendientes para la caja) | [modules/entregas.md](modules/entregas.md) |
 | 📥 Recepción en la tienda (contar y confirmar, la compra entra sola, artículos asociados, NC de proveedor, diferencias, registrar pago y NC) | [modules/recepcion-tienda.md](modules/recepcion-tienda.md) |
-| 🧭 Preventa: zonas de venta, cartera, ruta del día, panel y el preventista en la calle (módulo opcional del proveedor) | [modules/preventa.md](modules/preventa.md) |
+| 🧭 Preventa: zonas de venta, cartera, ruta del día, panel, y el preventista y el repartidor en la calle (módulo opcional del proveedor) | [modules/preventa.md](modules/preventa.md) |
 | 💎 Planes, suscripción y superadmin | [modules/saas.md](modules/saas.md) · planes y límites: [modules/saas-planes.md](modules/saas-planes.md) · avisos y bloqueo: [modules/saas-avisos-vencimiento.md](modules/saas-avisos-vencimiento.md) |
 
 ## 2. 🛠️ Guías ([índice](guias/README.md))

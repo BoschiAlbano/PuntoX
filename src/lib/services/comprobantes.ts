@@ -279,7 +279,7 @@ function campoAcumuladorCaja(
  *
  * Los acumuladores son proyecciones; la fuente de los importes son las FormaPago.
  */
-async function reclamarCajaAbierta(
+export async function reclamarCajaAbierta(
   tx: TransactionClient,
   params: {
     cajaId: bigint;
@@ -1146,40 +1146,22 @@ export async function createCuentaCorrienteCliente(
   return comprobante;
 }
 
-/**
- * Recibo de cobro de cuenta corriente de un cliente (comprobante tipo 7).
- *
- * Corre dentro de la transacción de la ruta, con la sesión de caja ya resuelta
- * (lock `caja:{tenant}:{sucursal}` tomado). La cuenta corriente es deuda, no plata:
- * cobrar deuda con medio 4 se rechaza (400) antes de escribir. Cada línea de pago es
- * una FormaPago y suma una sola vez al acumulador de su medio, aunque haya varias
- * del mismo medio. Si la caja se cerró, 409 sin cambios parciales.
- *
- * `opciones` (SPEC-CTA-001): `facturaImputadaId` aplica el cobro a esa factura (D8, la
- * ruta ya la validó) y `esperaFactura` marca un cobro que espera la factura de un pedido
- * (D10, solo flujos del portal). Las dos juntas se rechazan (400).
- */
-export async function registrarPagoCuentaCorriente(
+interface OpcionesRecibo {
+  facturaImputadaId?: bigint;
+  esperaFactura?: boolean;
+  /** Reglas de pago que se aplican; por defecto, las del cobro de cuenta corriente. */
+  operacion?: Extract<OperacionPago, "COBRO_CTA_CTE" | "ENTREGA">;
+  /** Medios que valen aunque estén deshabilitados: el dinero ya se cobró (SPEC-PAGO-001 PD9). */
+  mediosPermitidos?: readonly number[];
+}
+
+/** Controles de un recibo antes de cualquier escritura (R1, R2, CTA-PAY-02). */
+async function validarRecibo(
   tx: TransactionClient,
   tenantId: bigint,
-  usuarioId: bigint,
-  empleadoId: bigint,
-  sucursalId: bigint,
-  cajaId: bigint,
-  clienteId: number,
-  monto: number,
   formasPago: LineaPago[],
-  numero: number,
-  opciones?: {
-    facturaImputadaId?: bigint;
-    esperaFactura?: boolean;
-    /** Reglas de pago que se aplican; por defecto, las del cobro de cuenta corriente. */
-    operacion?: Extract<OperacionPago, "COBRO_CTA_CTE" | "ENTREGA">;
-    /** Medios que valen aunque estén deshabilitados: el dinero ya se cobró (SPEC-PAGO-001 PD9). */
-    mediosPermitidos?: readonly number[];
-  },
+  opciones?: OpcionesRecibo,
 ) {
-  // 0. Validaciones previas a cualquier escritura (R1, R2, CTA-PAY-02)
   // Un cobro se aplica a una factura (D8) o espera la factura de un pedido (D10), no las dos
   if (opciones?.facturaImputadaId !== undefined && opciones.esperaFactura) {
     throw createError.validation(
@@ -1192,36 +1174,38 @@ export async function registrarPagoCuentaCorriente(
       "No se puede cobrar una deuda con cuenta corriente: usá efectivo, tarjeta, cheque o transferencia",
     );
   }
-  const lineas = await validarLineasDePago(tx, formasPago, {
+  return validarLineasDePago(tx, formasPago, {
     tenantId,
     operacion: opciones?.operacion ?? "COBRO_CTA_CTE",
     mediosPermitidos: opciones?.mediosPermitidos,
   });
+}
 
-  // Entradas por medio: se suma por campo, cada línea una sola vez.
-  const incrementosCaja: Record<string, number> = {};
-  for (const fp of formasPago) {
-    if (!fp.monto) continue;
-    const campo = campoAcumuladorCaja(fp.tipoPago, false);
-    if (campo) incrementosCaja[campo] = (incrementosCaja[campo] ?? 0) + fp.monto;
-  }
-
-  // La caja se reclama antes que el comprobante: si se cerró, 409 sin escribir nada.
-  await reclamarCajaAbierta(tx, { cajaId, tenantId, sucursalId, incrementos: incrementosCaja });
-
-  // 1. Crear Comprobante
-  const fecha = new Date();
+/** Escribe el comprobante tipo 7 y sus formas de pago. No toca ninguna caja. */
+async function escribirRecibo(
+  tx: TransactionClient,
+  p: {
+    tenantId: bigint;
+    usuarioId: bigint;
+    empleadoId: bigint;
+    sucursalId: bigint;
+    monto: number;
+    lineas: Awaited<ReturnType<typeof validarLineasDePago>>;
+    numero: number;
+    fecha: Date;
+  },
+) {
   const comprobante = await tx.comprobante.create({
     data: {
-      TenantId: tenantId,
-      UsuarioId: usuarioId,
-      EmpleadoId: empleadoId,
-      SucursalId: sucursalId,
-      Fecha: fecha,
-      Numero: numero,
-      SubTotal: monto,
+      TenantId: p.tenantId,
+      UsuarioId: p.usuarioId,
+      EmpleadoId: p.empleadoId,
+      SucursalId: p.sucursalId,
+      Fecha: p.fecha,
+      Numero: p.numero,
+      SubTotal: p.monto,
       Descuento: 0,
-      Total: monto,
+      Total: p.monto,
       Iva21: 0,
       Iva105: 0,
       TipoComprobante: TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE,
@@ -1229,10 +1213,9 @@ export async function registrarPagoCuentaCorriente(
     },
   });
 
-  // 2. Crear Formas de Pago
-  for (const fp of lineas) {
+  for (const fp of p.lineas) {
     const formaPago = await guardarLineaDePago(tx, fp, {
-      tenantId,
+      tenantId: p.tenantId,
       comprobanteId: comprobante.Id,
     });
 
@@ -1245,31 +1228,21 @@ export async function registrarPagoCuentaCorriente(
       });
     }
   }
+  return comprobante;
+}
 
-  // 3. Movimiento de entrada (con sucursal y el actor autenticado)
-  const movimiento = await tx.movimiento.create({
-    data: {
-      CajaId: cajaId,
-      TenantId: tenantId,
-      SucursalId: sucursalId,
-      UsuarioId: usuarioId,
-      ComprobanteId: comprobante.Id,
-      Monto: monto, // Total del pago
-      Fecha: fecha,
-      Descripcion: `Pago Cta Cte - Comp #${numero}`,
-      TipoMovimiento: 1, // Entrada
-      EstaEliminado: false,
-    },
-  });
-
-  // DetalleCaja: proyección por medio, una línea de pago a la vez
-  for (const fp of formasPago) {
+/** Suma cada línea al `DetalleCaja` de su medio, una línea a la vez. */
+async function sumarDetalleCaja(
+  tx: TransactionClient,
+  p: { cajaId: bigint; tenantId: bigint; lineas: { tipoPago: number; monto: number }[] },
+) {
+  for (const fp of p.lineas) {
     if (!fp.monto) continue;
 
     const detalleCajaParams = {
-      CajaId: cajaId,
+      CajaId: p.cajaId,
       TipoPago: fp.tipoPago,
-      TenantId: tenantId,
+      TenantId: p.tenantId,
     };
 
     const existingDetalle = await tx.detalleCaja.findFirst({
@@ -1294,8 +1267,76 @@ export async function registrarPagoCuentaCorriente(
       });
     }
   }
+}
 
-  // 4. Link to CtaCte
+/**
+ * Recibo de cobro de cuenta corriente de un cliente (comprobante tipo 7), emitido e ingresado en
+ * la caja en un solo paso. El de la calle va en dos: `emitirReciboARendir()` ahora e
+ * `ingresarRecibosEnCaja()` al recibir la rendición (SPEC-CALLE-003 D3).
+ *
+ * Corre dentro de la transacción de la ruta, con la sesión de caja ya resuelta
+ * (lock `caja:{tenant}:{sucursal}` tomado). La cuenta corriente es deuda, no plata:
+ * cobrar deuda con medio 4 se rechaza (400) antes de escribir. Cada línea de pago es
+ * una FormaPago y suma una sola vez al acumulador de su medio, aunque haya varias
+ * del mismo medio. Si la caja se cerró, 409 sin cambios parciales.
+ *
+ * `opciones` (SPEC-CTA-001): `facturaImputadaId` aplica el cobro a esa factura (D8, la
+ * ruta ya la validó) y `esperaFactura` marca un cobro que espera la factura de un pedido
+ * (D10, solo flujos del portal). Las dos juntas se rechazan (400).
+ */
+export async function registrarPagoCuentaCorriente(
+  tx: TransactionClient,
+  tenantId: bigint,
+  usuarioId: bigint,
+  empleadoId: bigint,
+  sucursalId: bigint,
+  cajaId: bigint,
+  clienteId: number,
+  monto: number,
+  formasPago: LineaPago[],
+  numero: number,
+  opciones?: OpcionesRecibo,
+) {
+  const lineas = await validarRecibo(tx, tenantId, formasPago, opciones);
+
+  // La caja se reclama antes que el comprobante: si se cerró, 409 sin escribir nada.
+  await reclamarCajaAbierta(tx, {
+    cajaId,
+    tenantId,
+    sucursalId,
+    incrementos: incrementosDeCaja(formasPago.map((fp) => ({ ...fp, esSalida: false }))),
+  });
+
+  const fecha = new Date();
+  const comprobante = await escribirRecibo(tx, {
+    tenantId,
+    usuarioId,
+    empleadoId,
+    sucursalId,
+    monto,
+    lineas,
+    numero,
+    fecha,
+  });
+
+  // Movimiento de entrada (con sucursal y el actor autenticado)
+  const movimiento = await tx.movimiento.create({
+    data: {
+      CajaId: cajaId,
+      TenantId: tenantId,
+      SucursalId: sucursalId,
+      UsuarioId: usuarioId,
+      ComprobanteId: comprobante.Id,
+      Monto: monto, // Total del pago
+      Fecha: fecha,
+      Descripcion: `Pago Cta Cte - Comp #${numero}`,
+      TipoMovimiento: 1, // Entrada
+      EstaEliminado: false,
+    },
+  });
+
+  await sumarDetalleCaja(tx, { cajaId, tenantId, lineas: formasPago });
+
   const movCtaCte = await tx.movimiento_CuentaCorriente.create({
     data: {
       Id: movimiento.Id,
@@ -1318,6 +1359,141 @@ export async function registrarPagoCuentaCorriente(
 
   await tomarFotoComprobante(tx, comprobante.Id, tenantId);
   return comprobante;
+}
+
+/** Junta por acumulador de `Caja`; cada línea suma una sola vez. */
+function incrementosDeCaja(
+  lineas: { tipoPago: number; monto: number; esSalida: boolean }[],
+): Record<string, number> {
+  const incrementos: Record<string, number> = {};
+  for (const l of lineas) {
+    if (!l.monto) continue;
+    const campo = campoAcumuladorCaja(l.tipoPago, l.esSalida);
+    if (campo) incrementos[campo] = (incrementos[campo] ?? 0) + l.monto;
+  }
+  return incrementos;
+}
+
+/**
+ * Primer paso del cobro en la calle (SPEC-CALLE-003 D3): emite el recibo, que baja la deuda en el
+ * momento, y lo deja en la rendición de quien cobró. No necesita ni toca ninguna caja (R2).
+ */
+export async function emitirReciboARendir(
+  tx: TransactionClient,
+  p: {
+    tenantId: bigint;
+    usuarioId: bigint;
+    empleadoId: bigint;
+    sucursalId: bigint;
+    clienteId: bigint;
+    rendicionId: bigint;
+    monto: number;
+    formasPago: LineaPago[];
+    numero: number;
+    /** El pedido por el que se cobró (COMP-6). */
+    pedidoId?: bigint;
+    facturaImputadaId?: bigint;
+    /** Espera la factura de `pedidoId` (D14). */
+    esperaFactura?: boolean;
+    mediosPermitidos?: readonly number[];
+  },
+) {
+  if (p.esperaFactura && p.pedidoId === undefined) {
+    throw createError.validation("Un cobro que espera su factura necesita el pedido");
+  }
+  const lineas = await validarRecibo(tx, p.tenantId, p.formasPago, { ...p, operacion: "ENTREGA" });
+  const comprobante = await escribirRecibo(tx, { ...p, lineas, fecha: new Date() });
+  await tx.comprobante_CuentaCorriente.create({
+    data: {
+      Id: comprobante.Id,
+      ClienteId: p.clienteId,
+      RendicionCalleId: p.rendicionId,
+      ...(p.pedidoId !== undefined && { PedidoB2BId: p.pedidoId }),
+      ...(p.facturaImputadaId !== undefined && { FacturaImputadaId: p.facturaImputadaId }),
+      ...(p.esperaFactura && { EsperaFactura: true }),
+    },
+  });
+  await tomarFotoComprobante(tx, comprobante.Id, p.tenantId);
+  return comprobante;
+}
+
+/** Plata que entra o sale de la caja, para sus proyecciones. */
+export interface FlujoCaja {
+  tipoPago: number;
+  monto: number;
+  esSalida: boolean;
+}
+
+/**
+ * Suma flujos a los acumuladores y al `DetalleCaja` de la caja abierta, una vez por medio. La
+ * fuente (FormaPago, gasto o `MovimientoRendicion`) la escribe quien llama. 409 si se cerró.
+ */
+export async function sumarFlujosACaja(
+  tx: TransactionClient,
+  p: { cajaId: bigint; tenantId: bigint; sucursalId: bigint; flujos: FlujoCaja[] },
+): Promise<void> {
+  const centavos = (n: number) => Math.round(n * 100) / 100;
+  const incrementos = Object.fromEntries(
+    Object.entries(incrementosDeCaja(p.flujos)).map(([campo, monto]) => [campo, centavos(monto)]),
+  );
+  await reclamarCajaAbierta(tx, { ...p, incrementos });
+  const netos = new Map<number, number>();
+  for (const f of p.flujos) {
+    netos.set(f.tipoPago, centavos((netos.get(f.tipoPago) ?? 0) + (f.esSalida ? -f.monto : f.monto)));
+  }
+  await sumarDetalleCaja(tx, {
+    ...p,
+    lineas: [...netos].map(([tipoPago, monto]) => ({ tipoPago, monto })),
+  });
+}
+
+/**
+ * Segundo paso del cobro en la calle (SPEC-CALLE-003 D12): crea el movimiento de caja de cada
+ * recibo, a nombre de quien cobró. En bloque: la cantidad de consultas no depende de los recibos
+ * (PD7). Las proyecciones de la caja las suma quien llama, con `sumarFlujosACaja()`.
+ */
+export async function ingresarRecibosEnCaja(
+  tx: TransactionClient,
+  p: {
+    tenantId: bigint;
+    sucursalId: bigint;
+    cajaId: bigint;
+    usuarioId: bigint;
+    recibos: { id: bigint; numero: number; clienteId: bigint; monto: number }[];
+  },
+): Promise<void> {
+  if (p.recibos.length === 0) return;
+  const fecha = new Date();
+  const movimientos = await tx.movimiento.createManyAndReturn({
+    data: p.recibos.map((r) => ({
+      CajaId: p.cajaId,
+      TenantId: p.tenantId,
+      SucursalId: p.sucursalId,
+      UsuarioId: p.usuarioId,
+      ComprobanteId: r.id,
+      Monto: r.monto,
+      Fecha: fecha,
+      Descripcion: `Pago Cta Cte - Comp #${r.numero}`,
+      TipoMovimiento: 1, // Entrada
+      EstaEliminado: false,
+    })),
+    select: { Id: true, ComprobanteId: true },
+  });
+  const clientes = new Map(p.recibos.map((r) => [r.id, r.clienteId]));
+  await tx.movimiento_CuentaCorriente.createMany({
+    data: movimientos.map((m) => ({ Id: m.Id, ClienteId: clientes.get(m.ComprobanteId)! })),
+  });
+  const vinculados = await tx.$executeRaw`
+    UPDATE "Comprobante_CuentaCorriente" c
+    SET "MovimientoCuentaCorrienteId" = m."Id"
+    FROM "Movimiento" m
+    WHERE m."Id" = ANY(${movimientos.map((m) => m.Id)}::bigint[])
+      AND c."Id" = m."ComprobanteId"
+      AND c."MovimientoCuentaCorrienteId" IS NULL`;
+  // R3: un recibo que ya entró en una caja no entra en otra
+  if (vinculados !== p.recibos.length) {
+    throw createError.conflict("Un cobro de la rendición ya había entrado en una caja");
+  }
 }
 
 // Errores.

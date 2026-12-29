@@ -42,6 +42,12 @@ describe("resetearTienda", () => {
       ["DetalleComprobante", "Comprobante"],
       ["Gasto", "Caja"],
       ["DetalleCaja", "Caja"],
+      ["GastoCalle", "RendicionCalle"],
+      ["GastoCalle", "Gasto"],
+      ["RendicionCalleMedio", "RendicionCalle"],
+      ["MovimientoRendicion", "RendicionCalle"],
+      ["Comprobante_CuentaCorriente", "RendicionCalle"],
+      ["RendicionCalle", "Caja"],
     ];
     for (const [hija, padre] of antesQue) {
       expect(posicion(hija), `${hija} antes que ${padre}`).toBeLessThan(posicion(padre));

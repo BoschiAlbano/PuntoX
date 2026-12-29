@@ -15,6 +15,7 @@ const h = vi.hoisted(() => {
     pendienteCaja: { create: vi.fn(), count: vi.fn() },
     configuracion: { findFirst: vi.fn() },
     cheque: { count: vi.fn() },
+    comprobante_CuentaCorriente: { count: vi.fn() },
   };
   return {
     tx,
@@ -61,6 +62,7 @@ import {
   diferenciasDeRecepcion,
   entregarEnLocal,
   marcarParada,
+  montoACobrarEnParada,
   recepcionDeLaTienda,
 } from "./parada";
 
@@ -1432,5 +1434,84 @@ describe("dos renglones del mismo artículo (SPEC-PROV-013)", () => {
       { detalleId: 901, cantidad: 2 },
       { detalleId: 900, cantidad: 1 },
     ]);
+  });
+});
+
+describe("desde la calle (SPEC-CALLE-003 D2, D3, PD5)", () => {
+  const cobrar = vi.fn();
+  const calle = { comprobantePath: "1/a.webp", cobrar };
+  const cobro = { monto: 1000, formasPago: [{ tipoPago: 1, monto: 1000 }] };
+  const recibo = { aplicadoId: 801, aplicado: 1000, excedenteId: null, excedente: 0 };
+  const parcial = {
+    resultado: "ENTREGADO_PARCIAL" as const,
+    renglones: [{ detalleId: 100, cantidadEntregada: 4, motivo: "FALTANTE" as const }],
+  };
+  beforeEach(() => {
+    cobrar.mockResolvedValue(recibo);
+  });
+
+  it("el cobro va a la rendición y nunca busca una caja", async () => {
+    const r = await marcarParada({ ...base, resultado: "ENTREGADO", cobro, calle });
+    expect(h.exigirCaja).not.toHaveBeenCalled();
+    expect(h.registrarPago).not.toHaveBeenCalled();
+    expect(h.tx.pendienteCaja.create).not.toHaveBeenCalled();
+    expect(cobrar).toHaveBeenCalledWith(h.tx, {
+      pedidoId: 10n, clienteId: 30n, facturaId: 500n, cobro, ncPorEmitir: 0,
+    });
+    expect(r.cobro).toEqual(recibo);
+    expect(evento("COBRO_REGISTRADO")).toMatchObject({ ComprobanteId: 801n });
+    expect(h.tx.paradaReparto.updateMany.mock.calls[0][0].data).toMatchObject({
+      MarcadaDesdeCalle: true, ComprobanteEntregaPath: "1/a.webp",
+    });
+    expect(h.tx.paradaReparto.updateMany.mock.calls[1][0].data).toMatchObject({ CobroId: 801n });
+  });
+
+  it("un parcial deja la NC por emitir y se la descuenta a lo que se aplica", async () => {
+    const r = await marcarParada({ ...base, ...parcial, cobro, calle });
+    expect(h.acreditar).not.toHaveBeenCalled();
+    expect(h.exigirCaja).not.toHaveBeenCalled();
+    expect(r.notaCredito).toBeNull();
+    expect(r.pendientes).toEqual([{ id: 70, tipo: "NC_POR_EMITIR", esperaArca: false }]);
+    expect(cobrar.mock.calls.at(-1)![1].ncPorEmitir).toBe(200);
+  });
+
+  it("el monto sugerido descuenta la NC, con las mismas cuentas", async () => {
+    h.leerMovimientos.mockResolvedValue(movimientos({ factura: 600 }));
+    const p = { tenantId: TENANT, pedidoId: 10n };
+    await expect(montoACobrarEnParada(h.tx as never, { ...p, ...parcial })).resolves.toEqual({
+      debe: 600, notaCredito: 200, aCobrar: 400,
+    });
+    await expect(montoACobrarEnParada(h.tx as never, { ...p, resultado: "ENTREGADO" })).resolves.toEqual({
+      debe: 600, notaCredito: 0, aCobrar: 600,
+    });
+  });
+
+  it("ya marcada: dice quién y a qué hora", async () => {
+    h.tx.paradaReparto.updateMany.mockResolvedValue({ count: 0 });
+    h.tx.paradaReparto.findFirst.mockResolvedValue({
+      Resultado: "ENTREGADO", UsuarioResultadoId: 9n, FechaResultado: new Date("2026-12-03T13:42:00Z"),
+    });
+    await expect(marcarParada({ ...base, resultado: "ENTREGADO", calle })).rejects.toMatchObject({
+      statusCode: 409, message: "Ya estaba marcada por Juan Pérez a las 10:42",
+    });
+  });
+
+  it.each([
+    ["anulado, y se puede corregir", true, 0, true],
+    ["anulado, con el excedente todavía vigente", true, 1, false],
+    ["vigente", false, 0, false],
+  ])("corregir una parada con el cobro %s (D16)", async (_t, anulado, otros, seCorrige) => {
+    h.tx.paradaReparto.findFirst.mockResolvedValue({
+      ...paradaPendiente(), Resultado: "ENTREGADO", NotaCreditoId: null, CobroId: 801n,
+      Cobro: { EstaEliminado: anulado }, MarcadaDesdeCalle: true, FechaResultado: new Date(),
+    });
+    h.tx.pedidoB2B.findFirst.mockResolvedValue(pedido({ Estado: "ENTREGADO" }));
+    h.tx.comprobante_CuentaCorriente.count.mockResolvedValue(otros);
+    const corregir = corregirParada(base);
+    if (!seCorrige) return expect(corregir).rejects.toMatchObject({ statusCode: 409 });
+    await corregir;
+    expect(h.tx.paradaReparto.updateMany.mock.calls[0][0].data).toMatchObject({
+      Resultado: "PENDIENTE", CobroId: null, MarcadaDesdeCalle: false, ComprobanteEntregaPath: null,
+    });
   });
 });

@@ -33,6 +33,7 @@ import type {
   Prisma,
   PrismaClient,
 } from "../../../prisma/generated/prisma";
+import { resolverCobrosDelPedido } from "@/lib/cuentaCorriente";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { notificarAdministradores } from "@/lib/notificaciones/notificar";
@@ -961,6 +962,11 @@ export async function rechazarPedido(
     });
     await liberarReservas(tx, pedido);
     await devolverTope(tx, { proveedorTenantId: pedido.ProveedorTenantId, pedidoId: pedido.Id });
+    await resolverCobrosDelPedido(tx, {
+      tenantId: pedido.ProveedorTenantId,
+      pedidoId: pedido.Id,
+      facturaId: null,
+    });
     return {
       resultado: {
         id: Number(pedido.Id),
@@ -1010,6 +1016,11 @@ export async function cancelarPedido(
     });
     await liberarReservas(tx, pedido);
     await devolverTope(tx, { proveedorTenantId: pedido.ProveedorTenantId, pedidoId: pedido.Id });
+    await resolverCobrosDelPedido(tx, {
+      tenantId: pedido.ProveedorTenantId,
+      pedidoId: pedido.Id,
+      facturaId: null,
+    });
     return {
       resultado: {
         id: Number(pedido.Id),

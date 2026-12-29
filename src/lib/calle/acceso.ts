@@ -6,6 +6,7 @@
  * incluye el permiso de `/calle`; y `/calle` manda a `/dashboard` solo a quien no lo tiene. Con el
  * módulo apagado, `/calle` no redirige: muestra un mensaje.
  */
+import { tienePermisoParaRuta } from "@/lib/permissions/routePermissions";
 import { tipoComercioDe } from "@/lib/tenant/modulos";
 
 export const RUTA_CALLE = "/calle";
@@ -22,7 +23,5 @@ export function soloDeCalle(u: UsuarioDeSesion): boolean {
   if (u.isAdministrador || u.isSuperAdmin) return false;
   if (tipoComercioDe(u.tenant?.Tipo) !== "PROVEEDOR") return false;
   const pantallas = u.permissions.filter((p) => p.endsWith(":page"));
-  return (
-    pantallas.includes("calle_preventa:page") && pantallas.every((p) => p.startsWith("calle_"))
-  );
+  return tienePermisoParaRuta(pantallas, RUTA_CALLE) && pantallas.every((p) => p.startsWith("calle_"));
 }

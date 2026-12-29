@@ -39,6 +39,15 @@ Es **núcleo general de PuntoX** ([SPEC-CAJA-001](../../Specs/portal-proveedores
 10. **Cada movimiento y cada gasto guardan quién lo hizo** (`Movimiento.UsuarioId`, `Gasto.UsuarioId`), no quién abrió la caja. Los gastos anteriores a la migración quedan sin autor ("Sin autor (histórico)"): nunca se atribuyen. El gasto y el movimiento solo se crean, editan o borran con la caja abierta.
 11. **La cuenta corriente no es plata.** Un gasto o un pago a proveedor con `TipoPago` 4 se rechaza (no hay acreedor; pagar deuda con deuda no es dinero), igual que cobrar una deuda de cliente con cuenta corriente. Los medios válidos son `TipoPago` 1 a 5 (sin coerción de 0).
 
+### Rendiciones de la calle (SPEC-CALLE-003)
+
+- **La plata de la calle entra una sola vez, al recibir la rendición**, con el usuario de la calle en cada movimiento. Hasta ahí los recibos no tienen caja.
+- **La recibe quien abrió la caja del depósito.** Con caja por usuario, cualquier cajero con la suya abierta ahí. Sin caja abierta no se rinde.
+- **Se confirma cada medio.** Un cheque que no trajo es faltante de la persona y la deuda sigue pagada. Una transferencia que no llegó anula el recibo y la deuda vuelve; si tenía otros medios, se rehace con ellos.
+- **`MovimientoRendicion`** guarda cambio, devolución del cambio, faltante y sobrante. Es la tercera fuente del resumen financiero, junto con las ventas y los gastos.
+- **Un gasto que entró por una rendición** no se edita ni se borra desde Gastos (409).
+- **Cerrar la caja con rendiciones entregadas sin recibir** solo avisa: las recibe el turno siguiente.
+
 ### Cierre y arqueo
 
 12. **Cierre con efectivo contado obligatorio** (0 si no quedó). El **efectivo esperado** es `MontoInicial` + entradas en efectivo − salidas en efectivo, calculado sobre el ledger. `DiferenciaCierre` = contado − esperado; si no es cero, el **motivo es obligatorio** (hasta 500 caracteres), también en `TURNO_UNICO`. `MontoCierre` sigue siendo el efectivo contado. La ganancia comercial no entra al arqueo. En la pantalla del contado, el punto separa miles y la coma es decimal ("6.000" = seis mil).
@@ -106,6 +115,7 @@ Contrato completo (permisos por capacidades, códigos y cuerpos) en [docs/API.md
 | `/api/cobros/[id]` | POST | `caja:set` | Cobrar una factura pendiente (y autorizarla en ARCA, con el estado fiscal real en el bloque `fiscal`) |
 | `/api/caja/pedidos-para-facturar` | GET | `caja:get`; solo proveedores | Pedidos B2B del depósito de la sucursal activa para facturar; `?Id=&paraVenta=true`, lo que precarga el POS (SPEC-PROV-006) |
 | `/api/caja/pendientes-entregas` | GET · PATCH | `caja:get` / `ventas:set`; solo proveedores | Notas de Crédito y cobros de entregas que quedaron para la caja del depósito; PATCH los resuelve (SPEC-PROV-008) |
+| `/api/rendiciones`, `/cambio` y `/cobros/[id]` | GET · POST · PATCH | `caja:get` / `caja:set`; solo proveedores | Recibir rendiciones de la calle, dar cambio y anular un cobro a rendir (SPEC-CALLE-003) |
 | `/api/medios-pago` | GET | Sesión | Medios habilitados, tarjetas y plataformas para registrar un pago (SPEC-PAGO-001) |
 | `/api/configuracion` · `/api/sucursales*` | GET · PUT / PATCH | permisos de configuración y sucursales | Modalidad predeterminada y propia/heredada/efectiva |
 
@@ -118,6 +128,7 @@ Contrato completo (permisos por capacidades, códigos y cuerpos) en [docs/API.md
 | `/caja/historial` y `/caja/historial/[id]` | `Cajas.tsx`, `CajaHistorialDetalleScreen.tsx` | Cajas anteriores (con columna de arqueo, filtros de modalidad, responsable, tipo de cierre y usuario de cierre, y paginación) y su detalle de solo lectura; reporte imprimible (`ReporteCajaImprimible`) |
 | `/caja/gastos` y `/caja/gastos/[id]` | `components/gastos/GastosView.tsx`, `GastoDetalleScreen.tsx` | Gastos de la caja y su detalle |
 | `/caja/cobros` | `components/cobros/CobrosScreen.tsx`, `CobrarModal.tsx`, `PedidosParaFacturar.tsx`, `PendientesDeEntregas.tsx` | Facturas pendientes de cobro; un proveedor ve además las pestañas "Pedidos para facturar" (`?tab=pedidos`, SPEC-PROV-006) y "Pendientes de entregas" (SPEC-PROV-008). La página envuelve la pantalla en `Suspense` (lee los parámetros) |
+| `/caja/rendiciones` | `components/caja/Rendiciones.tsx`, `RecibirRendicion.tsx`, `DarCambio.tsx`, `AvisoRendiciones.tsx` | "Por recibir" y "Recibidas". Se ofrece a un proveedor con la preventa prendida, o si quedó alguna sin recibir. "Dar cambio" está en Caja Actual; el aviso, en el cierre |
 | `/configuracion` › Ventas › Caja y pagos | `components/configuracion/ventas/ConfiguracionCaja.tsx` | Selector Turno único / Caja compartida / Caja por usuario con confirmación y el 409 con las sucursales que bloquean; "Separar venta y cobro" |
 | `/sucursales` | `components/sucursales/SucursalForm.tsx` | "Usar la del comercio" o modalidad propia; chip Heredada / Propia |
 | `/empleados` › Roles | `components/empleados/RolForm.tsx` | Permisos de `caja_supervision` con ayuda por nivel |

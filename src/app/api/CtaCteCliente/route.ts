@@ -18,6 +18,8 @@ import {
   leerMovimientosCtaCte,
   TIPOS_DEBE_CTA_CTE,
 } from "@/lib/cuentaCorriente";
+import { formatearNumeroPedido } from "@/lib/pedidos/numero";
+import { nombreDeUsuario, SELECT_NOMBRE_USUARIO } from "@/lib/preventa/preventistas";
 import { pagoCtaCteSchema } from "@/lib/validations/pagoCtaCte.schema";
 
 /** Nombre del tipo de comprobante en la pantalla (los que no tienen uno propio figuran como "Venta"). */
@@ -87,6 +89,14 @@ export async function GET(req: NextRequest) {
             Numero: true,
             TipoComprobante: true,
             Movimiento: { select: { Descripcion: true } },
+            Comprobante_CuentaCorriente: {
+              select: {
+                RendicionCalle: {
+                  select: { Estado: true, Usuario: { select: SELECT_NOMBRE_USUARIO } },
+                },
+                PedidoB2B: { select: { NumeroPedido: true } },
+              },
+            },
           },
         })
       : [];
@@ -108,6 +118,7 @@ export async function GET(req: NextRequest) {
 
       const estadoPago = esDebe ? estadoPagoPorId.get(m.comprobanteId) : undefined;
       const pendiente = esDebe ? pendientePorId.get(m.comprobanteId) : undefined;
+      const { RendicionCalle: rendicion, PedidoB2B: pedido } = dato?.Comprobante_CuentaCorriente ?? {};
       return {
         id: m.comprobanteId,
         fecha: m.fecha,
@@ -124,6 +135,14 @@ export async function GET(req: NextRequest) {
         // Solo los cobros pueden esperar una factura o estar aplicados a una (D8, D10)
         esperaFactura: m.esperaFactura ?? false,
         facturaImputadaId: m.facturaImputadaId ?? null,
+        // Lo cobró alguien en la calle (SPEC-CALLE-003): hasta que la caja lo recibe, está a rendir
+        ...(rendicion && {
+          cobradoEnLaCalle: {
+            por: nombreDeUsuario(rendicion.Usuario),
+            aRendir: rendicion.Estado !== "RECIBIDA",
+            pedido: pedido ? formatearNumeroPedido(pedido.NumeroPedido) : null,
+          },
+        }),
       };
     });
 

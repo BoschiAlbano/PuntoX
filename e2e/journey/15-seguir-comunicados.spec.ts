@@ -574,6 +574,9 @@ test.describe.serial("Fase 15 — SPEC-PROV-012: seguir proveedores y comunicado
         proveedor.getByRole("button", { name: "Nuevo comunicado" }).filter({ visible: true }),
       ).toHaveCount(0);
       await sinDesborde(proveedor);
+      // Primero sin clic, hasta que termine la animación de entrada: si el botón se mueve, Playwright
+      // reintenta desplazando la página, y ese desplazamiento cierra el menú recién abierto
+      await menu.click({ trial: true });
       await menu.click();
       await proveedor.getByRole("menuitem", { name: "Nuevo comunicado" }).click();
       const modal = modalComunicado();

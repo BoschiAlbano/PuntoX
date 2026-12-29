@@ -29,6 +29,7 @@ import type {
 } from "../../../prisma/generated/prisma";
 import { crearOReutilizarEnlace } from "@/lib/comprobantes/enlaces";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import { resolverCobrosDelPedido } from "@/lib/cuentaCorriente";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
@@ -531,6 +532,14 @@ export async function prepararVentaPedido(
           ? { FechaAceptacion: ahora, UsuarioAceptacionId: usuarioId }
           : {}),
       },
+    });
+
+    // SPEC-CALLE-003 D14: lo cobrado al entregar en el momento va a esta factura. Un anticipado no
+    // deja deuda en ella
+    await resolverCobrosDelPedido(tx, {
+      tenantId,
+      pedidoId,
+      facturaId: pedido.CondicionPago === "ANTICIPADO" ? null : comprobante.Id,
     });
 
     // SPEC-PROV-007 D8, R5: con la hora de la factura la fecha de entrega puede correrse, pero

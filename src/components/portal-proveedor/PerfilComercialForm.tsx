@@ -25,7 +25,7 @@ import {
   cambiosDeDirectorio,
   type BorradorDirectorio,
 } from "./SeccionDirectorioPerfil";
-import { SeccionPreventaPerfil } from "./SeccionPreventaPerfil";
+import { SeccionPreventaPerfil, type OpcionesPreventa } from "./SeccionPreventaPerfil";
 import {
   usePerfilProveedor,
   type CambiosPerfilProveedor,
@@ -112,7 +112,7 @@ export function PerfilComercialForm() {
   const [directorioBorrador, setDirectorioBorrador] = useState<BorradorDirectorio>({});
 
   const [preventaBorrador, setPreventaBorrador] = useState<boolean | null>(null);
-  const [avisarBorrador, setAvisarBorrador] = useState<boolean | null>(null);
+  const [opcionesBorrador, setOpcionesBorrador] = useState<Partial<OpcionesPreventa>>({});
 
   const descripcionGuardada = data?.perfil.descripcion ?? "";
   const descripcion = descripcionBorrador ?? descripcionGuardada;
@@ -130,15 +130,23 @@ export function PerfilComercialForm() {
   const directorioCambio = Object.keys(cambiosDir).length > 0;
   const preventaGuardada = data?.perfil.moduloPreventaActivo ?? false;
   const preventaCambio = preventaBorrador !== null && preventaBorrador !== preventaGuardada;
-  const avisarGuardado = data?.perfil.avisarVisita ?? false;
-  const avisarCambio = avisarBorrador !== null && avisarBorrador !== avisarGuardado;
+  const opcionesGuardadas: OpcionesPreventa = {
+    avisarVisita: data?.perfil.avisarVisita ?? false,
+    pedirComprobanteEntrega: data?.perfil.pedirComprobanteEntrega ?? false,
+    preventistaCobra: data?.perfil.preventistaCobra ?? true,
+  };
+  const cambiosOpciones = Object.fromEntries(
+    Object.entries(opcionesBorrador).filter(
+      ([clave, valor]) => valor !== opcionesGuardadas[clave as keyof OpcionesPreventa],
+    ),
+  ) as Partial<OpcionesPreventa>;
   const hayCambios =
     descripcionCambio ||
     depositoCambio ||
     pedidosCambio ||
     directorioCambio ||
     preventaCambio ||
-    avisarCambio;
+    Object.keys(cambiosOpciones).length > 0;
 
   // En el onboarding, avisa al asistente que hay cambios sin guardar
   useReportDirty("perfil-comercial", hayCambios);
@@ -194,8 +202,7 @@ export function PerfilComercialForm() {
       cambios.depositoPedidosId = depositoBorrador;
     }
     if (preventaCambio) cambios.moduloPreventaActivo = preventaBorrador;
-    if (avisarCambio) cambios.avisarVisita = avisarBorrador;
-    Object.assign(cambios, cambiosPedidos, cambiosDir);
+    Object.assign(cambios, cambiosOpciones, cambiosPedidos, cambiosDir);
     guardar.mutate(cambios, {
       onSuccess: () => {
         setDescripcionBorrador(null);
@@ -203,7 +210,7 @@ export function PerfilComercialForm() {
         setPedidosBorrador({});
         setDirectorioBorrador({});
         setPreventaBorrador(null);
-        setAvisarBorrador(null);
+        setOpcionesBorrador({});
         addToast({
           title: "Perfil comercial guardado",
           description: "Los cambios se guardaron correctamente.",
@@ -317,8 +324,8 @@ export function PerfilComercialForm() {
         activo={preventaBorrador ?? preventaGuardada}
         guardado={preventaGuardada}
         onChange={setPreventaBorrador}
-        avisarVisita={avisarBorrador ?? avisarGuardado}
-        onAvisarVisita={setAvisarBorrador}
+        opciones={{ ...opcionesGuardadas, ...opcionesBorrador }}
+        onOpcion={(cambio) => setOpcionesBorrador((previo) => ({ ...previo, ...cambio }))}
       />
 
       <div className="flex justify-end pb-6">

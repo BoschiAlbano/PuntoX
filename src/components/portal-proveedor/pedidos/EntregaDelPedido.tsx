@@ -17,7 +17,7 @@ import {
   type HechoEntrega,
   type PendienteCajaDto,
 } from "./entrega";
-import { formatearFechaHora, type EventoPedido } from "./tipos";
+import { formatearFechaHora, type EventoPedido, type PedidoDetalle } from "./tipos";
 
 function Fila({ etiqueta, children, testId }: { etiqueta: string; children: ReactNode; testId?: string }) {
   return (
@@ -34,10 +34,12 @@ interface Props {
   eventos: EventoPedido[];
   /** Pendientes para la caja de este pedido (los de la sucursal activa). */
   pendientes: PendienteCajaDto[];
+  /** La marcó el repartidor con el teléfono (SPEC-CALLE-003 D6). */
+  enLaCalle?: PedidoDetalle["entregaEnLaCalle"];
 }
 
 /** Devuelve `null` si el pedido todavía no tiene nada de entrega que mostrar. */
-export function EntregaDelPedido({ eventos, pendientes }: Props) {
+export function EntregaDelPedido({ eventos, pendientes, enLaCalle }: Props) {
   const resumen = resumenEntregaDePedido(eventos);
   if (!resumen.hayDatos && pendientes.length === 0) return null;
 
@@ -62,6 +64,24 @@ export function EntregaDelPedido({ eventos, pendientes }: Props) {
             <span className="block text-xs text-slate-400">{cuando(resumen.resultado)}</span>
             {resumen.resultado.detalle && (
               <span className="block text-sm font-normal text-slate-600">{resumen.resultado.detalle}</span>
+            )}
+            {enLaCalle && (
+              <span className="block text-sm font-normal text-slate-600">
+                Marcada {enLaCalle.por ? `por ${enLaCalle.por} ` : ""}desde la calle
+                {enLaCalle.foto && (
+                  <>
+                    {" · "}
+                    <a
+                      href={enLaCalle.foto}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-bold text-[#0066FF] hover:underline"
+                    >
+                      Ver foto o firma
+                    </a>
+                  </>
+                )}
+              </span>
             )}
           </Fila>
         )}

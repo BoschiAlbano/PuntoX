@@ -3,9 +3,9 @@
 | Metadato | Detalle |
 |---|---|
 | **Identificador** | `SPEC-CALLE-003` |
-| **Versión** | `1.6.1` |
-| **Estado** | ✅ **APROBADA** (fase 1 de SDD): el usuario aprobó el texto el 06/12/2026 y los cambios de la 1.6.0 el 09/12/2026. El plan y las tareas se escriben al empezar a implementarla |
-| **Fecha de actualización** | 2026-12-09 |
+| **Versión** | `1.7.0` |
+| **Estado** | 🟢 **IMPLEMENTADA** el 29/12/2026, salvo los retiros (esperan la spec 13): el usuario aprobó el texto el 06/12/2026 y el [plan](plan.md), con PQ1 a PQ6 y sus correcciones, el 29/12/2026 |
+| **Fecha de actualización** | 2026-12-29 |
 | **Módulos relacionados** | Módulo de calle (`/calle`), Entregas y cargas, Caja (la del local), Cobros de cuenta corriente, Cheques, Gastos, Notas de Crédito |
 | **Mapa** | [Portal de Proveedores](../README.md) — spec 20, etapa 4 · incluye la nota del usuario "Cobro de lo entregado" (cobro desde la calle) |
 | **Reglas** | [flujo-y-reglas](../flujo-y-reglas.md): es la dueña de `CAJA-1`, `CAJA-7`, `CALLE-2`, `CALLE-6` y `COMP-5`; comparte `CALLE-1`, `CALLE-3`, `CALLE-5` y `COMP-6`; usa `CAJA-6` (spec 11), `CTA-3` (spec 3) y `CALLE-8` (spec 18) |
@@ -26,6 +26,7 @@
 | 1.5.1 | 2026-12-06 | **Spec aprobada por el usuario** (06/12/2026): aprobó el texto completo, con las decisiones y las propuestas de las versiones anteriores. Sin cambios de contenido. |
 | 1.6.0 | 2026-12-09 | Propuesta desde las [propuestas de evolución v0.4](../../../docs/Propuestas-Bugs/PROPUESTAS-EVOLUCION-PORTAL-PROVEEDORES-v0.4.md) (DIS-02); falta que el usuario apruebe el texto. **El vendedor de autoventa rinde y registra gastos:** la spec 22 le da cobros a rendir a quien tiene `calle_autoventa`, aunque no sea preventista ni repartidor, pero `/api/calle/gastos` y `/api/calle/rendicion` no aceptaban ese permiso. Cambian D13 y §5.2. |
 | 1.6.1 | 2026-12-09 | **Aprobada por el usuario** (09/12/2026): aprobó el texto completo y las preguntas tal como se propusieron. Sin cambios de contenido. |
+| 1.7.0 | 2026-12-29 | **Aprobada con el plan** (29/12/2026). Donde este texto diga otra cosa, valen las [correcciones del plan](plan.md#correcciones-a-la-spec) y estas respuestas: **sin retiros** hasta que esté la spec 13 (PQ1); con **caja por usuario**, recibe cualquier cajero con su propia caja abierta en el depósito, y con las otras modalidades, solo quien la abrió (PQ2); el cajero puede recibir una rendición **sin rendir**, con un motivo (PQ3); un gasto no puede superar el efectivo que tiene (PQ4); cerrar la caja con rendiciones sin recibir **solo avisa** (PQ5); el **chofer** se elige de los repartidores o se escribe un nombre, y se cambia hasta cerrar la carga (PQ6). |
 
 ---
 

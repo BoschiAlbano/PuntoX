@@ -65,6 +65,17 @@ import * as visitasCalle from "./calle/visitas/route";
 import * as articulosCalle from "./calle/articulos/route";
 import * as pedidosCalle from "./calle/pedidos/route";
 import * as pedidoCalle from "./calle/pedidos/[id]/route";
+import * as cargasCalle from "./calle/cargas/route";
+import * as cargaCalle from "./calle/cargas/[id]/route";
+import * as paradaCalle from "./calle/paradas/[id]/route";
+import * as cobrosCalle from "./calle/cobros/route";
+import * as enlaceCobroCalle from "./calle/cobros/[id]/enlace/route";
+import * as gastosCalle from "./calle/gastos/route";
+import * as rendicionCalle from "./calle/rendicion/route";
+import * as rendiciones from "./rendiciones/route";
+import * as cambioCalle from "./rendiciones/cambio/route";
+import * as anularCobroCalle from "./rendiciones/cobros/[id]/route";
+import * as repartidores from "./portal-proveedor/entregas/repartidores/route";
 import * as zonasReparto from "./portal-proveedor/reparto/zonas/route";
 import * as configuracionReparto from "./portal-proveedor/reparto/configuracion/route";
 import * as vistaPreviaReparto from "./portal-proveedor/reparto/vista-previa/route";
@@ -330,6 +341,25 @@ const casos: [string, Handler, string, string][] = [
   ["POST pedido del preventista", pedidosCalle.POST, "POST", SET_PERMISSIONS.CALLE_PREVENTA],
   ["GET pedido", conId(pedidoCalle.GET), "GET", GET_PERMISSIONS.CALLE_PREVENTA],
   ["PATCH agregar a un pedido", conId(pedidoCalle.PATCH), "PATCH", SET_PERMISSIONS.CALLE_PREVENTA],
+  // CALLE-003: el repartidor y los cobros a rendir. Cobrar, gastar y rendir aceptan los dos roles
+  ["GET mis cargas", cargasCalle.GET, "GET", GET_PERMISSIONS.CALLE_REPARTO],
+  ["GET una carga mía", conId(cargaCalle.GET), "GET", GET_PERMISSIONS.CALLE_REPARTO],
+  ["PATCH salir con la carga", conId(cargaCalle.PATCH), "PATCH", SET_PERMISSIONS.CALLE_REPARTO],
+  ["GET una parada mía", conId(paradaCalle.GET), "GET", GET_PERMISSIONS.CALLE_REPARTO],
+  ["PATCH marcar mi parada", conId(paradaCalle.PATCH), "PATCH", SET_PERMISSIONS.CALLE_REPARTO],
+  ["GET lo que debe un cliente", cobrosCalle.GET, "GET", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["POST cobro a rendir", cobrosCalle.POST, "POST", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["POST link de mi recibo", conId(enlaceCobroCalle.POST), "POST", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET conceptos de gasto", gastosCalle.GET, "GET", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["POST gasto a rendir", gastosCalle.POST, "POST", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET mi rendición", rendicionCalle.GET, "GET", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["PATCH rendir", rendicionCalle.PATCH, "PATCH", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["GET rendiciones", rendiciones.GET, "GET", GET_PERMISSIONS.CAJA],
+  ["PATCH recibir una rendición", rendiciones.PATCH, "PATCH", SET_PERMISSIONS.CAJA],
+  ["GET a quién dar cambio", cambioCalle.GET, "GET", SET_PERMISSIONS.CAJA],
+  ["POST cambio", cambioCalle.POST, "POST", SET_PERMISSIONS.CAJA],
+  ["PATCH anular un cobro a rendir", conId(anularCobroCalle.PATCH), "PATCH", SET_PERMISSIONS.CAJA],
+  ["GET repartidores", repartidores.GET, "GET", GET_PERMISSIONS.ENTREGAS],
   // PROV-013 T07: promociones del proveedor (tipoComercio PROVEEDOR)
   ["GET promociones", promocionesProveedor.GET, "GET", GET_PERMISSIONS.COMUNICADOS],
   ["POST promoción", promocionesProveedor.POST, "POST", SET_PERMISSIONS.COMUNICADOS],

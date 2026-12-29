@@ -305,6 +305,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
     // ruta, `ruta-preventa:<tenant>:<preventista>`; cada transacción toma solo el suyo.
     // SPEC-CALLE-002: un envío del preventista toma `calle:<tenant>:<usuario>:<clave>` como primer lock y,
     // al final, `visita:…`; registrar una visita toma solo `visita:…`. Siempre en ese orden.
+    // SPEC-CALLE-003: `rendicion:<tenant>:<usuario>` va después de la clave del envío y de la caja, y antes
+    // del contador de recibos.
     expect(llamadores).toEqual([
       "app/api/admin/tenants/[id]/usuarios/route.ts",
       "app/api/empleados/route.ts",
@@ -315,6 +317,7 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
       "lib/caja/configuracionModalidad.ts",
       "lib/caja/sesionCaja.ts",
       "lib/calle/operacion.ts",
+      "lib/calle/rendicion.ts",
       "lib/calle/visita.ts",
       "lib/catalogos/descripcionRepetida.ts",
       "lib/comunicados/envio.ts",

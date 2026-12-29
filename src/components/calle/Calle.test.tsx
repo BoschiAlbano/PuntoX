@@ -248,6 +248,15 @@ describe("Ficha", () => {
     expect(screen.queryByRole("link", { name: /Tomar pedido|Agregar a este pedido/ })).toBeNull();
   });
 
+  it("Cobrar, solo si el comercio deja cobrar a los preventistas (SPEC-CALLE-003 D7)", async () => {
+    await abrir({ puedeCobrar: true });
+    expect(screen.getByRole("button", { name: "Cobrar" })).toBeInTheDocument();
+  });
+  it("sin eso, no aparece", async () => {
+    await abrir({ puedeCobrar: false });
+    expect(screen.queryByRole("button", { name: "Cobrar" })).toBeNull();
+  });
+
   it("si no se le puede vender, dice por qué en vez de ofrecer el pedido", async () => {
     await abrir({ motivoSinPedido: "El cliente no tiene lista de precios" });
     expect(screen.getByText("El cliente no tiene lista de precios")).toBeInTheDocument();

@@ -12,6 +12,7 @@ import prisma from "@/DB/prisma";
 import {
   agregarACarga,
   armarCarga,
+  cambiarChofer,
   ordenarParadas,
   quitarDeCarga,
   salioCarga,
@@ -33,6 +34,7 @@ vi.mock("@/lib/db/lock", () => ({ configurarTimeoutLocks: vi.fn() }));
 vi.mock("@/lib/entregas/carga", () => ({
   agregarACarga: vi.fn(),
   armarCarga: vi.fn(),
+  cambiarChofer: vi.fn(),
   ordenarParadas: vi.fn(),
   quitarDeCarga: vi.fn(),
   salioCarga: vi.fn(),
@@ -395,6 +397,15 @@ describe("PATCH /api/portal-proveedor/entregas/cargas", () => {
       fechaSalida: salida.toISOString(),
     });
     expect(salioCarga).toHaveBeenCalledWith({ tx: true }, { tenantId: BigInt(TENANT), repartoId: 5 });
+  });
+
+  it("CHOFER cambia quién lleva la carga (SPEC-CALLE-003 PQ6)", async () => {
+    const res = await PATCH(req("PATCH", "", { id: 5, accion: "CHOFER", choferEmpleadoId: 44 }));
+    expect(res.status).toBe(200);
+    expect(vi.mocked(cambiarChofer).mock.calls[0]).toEqual([
+      { tx: true },
+      expect.objectContaining({ tenantId: BigInt(TENANT), repartoId: 5, choferEmpleadoId: 44 }),
+    ]);
   });
 
   it("400 con una acción o un cuerpo inválido", async () => {

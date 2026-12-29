@@ -57,11 +57,11 @@ Menú **Preventa** (`/portal-proveedor/preventa`): Panel (con las visitas de cad
 
 Unitarios junto al código y la fase E2E 18 (`e2e/journey/18-preventa.spec.ts`). Tiempos en la base de prueba desde una PC, con ~65 ms por consulta: cartera 1,35 s, ruta 1,2 s, panel 2,2 s. Sin medir con 2.000 clientes.
 
-## 8. El preventista en la calle (`/calle`)
+## 8. La calle (`/calle`)
 
-**Quién entra:** un usuario con `calle_preventa`, el módulo prendido y acceso al depósito de pedidos. Quien solo tiene permisos de calle cae en `/calle` al iniciar sesión. Cada uno ve **solo su cartera**, también el administrador.
+**Quién entra:** un usuario con `calle_preventa` o `calle_reparto`, el módulo prendido y acceso al depósito de pedidos. Quien solo tiene permisos de calle cae en `/calle` al iniciar sesión. Cada uno ve **solo lo suyo** (su cartera, sus cargas), también el administrador.
 
-**Pantallas:** Ruta, Clientes y Más (mis pedidos, mi perfil y cerrar sesión); ficha del cliente, visita y pedido.
+**Pantallas:** el preventista ve Ruta, Clientes, Rendición y Más; el repartidor, Cargas, Rendición y Más; quien tiene los dos roles, todo.
 
 **Visitas**
 - Una por cliente, preventista y día; registrar de nuevo la cambia. El resultado es sin pedido (con motivo), cerrado o no atendió. "Con pedido" lo pone solo el envío de un pedido, también al agregar a uno previo.
@@ -74,11 +74,19 @@ Unitarios junto al código y la fase E2E 18 (`e2e/journey/18-preventa.spec.ts`).
 - **Borrador:** queda en el teléfono, separado por comercio, usuario y cliente. Sin conexión no se puede enviar.
 - **Agregar a un pedido previo:** lo nuevo va con el precio de hoy. Si el pedido ya estaba aceptado y pasaría a revisión, ofrece hacer uno aparte. Avisa a la administración y a la tienda; el evento no aparece en la línea de tiempo de la tienda.
 
+**Reparto y cobros a rendir (SPEC-CALLE-003)**
+- **Paradas:** el repartidor ve las cargas donde es el chofer y marca entregado, parcial o no entregado, con foto o firma. En Perfil comercial se puede hacer obligatoria.
+- **Cobros:** el recibo sale en el momento y baja la deuda; la plata queda en la **rendición abierta** de quien cobró, sin entrar en ninguna caja. El recibo se comparte con un link. Los preventistas cobran salvo que se apague en Perfil comercial.
+- **Gastos:** hasta el efectivo que tiene, con foto opcional del ticket.
+- **Rendir:** declara el efectivo contado. La caja la recibe en Caja › Rendiciones ([caja.md](caja.md)).
+- **Sin duplicados:** cada envío lleva su clave. Sin respuesta, la pantalla deja lo cargado fijo y solo ofrece "Reintentar".
+- **Panel:** por persona, lo cobrado por medio, gastos, entregas, diferencias del mes y lo que tiene sin rendir.
+
 **Aviso de visita:** en Perfil comercial, apagado por defecto. Le avisa a cada tienda la víspera ([comunicados.md](comunicados.md)).
 
 **Oficina:** el panel muestra visitados sobre previstos, no visitados, resultados, visitas lejos y clientes con tres visitas seguidas sin pedido. Los previstos y no visitados se ven por día, hasta 30 días atrás.
 
-**Todavía no:** devoluciones desde la calle (espera la spec 13); carga, entrega en el momento y cobro (parte 2, después de la spec 20); trabajar sin señal (spec 24).
+**Todavía no:** devoluciones y retiros desde la calle (esperan la spec 13); carga y entrega en el momento (parte 2); trabajar sin señal (spec 24).
 
 **Código:** `src/lib/calle/`, `src/lib/pedidos/agregar.ts`, `src/components/calle/`, `src/store/useBorradorCalle.ts`. Toda ruta de `/api/calle` empieza con `contextoCalle()`.
 

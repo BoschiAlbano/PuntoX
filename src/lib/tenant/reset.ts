@@ -6,7 +6,7 @@
  * Se borra: comprobantes (ventas, compras, notas de crédito y débito, presupuestos,
  * remitos, cuentas corrientes) con sus detalles y formas de pago, facturas
  * electrónicas (incluidas las autorizadas por ARCA), cajas y sus movimientos,
- * gastos, cheques y depósitos, bajas de artículos y la numeración local.
+ * gastos, rendiciones de la calle, cheques y depósitos, bajas de artículos y la numeración local.
  * El stock de todos los artículos queda en cero.
  *
  * Se conserva: artículos y precios, clientes, proveedores, empleados y roles,
@@ -114,10 +114,18 @@ export async function resetearTienda(
       await tx.$executeRaw`DELETE FROM "DepositoCheques" WHERE "TenantId" = ${t}`;
       r.cheques = await tx.$executeRaw`DELETE FROM "Cheque" WHERE "TenantId" = ${t}`;
 
+      // Rendiciones de la calle: lo que cuelga de ellas primero; la rendición, después de los recibos
+      await tx.$executeRaw`
+        DELETE FROM "RendicionCalleMedio" WHERE "RendicionId" IN (SELECT "Id" FROM "RendicionCalle" WHERE "TenantId" = ${t})`;
+      await tx.$executeRaw`DELETE FROM "MovimientoRendicion" WHERE "TenantId" = ${t}`;
+      await tx.$executeRaw`DELETE FROM "GastoCalle" WHERE "TenantId" = ${t}`;
+
       // Subtipos de comprobante. Comprobante_CuentaCorriente primero: apunta
-      // a Movimiento_CuentaCorriente.
+      // a Movimiento_CuentaCorriente y a la rendición.
       await tx.$executeRaw`
         DELETE FROM "Comprobante_CuentaCorriente" WHERE "Id" IN (SELECT "Id" FROM "Comprobante" WHERE "TenantId" = ${t})`;
+      r.rendicionesCalle = await tx.$executeRaw`DELETE FROM "RendicionCalle" WHERE "TenantId" = ${t}`;
+      await tx.$executeRaw`UPDATE "PerfilProveedor" SET "UltimoNumeroRendicion" = 0 WHERE "TenantId" = ${t}`;
       await tx.$executeRaw`
         DELETE FROM "Comprobante_Compra" WHERE "Id" IN (SELECT "Id" FROM "Comprobante" WHERE "TenantId" = ${t})`;
       await tx.$executeRaw`

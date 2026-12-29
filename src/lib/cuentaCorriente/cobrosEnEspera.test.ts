@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
 import { AppErrorClass } from "@/lib/errors/types";
-import { resolverCobrosEnEspera } from "./cobrosEnEspera";
+import { resolverCobrosDelPedido, resolverCobrosEnEspera } from "./cobrosEnEspera";
 
 const T = TIPO_COMPROBANTE_VENTA;
 
@@ -193,5 +193,45 @@ describe("resolverCobrosEnEspera (D10, R12)", () => {
     const { tx } = txCon(cobros, []);
     await resolverCobrosEnEspera(tx, { tenantId: 1n, cobroIds: [1n, 1n], facturaId: null });
     expect(cobros[0].EsperaFactura).toBe(false);
+  });
+});
+
+describe("resolverCobrosDelPedido (SPEC-CALLE-003 D14, R9)", () => {
+  const armar = (ids: bigint[]) => ({
+    comprobante: {
+      findMany: vi.fn(async () => ids.map((Id) => ({ Id, Comprobante_CuentaCorriente: { ClienteId: 9n, EsperaFactura: true } }))),
+      findFirst: vi.fn(async () => ({ FormaPago: [{ FormaPago_CtaCte: { ClienteId: 9n } }] })),
+    },
+    comprobante_CuentaCorriente: {
+      findMany: vi.fn(async () => ids.map((Id) => ({ Id }))),
+      updateMany: vi.fn(async () => ({ count: ids.length })),
+    },
+  });
+  const resolver = (tx: ReturnType<typeof armar>, facturaId: bigint | null) =>
+    resolverCobrosDelPedido(tx as never, { tenantId: 7n, pedidoId: 3n, facturaId });
+
+  it("al facturar, los cobros del pedido van a su factura", async () => {
+    const tx = armar([801n, 802n]);
+    await resolver(tx, 500n);
+    expect(tx.comprobante_CuentaCorriente.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { PedidoB2BId: 3n, EsperaFactura: true, Comprobante: { TenantId: 7n, EstaEliminado: false } },
+    }));
+    expect(tx.comprobante_CuentaCorriente.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { EsperaFactura: false, FacturaImputadaId: 500n } }),
+    );
+  });
+
+  it("cancelado o rechazado, solo dejan de esperar", async () => {
+    const tx = armar([801n]);
+    await resolver(tx, null);
+    expect(tx.comprobante_CuentaCorriente.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { EsperaFactura: false } }),
+    );
+  });
+
+  it("sin cobros en espera no escribe nada", async () => {
+    const tx = armar([]);
+    await resolver(tx, 500n);
+    expect(tx.comprobante_CuentaCorriente.updateMany).not.toHaveBeenCalled();
   });
 });

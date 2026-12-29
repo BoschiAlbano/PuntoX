@@ -89,6 +89,18 @@ export function usePedidosParaAgregar(habilitado: boolean) {
   });
 }
 
+/** Repartidores para elegir el chofer (SPEC-CALLE-003 PQ6); sin ninguno, se escribe el nombre. */
+export function useRepartidores() {
+  return useQuery<{ empleadoId: number; nombre: string; tieneAccesoDeposito: boolean }[]>({
+    queryKey: ["entregas-repartidores"],
+    queryFn: async () => {
+      const res = await fetch(`${URL_ENTREGAS}/repartidores`, { credentials: "include" });
+      if (!res.ok) throw await errorDeRespuesta(res, "No se pudieron cargar los repartidores");
+      return (await res.json()).data ?? [];
+    },
+  });
+}
+
 /** Refresca las listas, la carga y lo que muestran los pedidos y la caja después de un cambio. */
 export function useRefrescarEntregas() {
   const queryClient = useQueryClient();
@@ -130,7 +142,7 @@ export function useArmarCarga() {
   });
 }
 
-/** PATCH `cargas`: agregar, quitar, ordenar o "Salió". */
+/** PATCH `cargas`: agregar, quitar, ordenar, "Salió" o cambiar el chofer. */
 export function useModificarCarga() {
   const refrescar = useRefrescarEntregas();
   return useMutation({

@@ -47,6 +47,7 @@ import { entregaDelPedido, SELECT_ENTREGA_PEDIDO } from "@/lib/pedidos/entrega";
 import { datosParaVenta, huboCorrimientoAlFacturar, textoAvisoFactura } from "@/lib/pedidos/facturarPedido";
 import { formatearNumeroPedido, leerNumeroPedido } from "@/lib/pedidos/numero";
 import { volverAReservar } from "@/lib/pedidos/vencimiento";
+import { linksDeFotos } from "@/lib/calle/foto";
 import { SELECT_NOMBRE_USUARIO, nombreDeUsuario } from "@/lib/preventa/preventistas";
 import { fechaDeDb } from "@/lib/reparto/contexto";
 import { rangoDiaArgentina } from "@/lib/utils/rangoFechas";
@@ -238,6 +239,13 @@ function selectDetalle(proveedorTenantId: bigint) {
         Articulo: { select: { DescuentaStock: true } },
       },
     },
+    // SPEC-CALLE-003 D6: la entrega que marcó el repartidor con el teléfono
+    Paradas: {
+      where: { MarcadaDesdeCalle: true },
+      orderBy: { Id: "desc" },
+      take: 1,
+      select: { UsuarioResultadoId: true, FechaResultado: true, ComprobanteEntregaPath: true },
+    },
     // Todo el historial del pedido (D19), del más viejo al más nuevo
     Eventos: {
       where: { TenantId: proveedorTenantId },
@@ -276,6 +284,7 @@ async function autoresDelPedido(
   if (pedido.UsuarioAceptacionId) ids.add(pedido.UsuarioAceptacionId);
   if (pedido.UsuarioFacturacionId) ids.add(pedido.UsuarioFacturacionId);
   for (const e of pedido.Eventos) if (e.UsuarioId) ids.add(e.UsuarioId);
+  for (const p of pedido.Paradas ?? []) if (p.UsuarioResultadoId) ids.add(p.UsuarioResultadoId);
 
   const usuarios = await prisma.usuario.findMany({
     where: { Id: { in: [...ids] }, TenantId: proveedorTenantId },
@@ -314,6 +323,9 @@ async function autoresDelPedido(
  * el pedido: el proveedor no ve nada más de su comercio.
  *
  * `entrega`: `{ fecha ("AAAA-MM-DD" o null), zonaId, zonaNombre, texto }` (SPEC-PROV-007).
+ *
+ * `entregaEnLaCalle` (SPEC-CALLE-003): `{ por, fecha, foto }`, quién la marcó desde el teléfono y el link
+ * (vence) de la foto o la firma; solo viene en esos pedidos.
  *
  * `reserva`: `{ venceEn, vencida }`, solo con valores en un pedido `PENDIENTE` (D11).
  * `venta`: `null` hasta que se factura; después `{ comprobanteId, numero ("0001-00000123"),
@@ -359,6 +371,16 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
         pago,
       }
     : null;
+
+  const parada = pedido.Paradas?.[0];
+  const path = parada?.ComprobanteEntregaPath;
+  const entregaEnLaCalle = parada && {
+    por: autor(parada.UsuarioResultadoId).usuario,
+    fecha: parada.FechaResultado,
+    foto: path
+      ? ((await linksDeFotos(BigInt(proveedorTenantId), [path], "entregas")).get(path) ?? null)
+      : null,
+  };
 
   // "Compartir aviso": con la factura todavía sin autorizar no hay nada que compartir
   let textoAviso: string | null = null;
@@ -415,6 +437,7 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
     aceptadoPor: pedido.UsuarioAceptacionId ? autor(pedido.UsuarioAceptacionId) : null,
     reserva: reservaDelPedido(pedido),
     entrega: entregaDelPedido(pedido),
+    ...(entregaEnLaCalle && { entregaEnLaCalle }),
     venta,
     textoAviso,
     recepcion: {

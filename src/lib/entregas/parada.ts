@@ -112,6 +112,28 @@ export interface MarcarParadaParams {
   detalle?: string | null;
   /** Solo en entregado o parcial, y no con `ANTICIPADO` (D8). */
   cobro?: CobroEntrega | null;
+  /** Marcada por el repartidor desde su teléfono (SPEC-CALLE-003 D5). */
+  calle?: ModoCalle;
+}
+
+/**
+ * Lo que cambia al marcar desde la calle (SPEC-CALLE-003 D2, D3, PD5): nunca se usa una caja,
+ * aunque la persona tenga una abierta. La NC queda por emitir y el cobro va a su rendición.
+ */
+export interface ModoCalle {
+  /** Foto o firma ya subida. */
+  comprobantePath: string | null;
+  /** Emite el recibo a rendir (`calle/cobro.ts`). */
+  cobrar: (
+    tx: Prisma.TransactionClient,
+    p: {
+      pedidoId: bigint;
+      clienteId: bigint;
+      cobro: CobroEntrega;
+      facturaId: bigint;
+      ncPorEmitir: number;
+    },
+  ) => Promise<NonNullable<ResultadoEntrega["cobro"]>>;
 }
 
 export interface EntregarEnLocalParams {
@@ -518,6 +540,17 @@ export async function leerPedidoBloqueado(tx: Tx, tenantId: bigint, pedidoId: bi
   return pedido;
 }
 
+/** " a las 10:42", en hora Argentina. */
+const aLas = (fecha: Date | null | undefined) =>
+  fecha
+    ? ` a las ${fecha.toLocaleTimeString("es-AR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: "America/Argentina/Buenos_Aires",
+      })}`
+    : "";
+
 /** Nombre de quien marcó una parada, para "Ya estaba marcada por Juan". */
 async function nombreDeUsuario(tx: Tx, tenantId: bigint, usuarioId: bigint | null): Promise<string> {
   if (usuarioId === null) return "otra persona";
@@ -554,6 +587,7 @@ interface ContextoEntrega {
   recepcion?: RecepcionTienda | null;
   arcaHabilitada: boolean;
   ahora: Date;
+  calle?: ModoCalle;
 }
 
 /** Una sola lectura del comprobante de venta del pedido, con lo que piden los controles de NC. */
@@ -626,6 +660,26 @@ export function itemsDeAcreditacion(
     }
   }
   return items;
+}
+
+/** Total de la NC o la devolución que falta emitir por esos renglones. */
+function totalPorAcreditar(
+  origen: OrigenPedido,
+  items: PedidoNotaCredito[],
+  modo: "nota-credito" | "devolucion",
+): number {
+  const calculo = calcularNotaCredito(
+    {
+      subtotal: Number(origen.SubTotal),
+      descuento: Number(origen.Descuento),
+      lineas: origen.DetalleComprobante.map(aLineaFactura),
+    },
+    [],
+    items,
+    modo,
+  );
+  if (!calculo.ok) throw createError.validation(calculo.error);
+  return calculo.total;
 }
 
 /** Lo que queda guardado de un renglón con diferencia en un pendiente "NC por emitir" (D15). */
@@ -708,7 +762,7 @@ async function aplicarEntrega(
 
   // Antes de cualquier escritura de caja: el orden de locks es timeout → caja → origen → contador
   const caja =
-    hayDiferencia || c.cobro
+    !c.calle && (hayDiferencia || c.cobro)
       ? await cajaDelDeposito(tx, tenantId, usuarioId, pedido.DepositoId)
       : null;
   // R4: serializa con los demás cobros antes de leer lo que debe la factura, y mantiene el orden
@@ -828,18 +882,7 @@ async function aplicarEntrega(
       });
     } else {
       // Se valida ahora para que el pendiente no falle recién cuando la caja lo resuelva
-      const calculo = calcularNotaCredito(
-        {
-          subtotal: Number(origen.SubTotal),
-          descuento: Number(origen.Descuento),
-          lineas: origen.DetalleComprobante.map(aLineaFactura),
-        },
-        [],
-        items,
-        modo,
-      );
-      if (!calculo.ok) throw createError.validation(calculo.error);
-      totalNcPendiente = calculo.total;
+      totalNcPendiente = totalPorAcreditar(origen, items, modo);
 
       await crearPendiente(
         "NC_POR_EMITIR",
@@ -876,7 +919,15 @@ async function aplicarEntrega(
     // También si queda pendiente para la caja: después ese medio ya no se rechaza (SPEC-PAGO-001 PD9)
     await validarLineasDePago(tx, c.cobro.formasPago, { tenantId, operacion: "ENTREGA" });
 
-    if (!caja) {
+    if (c.calle) {
+      cobro = await c.calle.cobrar(tx, {
+        pedidoId: pedido.Id,
+        clienteId: pedido.PersonaClienteId,
+        cobro: c.cobro,
+        facturaId,
+        ncPorEmitir: totalNcPendiente,
+      });
+    } else if (!caja) {
       await crearPendiente("COBRO_POR_REGISTRAR", {
         monto: c.cobro.monto,
         formasPago: c.cobro.formasPago.map((f) => ({
@@ -927,19 +978,22 @@ async function aplicarEntrega(
 
       const aplicado = aplicadoCentavos > 0 ? await registrarRecibo(formasAplicado, aplicadoCentavos, facturaId) : null;
       const excedente = excedenteCentavos > 0 ? await registrarRecibo(formasExcedente, excedenteCentavos) : null;
-      cobroId = aplicado?.Id ?? excedente?.Id ?? null;
       cobro = {
         aplicadoId: aplicado ? Number(aplicado.Id) : null,
         aplicado: aplicadoCentavos / 100,
         excedenteId: excedente ? Number(excedente.Id) : null,
         excedente: excedenteCentavos / 100,
       };
+    }
+    if (cobro) {
+      const recibo = cobro.aplicadoId ?? cobro.excedenteId;
+      cobroId = recibo === null ? null : BigInt(recibo);
       await registrarEventoPedido(tx, {
         pedidoId: pedido.Id,
         tenantId,
         accion: "COBRO_REGISTRADO",
         usuarioId,
-        comprobanteId: aplicado?.Id ?? excedente?.Id ?? null,
+        comprobanteId: cobroId,
         repartoId: c.repartoId,
         detalle: `Cobro de ${formatearPesos(montoCentavos / 100)} registrado`,
       });
@@ -1050,11 +1104,16 @@ export async function marcarParada(
   params: MarcarParadaParams,
   deps: DependenciasEntrega = {},
 ): Promise<ResultadoEntrega> {
-  const tenantId = BigInt(params.tenantId);
-  const usuarioId = BigInt(params.usuarioId);
-  const paradaId = BigInt(params.paradaId);
-  const { resultado } = params;
+  const arcaHabilitada = await prepararMarca(params);
+  return prisma.$transaction(async (tx) => {
+    await configurarTimeoutLocks(tx);
+    return marcarParadaEnTx(tx, { ...params, arcaHabilitada }, deps);
+  }, OPCIONES_TX);
+}
 
+/** Controles y lectura sin bloqueos, antes de abrir la transacción: si el comercio usa ARCA. */
+export async function prepararMarca(params: MarcarParadaParams): Promise<boolean> {
+  const { resultado } = params;
   if (resultado === "NO_ENTREGADO") {
     if (!params.motivoNoEntrega) throw createError.validation("Indicá por qué no se entregó");
     if (params.cobro) throw createError.validation("Un pedido no entregado no lleva cobro");
@@ -1065,122 +1124,171 @@ export async function marcarParada(
     throw createError.validation("El motivo de no entrega es solo para un pedido no entregado");
   }
 
-  // Es una lectura sin locks: va antes de abrir la transacción, como en la NC de hoy
-  const arcaHabilitada =
-    resultado === "ENTREGADO_PARCIAL" ? await isFacturacionElectronicaHabilitada(tenantId) : false;
+  return resultado === "ENTREGADO_PARCIAL"
+    ? isFacturacionElectronicaHabilitada(BigInt(params.tenantId))
+    : false;
+}
+
+/** `marcarParada()` dentro de la transacción de quien llama, con `prepararMarca()` ya hecho. */
+export async function marcarParadaEnTx(
+  tx: Tx,
+  params: MarcarParadaParams & { arcaHabilitada: boolean },
+  deps: DependenciasEntrega = {},
+): Promise<ResultadoEntrega> {
+  const tenantId = BigInt(params.tenantId);
+  const usuarioId = BigInt(params.usuarioId);
+  const paradaId = BigInt(params.paradaId);
+  const { resultado, arcaHabilitada, calle } = params;
   const recepcion = deps.recepcionDeLaTienda ?? recepcionDeLaTienda;
   const ahora = new Date();
 
-  return prisma.$transaction(async (tx) => {
-    await configurarTimeoutLocks(tx);
-
-    // R9: la gana quien la marca primero
-    const { count } = await tx.paradaReparto.updateMany({
-      where: { Id: paradaId, TenantId: tenantId, Resultado: "PENDIENTE" },
-      data: {
-        Resultado: resultado,
-        MotivoNoEntrega: resultado === "NO_ENTREGADO" ? params.motivoNoEntrega : null,
-        Detalle: params.detalle?.trim() ? params.detalle.trim().slice(0, 500) : null,
-        FechaResultado: ahora,
-        UsuarioResultadoId: usuarioId,
-      },
-    });
-    if (count === 0) {
-      const actual = await tx.paradaReparto.findFirst({
-        where: { Id: paradaId, TenantId: tenantId },
-        select: { Resultado: true, UsuarioResultadoId: true },
-      });
-      if (!actual) throw createError.notFound("Parada no encontrada");
-      if (actual.Resultado !== "PENDIENTE") {
-        const nombre = await nombreDeUsuario(tx, tenantId, actual.UsuarioResultadoId);
-        throw createError.conflict(`Ya estaba marcada por ${nombre}`);
-      }
-      throw createError.conflict("La parada cambió: intentá de nuevo");
-    }
-
-    const parada = await tx.paradaReparto.findFirst({
+  // R9: la gana quien la marca primero
+  const { count } = await tx.paradaReparto.updateMany({
+    where: { Id: paradaId, TenantId: tenantId, Resultado: "PENDIENTE" },
+    data: {
+      Resultado: resultado,
+      MotivoNoEntrega: resultado === "NO_ENTREGADO" ? params.motivoNoEntrega : null,
+      Detalle: params.detalle?.trim() ? params.detalle.trim().slice(0, 500) : null,
+      FechaResultado: ahora,
+      UsuarioResultadoId: usuarioId,
+      ...(calle && { MarcadaDesdeCalle: true, ComprobanteEntregaPath: calle.comprobantePath }),
+    },
+  });
+  if (count === 0) {
+    const actual = await tx.paradaReparto.findFirst({
       where: { Id: paradaId, TenantId: tenantId },
-      select: {
-        Id: true,
-        RepartoId: true,
-        PedidoId: true,
-        Reparto: { select: { Numero: true, Estado: true } },
-      },
+      select: { Resultado: true, UsuarioResultadoId: true, FechaResultado: true },
     });
-    if (!parada) throw createError.notFound("Parada no encontrada");
-    if (parada.Reparto.Estado !== "EN_CURSO") {
+    if (!actual) throw createError.notFound("Parada no encontrada");
+    if (actual.Resultado !== "PENDIENTE") {
+      const nombre = await nombreDeUsuario(tx, tenantId, actual.UsuarioResultadoId);
+      throw createError.conflict(`Ya estaba marcada por ${nombre}${aLas(actual.FechaResultado)}`);
+    }
+    throw createError.conflict("La parada cambió: intentá de nuevo");
+  }
+
+  const parada = await tx.paradaReparto.findFirst({
+    where: { Id: paradaId, TenantId: tenantId },
+    select: {
+      Id: true,
+      RepartoId: true,
+      PedidoId: true,
+      Reparto: { select: { Numero: true, Estado: true } },
+    },
+  });
+  if (!parada) throw createError.notFound("Parada no encontrada");
+  if (parada.Reparto.Estado !== "EN_CURSO") {
+    throw createError.conflict(
+      parada.Reparto.Estado === "ARMADO"
+        ? `La carga N.º ${parada.Reparto.Numero} todavía no salió: marcala como "Salió" antes de cerrar paradas`
+        : `La carga N.º ${parada.Reparto.Numero} ya está cerrada`,
+      { estado: parada.Reparto.Estado },
+    );
+  }
+
+  const pedido = await leerPedidoBloqueado(tx, tenantId, parada.PedidoId);
+
+  if (resultado === "NO_ENTREGADO") {
+    exigirTransicion(pedido, "NO_ENTREGAR");
+    // D17/D19: si la tienda ya confirmó la recepción, la mercadería llegó
+    if (await recepcion({ Id: pedido.Id }, tx)) {
       throw createError.conflict(
-        parada.Reparto.Estado === "ARMADO"
-          ? `La carga N.º ${parada.Reparto.Numero} todavía no salió: marcala como "Salió" antes de cerrar paradas`
-          : `La carga N.º ${parada.Reparto.Numero} ya está cerrada`,
-        { estado: parada.Reparto.Estado },
+        "La tienda ya confirmó la recepción de este pedido: no se puede marcar como no entregado",
       );
     }
-
-    const pedido = await leerPedidoBloqueado(tx, tenantId, parada.PedidoId);
-
-    if (resultado === "NO_ENTREGADO") {
-      exigirTransicion(pedido, "NO_ENTREGAR");
-      // D17/D19: si la tienda ya confirmó la recepción, la mercadería llegó
-      if (await recepcion({ Id: pedido.Id }, tx)) {
-        throw createError.conflict(
-          "La tienda ya confirmó la recepción de este pedido: no se puede marcar como no entregado",
-        );
-      }
-      const motivo = TEXTO_MOTIVO_NO_ENTREGA[params.motivoNoEntrega!];
-      const { estadoNuevo } = await transicionarPedido(tx, {
-        pedidoId: pedido.Id,
-        tenantId,
-        tenantLado: "PROVEEDOR",
-        accion: "NO_ENTREGAR",
-        usuarioId,
-        repartoId: parada.RepartoId,
-        detalle: `No entregado: ${motivo}`,
-        // Vuelve a "Para entregar": ya no está en esta carga
-        datos: { RepartoId: null },
-      });
-      const cargaCerrada = await cerrarCargaSiCorresponde(tx, parada.RepartoId, tenantId);
-      return {
-        paradaId: Number(paradaId),
-        pedidoId: Number(pedido.Id),
-        estadoPedido: estadoNuevo,
-        notaCredito: null,
-        cobro: null,
-        pendientes: [],
-        bajas: 0,
-        cargaCerrada,
-        diferenciaInformada: false,
-      };
-    }
-
-    exigirTransicion(pedido, resultado === "ENTREGADO" ? "ENTREGAR" : "ENTREGAR_PARCIAL");
-    // D22: si la tienda ya confirmó, lo que contó puede dejar una diferencia por resolver
-    const recepcionTienda = await recepcion({ Id: pedido.Id }, tx);
-    const hecho = await aplicarEntrega(tx, {
+    const motivo = TEXTO_MOTIVO_NO_ENTREGA[params.motivoNoEntrega!];
+    const { estadoNuevo } = await transicionarPedido(tx, {
+      pedidoId: pedido.Id,
       tenantId,
+      tenantLado: "PROVEEDOR",
+      accion: "NO_ENTREGAR",
       usuarioId,
-      pedido,
-      resultado,
-      renglones: params.renglones,
-      cobro: params.cobro,
-      paradaId,
       repartoId: parada.RepartoId,
-      enLocal: false,
-      recepcion: recepcionTienda,
-      arcaHabilitada,
-      ahora,
+      detalle: `No entregado: ${motivo}`,
+      // Vuelve a "Para entregar": ya no está en esta carga
+      datos: { RepartoId: null },
     });
     const cargaCerrada = await cerrarCargaSiCorresponde(tx, parada.RepartoId, tenantId);
-
-    const { estadoNuevo, ...resto } = hecho;
     return {
       paradaId: Number(paradaId),
       pedidoId: Number(pedido.Id),
       estadoPedido: estadoNuevo,
-      ...resto,
+      notaCredito: null,
+      cobro: null,
+      pendientes: [],
+      bajas: 0,
       cargaCerrada,
+      diferenciaInformada: false,
     };
-  }, OPCIONES_TX);
+  }
+
+  exigirTransicion(pedido, resultado === "ENTREGADO" ? "ENTREGAR" : "ENTREGAR_PARCIAL");
+  // D22: si la tienda ya confirmó, lo que contó puede dejar una diferencia por resolver
+  const recepcionTienda = await recepcion({ Id: pedido.Id }, tx);
+  const hecho = await aplicarEntrega(tx, {
+    tenantId,
+    usuarioId,
+    pedido,
+    resultado,
+    renglones: params.renglones,
+    cobro: params.cobro,
+    paradaId,
+    repartoId: parada.RepartoId,
+    enLocal: false,
+    recepcion: recepcionTienda,
+    arcaHabilitada,
+    ahora,
+    calle,
+  });
+  const cargaCerrada = await cerrarCargaSiCorresponde(tx, parada.RepartoId, tenantId);
+
+  const { estadoNuevo, ...resto } = hecho;
+  return {
+    paradaId: Number(paradaId),
+    pedidoId: Number(pedido.Id),
+    estadoPedido: estadoNuevo,
+    ...resto,
+    cargaCerrada,
+  };
+}
+
+/**
+ * Cuánto hay que cobrar en una parada con lo que se entrega (SPEC-CALLE-003 D5): lo que debe la
+ * factura, menos la NC que va a salir por la diferencia. Con las mismas cuentas que al marcarla.
+ */
+export async function montoACobrarEnParada(
+  db: Tx,
+  p: { tenantId: bigint; pedidoId: bigint; resultado: ResultadoConEntrega; renglones?: RenglonEntrega[] },
+): Promise<{ debe: number; notaCredito: number; aCobrar: number }> {
+  const pedido = await db.pedidoB2B.findFirst({
+    where: { Id: p.pedidoId, ProveedorTenantId: p.tenantId },
+    select: SELECT_PEDIDO,
+  });
+  if (!pedido) throw createError.notFound("Pedido no encontrado");
+  const { filas, hayDiferencia } = calcularFilas(pedido.Detalles, p.renglones, p.resultado);
+  let notaCredito = 0;
+  if (hayDiferencia) {
+    const origen = await leerOrigen(db, p.tenantId, pedido.ComprobanteVentaId);
+    const modo = TIPOS_FACTURA.includes(origen.TipoComprobante) ? "nota-credito" : "devolucion";
+    notaCredito = totalPorAcreditar(origen, itemsDeAcreditacion(filas, origen), modo);
+  }
+  const debe = pedido.CondicionPago === "ANTICIPADO" ? 0 : await deudaDeLaFactura(db, p.tenantId, pedido);
+  return { debe, notaCredito, aCobrar: Math.max(aCentavos(debe) - aCentavos(notaCredito), 0) / 100 };
+}
+
+async function deudaDeLaFactura(
+  db: Tx,
+  tenantId: bigint,
+  pedido: Pick<PedidoEntrega, "PersonaClienteId" | "ComprobanteVentaId">,
+): Promise<number> {
+  const movimientos = await leerMovimientosCtaCte(db, tenantId, [pedido.PersonaClienteId]);
+  const estado = estadoCuentaCorriente(
+    movimientos.get(pedido.PersonaClienteId.toString()) ?? [],
+    hoyArgentina(),
+  );
+  return (
+    estado.estadosPago.find((e) => e.comprobanteId === Number(pedido.ComprobanteVentaId))?.pendiente ?? 0
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1258,7 +1366,8 @@ export async function entregarEnLocal(params: EntregarEnLocalParams): Promise<Re
  * Deshace el resultado de una parada (D21, T13b): vuelve a "Pendiente" y el pedido a
  * `EN_REPARTO`. Solo con la carga `EN_CURSO` y si la parada no generó NC, devolución, cobro,
  * baja ni pendiente para la caja. Un contra entrega vuelve a "sin vencimiento". Después se
- * marca de nuevo con `marcarParada()`.
+ * marca de nuevo con `marcarParada()`. Un cobro de la calle ya anulado no la bloquea
+ * (SPEC-CALLE-003 D16).
  */
 export async function corregirParada(params: CorregirParadaParams): Promise<ResultadoCorreccion> {
   const tenantId = BigInt(params.tenantId);
@@ -1284,7 +1393,9 @@ export async function corregirParada(params: CorregirParadaParams): Promise<Resu
         PedidoId: true,
         Resultado: true,
         NotaCreditoId: true,
+        MarcadaDesdeCalle: true,
         CobroId: true,
+        Cobro: { select: { EstaEliminado: true } },
         FechaResultado: true,
         Reparto: { select: { Numero: true, Estado: true } },
       },
@@ -1308,7 +1419,14 @@ export async function corregirParada(params: CorregirParadaParams): Promise<Resu
         Estado: { in: ["PENDIENTE", "RESUELTO"] },
       },
     });
-    if (parada.NotaCreditoId !== null || parada.CobroId !== null || pendientes > 0) {
+    const cobroAnulado = parada.CobroId !== null && parada.Cobro?.EstaEliminado === true;
+    // Un cobro que pasó lo que debía la factura dejó dos recibos: tienen que estar anulados los dos
+    const cobroVigente = cobroAnulado
+      ? (await tx.comprobante_CuentaCorriente.count({
+          where: { PedidoB2BId: pedido.Id, Comprobante: { TenantId: tenantId, EstaEliminado: false } },
+        })) > 0
+      : parada.CobroId !== null;
+    if (parada.NotaCreditoId !== null || cobroVigente || pendientes > 0) {
       throw createError.conflict(
         "La parada generó una nota de crédito, un cobro o un pendiente para la caja: no se puede deshacer. Corregilo anulando el cobro o con una nota de débito",
       );
@@ -1333,6 +1451,8 @@ export async function corregirParada(params: CorregirParadaParams): Promise<Resu
         Detalle: null,
         FechaResultado: null,
         UsuarioResultadoId: null,
+        ...(cobroAnulado && { CobroId: null }),
+        ...(parada.MarcadaDesdeCalle && { MarcadaDesdeCalle: false, ComprobanteEntregaPath: null }),
       },
     });
     if (count === 0) throw createError.conflict("La parada cambió: intentá de nuevo");

@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BadgePercent,
   Gauge,
+  HandCoins,
   Heart,
   MapPinned,
   Megaphone,
@@ -26,7 +27,8 @@ import {
 import { useUserStore } from "@/store/useUserStore";
 import { useQuery } from "@tanstack/react-query";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
-import { modulosActivos, rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { modulosActivos, RUTA_RENDICIONES, rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { useCantidadRendiciones } from "@/components/caja/useCantidadRendiciones";
 import { PEDIDOS_RESUMEN_QUERY_KEY } from "@/components/portal-proveedor/pedidos/claves";
 import {
   pedirSinConfirmar,
@@ -379,6 +381,12 @@ const menuSections: MenuSection[] = [
         ),
         label: "Cobros",
         href: "/caja/cobros",
+      },
+      {
+        // La plata que traen los repartidores y los preventistas (SPEC-CALLE-003)
+        icon: <HandCoins className="w-5 h-5" strokeWidth={2} />,
+        label: "Rendiciones",
+        href: RUTA_RENDICIONES,
       },
       {
         icon: (
@@ -1094,6 +1102,16 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
   });
   const novedadesSinLeer = verNovedades ? (novedadesData ?? 0) : 0;
 
+  // Rendiciones: con la preventa prendida, las que entregaron y falta recibir. Con el módulo apagado
+  // el ítem aparece solo si quedó alguna sin recibir (SPEC-CALLE-003, D14).
+  const conPreventa = activos.includes("PREVENTA");
+  const sinRecibir =
+    useCantidadRendiciones({
+      estado: conPreventa ? "ENTREGADA" : "ENTREGADA,ABIERTA",
+      enabled: tipoComercio === "PROVEEDOR" && canAccessRoute(RUTA_RENDICIONES),
+      refrescar: conPreventa,
+    }) ?? 0;
+
   const toggleSection = useCallback((title: string) => {
     setOpenSection((prev) => (prev === title ? null : title));
   }, []);
@@ -1120,6 +1138,7 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
             if (!rutaPermitida(tipoComercio, item.href, activos)) return false;
             // `/calle` se puede abrir con el módulo apagado (explica qué pasa), pero no se ofrece
             if (item.href === RUTA_CALLE && !activos.includes("PREVENTA")) return false;
+            if (item.href === RUTA_RENDICIONES && !conPreventa && sinRecibir === 0) return false;
             // Pantallas sin permiso propio que ve solo el administrador
             if (rutaSoloAdministrador(item.href)) {
               return isSuperAdmin || isAdministrador;
@@ -1163,6 +1182,9 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
                 badge: novedadesSinLeer > 99 ? "99+" : String(novedadesSinLeer),
               };
             }
+            if (item.href === RUTA_RENDICIONES && sinRecibir > 0) {
+              return { ...item, badge: sinRecibir > 99 ? "99+" : String(sinRecibir) };
+            }
             return item;
           }),
       }))
@@ -1174,6 +1196,8 @@ function SidebarComponent({ isCollapsed, onClose }: SidebarProps) {
     pedidosEnRevision,
     pedidosSinConfirmar,
     novedadesSinLeer,
+    sinRecibir,
+    conPreventa,
     isSuperAdmin,
     isAdministrador,
     tipoComercio,

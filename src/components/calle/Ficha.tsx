@@ -1,61 +1,20 @@
 "use client";
 
 /** Ficha del cliente (SPEC-CALLE-002 D4): datos, cuenta, historial, promociones y acciones. */
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
-import { MapPinned, MessageCircle, Phone } from "lucide-react";
 import { formatearFecha, formatearFechaHora } from "@/components/marketplace/presentacion";
 import { TEXTO_CONDICION_PAGO } from "@/components/portal-proveedor/pedidos/tipos";
 import { BotonInvitar } from "@/components/portal-proveedor/vinculos/BotonInvitar";
 import { useCurrency } from "@/hooks/useCurrency";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
-import { normalizarTelefonoWhatsapp } from "@/lib/utils/whatsapp";
 import { useFicha, usePermisoCalle, type Ficha as DatosFicha } from "./api";
+import { CobrarDeuda } from "./CobrarDeuda";
 import { GuardarUbicacion } from "./GuardarUbicacion";
-import { BOTON, Encabezado, EstadoCalle, LINK_BOTON, TARJETA } from "./Piezas";
+import { BOTON, Contacto, Dato, Encabezado, EstadoCalle, LINK_BOTON, Seccion, TARJETA } from "./Piezas";
 import { RegistrarVisita } from "./RegistrarVisita";
 import { TEXTO_ESTADO, TEXTO_MOTIVO } from "./textos";
-
-const Seccion = ({ titulo, children }: { titulo: string; children: ReactNode }) => (
-  <section className={TARJETA} aria-label={titulo}>
-    <h2 className="mb-2 font-bold text-slate-900">{titulo}</h2>
-    {children}
-  </section>
-);
-
-const Dato = ({ nombre, children, clase = "text-slate-900" }: { nombre: string; children: ReactNode; clase?: string }) => (
-  <div className="flex justify-between gap-3 py-1">
-    <dt className="text-slate-600">{nombre}</dt>
-    <dd className={`min-w-0 text-right font-semibold wrap-anywhere ${clase}`}>{children}</dd>
-  </div>
-);
-
-function Contacto({ ficha }: { ficha: DatosFicha }) {
-  const telefono = ficha.telefono?.replace(/[^\d+]/g, "");
-  const whatsapp = normalizarTelefonoWhatsapp(ficha.telefono);
-  const clase = `${LINK_BOTON} flex-1 basis-28 bg-slate-100 text-slate-800`;
-  if (!telefono && !ficha.linkMaps) return null;
-  return (
-    <div className="flex flex-wrap gap-2">
-      {telefono && (
-        <a href={`tel:${telefono}`} className={clase}>
-          <Phone size={18} aria-hidden /> Llamar
-        </a>
-      )}
-      {whatsapp && (
-        <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noopener noreferrer" className={clase}>
-          <MessageCircle size={18} aria-hidden /> WhatsApp
-        </a>
-      )}
-      {ficha.linkMaps && (
-        <a href={ficha.linkMaps} target="_blank" rel="noopener noreferrer" className={clase}>
-          <MapPinned size={18} aria-hidden /> Google Maps
-        </a>
-      )}
-    </div>
-  );
-}
 
 function Cuenta({ cuenta }: { cuenta: DatosFicha["cuenta"] }) {
   const moneda = useCurrency();
@@ -111,10 +70,11 @@ function Contenido({ ficha }: { ficha: DatosFicha }) {
   const moneda = useCurrency();
   const { puedeEscribir, puedeInvitar } = usePermisoCalle();
   const [registrando, setRegistrando] = useState(false);
+  const [cobrando, setCobrando] = useState(false);
   const ultimo = ficha.ultimoPedido;
   return (
     <>
-      <Contacto ficha={ficha} />
+      <Contacto telefono={ficha.telefono} linkMaps={ficha.linkMaps} />
       {(ficha.horarioAtencion || ficha.observaciones) && (
         <div className={`${TARJETA} text-sm wrap-anywhere text-slate-700`}>
           {ficha.horarioAtencion && <p>Atiende: {ficha.horarioAtencion}</p>}
@@ -137,6 +97,11 @@ function Contenido({ ficha }: { ficha: DatosFicha }) {
               ? `Visita de hoy: ${TEXTO_ESTADO[ficha.visitaDeHoy.resultado].toLowerCase()}`
               : "Registrar visita"}
           </Button>
+          {ficha.puedeCobrar && (
+            <Button variant="bordered" className={BOTON} onPress={() => setCobrando(true)}>
+              Cobrar
+            </Button>
+          )}
         </div>
       )}
       <Cuenta cuenta={ficha.cuenta} />
@@ -201,6 +166,9 @@ function Contenido({ ficha }: { ficha: DatosFicha }) {
         </div>
       )}
       {registrando && <RegistrarVisita ficha={ficha} onClose={() => setRegistrando(false)} />}
+      {cobrando && (
+        <CobrarDeuda clienteId={ficha.id} telefono={ficha.telefono} onClose={() => setCobrando(false)} />
+      )}
     </>
   );
 }

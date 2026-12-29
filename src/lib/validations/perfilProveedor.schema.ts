@@ -86,6 +86,12 @@ export const perfilProveedorSchema = z
       .optional(),
     /** Avisa a las tiendas el día antes de la visita (SPEC-CALLE-002 D11). */
     avisarVisita: z.boolean({ message: "Indicá si avisás las visitas" }).optional(),
+    /** Pide foto o firma al entregar desde la calle (SPEC-CALLE-003 D6). */
+    pedirComprobanteEntrega: z
+      .boolean({ message: "Indicá si pedís foto o firma al entregar" })
+      .optional(),
+    /** Los preventistas pueden cobrar en sus visitas (SPEC-CALLE-003 D7). */
+    preventistaCobra: z.boolean({ message: "Indicá si los preventistas pueden cobrar" }).optional(),
   })
   .strict()
   .refine((datos) => Object.values(datos).some((valor) => valor !== undefined), {

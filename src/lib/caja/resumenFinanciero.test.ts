@@ -693,10 +693,13 @@ describe("totales y varias cajas", () => {
 });
 
 describe("leerFilasMonetarias y resumirCaja (con la base mockeada)", () => {
-  function dbCon(formas: unknown[]) {
+  function dbCon(formas: unknown[], rendiciones: unknown[] = []) {
     const findMany = vi.fn().mockResolvedValue(formas);
     return {
-      db: { formaPago: { findMany } } as unknown as Prisma.TransactionClient,
+      db: {
+        formaPago: { findMany },
+        movimientoRendicion: { findMany: async () => rendiciones },
+      } as unknown as Prisma.TransactionClient,
       findMany,
     };
   }
@@ -716,6 +719,28 @@ describe("leerFilasMonetarias y resumirCaja (con la base mockeada)", () => {
     TipoMovimiento: 1,
     Usuario: usuario(10n, "ana", ["Ana", "Pérez"]),
     ...over,
+  });
+
+  it("suma cambio, faltante, devolución y sobrante a nombre de la persona de la calle (SPEC-CALLE-003)", async () => {
+    const mov = (Id: bigint, Tipo: string, Monto: string, TipoPago = EFECTIVO) => ({
+      Id, CajaId: 7n, Tipo, TipoPago, Monto,
+      Rendicion: { SucursalId: 5n, UsuarioId: 30n, Usuario: usuario(30n, "pedro", ["Pedro", "Gómez"]) },
+    });
+    const { db } = dbCon([], [
+      mov(1n, "CAMBIO", "20000.00"),
+      mov(2n, "DEVOLUCION_CAMBIO", "20000.00"),
+      mov(3n, "FALTANTE", "630.00"),
+      mov(4n, "SOBRANTE", "100.00"),
+      mov(5n, "FALTANTE", "150000.00", CHEQUE),
+    ]);
+    const a = agregar(await leerFilasMonetarias(db, { tenantId: 1n, cajaId: 7n }), "50000");
+    expect(a.integro).toBe(true);
+    // 50.000 − 20.000 + 20.000 − 630 + 100: el cheque no toca el efectivo
+    expect(a.efectivoEsperado).toBe("49470.00");
+    expect(a.filas.every((f) => f.usuarioNombre === "Pedro Gómez")).toBe(true);
+    expect(a.filas).toContainEqual({
+      usuarioId: "30", usuarioNombre: "Pedro Gómez", tipoPago: CHEQUE, direccion: "SALIDA", monto: "150000.00",
+    });
   });
 
   it("trae todo el rango del tenant y la caja, sin take ni paginación", async () => {
@@ -949,7 +974,10 @@ describe("lectura multi-caja (SPEC-CAJA-002 T08)", () => {
   const dbVacia = () => {
     const findMany = vi.fn().mockResolvedValue([]);
     return {
-      db: { formaPago: { findMany } } as unknown as Prisma.TransactionClient,
+      db: {
+        formaPago: { findMany },
+        movimientoRendicion: { findMany: async () => [] },
+      } as unknown as Prisma.TransactionClient,
       findMany,
     };
   };

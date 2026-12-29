@@ -6,6 +6,7 @@
  * lo que vendió el preventista: eso está en `actividad` (visitas y pedidos que tomó).
  */
 import prisma from "@/DB/prisma";
+import { plataEnLaCalle } from "@/lib/calle/resumen";
 import { ventasPorCliente } from "@/lib/analiticas/ventas";
 import { estadoDeClientes } from "@/lib/cuentaCorriente";
 import {
@@ -143,6 +144,7 @@ export async function panelPreventa(params: {
   const sumar = (lista: Cliente[], de: (c: Cliente) => number) =>
     centavos(lista.reduce((total, c) => total + de(c), 0));
 
+  const calle = await plataEnLaCalle({ tenantId, rango, mes: rangoMesArgentina(ahora) });
   const actividad = await actividadPreventa({
     tenantId,
     desde: periodo === "hoy" ? dia : fechaArgentina(rango.desde),
@@ -184,6 +186,8 @@ export async function panelPreventa(params: {
   return {
     periodo,
     fecha: hoy,
+    /** Cobros, gastos y rendiciones de cada persona (SPEC-CALLE-003 D13) */
+    calle,
     /** Lo que pasó en la calle en el período, o en `dia` si es uno solo (SPEC-CALLE-002 D13) */
     actividad: {
       dia: periodo === "hoy" ? dia : null,

@@ -5,10 +5,12 @@ import prisma from "@/DB/prisma";
 import { ventasPorCliente } from "@/lib/analiticas/ventas";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { estadoDeClientes } from "@/lib/cuentaCorriente";
+import { plataEnLaCalle } from "@/lib/calle/resumen";
 import { rangoDelPeriodo } from "@/lib/preventa/panel";
 import { GET } from "./route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
+vi.mock("@/lib/calle/resumen", () => ({ plataEnLaCalle: vi.fn() }));
 vi.mock("@/lib/analiticas/ventas", () => ({ ventasPorCliente: vi.fn() }));
 vi.mock("@/lib/cuentaCorriente", async (original) => ({
   ...(await original<object>()),
@@ -105,6 +107,14 @@ describe("GET panel", () => {
     expect(vi.mocked(prisma.pedidoB2B.groupBy).mock.calls[0][0].where).toMatchObject({
       ProveedorTenantId: 7n, Estado: { notIn: ["CANCELADO", "RECHAZADO", "ANULADO"] },
     });
+  });
+
+  it("trae la plata de la calle del período, con las diferencias del mes (SPEC-CALLE-003 D13)", async () => {
+    vi.mocked(plataEnLaCalle).mockResolvedValue([{ id: 40, nombre: "Pedro", sinRendir: 200000 }] as never);
+    expect((await ver("periodo=hoy")).calle).toEqual([{ id: 40, nombre: "Pedro", sinRendir: 200000 }]);
+    const { rango, mes } = vi.mocked(plataEnLaCalle).mock.calls[0][0];
+    expect(rango.desde.toISOString()).toBe("2026-12-28T03:00:00.000Z");
+    expect(mes.desde.toISOString()).toBe("2026-12-01T03:00:00.000Z");
   });
 
   it("400 con un período desconocido y 403 con el módulo apagado", async () => {

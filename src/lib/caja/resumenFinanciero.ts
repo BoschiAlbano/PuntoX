@@ -12,7 +12,8 @@ import {
  *
  * Fuente única del dinero: cada fila `FormaPago` no eliminada, asociada a la caja
  * por `Movimiento.ComprobanteId -> CajaId` (comprobantes) o por `Gasto.CajaId`
- * (gastos). La dirección sale del `Movimiento` (o es SALIDA en un gasto) y el
+ * (gastos). Además, cada `MovimientoRendicion` (cambio, su devolución, faltante y sobrante de la
+ * calle, SPEC-CALLE-003 PD9), que es plata sin comprobante. La dirección sale del `Movimiento` (o es SALIDA en un gasto) y el
  * actor de `Movimiento.UsuarioId` / `Gasto.UsuarioId`.
  *
  * Reglas (plan, "Ledger y reportes"):
@@ -59,8 +60,8 @@ const TIPOS_SIN_DINERO: ReadonlySet<number> = new Set([
 
 /** Contexto (evento de caja) con el que una FormaPago llega a la caja. */
 export interface ContextoFlujo {
-  origen: "MOVIMIENTO" | "GASTO";
-  /** `Movimiento.Id` o `Gasto.Id`. */
+  origen: "MOVIMIENTO" | "GASTO" | "RENDICION";
+  /** `Movimiento.Id`, `Gasto.Id` o `MovimientoRendicion.Id`. */
   referenciaId: string;
   tenantId: string;
   cajaId: string;
@@ -270,6 +271,39 @@ export async function leerFilasMonetarias(
         },
       });
     }
+  }
+
+  const rendiciones = await db.movimientoRendicion.findMany({
+    where: { TenantId: tenantId, CajaId: filtroCaja, ...rango },
+    orderBy: { Id: "asc" },
+    select: {
+      Id: true,
+      CajaId: true,
+      Tipo: true,
+      TipoPago: true,
+      Monto: true,
+      Rendicion: { select: { SucursalId: true, UsuarioId: true, Usuario: seleccionUsuario } },
+    },
+  });
+  for (const m of rendiciones) {
+    filas.push({
+      // Prefijo propio: no es una FormaPago y su Id no se puede confundir con uno
+      formaPagoId: `rendicion-${m.Id}`,
+      tenantId: String(tenantId),
+      tipoPago: m.TipoPago,
+      monto: String(m.Monto),
+      tipoComprobante: null,
+      contexto: {
+        origen: "RENDICION",
+        referenciaId: String(m.Id),
+        tenantId: String(tenantId),
+        cajaId: String(m.CajaId),
+        sucursalId: String(m.Rendicion.SucursalId),
+        direccion: m.Tipo === "CAMBIO" || m.Tipo === "FALTANTE" ? "SALIDA" : "ENTRADA",
+        usuarioId: String(m.Rendicion.UsuarioId),
+        usuarioNombre: nombreDeUsuario(m.Rendicion.Usuario),
+      },
+    });
   }
   return filas;
 }

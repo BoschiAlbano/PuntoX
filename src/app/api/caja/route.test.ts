@@ -43,6 +43,7 @@ vi.mock("@/DB/prisma", () => {
     sucursal: { findFirst: vi.fn() },
     // Ledger del resumen financiero (T13): FormaPago de la caja con sus contextos
     formaPago: { findMany: vi.fn() },
+    movimientoRendicion: { findMany: async () => [] },
     // Conciliación del cierre con DetalleCaja
     detalleCaja: { findMany: vi.fn() },
     // Guard de cierre: comprobantes pendientes de cobro

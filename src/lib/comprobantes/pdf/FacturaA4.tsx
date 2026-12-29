@@ -372,20 +372,37 @@ export function FacturaA4({ representacion: r, qr, logo }: FacturaA4Props) {
             <Dato etiqueta="Condición frente al IVA" valor={condicionIvaReceptor} />
             <Dato etiqueta="Domicilio" valor={receptor?.domicilio} />
           </View>
-          <View style={s.receptorDer}>
-            <Dato etiqueta="Condición de venta" valor={r.condicionVenta} />
-          </View>
+          {r.medios ? null : (
+            <View style={s.receptorDer}>
+              <Dato etiqueta="Condición de venta" valor={r.condicionVenta} />
+            </View>
+          )}
         </View>
 
         {/* Renglones: el encabezado se repite en cada página */}
-        <View style={s.tablaEncabezado} fixed>
-          <Text style={s.colCodigo}>Código</Text>
-          <Text style={s.colDescripcion}>Descripción</Text>
-          <Text style={s.colCantidad}>Cant.</Text>
-          <Text style={s.colPrecio}>{esA ? "Precio unit. (neto)" : "Precio unit."}</Text>
-          {esA ? <Text style={s.colAlicuota}>% IVA</Text> : null}
-          <Text style={s.colSubtotal}>{esA ? "Subtotal (neto)" : "Subtotal"}</Text>
-        </View>
+        {r.medios ? (
+          <>
+            <View style={s.tablaEncabezado}>
+              <Text style={s.colDescripcion}>Medio de pago</Text>
+              <Text style={s.colSubtotal}>Importe</Text>
+            </View>
+            {r.medios.map((m, i) => (
+              <View key={i} style={s.fila} wrap={false}>
+                <Text style={s.colDescripcion}>{limpiarTexto(m.medio)}</Text>
+                <Text style={s.colSubtotal}>{numeroAr(m.monto, 2)}</Text>
+              </View>
+            ))}
+          </>
+        ) : (
+          <View style={s.tablaEncabezado} fixed>
+            <Text style={s.colCodigo}>Código</Text>
+            <Text style={s.colDescripcion}>Descripción</Text>
+            <Text style={s.colCantidad}>Cant.</Text>
+            <Text style={s.colPrecio}>{esA ? "Precio unit. (neto)" : "Precio unit."}</Text>
+            {esA ? <Text style={s.colAlicuota}>% IVA</Text> : null}
+            <Text style={s.colSubtotal}>{esA ? "Subtotal (neto)" : "Subtotal"}</Text>
+          </View>
+        )}
         {renglones.map((renglon, i) => (
           <FilaRenglon key={i} renglon={renglon} conAlicuota={esA} />
         ))}
@@ -400,8 +417,12 @@ export function FacturaA4({ representacion: r, qr, logo }: FacturaA4Props) {
             {/* Reservado para el IVA contenido (Ley 27.743): vacío hasta que lo confirme el contador */}
             <View style={s.reservaIvaContenido} />
             <View style={s.totales}>
-              <FilaTotal etiqueta={esA ? "Subtotal neto" : "Subtotal"} valor={r.totales.subtotal} />
-              <FilaTotal etiqueta="Descuento" valor={r.totales.descuento} />
+              {r.medios ? null : (
+                <>
+                  <FilaTotal etiqueta={esA ? "Subtotal neto" : "Subtotal"} valor={r.totales.subtotal} />
+                  <FilaTotal etiqueta="Descuento" valor={r.totales.descuento} />
+                </>
+              )}
               {esA && r.totales.netoGravado !== null ? (
                 <FilaTotal etiqueta="Neto gravado" valor={r.totales.netoGravado} />
               ) : null}

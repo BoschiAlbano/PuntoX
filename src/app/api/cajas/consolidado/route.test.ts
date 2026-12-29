@@ -23,6 +23,7 @@ vi.mock("@/DB/prisma", () => ({
     formaPago: { findMany: vi.fn() },
     movimiento: { groupBy: vi.fn() },
     gasto: { groupBy: vi.fn() },
+    movimientoRendicion: { findMany: async () => [], groupBy: async () => [] },
     sucursal: { findMany: vi.fn() },
     usuarioSucursal: { findMany: vi.fn() },
   },

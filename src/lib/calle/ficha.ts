@@ -87,7 +87,7 @@ export async function leerFicha(ctx: ContextoCalle, id: number) {
   const hoy = hoyArgentina();
   const delCliente = { ProveedorTenantId: ctx.tenantId, PersonaClienteId: clienteId };
 
-  const [cartera, cliente, situacion, pedido, visitas, previos, contexto] = await Promise.all([
+  const [cartera, cliente, situacion, pedido, visitas, previos, contexto, perfil] = await Promise.all([
     listarCartera(ctx.tenantId, { Id: id, page: 1, limit: 1 }),
     prisma.persona_Cliente.findUniqueOrThrow({
       where: { Id: clienteId },
@@ -120,6 +120,10 @@ export async function leerFicha(ctx: ContextoCalle, id: number) {
     contextoInterno(prisma, { proveedorTenantId: ctx.tenantId, clienteId }).catch((e: unknown) => {
       if (e instanceof AppErrorClass && e.statusCode === 409) return e.message;
       throw e;
+    }),
+    prisma.perfilProveedor.findUnique({
+      where: { TenantId: ctx.tenantId },
+      select: { PreventistaCobra: true },
     }),
   ]);
   const fila = cartera.filas[0];
@@ -161,6 +165,8 @@ export async function leerFicha(ctx: ContextoCalle, id: number) {
           : null,
       condicionesPago: pedible ? condicionesPermitidas(pedible) : [],
     },
+    /** "Los preventistas pueden cobrar" (SPEC-CALLE-003 D7) */
+    puedeCobrar: perfil?.PreventistaCobra ?? false,
     /** Por qué no se le puede tomar un pedido; `null` si se puede */
     motivoSinPedido: typeof contexto === "string" ? contexto : null,
     ultimoPedido: pedido && {

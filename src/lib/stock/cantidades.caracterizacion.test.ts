@@ -427,6 +427,8 @@ describe("facturar un pedido (consolidación de renglones)", () => {
       },
       zonaReparto: { findMany: vi.fn().mockResolvedValue([]) },
       fechaSinReparto: { findMany: vi.fn().mockResolvedValue([]) },
+      // Sin cobros de la calle esperando la factura (SPEC-CALLE-003 D14)
+      comprobante_CuentaCorriente: { findMany: vi.fn().mockResolvedValue([]) },
       detallePedidoB2B: {
         findMany: vi.fn().mockResolvedValue([
           { Id: 100n, ArticuloId: 10n, CantidadReservada: "0.30" },

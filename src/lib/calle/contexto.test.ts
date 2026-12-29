@@ -14,7 +14,8 @@ const { auth, db } = vi.hoisted(() => ({
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: auth }));
 vi.mock("@/DB/prisma", () => ({ default: db }));
 
-import { clienteDeMiCartera, contextoCalle } from "./contexto";
+import { PermisoError } from "@/lib/requirePermiso";
+import { clienteDeMiCartera, COBRAR_EN_LA_CALLE, contextoCalle, tienePermiso } from "./contexto";
 
 const req = {} as NextRequest;
 const sesion = { tenantId: 5, usuarioId: 9, sucursalId: 77, isAdministrador: false, isSuperAdmin: false, permissions: [] };
@@ -59,6 +60,27 @@ describe("contextoCalle (D1, R7)", () => {
     auth.mockResolvedValue({ ...sesion, isAdministrador: true });
     await expect(contextoCalle(req, "calle_preventa:get")).resolves.toMatchObject({ isAdministrador: true });
     expect(db.usuarioSucursal.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("varios permisos (SPEC-CALLE-003 PD10)", () => {
+  const sin = new PermisoError("Permiso denegado", 403);
+
+  it("alcanza con uno: prueba el siguiente si falta el primero", async () => {
+    auth.mockRejectedValueOnce(sin).mockResolvedValueOnce({ ...sesion, permissions: ["calle_reparto:set"] });
+    const ctx = await contextoCalle(req, COBRAR_EN_LA_CALLE);
+    expect(auth.mock.calls.map((c) => c[0].permission)).toEqual(["calle_preventa:set", "calle_reparto:set"]);
+    expect(tienePermiso(ctx, "calle_reparto:set")).toBe(true);
+    expect(tienePermiso(ctx, "calle_preventa:set")).toBe(false);
+  });
+
+  it("sin ninguno, 403; otro error no prueba el siguiente", async () => {
+    auth.mockRejectedValue(sin);
+    await expect(contextoCalle(req, COBRAR_EN_LA_CALLE)).rejects.toBe(sin);
+    auth.mockClear();
+    auth.mockRejectedValue(new Error("base caída"));
+    await expect(contextoCalle(req, COBRAR_EN_LA_CALLE)).rejects.toThrow("base caída");
+    expect(auth).toHaveBeenCalledTimes(1);
   });
 });
 

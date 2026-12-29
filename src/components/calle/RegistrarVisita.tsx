@@ -1,19 +1,19 @@
 "use client";
 
 /** Registrar o corregir la visita de hoy (SPEC-CALLE-002 D5, D6). Un error no borra lo escrito. */
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useState } from "react";
 import { Button, Modal, ModalBody, ModalContent, ModalHeader, Textarea, addToast } from "@heroui/react";
 import { useMutation } from "@tanstack/react-query";
 import { Camera } from "lucide-react";
 import { modalClassNames } from "@/components/marketplace/modalEstilos";
 import { MensajeError } from "@/components/portal-proveedor/preventa/Campos";
 import { modalMotionProps } from "@/lib/motionConfig";
-import { achicarImagen } from "@/lib/utils/achicarImagen";
 import type { RegistrarVisitaInput } from "@/lib/validations/calle.schema";
-import { pedirCalle, useRefrescarCalle, type Ficha } from "./api";
+import { conFoto, pedirCalle, useRefrescarCalle, type Ficha } from "./api";
 import { AvisoLejos } from "./AvisoLejos";
-import { BOTON, PRINCIPAL } from "./Piezas";
+import { BOTON, Opciones, PRINCIPAL } from "./Piezas";
 import { TEXTO_ESTADO, TEXTO_MOTIVO } from "./textos";
+import { useFoto } from "./useFoto";
 import { useUbicacion } from "./useUbicacion";
 
 type Resultado = NonNullable<RegistrarVisitaInput["resultado"]>;
@@ -21,40 +21,6 @@ type Motivo = NonNullable<RegistrarVisitaInput["motivo"]>;
 
 const RESULTADOS: Resultado[] = ["SIN_PEDIDO", "CERRADO", "NO_ATENDIO"];
 const MOTIVOS = Object.keys(TEXTO_MOTIVO) as Motivo[];
-
-function Opciones<T extends string>({
-  titulo,
-  opciones,
-  textos,
-  valor,
-  onElegir,
-}: {
-  titulo: string;
-  opciones: readonly T[];
-  textos: Record<T, string>;
-  valor: T | null;
-  onElegir: (v: T) => void;
-}) {
-  return (
-    <div role="radiogroup" aria-label={titulo} className="flex flex-col gap-2">
-      <p className="font-semibold text-slate-900">{titulo}</p>
-      {opciones.map((o) => (
-        <button
-          key={o}
-          type="button"
-          role="radio"
-          aria-checked={valor === o}
-          onClick={() => onElegir(o)}
-          className={`min-h-12 rounded-xl border-2 px-4 text-left text-base font-semibold ${
-            valor === o ? "border-[#0066FF] bg-blue-50 text-[#0050cb]" : "border-slate-200 text-slate-800"
-          }`}
-        >
-          {textos[o]}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export function RegistrarVisita({ ficha, onClose }: { ficha: Ficha; onClose: () => void }) {
   const previa = ficha.visitaDeHoy;
@@ -64,15 +30,10 @@ export function RegistrarVisita({ ficha, onClose }: { ficha: Ficha; onClose: () 
   );
   const [motivo, setMotivo] = useState<Motivo | null>(previa?.motivo ?? null);
   const [notas, setNotas] = useState(previa?.notas ?? "");
-  const [foto, setFoto] = useState<File | null>(null);
+  const { foto, vista, preparando, error: errorFoto, elegir, quitar } = useFoto();
   const [quitarFoto, setQuitarFoto] = useState(false);
-  const [preparando, setPreparando] = useState(false);
-  const [errorFoto, setErrorFoto] = useState<string | null>(null);
   const { ubicacion, buscando, paraGuardar } = useUbicacion();
   const refrescar = useRefrescarCalle();
-
-  const vista = useMemo(() => (foto ? URL.createObjectURL(foto) : null), [foto]);
-  useEffect(() => () => void (vista && URL.revokeObjectURL(vista)), [vista]);
 
   const guardar = useMutation({
     networkMode: "always",
@@ -85,14 +46,7 @@ export function RegistrarVisita({ ficha, onClose }: { ficha: Ficha; onClose: () 
         ubicacion: await paraGuardar(),
         ...(quitarFoto && !foto && { quitarFoto }),
       };
-      let cuerpo: unknown = datos;
-      if (foto) {
-        const form = new FormData();
-        form.set("datos", JSON.stringify(datos));
-        form.set("foto", foto);
-        cuerpo = form;
-      }
-      return pedirCalle<{ id: number }>("visitas", { metodo: "POST", cuerpo });
+      return pedirCalle<{ id: number }>("visitas", { metodo: "POST", cuerpo: conFoto(datos, foto) });
     },
     onSuccess: () => {
       void refrescar();
@@ -100,22 +54,6 @@ export function RegistrarVisita({ ficha, onClose }: { ficha: Ficha; onClose: () 
       onClose();
     },
   });
-
-  const elegirFoto = async (e: ChangeEvent<HTMLInputElement>) => {
-    const elegida = e.target.files?.[0];
-    // Así se puede volver a elegir la misma
-    e.target.value = "";
-    if (!elegida) return;
-    setErrorFoto(null);
-    setPreparando(true);
-    try {
-      setFoto(await achicarImagen(elegida));
-    } catch {
-      setErrorFoto("No se pudo leer la foto. Probá con otra o guardá sin foto");
-    } finally {
-      setPreparando(false);
-    }
-  };
 
   const quedaFoto = previa?.tieneFoto && !quitarFoto;
   const completo = conPedido || (resultado !== null && (resultado !== "SIN_PEDIDO" || motivo !== null));
@@ -185,19 +123,19 @@ export function RegistrarVisita({ ficha, onClose }: { ficha: Ficha; onClose: () 
                   accept="image/*"
                   capture="environment"
                   className="sr-only"
-                  onChange={elegirFoto}
+                  onChange={elegir}
                 />
               </label>
               {(foto || quedaFoto) && (
                 <Button
                   variant="light"
                   className={BOTON}
-                  onPress={() => (foto ? setFoto(null) : setQuitarFoto(true))}
+                  onPress={() => (foto ? quitar() : setQuitarFoto(true))}
                 >
                   Quitar foto
                 </Button>
               )}
-              {errorFoto && <MensajeError>{errorFoto}</MensajeError>}
+              {errorFoto && <MensajeError>{errorFoto} o guardá sin foto</MensajeError>}
             </div>
             {!buscando && !ubicacion && (
               <p className="text-sm text-slate-600">

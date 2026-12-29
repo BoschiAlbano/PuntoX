@@ -14,4 +14,8 @@ export {
   type DbCtaCte,
 } from "./movimientos";
 export { fijarVencimientoPago, type FijarVencimientoPagoArgs } from "./vencimiento";
-export { resolverCobrosEnEspera, type ResolverCobrosEnEsperaArgs } from "./cobrosEnEspera";
+export {
+  resolverCobrosDelPedido,
+  resolverCobrosEnEspera,
+  type ResolverCobrosEnEsperaArgs,
+} from "./cobrosEnEspera";

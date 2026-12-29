@@ -87,3 +87,27 @@ export async function resolverCobrosEnEspera(
     throw createError.conflict("El cobro ya está resuelto: no espera una factura");
   }
 }
+
+/**
+ * Lo que se cobró al entregar en el momento y esperaba la factura del pedido (SPEC-CALLE-003 D14,
+ * R9): al facturarlo va a esa factura; con `facturaId: null` (cancelado o rechazado), a lo más
+ * viejo. Va en la transacción que cambia el pedido. Sin cobros en espera no hace nada.
+ */
+export async function resolverCobrosDelPedido(
+  tx: Pick<Prisma.TransactionClient, "comprobante" | "comprobante_CuentaCorriente">,
+  p: { tenantId: bigint; pedidoId: bigint; facturaId: bigint | null },
+): Promise<void> {
+  const enEspera = await tx.comprobante_CuentaCorriente.findMany({
+    where: {
+      PedidoB2BId: p.pedidoId,
+      EsperaFactura: true,
+      Comprobante: { TenantId: p.tenantId, EstaEliminado: false },
+    },
+    select: { Id: true },
+  });
+  await resolverCobrosEnEspera(tx, {
+    tenantId: p.tenantId,
+    cobroIds: enEspera.map((c) => c.Id),
+    facturaId: p.facturaId,
+  });
+}

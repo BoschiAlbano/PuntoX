@@ -133,6 +133,7 @@ describe("rutaPermitida", () => {
     expect(PREFIJOS_EXCLUSIVOS).toEqual([
       { prefijo: "/portal-proveedor", tipo: "PROVEEDOR" },
       { prefijo: "/compras/marketplace", tipo: "TIENDA" },
+      { prefijo: "/caja/rendiciones", tipo: "PROVEEDOR" },
       { prefijo: "/calle", tipo: "PROVEEDOR" },
     ]);
   });

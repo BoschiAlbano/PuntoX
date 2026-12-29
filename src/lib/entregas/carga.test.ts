@@ -10,6 +10,7 @@ import { leerMovimientosCtaCte } from "@/lib/cuentaCorriente/movimientos";
 import {
   agregarACarga,
   armarCarga,
+  cambiarChofer,
   cerrarCargaSiCorresponde,
   listarParaEntregar,
   montosACobrar,
@@ -833,6 +834,36 @@ describe("salioCarga", () => {
 });
 
 // ─── cerrarCargaSiCorresponde ────────────────────────────────────────────────
+
+describe("cambiarChofer (SPEC-CALLE-003 PQ6)", () => {
+  const cambiar = (b: ReturnType<typeof crearBase>, extra: object, tenantId = TENANT) =>
+    cambiarChofer(b.tx, { tenantId, repartoId: 500n, ...extra });
+  const armar = (extra: Partial<RepartoFalso> = {}) => {
+    const b = crearBase({ repartos: [reparto(extra)] });
+    b.mocks.reparto.updateMany.mockImplementation(async ({ data }) => {
+      Object.assign(b.repartos.get("500")!, data);
+      return { count: 1 };
+    });
+    return b;
+  };
+
+  it("un repartidor reemplaza al nombre escrito, y al revés, aunque ya haya salido", async () => {
+    const b = armar({ Estado: "EN_CURSO", ChoferNombre: "Flete Díaz" });
+    await cambiar(b, { choferEmpleadoId: 44 });
+    expect(b.repartos.get("500")).toMatchObject({ ChoferEmpleadoId: 44n, ChoferNombre: null });
+    await cambiar(b, { choferNombre: " Flete Díaz " });
+    expect(b.repartos.get("500")).toMatchObject({ ChoferEmpleadoId: null, ChoferNombre: "Flete Díaz" });
+  });
+
+  it("cerrada, 409; de otro comercio, 404; un empleado ajeno, 400", async () => {
+    await expect(cambiar(armar({ Estado: "CERRADO" }), { choferEmpleadoId: 44 })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(cambiar(armar(), { choferEmpleadoId: 44 }, 11n)).rejects.toMatchObject({ statusCode: 404 });
+    const b = armar();
+    b.mocks.persona.count.mockResolvedValue(0);
+    await expect(cambiar(b, { choferEmpleadoId: 44 })).rejects.toMatchObject({ statusCode: 400 });
+    expect(b.mocks.reparto.updateMany).not.toHaveBeenCalled();
+  });
+});
 
 describe("cerrarCargaSiCorresponde", () => {
   it("cierra la carga en curso cuando ninguna parada está pendiente", async () => {

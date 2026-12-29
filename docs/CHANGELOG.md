@@ -6,6 +6,18 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 29/12/2026 — Repartidor y cobros a rendir (SPEC-CALLE-003)
+
+Spec [SPEC-CALLE-003](../Specs/portal-proveedores/calle-reparto-caja/spec.md); [módulo](modules/preventa.md).
+- **El repartidor en `/calle`:** ve sus cargas, marca cada parada (entregado, parcial o no entregado) y puede sumar foto del remito y firma.
+- **Cobros a rendir:** el recibo sale en la puerta y la factura baja en el momento. La plata queda a nombre de quien cobró y entra en la caja del local cuando el cajero recibe la rendición.
+- **Rendición:** suma el cambio que se le dio y resta sus gastos. Si al recibirla falta o sobra plata, la diferencia queda registrada a su nombre.
+- **Caja:** pantalla "Rendiciones", botón "Dar cambio" y aviso, al cerrar, de lo que falta recibir. Con caja por usuario recibe cualquier cajero con la suya abierta; en las otras modalidades, solo quien la abrió.
+- **Chofer de la carga:** un repartidor de la lista o el nombre de alguien de afuera; se puede cambiar hasta el cierre de la carga.
+- **Todavía no:** el retiro en la parada, que espera la spec 13.
+- **Base de prueba:** migración `20261229150000_cobros_a_rendir` aplicada el 29/12/2026.
+- **Pruebas:** unitarios, 13000 pasaron, 258 salteados y 0 fallaron; E2E, 322 en verde y 1 salteado (5.10), en tandas; concurrencia en PostgreSQL, 10/10 en rendiciones, 7/7 en la calle y 44/45 en pedidos (el restante pasó al repetirlo). Ver [TESTING](TESTING.md). Sin probar en un teléfono real.
+
 ## 28/12/2026 — El preventista en la calle, parte 1 (SPEC-CALLE-002)
 
 Spec [SPEC-CALLE-002](../Specs/portal-proveedores/calle-preventista/spec.md); [módulo](modules/preventa.md).

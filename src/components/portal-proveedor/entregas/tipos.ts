@@ -132,6 +132,8 @@ export interface DatosHoja {
     zona: { id: number; nombre: string } | null;
     vehiculo: string | null;
     chofer: string | null;
+    /** El repartidor elegido (SPEC-CALLE-003); no viene si es un nombre de afuera. */
+    choferEmpleadoId?: number;
     observaciones: string | null;
     fechaSalida: string | null;
     fechaCierre: string | null;
@@ -208,6 +210,8 @@ export interface CuerpoArmarCarga {
   fecha: string;
   zonaRepartoId?: number;
   vehiculo?: string;
+  /** Un repartidor o un nombre de afuera, no los dos (SPEC-CALLE-003 PQ6). */
+  choferEmpleadoId?: number;
   chofer?: string;
   observaciones?: string;
 }
@@ -222,7 +226,8 @@ export type CuerpoModificarCarga =
   | { id: number; accion: "AGREGAR"; pedidoIds: number[] }
   | { id: number; accion: "QUITAR"; pedidoId: number }
   | { id: number; accion: "ORDENAR"; ordenIds: number[] }
-  | { id: number; accion: "SALIR" };
+  | { id: number; accion: "SALIR" }
+  | { id: number; accion: "CHOFER"; choferEmpleadoId?: number; chofer?: string };
 
 /* ------------------------------ Textos ------------------------------ */
 

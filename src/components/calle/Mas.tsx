@@ -93,13 +93,12 @@ function DetallePedido({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
-export function Mas() {
+function MisPedidos() {
   const moneda = useCurrency();
   const [abierto, setAbierto] = useState<number | null>(null);
   const { consulta, filas, total } = useMisPedidos();
   return (
     <>
-      <Encabezado titulo="Más" />
       <section className="flex flex-col gap-2" aria-labelledby="mis-pedidos">
         <div>
           <h2 id="mis-pedidos" className="text-lg font-bold text-slate-900">
@@ -135,13 +134,23 @@ export function Mas() {
           <VerMas consulta={consulta} />
         </EstadoCalle>
       </section>
+      {abierto !== null && <DetallePedido id={abierto} onClose={() => setAbierto(null)} />}
+    </>
+  );
+}
+
+export function Mas() {
+  const { esPreventista } = usePermisoCalle();
+  return (
+    <>
+      <Encabezado titulo="Más" />
+      {esPreventista && <MisPedidos />}
       <Link href="/perfil" className={`${TARJETA} flex min-h-14 items-center gap-3 font-semibold text-slate-900`}>
         <UserRound size={20} aria-hidden />
         <span className="flex-1">Mi perfil</span>
         <ChevronRight size={20} className="text-slate-400" aria-hidden />
       </Link>
       <BotonCerrarSesion />
-      {abierto !== null && <DetallePedido id={abierto} onClose={() => setAbierto(null)} />}
     </>
   );
 }

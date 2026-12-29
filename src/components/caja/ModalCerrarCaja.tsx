@@ -60,6 +60,8 @@ interface ModalCerrarCajaProps {
   gananciaVentas?: number;
   /** El resumen tiene pagos con asociación inconsistente: el servidor va a rechazar el cierre. */
   inconsistente?: boolean;
+  /** Lo que conviene saber antes de cerrar; no impide el cierre. */
+  aviso?: React.ReactNode;
   isClosing: boolean;
   /** Hace el cierre; si falla, tiene que lanzar el error (se muestra en el modal). */
   onConfirmar: (datos: DatosCierre) => Promise<void>;
@@ -78,6 +80,7 @@ export function ModalCerrarCaja({
   responsableNombre,
   gananciaVentas,
   inconsistente,
+  aviso,
   isClosing,
   onConfirmar,
   onImprimir,
@@ -197,6 +200,8 @@ export function ModalCerrarCaja({
                     </span>
                   </div>
                 )}
+
+                {aviso}
 
                 {inconsistente && (
                   <div

@@ -13,6 +13,7 @@ import { formatearFechaCorta } from "@/components/portal-proveedor/reparto/tipos
 import { fechaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
 import { ActividadPreventistas } from "./ActividadPreventistas";
 import { EstadoConsulta, SelectorOpcion } from "./Campos";
+import { PlataEnLaCalle } from "./PlataEnLaCalle";
 import { cantidadDeClientes, type PanelPreventa as DatosPanel } from "./tipos";
 import { usePanel } from "./usePreventa";
 import { VisitasDelDia } from "./VisitasDelDia";
@@ -176,8 +177,7 @@ export function PanelPreventa() {
         <div className="flex flex-col gap-4">
           {panel.preventistas.length === 0 && <PrimerosPasos />}
           <Avisos avisos={panel.avisos} />
-          {panel.preventistas.length > 0 && (
-            <>
+          {(panel.preventistas.length > 0 || panel.calle.length > 0) && (
               <div role="group" aria-label="Período" className="flex flex-wrap items-center gap-2">
                 {PERIODOS.map((p) => (
                   <Button
@@ -209,6 +209,10 @@ export function PanelPreventa() {
                   </span>
                 )}
               </div>
+          )}
+          <PlataEnLaCalle personas={panel.calle} />
+          {panel.preventistas.length > 0 && (
+            <>
               <ul className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
                 {panel.preventistas.map((p) => (
                   <li key={p.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

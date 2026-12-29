@@ -3,6 +3,7 @@
  * teléfono manda artículos y cantidades, nunca precios ni comercios.
  */
 import { z } from "zod";
+import { cobroSchema, MOTIVOS_NO_ENTREGA, renglonesEntregaSchema } from "./entregas.schema";
 import { condicionPagoSchema, formaEntregaSchema, renglonesSchema } from "./pedido.schema";
 
 /** Query param vacío ("?q=") cuenta como no enviado. */
@@ -80,12 +81,14 @@ export const guardarUbicacionSchema = z
 
 /* ------------------------------ Pedidos ------------------------------ */
 
+/** La genera el teléfono, una por envío: reintentar con la misma no lo repite. */
+const claveSchema = z
+  .string({ message: "Falta la clave del envío" })
+  .regex(/^[\w-]{8,40}$/, { message: "Clave de envío inválida" });
+
 /** Lo que va en todo envío que crea o cambia un pedido. */
 const envio = {
-  /** La genera el teléfono, una por envío: reintentar con la misma no lo repite. */
-  clave: z
-    .string({ message: "Falta la clave del envío" })
-    .regex(/^[\w-]{8,40}$/, { message: "Clave de envío inválida" }),
+  clave: claveSchema,
   renglones: renglonesSchema.refine((lista) => lista.length > 0, {
     message: "El pedido no tiene artículos",
   }),
@@ -127,6 +130,82 @@ export const articulosCalleSchema = z.object({
   repetir: opcional(z.enum(["true", "false"])).transform((v) => v === "true"),
 });
 
+/* ------------------------------ Reparto y cobros (SPEC-CALLE-003) ------------------------------ */
+
+/** Texto opcional: vacío cuenta como no enviado. */
+const textoOpcional = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, { message: `Puede tener hasta ${max} caracteres` })
+    .nullish()
+    .transform((v) => v || undefined);
+
+const importeSchema = z
+  .number({ message: "El monto tiene que ser un número" })
+  .multipleOf(0.01, { message: "El monto puede tener hasta 2 decimales" })
+  .max(1_000_000_000_000, { message: "El monto es demasiado grande" });
+/** Un monto que se cobra, se gasta o se da de cambio. */
+export const montoSchema = importeSchema.positive({ message: "El monto tiene que ser mayor a 0" });
+/** Efectivo contado: puede ser cero. */
+export const efectivoSchema = importeSchema.min(0, { message: "El efectivo no puede ser negativo" });
+
+export const salirSchema = z
+  .object({ accion: z.literal("SALIR", { message: "Acción inválida" }) })
+  .strict();
+
+const paradaBase = {
+  resultado: z.enum(["ENTREGADO", "ENTREGADO_PARCIAL", "NO_ENTREGADO"], {
+    message: "Resultado inválido",
+  }),
+  renglones: renglonesEntregaSchema.optional(),
+};
+
+export const marcarParadaCalleSchema = z
+  .object({
+    ...paradaBase,
+    clave: claveSchema,
+    motivoNoEntrega: z.enum(MOTIVOS_NO_ENTREGA, { message: "Motivo de no entrega inválido" }).optional(),
+    detalle: textoOpcional(500),
+    cobro: cobroSchema.nullish().transform((v) => v ?? undefined),
+  })
+  .strict();
+
+/** `?validar=true`: cuánto hay que cobrar con esas cantidades, sin guardar nada. */
+export const montoParadaSchema = z.object(paradaBase).strict();
+
+export const cobroCalleSchema = z
+  .object({
+    clave: claveSchema,
+    clienteId: idCalleSchema,
+    /** A cuál se aplica; sin elegir, a lo más viejo. */
+    facturaId: idCalleSchema.optional(),
+    cobro: cobroSchema,
+  })
+  .strict();
+
+export const clienteQuerySchema = z.object({ clienteId: idCalleSchema });
+
+export const gastoCalleSchema = z
+  .object({
+    clave: claveSchema,
+    conceptoId: idCalleSchema,
+    monto: montoSchema,
+    descripcion: textoOpcional(300),
+  })
+  .strict();
+
+export const rendirSchema = z
+  .object({
+    accion: z.literal("RENDIR", { message: "Acción inválida" }),
+    efectivoContado: efectivoSchema,
+  })
+  .strict();
+
+export type MarcarParadaCalleInput = z.output<typeof marcarParadaCalleSchema>;
+export type MontoParadaInput = z.output<typeof montoParadaSchema>;
+export type CobroCalleInput = z.output<typeof cobroCalleSchema>;
+export type GastoCalleInput = z.output<typeof gastoCalleSchema>;
 export type PedidoCalleInput = z.output<typeof pedidoCalleSchema>;
 export type AgregarAPedidoInput = z.output<typeof agregarAPedidoSchema>;
 export type UbicacionTelefono = z.output<typeof ubicacionTelefonoSchema>;

@@ -258,6 +258,20 @@ describe("PerfilComercialForm", () => {
     expect(screen.queryByText(/llega más/)).toBeNull();
   });
 
+  it("con la preventa prendida se elige si los preventistas cobran y si se pide foto al entregar (SPEC-CALLE-003 D6, D7)", async () => {
+    const fetchMock = montar();
+    fireEvent.click(await screen.findByRole("switch", { name: "Usar el módulo de preventa" }));
+    const cobran = screen.getByRole("switch", { name: "Los preventistas pueden cobrar" });
+    expect(cobran).toBeChecked();
+    fireEvent.click(cobran);
+    fireEvent.click(screen.getByRole("switch", { name: "Pedir foto o firma al entregar" }));
+    fireEvent.click(botonGuardar());
+    await waitFor(() => expect(patchs(fetchMock)).toHaveLength(1));
+    expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({
+      moduloPreventaActivo: true, preventistaCobra: false, pedirComprobanteEntrega: true,
+    });
+  });
+
   it("prender la preventa se guarda y el menú lo sabe sin reiniciar la sesión (SPEC-CALLE-001 D1)", async () => {
     useUserStore.setState({ tenant: { Tipo: "PROVEEDOR" } as never });
     const fetchMock = montar();

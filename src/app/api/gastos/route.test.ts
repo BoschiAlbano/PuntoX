@@ -1117,8 +1117,22 @@ describe("Gastos T11: contrato común de los writers (orden y sucursal)", () => 
         Id: true,
         CajaId: true,
         Caja: { select: { SucursalId: true } },
+        GastoCalle: { select: { Rendicion: { select: { Numero: true } } } },
       });
     }
+  });
+
+  it("un gasto que entró con una rendición no se edita ni se borra: 409 sin transacción (SPEC-CALLE-003)", async () => {
+    vi.mocked(prisma.gasto.findFirst).mockResolvedValue({
+      Id: BigInt(1), CajaId: BigInt(1), Caja: { SucursalId: BigInt(1) }, GastoCalle: { Rendicion: { Numero: 5 } },
+    } as any);
+    vi.mocked(prisma.$transaction).mockClear();
+
+    for (const res of [await PUT(reqPut([efectivo(10)])), await DELETE(reqDelete())]) {
+      expect(res.status).toBe(409);
+      expect(JSON.stringify(await res.json())).toContain("rendición N.º 5");
+    }
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("gasto de otro tenant (o dado de baja): 404 sin abrir transacción", async () => {

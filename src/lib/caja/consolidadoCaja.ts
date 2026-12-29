@@ -449,10 +449,15 @@ async function leerCajasAbiertas(
     CajaId: { in: cajaIds },
     EstaEliminado: false,
   };
-  const [filasLeidas, movimientos, gastos, habilitados] = await Promise.all([
+  const [filasLeidas, movimientos, gastos, rendiciones, habilitados] = await Promise.all([
     leerFilasMonetarias(db, { tenantId, cajaIds }),
     db.movimiento.groupBy({ by: ["CajaId"], where: filtroActividad, _max: { Fecha: true } }),
     db.gasto.groupBy({ by: ["CajaId"], where: filtroActividad, _max: { Fecha: true } }),
+    db.movimientoRendicion.groupBy({
+      by: ["CajaId"],
+      where: { TenantId: tenantId, CajaId: { in: cajaIds } },
+      _max: { Fecha: true },
+    }),
     titularesHabilitados(db, {
       tenantId,
       titulares: cajas.map((c) => ({
@@ -464,7 +469,7 @@ async function leerCajasAbiertas(
 
   const filasPorCaja = repartirFilasPorCaja(filasLeidas, cajaIds);
   const actividad = new Map<bigint, Date>();
-  for (const g of [...movimientos, ...gastos]) {
+  for (const g of [...movimientos, ...gastos, ...rendiciones]) {
     const fecha = g._max.Fecha;
     const previa = actividad.get(g.CajaId);
     if (fecha && (!previa || fecha > previa)) actividad.set(g.CajaId, fecha);

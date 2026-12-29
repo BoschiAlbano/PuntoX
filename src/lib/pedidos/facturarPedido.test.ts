@@ -147,6 +147,11 @@ function crearDb(
       createMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     articulo: { findMany: vi.fn().mockResolvedValue([]) },
+    // Los cobros de la calle que esperan esta factura (SPEC-CALLE-003 D14)
+    comprobante_CuentaCorriente: {
+      findMany: vi.fn().mockResolvedValue([]),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
     $queryRaw: vi.fn().mockResolvedValue([{ Estado: opts.estadoEnLock ?? pedido?.Estado ?? "PENDIENTE" }]),
   };
   return db;
