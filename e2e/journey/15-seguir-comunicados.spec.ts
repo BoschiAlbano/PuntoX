@@ -236,7 +236,12 @@ async function abrirCampanita(): Promise<Locator> {
 
 async function sinDesborde(page: Page) {
   const { contenido, pantalla } = await page.evaluate(() => ({
-    contenido: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+    // El marco de la pantalla se desplaza aparte: su sobrante no llega al documento
+    contenido: Math.max(
+      document.documentElement.scrollWidth,
+      document.body.scrollWidth,
+      document.querySelector(".shell-content-frame")?.scrollWidth ?? 0,
+    ),
     pantalla: document.documentElement.clientWidth,
   }));
   expect(contenido, "la página no se desplaza a lo ancho").toBeLessThanOrEqual(pantalla);

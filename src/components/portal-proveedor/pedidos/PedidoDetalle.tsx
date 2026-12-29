@@ -53,6 +53,7 @@ import {
   TEXTO_FORMA_ENTREGA,
   TEXTO_MOTIVO_REVISION,
   TEXTO_ORIGEN,
+  textoOrigen,
   formatearCantidad,
   formatearDiaMes,
   formatearFechaHora,
@@ -438,7 +439,9 @@ export function PedidoDetalle({ id }: { id: number }) {
             <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">{pedido.numeroTexto}</h1>
             <EstadoPedidoChip estado={pedido.estado} />
             <Chip size="sm" variant="flat">
-              {TEXTO_ORIGEN[pedido.origen]}
+              {pedido.origen === "PREVENTISTA"
+                ? textoOrigen({ origen: pedido.origen, preventista: pedido.creadoPor.usuario ?? undefined })
+                : TEXTO_ORIGEN[pedido.origen]}
             </Chip>
           </div>
           <p className="text-xs text-slate-400">

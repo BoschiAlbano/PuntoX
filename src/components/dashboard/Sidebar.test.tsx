@@ -744,6 +744,7 @@ describe("Sidebar", () => {
       expect(screen.getByRole("link", { name: /ruta del día/i })).toHaveAttribute(
         "href", "/portal-proveedor/preventa/ruta",
       );
+      expect(screen.getByRole("link", { name: "Calle" })).toHaveAttribute("href", "/calle");
       prendido.unmount();
 
       estado.tipo = "TIENDA";

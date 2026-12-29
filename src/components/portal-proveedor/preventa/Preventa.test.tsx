@@ -3,8 +3,9 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { fechaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
 import { AsignarModal } from "./AsignarModal";
 import CarteraForm from "./CarteraForm";
 import { PanelPreventa } from "./PanelPreventa";
@@ -275,6 +276,28 @@ describe("PanelPreventa", () => {
     avisos: { sinCartera: 6, sinPreventista: 0, yaNoSonPreventistas: [{ id: 9, nombre: "Beto", clientes: 1 }] },
     deudaVencida: { total: 1, data: [{ id: 10, nombre: "Don Pepe", preventista: "Juan", vencido: 5000, diasAtraso: 1 }] },
     sinCompras: { total: 150, data: [{ id: 11, nombre: "Kiosco", preventista: null, ultimaCompra: null }] },
+    actividad: {
+      dia: null,
+      preventistas: [{
+        id: 2, nombre: "Juan", visitas: 7, resultados: { CON_PEDIDO: 3, SIN_PEDIDO: 3, CERRADO: 1, NO_ATENDIO: 0 },
+        motivos: { PRECIO: 1, TIENE_STOCK: 2 }, lejos: 1, pedidosTomados: 3, montoTomado: 87000, previstos: null, visitados: null,
+      }],
+      noVisitados: null,
+      sinPedido: { total: 1, data: [{ id: 12, nombre: "Despensa Norte", preventista: "Juan", ultimaVisita: "2026-12-22" }] },
+    },
+  };
+  const unDia = {
+    ...panel, periodo: "hoy",
+    actividad: {
+      ...panel.actividad, dia: "2026-12-28",
+      preventistas: [{ ...panel.actividad.preventistas[0], previstos: 12, visitados: 6 }],
+      noVisitados: { total: 1, data: [{ id: 13, nombre: "Almacén Oeste", preventista: "Juan" }] },
+    },
+  };
+  const visita = {
+    id: 1, fechaHora: "2026-12-28T13:05:00.000Z", cliente: { id: 10, nombre: "Don Pepe" }, preventista: "Juan",
+    resultado: "SIN_PEDIDO", motivo: "TIENE_STOCK", notas: "Vuelve el lunes", foto: "https://fotos.example/1", distanciaMetros: 1200,
+    lejos: true, fueraDeRuta: true, pedido: null,
   };
 
   it("muestra las tarjetas, los avisos y las dos listas", async () => {
@@ -293,6 +316,57 @@ describe("PanelPreventa", () => {
     dibujar(<PanelPreventa />);
     await userEvent.setup().click(await screen.findByRole("button", { name: "Este mes" }));
     await waitFor(() => expect(fetchMock.mock.calls.at(-1)?.[0]).toContain("periodo=mes"));
+  });
+
+  it("suma lo que pasó en la calle, con los motivos y quién acumula visitas sin pedido", async () => {
+    simularApi({ "/panel": panel });
+    dibujar(<PanelPreventa />);
+    const fila = within(await screen.findByRole("table")).getByRole("row", { name: /Juan/ });
+    expect(fila).toHaveTextContent("tiene stock 2, por el precio 1");
+    expect(fila).toHaveTextContent(/87\.000/);
+    expect(screen.getByRole("heading", { name: "En la calle, esta semana" })).toBeInTheDocument();
+    expect(screen.getByText("Despensa Norte")).toBeInTheDocument();
+    // Lo previsto y lo no visitado, solo mirando un día (PQ5)
+    expect(screen.queryByRole("columnheader", { name: "De su ruta" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /No visitados/ })).toBeNull();
+  });
+
+  it("un día muestra lo previsto, los no visitados y cada visita con su foto; se filtra por preventista", async () => {
+    const { fetchMock } = simularApi({
+      "/panel?periodo=hoy": unDia, "/panel": panel,
+      "/visitas": { data: [visita], pagination: { total: 1, page: 1, totalPages: 1 } },
+    });
+    dibujar(<PanelPreventa />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Ver las visitas de un día" }));
+    expect(await screen.findByText("6 de 12")).toBeInTheDocument();
+    expect(screen.getByText("Almacén Oeste")).toBeInTheDocument();
+    expect(await screen.findByText("10:05")).toBeInTheDocument();
+    expect(screen.getByText("A 1,2 km del cliente")).toHaveClass("text-amber-700");
+    expect(screen.getByText(/Fuera de ruta/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Ver la foto de Don Pepe" })).toHaveAttribute("href", "https://fotos.example/1");
+    await elegir(user, /Visitas de/, "Juan");
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([u]) => u.includes("/visitas") && u.includes("preventistaId=2"))).toBe(true),
+    );
+  });
+
+  it("se puede mirar un día anterior; uno fuera de los 30 días no se pide", async () => {
+    const { fetchMock } = simularApi({
+      "/panel": unDia,
+      "/visitas": { data: [], pagination: { total: 0, page: 1, totalPages: 0 } },
+    });
+    dibujar(<PanelPreventa />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Hoy" }));
+    const campo = await screen.findByLabelText("Día");
+    const ayer = sumarDias(fechaArgentina(new Date()), -1);
+    fireEvent.change(campo, { target: { value: ayer } });
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([u]) => u.includes(`periodo=hoy&fecha=${ayer}`))).toBe(true),
+    );
+    expect(await screen.findByText("No hay visitas registradas ese día.")).toBeInTheDocument();
+    fireEvent.change(campo, { target: { value: "2020-01-01" } });
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u.includes("2020-01-01"))).toBe(false));
   });
 
   it("sin preventistas explica cómo empezar", async () => {

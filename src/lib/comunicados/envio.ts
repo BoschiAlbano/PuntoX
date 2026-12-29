@@ -18,7 +18,7 @@ import { cupoDelDia, mensajeSinCupo } from "./limite";
 export const ENTIDAD_COMUNICADO = "COMUNICADO_PROVEEDOR";
 export const LOTE_ENVIO = 1000;
 
-const OPCIONES_TX = { timeout: 30_000, maxWait: 10_000 } as const;
+export const OPCIONES_TX = { timeout: 30_000, maxWait: 10_000 } as const;
 
 /** Tiempo para avisar dentro del pedido de envío; lo que falte lo completa la tarea diaria. */
 const MS_AVISOS_AL_ENVIAR = 20_000;

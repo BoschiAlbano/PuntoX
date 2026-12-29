@@ -10,6 +10,7 @@ Spec [SPEC-PROV-012](../../Specs/portal-proveedores/seguir-comunicados/spec.md) 
 - **El cliente empieza siguiendo.** Al aprobarse el vínculo o aceptarse la invitación se crea el seguimiento, sin pisar preferencias. Reactivar un vínculo no lo vuelve a crear.
 - **De una promoción:** el comunicado `PROMOCION` lo crea y lo maneja la promoción ([promociones.md](promociones.md)); llega solo a clientes que siguen al proveedor y cuenta para el cupo.
 - **De un cambio de precio:** al programarlo se puede avisar; el `CAMBIO_PRECIO` sale enseguida y cuenta para el cupo ([cambios-precio.md](cambios-precio.md)).
+- **De una visita:** con "Avisar a los clientes la víspera de la visita" prendido, la tarea diaria manda un `VISITA` a las tiendas de la ruta de mañana. Uno por tienda y día, no cuenta para el cupo y se puede silenciar ([preventa.md](preventa.md)).
 - **Silenciar:** todo el proveedor o por tipo (productos nuevos, promociones, cambios de precio, avisos). La reposición no se silencia, porque la pidió la tienda.
 - **Audiencias:** todos los seguidores, solo clientes, por localidad, por zona de reparto o por lista de precios. Zonas y listas alcanzan solo a clientes; un cliente sin lista propia cuenta en la lista por defecto. Nunca le llega a quien no sigue, silenció o está bloqueado, y sin aparecer en el directorio llega solo a los clientes.
 - **Estados:** borrador → programado → enviado → retirado. Se edita un borrador o un programado; se borra solo un borrador; uno enviado solo se retira, y eso también lo saca de la campanita.

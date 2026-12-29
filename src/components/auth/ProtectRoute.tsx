@@ -6,6 +6,7 @@ import { useUserStore } from "@/store/useUserStore";
 import { useConfiguracion } from "@/hooks/useConfiguracion";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import { modulosActivos, rutaPermitida, tipoComercioDe } from "@/lib/tenant/modulos";
+import { RUTA_CALLE, soloDeCalle } from "@/lib/calle/acceso";
 import { rutaSoloAdministrador } from "@/components/portal-proveedor/rutasSoloAdministrador";
 
 export default function ProtectRoute({
@@ -20,6 +21,7 @@ export default function ProtectRoute({
     isLoading,
     isInitialized,
     tenant,
+    permissions,
     isSuperAdmin,
     isAdministrador,
   } = useUserStore();
@@ -107,6 +109,16 @@ export default function ProtectRoute({
     console.log("ProtectRoute Auth Effect: ", { isInitialized, checkingMfa, pathname });
     if (!isInitialized || checkingMfa) return;
 
+    // Quien solo tiene calle entra directo a `/calle` (SPEC-CALLE-002 D1). Es el único lugar
+    // que lo decide: el ingreso y el inicio pasan siempre por `/dashboard`.
+    if (
+      pathname === "/dashboard" &&
+      soloDeCalle({ tenant, permissions, isAdministrador, isSuperAdmin })
+    ) {
+      router.replace(RUTA_CALLE);
+      return;
+    }
+
     // Public or implicitly allowed routes (basic fallback, but store handles this too)
     if (pathname === "/dashboard" || pathname === "/" || pathname?.startsWith("/perfil") || pathname === "/onboarding") {
       setAuthorized(true);
@@ -141,6 +153,8 @@ export default function ProtectRoute({
     checkingMfa,
     tipoComercio,
     activos,
+    tenant,
+    permissions,
     isSuperAdmin,
     isAdministrador,
   ]);

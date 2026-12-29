@@ -73,7 +73,8 @@ export default function CrudPageTabs({
   };
 
   return (
-    <div className="max-w-7xl mx-auto sm:py-8 px-0 sm:px-6 flex flex-col items-stretch h-full gap-4">
+    // Con `mx-auto` toma el ancho del contenido: el tope de 100% evita que una tabla ancha corra la pantalla
+    <div className="max-w-[min(100%,80rem)] mx-auto sm:py-8 px-0 sm:px-6 flex flex-col items-stretch h-full gap-4">
       {/* Encabezado dinámico según la tab seleccionada */}
       {(headerTitle || headerIcon) && (
         <header className="flex items-start gap-4 px-1 sm:px-0 pb-4 mb-1 border-b border-slate-200/80">

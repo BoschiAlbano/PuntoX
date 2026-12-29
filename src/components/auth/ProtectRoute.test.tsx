@@ -6,8 +6,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import ProtectRoute from "./ProtectRoute";
 
-const { push, estado } = vi.hoisted(() => ({
+const { push, replace, estado } = vi.hoisted(() => ({
   push: vi.fn(),
+  replace: vi.fn(),
   estado: {
     pathname: "/ventas",
     tipo: undefined as string | undefined,
@@ -15,11 +16,13 @@ const { push, estado } = vi.hoisted(() => ({
     superAdmin: false,
     // Ruta permitida por permisos (réplica mínima de `canAccessRoute`)
     permitida: true,
+    permisos: ["ventas:page"],
+    moduloActivo: true,
   },
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   usePathname: () => estado.pathname,
 }));
 vi.mock("@/hooks/useConfiguracion", () => {
@@ -36,7 +39,8 @@ vi.mock("@/store/useUserStore", () => ({
     canAccessRoute: () => estado.permitida,
     isLoading: false,
     isInitialized: true,
-    tenant: { Tipo: estado.tipo },
+    tenant: { Tipo: estado.tipo, PerfilProveedor: { ModuloPreventaActivo: estado.moduloActivo } },
+    permissions: estado.permisos,
     isSuperAdmin: estado.superAdmin,
     isAdministrador: estado.admin,
   }),
@@ -59,6 +63,64 @@ describe("ProtectRoute", () => {
     estado.admin = false;
     estado.superAdmin = false;
     estado.permitida = true;
+    estado.permisos = ["ventas:page"];
+    estado.moduloActivo = true;
+  });
+
+  describe("calle (SPEC-CALLE-002 D1)", () => {
+    beforeEach(() => {
+      estado.tipo = "PROVEEDOR";
+      estado.permisos = ["calle_preventa:page", "calle_preventa:get", "calle_preventa:set"];
+    });
+
+    it("con solo permisos de calle, el inicio lleva a /calle", () => {
+      estado.pathname = "/dashboard";
+      renderizar();
+      expect(replace).toHaveBeenCalledWith("/calle");
+      expect(screen.queryByText("contenido protegido")).toBeNull();
+    });
+
+    it("con otros permisos, o siendo administrador, el inicio es el de siempre", async () => {
+      estado.pathname = "/dashboard";
+      estado.permisos = [...estado.permisos, "ventas:page"];
+      const { unmount } = renderizar();
+      expect(await screen.findByText("contenido protegido")).toBeInTheDocument();
+      unmount();
+      estado.permisos = ["calle_preventa:page"];
+      estado.admin = true;
+      renderizar();
+      expect(await screen.findByText("contenido protegido")).toBeInTheDocument();
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("con el módulo apagado /calle abre y no redirige a ningún lado", async () => {
+      estado.pathname = "/calle";
+      estado.moduloActivo = false;
+      renderizar();
+      expect(await screen.findByText("contenido protegido")).toBeInTheDocument();
+      expect(push).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("sin el permiso, o en una tienda, /calle vuelve al inicio", () => {
+      estado.pathname = "/calle";
+      estado.permitida = false;
+      const { unmount } = renderizar();
+      expect(push).toHaveBeenCalledWith("/dashboard");
+      unmount();
+      push.mockClear();
+      estado.permitida = true;
+      estado.tipo = "TIENDA";
+      renderizar();
+      expect(push).toHaveBeenCalledWith("/dashboard");
+    });
+
+    it("el perfil sigue abierto: ahí se configura el doble factor obligatorio", async () => {
+      estado.pathname = "/perfil";
+      renderizar();
+      expect(await screen.findByText("contenido protegido")).toBeInTheDocument();
+      expect(replace).not.toHaveBeenCalled();
+    });
   });
 
   describe("tienda (R8: igual que antes)", () => {

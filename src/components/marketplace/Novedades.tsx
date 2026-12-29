@@ -18,8 +18,14 @@ import { useNovedades, type NovedadDto } from "./useNovedades";
 
 const POR_PAGINA = 12;
 const TODOS = "todos";
-/** `VISITA` todavía no se envía. */
-const TIPOS_FILTRO: TipoNovedad[] = ["NUEVO_PRODUCTO", "PROMOCION", "CAMBIO_PRECIO", "AVISO", "REPOSICION"];
+const TIPOS_FILTRO: TipoNovedad[] = [
+  "NUEVO_PRODUCTO",
+  "PROMOCION",
+  "CAMBIO_PRECIO",
+  "AVISO",
+  "REPOSICION",
+  "VISITA",
+];
 
 const estiloSelect = { trigger: "bg-white border border-slate-200 shadow-none h-10 min-h-10" };
 

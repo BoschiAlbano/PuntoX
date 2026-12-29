@@ -5,12 +5,14 @@ import { notificarAdministradores } from "@/lib/notificaciones/notificar";
 import { enviarProductosNuevos, enviarReposiciones } from "./automaticos";
 import { enviarComunicado, notificarPendientes } from "./envio";
 import { correrTareaDiaria, MS_TAREA } from "./tareaDiaria";
+import { enviarAvisosDeVisita } from "./visitas";
 
 vi.mock("@/DB/prisma", () => ({
   default: { comunicadoProveedor: { findMany: vi.fn(), updateMany: vi.fn() } },
 }));
 vi.mock("@/lib/notificaciones/notificar", () => ({ notificarAdministradores: vi.fn() }));
 vi.mock("./automaticos", () => ({ enviarProductosNuevos: vi.fn(), enviarReposiciones: vi.fn() }));
+vi.mock("./visitas", () => ({ enviarAvisosDeVisita: vi.fn() }));
 vi.mock("./envio", () => ({ enviarComunicado: vi.fn(), notificarPendientes: vi.fn() }));
 
 const AHORA = new Date("2026-12-26T11:00:00Z");
@@ -39,11 +41,12 @@ beforeEach(() => {
   vi.mocked(notificarPendientes).mockResolvedValue({ notificados: 1, pendientes: 0 });
   vi.mocked(enviarProductosNuevos).mockResolvedValue({ comunicados: 2, tiendas: 5, errores: 1 });
   vi.mocked(enviarReposiciones).mockResolvedValue({ comunicados: 3, tiendas: 3, errores: 0 });
+  vi.mocked(enviarAvisosDeVisita).mockResolvedValue({ comunicados: 4, tiendas: 9, errores: 0 });
 });
 afterEach(() => vi.useRealTimers());
 
 describe("correrTareaDiaria (PD7)", () => {
-  it("corre las cuatro partes en orden y devuelve los contadores", async () => {
+  it("corre las cinco partes en orden y devuelve los contadores", async () => {
     programados = [programado(1n)];
     incompletos = [{ Id: 9n }];
     expect(await correrTareaDiaria(AHORA)).toEqual({
@@ -51,11 +54,12 @@ describe("correrTareaDiaria (PD7)", () => {
       devueltosABorrador: 0,
       productosNuevos: 2,
       reposiciones: 3,
+      avisosDeVisita: 4,
       enviosCompletados: 1,
       errores: 1,
       cortada: false,
     });
-    const orden = [enviarComunicado, enviarProductosNuevos, enviarReposiciones, notificarPendientes].map(
+    const orden = [enviarComunicado, enviarProductosNuevos, enviarReposiciones, enviarAvisosDeVisita, notificarPendientes].map(
       (f) => vi.mocked(f).mock.invocationCallOrder[0]
     );
     expect(orden).toEqual([...orden].sort((a, b) => a - b));

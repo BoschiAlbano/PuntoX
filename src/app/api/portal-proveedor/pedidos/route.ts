@@ -1,7 +1,7 @@
 /**
  * Pedidos B2B que recibe el proveedor (SPEC-PROV-005, §5.2, D8, D10, D17, D19).
  *
- * - GET: la bandeja paginada (`?estado=&origen=&q=&clienteId=&porVencerHoy=&page=&limit=`) o,
+ * - GET: la bandeja paginada (`?estado=&origen=&q=&clienteId=&preventistaId=&porVencerHoy=&page=&limit=`) o,
  *   con `?Id=`, el detalle completo con la línea de tiempo, la venta y la reserva; con
  *   `?Id=&paraVenta=true`, lo que el POS precarga para facturar el pedido (SPEC-PROV-006).
  * - POST: pedido `INTERNO` para un cliente del proveedor; con `?validar=true` solo
@@ -47,6 +47,7 @@ import { entregaDelPedido, SELECT_ENTREGA_PEDIDO } from "@/lib/pedidos/entrega";
 import { datosParaVenta, huboCorrimientoAlFacturar, textoAvisoFactura } from "@/lib/pedidos/facturarPedido";
 import { formatearNumeroPedido, leerNumeroPedido } from "@/lib/pedidos/numero";
 import { volverAReservar } from "@/lib/pedidos/vencimiento";
+import { SELECT_NOMBRE_USUARIO, nombreDeUsuario } from "@/lib/preventa/preventistas";
 import { fechaDeDb } from "@/lib/reparto/contexto";
 import { rangoDiaArgentina } from "@/lib/utils/rangoFechas";
 import {
@@ -98,6 +99,7 @@ const selectFila = {
   ReservaVenceEn: true,
   ReservaVencida: true,
   PersonaClienteId: true,
+  PreventistaUsuarioId: true,
   EstadoDiferencia: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
   Tienda: { select: { Id: true, Nombre: true } },
@@ -114,9 +116,10 @@ type FilaLeida = Prisma.PedidoB2BGetPayload<{ select: typeof selectFila }>;
  * cliente no usa PuntoX. `reservaVenceEn` y `reservaVencida` solo valen en un pedido `PENDIENTE`
  * (D11). `entrega` (SPEC-PROV-007): la fecha estimada de entrega o de retiro y su zona; todo
  * `null` si el proveedor no tiene zonas (R6). `estadoDiferencia` (SPEC-PROV-009): `INFORMADA`,
- * `ACEPTADA`, `RECHAZADA` o `null` si la tienda no informó ninguna.
+ * `ACEPTADA`, `RECHAZADA` o `null` si la tienda no informó ninguna. `preventista` (SPEC-CALLE-002):
+ * el nombre de quien lo tomó en la calle; solo viene en esos pedidos.
  */
-function filaPedido(p: FilaLeida) {
+function filaPedido(p: FilaLeida, preventistas: ReadonlyMap<bigint, string>) {
   const reserva = reservaDelPedido(p);
   return {
     id: Number(p.Id),
@@ -135,7 +138,24 @@ function filaPedido(p: FilaLeida) {
     reservaVencida: reserva.vencida,
     entrega: entregaDelPedido(p),
     estadoDiferencia: p.EstadoDiferencia,
+    ...(p.PreventistaUsuarioId && {
+      preventista: preventistas.get(p.PreventistaUsuarioId) ?? "Preventista",
+    }),
   };
+}
+
+/** Nombres de quienes tomaron los pedidos de la página. */
+async function preventistasDeLaPagina(
+  proveedorTenantId: bigint,
+  filas: readonly FilaLeida[],
+): Promise<Map<bigint, string>> {
+  const ids = [...new Set(filas.flatMap((p) => p.PreventistaUsuarioId ?? []))];
+  if (ids.length === 0) return new Map();
+  const usuarios = await prisma.usuario.findMany({
+    where: { TenantId: proveedorTenantId, Id: { in: ids } },
+    select: SELECT_NOMBRE_USUARIO,
+  });
+  return new Map(usuarios.map((u) => [u.Id, nombreDeUsuario(u)]));
 }
 
 /** Lo que se lee del pedido para el detalle (con renglones y línea de tiempo). */
@@ -529,6 +549,9 @@ export async function GET(req: NextRequest) {
       ...(query.estado && query.estado.length > 0 ? { Estado: { in: query.estado } } : {}),
       ...(query.origen ? { Origen: query.origen } : {}),
       ...(query.clienteId !== undefined ? { PersonaClienteId: BigInt(query.clienteId) } : {}),
+      ...(query.preventistaId !== undefined
+        ? { PreventistaUsuarioId: BigInt(query.preventistaId) }
+        : {}),
       // SPEC-PROV-007: la bandeja por zona de reparto (siempre del proveedor de la sesión)
       ...(query.zonaId !== undefined ? { ZonaRepartoId: BigInt(query.zonaId) } : {}),
       // SPEC-PROV-009 D11: la bandeja "Con diferencias"
@@ -558,7 +581,14 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-    return NextResponse.json(createPaginationResponse(pedidos.map(filaPedido), total, params));
+    const preventistas = await preventistasDeLaPagina(ProveedorTenantId, pedidos);
+    return NextResponse.json(
+      createPaginationResponse(
+        pedidos.map((p) => filaPedido(p, preventistas)),
+        total,
+        params,
+      ),
+    );
   } catch (error) {
     return handleError(error);
   }

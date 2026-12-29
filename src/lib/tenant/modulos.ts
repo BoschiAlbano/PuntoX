@@ -33,6 +33,9 @@ export const PREFIJOS_EXCLUSIVOS: readonly {
 }[] = [
   { prefijo: "/portal-proveedor", tipo: "PROVEEDOR" },
   { prefijo: "/compras/marketplace", tipo: "TIENDA" },
+  // Pide además el módulo de preventa, pero con el módulo apagado no se redirige: la pantalla
+  // lo explica. Mandar al inicio a quien solo tiene calle sería una vuelta infinita.
+  { prefijo: "/calle", tipo: "PROVEEDOR" },
 ];
 
 /** Pantallas de un módulo opcional: existen solo si el comercio lo prendió (SPEC-CALLE-001 R1). */

@@ -84,6 +84,8 @@ export const perfilProveedorSchema = z
     moduloPreventaActivo: z
       .boolean({ message: "Indicá si usás el módulo de preventa" })
       .optional(),
+    /** Avisa a las tiendas el día antes de la visita (SPEC-CALLE-002 D11). */
+    avisarVisita: z.boolean({ message: "Indicá si avisás las visitas" }).optional(),
   })
   .strict()
   .refine((datos) => Object.values(datos).some((valor) => valor !== undefined), {

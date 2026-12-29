@@ -33,7 +33,7 @@ export function LineaDeTiempo({ eventos }: { eventos: EventoPedido[] }) {
             className="absolute -left-[27px] top-1.5 h-3 w-3 rounded-full border-2 border-white bg-[#0066FF]"
           />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="text-sm font-semibold text-slate-800">{textoAccion(e.accion)}</span>
+            <span className="text-sm font-semibold text-slate-800">{textoAccion(e.accion, e.lado)}</span>
             {e.visibleTienda && (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-400"

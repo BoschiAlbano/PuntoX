@@ -303,6 +303,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
     // lock de su transacción, y no toman ningún otro advisory.
     // SPEC-CALLE-001: guardar una zona de venta toma `zona-venta:<tenant>`, y guardar el orden de una
     // ruta, `ruta-preventa:<tenant>:<preventista>`; cada transacción toma solo el suyo.
+    // SPEC-CALLE-002: un envío del preventista toma `calle:<tenant>:<usuario>:<clave>` como primer lock y,
+    // al final, `visita:…`; registrar una visita toma solo `visita:…`. Siempre en ese orden.
     expect(llamadores).toEqual([
       "app/api/admin/tenants/[id]/usuarios/route.ts",
       "app/api/empleados/route.ts",
@@ -312,6 +314,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
       "lib/auth/intentosFallidos.ts",
       "lib/caja/configuracionModalidad.ts",
       "lib/caja/sesionCaja.ts",
+      "lib/calle/operacion.ts",
+      "lib/calle/visita.ts",
       "lib/catalogos/descripcionRepetida.ts",
       "lib/comunicados/envio.ts",
       "lib/marketplace/categoriasLocks.ts",

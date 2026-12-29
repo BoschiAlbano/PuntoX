@@ -157,6 +157,8 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 - [x] ~~**`api/precios/actualizar-masivo`:** actualizar los costos en orden para evitar deadlocks (auditoría de SPEC-PROV-011).~~ Hecho en SPEC-PREC-001 (28/12/2026).
 - [ ] **Actualizar precios, tope del monto fijo:** el control de 500 pensado para el porcentaje también limita el monto fijo a $500. Definir un tope propio (SPEC-PREC-001).
 - [ ] **Cambios de precio, volumen:** medir 30.000 renglones contra los 45 s de la tarea diaria (SPEC-PREC-001; medido hasta 3.000).
+- [ ] **Devolución desde la calle:** sumarla a `/calle` cuando la spec 13 esté en master (SPEC-CALLE-002 D10).
+- [ ] **`/calle` en un teléfono real:** probar ubicación, cámara y lector con https (SPEC-CALLE-002).
 - [ ] **Preventa, volumen:** medir la cartera, la ruta y el panel con 2.000 clientes (SPEC-CALLE-001).
 - [ ] **Eliminar un comercio desde el panel (`DELETE /api/admin/tenants`):** la transacción supera los 5 s por defecto (500, comprobado desde una PC el 28/12/2026). Además, según el código, borra los artículos antes que sus precios de lista y no borra listas ni sucursales.
 - [ ] **Cambios de precio por hora:** postergado hasta pasar a Vercel Pro ([módulo](modules/cambios-precio.md)).

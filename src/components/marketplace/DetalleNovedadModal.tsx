@@ -198,6 +198,17 @@ function Contenido({ novedad, cargandoPagina, onPagina }: PropsContenido) {
         </ul>
       )}
       {!tabla && <ArticulosOcultos novedad={novedad} />}
+      {novedad.tipo === "VISITA" && (
+        <Button
+          as={Link}
+          href={`${URL_CATALOGO}?proveedor=${novedad.proveedor.id}`}
+          color="primary"
+          className="min-h-10"
+          onPress={contarClic}
+        >
+          Armar mi pedido
+        </Button>
+      )}
       {novedad.verTodos && (
         <Button
           as={Link}

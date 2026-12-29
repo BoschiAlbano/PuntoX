@@ -1,8 +1,7 @@
 "use client";
 
 import { useUserStore } from "@/store/useUserStore";
-import { useSupabaseAuthContext } from "@/components/auth/sessionProvider";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCerrarSesion } from "@/components/auth/useCerrarSesion";
 import { useRouter, usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
 import Image from "next/image";
@@ -13,22 +12,16 @@ import {
   DropdownItem,
 } from "@heroui/react";
 import { ChevronDown, LogOut, Settings, User, Shield, Store } from "lucide-react";
-import {
-  clearAllClientState,
-  getStoredSesionId,
-} from "@/lib/auth/clearClientState";
 import { TIPO_PERFIL } from "@/lib/constants/comprobantes";
 
 const ACCENT = "#0066ff";
 
 export function UserDropdown() {
   const { user, roles } = useUserStore();
-  const { supabase } = useSupabaseAuthContext();
-  const queryClient = useQueryClient();
+  const { cerrarSesion, cerrando: isLoggingOut } = useCerrarSesion();
   const router = useRouter();
   const pathname = usePathname();
 
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [fotoError, setFotoError] = useState(false);
 
   // User details
@@ -52,42 +45,6 @@ export function UserDropdown() {
       ? partesNombre[0][0] + partesNombre[1][0]
       : (partesNombre[0] ?? "U").slice(0, 2)
     ).toUpperCase();
-
-  const handleLogout = async () => {
-    try {
-      setIsLoggingOut(true);
-      queryClient.cancelQueries();
-      queryClient.clear();
-      useUserStore.getState().reset();
-
-      // 1. Recuperar sesionId ANTES de limpiar el localStorage
-      const sesionId = getStoredSesionId();
-
-      // 2. Cerrar sesión en nuestra DB ANTES de revocar el token en Supabase
-      //    (después del signOut el token ya no es válido)
-      const url = sesionId
-        ? `/api/auth/registrar-sesion?sesionId=${sesionId}`
-        : "/api/auth/registrar-sesion";
-
-      await fetch(url, {
-        method: "DELETE",
-        credentials: "include",
-      }).catch(() => {}); // No crítico
-
-      // 3. Limpiar TODO el estado del cliente (localStorage, sessionStorage, cookies)
-      clearAllClientState();
-
-      // 4. Cerrar sesión en Supabase SOLO en este dispositivo. Sin scope,
-      // signOut() es "global" y cierra la sesión en todos los dispositivos.
-      await supabase.auth.signOut({ scope: "local" });
-
-      router.push("/signin");
-    } catch (error) {
-      console.error("Error during sign out:", error);
-    } finally {
-      setIsLoggingOut(false);
-    }
-  };
 
   return (
     <Dropdown placement="bottom-end" offset={18}>
@@ -217,7 +174,7 @@ export function UserDropdown() {
               className={isLoggingOut ? "text-danger/50" : "text-danger"}
             />
           }
-          onPress={handleLogout}
+          onPress={cerrarSesion}
           textValue="Cerrar sesión"
         >
           {isLoggingOut ? "Cerrando sesión..." : "Cerrar sesión"}

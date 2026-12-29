@@ -42,6 +42,8 @@ export interface PerfilProveedorDto {
   preciosPublicos: "OCULTOS" | "LISTA_POR_DEFECTO";
   /** Usa el módulo de preventa (SPEC-CALLE-001 D1); apagado por defecto. */
   moduloPreventaActivo: boolean;
+  /** Avisa a las tiendas el día antes de la visita (SPEC-CALLE-002 D11). */
+  avisarVisita: boolean;
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -88,6 +90,7 @@ const SELECT_PERFIL = {
   PermiteRetiro: true,
   DiasVigenciaReserva: true,
   ModuloPreventaActivo: true,
+  AvisarVisita: true,
   DepositoPedidos: { select: { Nombre: true } },
 } as const;
 
@@ -103,6 +106,7 @@ type FilaPerfil = {
   PermiteRetiro: boolean;
   DiasVigenciaReserva: number;
   ModuloPreventaActivo: boolean;
+  AvisarVisita: boolean;
   DepositoPedidos: { Nombre: string };
   EstadoVerificacion: EstadoVerif;
   ObservacionVerificacion: string | null;
@@ -124,6 +128,7 @@ const PEDIDOS_POR_DEFECTO = {
   mostrarEnDirectorio: false,
   preciosPublicos: "OCULTOS",
   moduloPreventaActivo: false,
+  avisarVisita: false,
 } as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
@@ -153,6 +158,7 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     mostrarEnDirectorio: fila.MostrarEnDirectorio,
     preciosPublicos: fila.PreciosPublicos,
     moduloPreventaActivo: fila.ModuloPreventaActivo === true,
+    avisarVisita: fila.AvisarVisita === true,
   };
 }
 
@@ -320,6 +326,7 @@ function datosDePedidos(datos: PerfilProveedorInput) {
     ...(datos.moduloPreventaActivo !== undefined
       ? { ModuloPreventaActivo: datos.moduloPreventaActivo }
       : {}),
+    ...(datos.avisarVisita !== undefined ? { AvisarVisita: datos.avisarVisita } : {}),
   };
 }
 

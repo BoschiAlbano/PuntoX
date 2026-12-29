@@ -21,6 +21,8 @@ vi.mock("@/DB/prisma", () => ({
     carteraCliente: { findMany: vi.fn() },
     persona: { count: vi.fn() },
     pedidoB2B: { groupBy: vi.fn() },
+    visita: { groupBy: vi.fn(), findMany: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -49,7 +51,11 @@ beforeEach(() => {
     cliente(10, juan), cliente(11, juan, [2]), cliente(12, juan), cliente(13, null), cliente(14, usuario(9, "Beto")),
   ] as never);
   vi.mocked(prisma.persona.count).mockResolvedValue(8);
-  vi.mocked(prisma.pedidoB2B.groupBy).mockResolvedValue([{ PersonaClienteId: 10n, _count: { _all: 2 } }] as never);
+  vi.mocked(prisma.pedidoB2B.groupBy).mockImplementation((async ({ by }: { by: string[] }) =>
+    by[0] === "PersonaClienteId" ? [{ PersonaClienteId: 10n, _count: { _all: 2 } }] : []) as never);
+  vi.mocked(prisma.visita.groupBy).mockResolvedValue([] as never);
+  vi.mocked(prisma.visita.findMany).mockResolvedValue([]);
+  vi.mocked(prisma.$queryRaw).mockResolvedValue([]);
   vi.mocked(ventasPorCliente).mockImplementation(async ({ desde }) =>
     desde
       ? [venta(10, 1000.1, "2026-12-28T12:00:00Z"), venta(11, 200.2, "2026-12-28T12:00:00Z"), venta(99, 5000, null)]
@@ -105,6 +111,76 @@ describe("GET panel", () => {
     expect((await GET(new NextRequest(`${URL_}?periodo=siglo`))).status).toBe(400);
     vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue(null);
     expect((await GET(new NextRequest(URL_))).status).toBe(403);
+  });
+});
+
+describe("actividad en la calle (SPEC-CALLE-002 D13, PQ5)", () => {
+  type Args = { by: string[]; where: Record<string, unknown> };
+  beforeEach(() => {
+    const g = (id: bigint, Resultado: string, MotivoSinPedido: string | null, n: number) => ({
+      PreventistaUsuarioId: id, Resultado, MotivoSinPedido, _count: { _all: n },
+    });
+    vi.mocked(prisma.visita.groupBy).mockImplementation((async ({ by }: Args) =>
+      by.length === 1
+        ? [{ PreventistaUsuarioId: 2n, _count: { _all: 1 } }]
+        : [g(2n, "CON_PEDIDO", null, 2), g(2n, "SIN_PEDIDO", "PRECIO", 1), g(9n, "CERRADO", null, 1)]) as never);
+    vi.mocked(prisma.pedidoB2B.groupBy).mockImplementation((async ({ by }: Args) =>
+      by[0] === "PreventistaUsuarioId"
+        ? [{ PreventistaUsuarioId: 2n, _count: { _all: 2 }, _sum: { Total: "1500.50" } }]
+        : []) as never);
+    vi.mocked(prisma.visita.findMany).mockResolvedValue([{ PersonaClienteId: 10n }] as never);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([
+      { PersonaClienteId: 11n, Ultima: new Date("2026-12-22T00:00:00Z") },
+      { PersonaClienteId: 99n, Ultima: new Date("2026-12-22T00:00:00Z") },
+    ]);
+    vi.mocked(prisma.usuario.findMany).mockImplementation((async ({ where }: { where: { Id?: object } }) =>
+      where.Id ? [usuario(9, "Beto")] : [juan, usuario(3, "Ana")]) as never);
+  });
+  const deJuan = (a: { preventistas: { id: number }[] }) => a.preventistas.find((p) => p.id === 2);
+
+  it("hoy: visitados sobre previstos, resultados, motivos, pedidos y visitas lejos", async () => {
+    const { actividad } = await ver("periodo=hoy");
+    expect(actividad.dia).toBe("2026-12-28");
+    expect(deJuan(actividad)).toEqual({
+      id: 2, nombre: "Juan", visitas: 3, resultados: { CON_PEDIDO: 2, SIN_PEDIDO: 1, CERRADO: 0, NO_ATENDIO: 0 },
+      motivos: { PRECIO: 1 }, lejos: 1, pedidosTomados: 2, montoTomado: 1500.5, previstos: 2, visitados: 1,
+    });
+    // 12 tocaba y no se visitó; 14 es de Beto, que ya no es preventista
+    expect(actividad.noVisitados.data.map((c: { id: number }) => c.id)).toEqual([12, 14]);
+  });
+
+  it("muestra a quien trabajó aunque ya no sea preventista", async () => {
+    expect((await ver("periodo=hoy")).actividad.preventistas.at(-1)).toMatchObject({ id: 9, nombre: "Beto", visitas: 1 });
+  });
+
+  it("los pedidos cancelados, rechazados y anulados no suman", async () => {
+    await ver("periodo=hoy");
+    const tomados = vi.mocked(prisma.pedidoB2B.groupBy).mock.calls.map((c) => c[0] as unknown as Args)
+      .find((a) => a.by[0] === "PreventistaUsuarioId")!;
+    expect(tomados.where).toMatchObject({ ProveedorTenantId: 7n, Estado: { notIn: ["CANCELADO", "RECHAZADO", "ANULADO"] } });
+  });
+
+  it("clientes sin pedido en 3 visitas: solo los de la cartera, y filtra por preventista", async () => {
+    const { actividad } = await ver("preventistaId=2");
+    expect(actividad.sinPedido).toEqual({ total: 1, data: [{ id: 11, nombre: "Cliente 11", preventista: "Juan", ultimaVisita: "2026-12-22" }] });
+    expect((await ver("preventistaId=3")).actividad.sinPedido.total).toBe(0);
+  });
+
+  it("en la semana no hay previstos ni no visitados", async () => {
+    const { actividad } = await ver("periodo=semana");
+    expect(actividad).toMatchObject({ dia: null, noVisitados: null });
+    expect(deJuan(actividad)).toMatchObject({ visitas: 3, previstos: null, visitados: null });
+  });
+
+  it("un día pasado usa sus fechas y los previstos de ese día", async () => {
+    const { actividad } = await ver("fecha=2026-12-22"); // martes
+    expect(deJuan(actividad)).toMatchObject({ previstos: 1, visitados: 0 });
+    const { where } = vi.mocked(prisma.visita.groupBy).mock.calls[0][0] as unknown as Args;
+    expect(where.Fecha).toEqual({ gte: new Date("2026-12-22T00:00:00Z"), lte: new Date("2026-12-22T00:00:00Z") });
+  });
+
+  it.each(["2026-12-29", "2026-11-27"])("400 con %s: futuro o más de 30 días atrás", async (fecha) => {
+    expect((await GET(new NextRequest(`${URL_}?fecha=${fecha}`))).status).toBe(400);
   });
 });
 

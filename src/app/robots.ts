@@ -14,6 +14,7 @@ const RUTAS_PRIVADAS = [
   "/dashboard",
   "/ventas",
   "/caja",
+  "/calle",
   "/clientes",
   "/compras",
   "/comprobantes",

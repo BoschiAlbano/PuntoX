@@ -56,6 +56,8 @@ model PerfilProveedor {
   PreciosPublicos            PreciosPublicos    @default(OCULTOS)
   /// Módulo opcional de preventa (SPEC-CALLE-001 D1)
   ModuloPreventaActivo       Boolean            @default(false)
+  /// Avisar a los clientes la víspera de la visita (SPEC-CALLE-002 D11)
+  AvisarVisita               Boolean            @default(false)
   Tenant                     Tenant             @relation(fields: [TenantId], references: [Id])
   DepositoPedidos            Sucursal           @relation(fields: [DepositoPedidosId], references: [Id])
 
@@ -552,6 +554,8 @@ model Tenant {
   /// Preventa (SPEC-CALLE-001)
   ZonasVenta                ZonaVenta[]
   CarterasClientes          CarteraCliente[]
+  Visitas                   Visita[]
+  OperacionesCalle          OperacionCalle[]
 
   @@index([PlanId])
 }
@@ -1735,6 +1739,7 @@ model Persona_Cliente {
   PedidosB2B                  PedidoB2B[]
   /// Preventista, zona y días de visita (SPEC-CALLE-001)
   Cartera                     CarteraCliente?
+  Visitas                     Visita[]
 
   @@index([CondicionIvaId])
   @@index([Id])
@@ -1930,6 +1935,8 @@ model Usuario {
   /// Como preventista (SPEC-CALLE-001)
   ZonasVenta                           ZonaVenta[]
   Cartera                              CarteraCliente[]
+  Visitas                              Visita[]
+  OperacionesCalle                     OperacionCalle[]
 
   @@index([TenantId])
   @@index([EmpleadoId])
@@ -2699,6 +2706,8 @@ model PedidoB2B {
   UsuarioAceptacionId     BigInt?
   /// De la tienda o del proveedor, según el origen
   UsuarioCreadorId        BigInt
+  /// Quién lo tomó, con origen PREVENTISTA (SPEC-CALLE-002 D7)
+  PreventistaUsuarioId    BigInt?
   FechaCreacion           DateTime                   @default(now())
   FechaActualizacion      DateTime                   @updatedAt
   /// SPEC-PROV-006: vencimiento de la reserva (null = no vence)
@@ -2760,6 +2769,7 @@ model PedidoB2B {
   @@index([TiendaTenantId, Estado])
   @@index([PersonaClienteId])
   @@index([ProveedorTenantId, ZonaRepartoId, FechaEntregaEstimada])
+  @@index([ProveedorTenantId, PreventistaUsuarioId, FechaCreacion])
   @@index([Estado, ReservaVencida, ReservaVenceEn])
   @@index([RepartoId])
   @@index([TiendaTenantId, RecepcionConfirmada])
@@ -3161,4 +3171,71 @@ model CarteraCliente {
   @@index([TenantId, ZonaVentaId])
   @@index([PreventistaUsuarioId])
   @@index([ZonaVentaId])
+}
+
+enum ResultadoVisita {
+  CON_PEDIDO
+  SIN_PEDIDO
+  CERRADO
+  NO_ATENDIO
+}
+
+enum MotivoSinPedido {
+  TIENE_STOCK
+  SIN_DINERO
+  COMPRA_A_OTRO
+  PRECIO
+  OTRO
+}
+
+/// Lo que pasó cuando el preventista fue a ver al cliente (SPEC-CALLE-002 D5). Una por día.
+model Visita {
+  Id                   BigInt           @id @default(autoincrement())
+  TenantId             BigInt
+  PersonaClienteId     BigInt
+  PreventistaUsuarioId BigInt
+  /// Día en hora Argentina
+  Fecha                DateTime         @db.Date
+  FechaHora            DateTime         @default(now())
+  /// Del teléfono, si dio permiso
+  Latitud              Decimal?         @db.Decimal(9, 6)
+  Longitud             Decimal?         @db.Decimal(9, 6)
+  /// Hasta la ubicación del cliente; la calcula el servidor
+  DistanciaMetros      Int?
+  /// CON_PEDIDO lo pone solo el envío de un pedido
+  Resultado            ResultadoVisita
+  MotivoSinPedido      MotivoSinPedido?
+  Notas                String?          @db.VarChar(500)
+  /// En el espacio privado `visitas`
+  FotoPath             String?          @db.VarChar(300)
+  FueraDeRuta          Boolean          @default(false)
+  /// El último pedido enviado en la visita
+  PedidoId             BigInt?
+  Tenant               Tenant           @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  PersonaCliente       Persona_Cliente  @relation(fields: [PersonaClienteId], references: [Id], onDelete: Cascade)
+  Preventista          Usuario          @relation(fields: [PreventistaUsuarioId], references: [Id], onDelete: Restrict)
+
+  @@unique([TenantId, PersonaClienteId, PreventistaUsuarioId, Fecha])
+  @@index([TenantId, PreventistaUsuarioId, Fecha])
+  @@index([PersonaClienteId, Fecha])
+  @@index([PreventistaUsuarioId])
+}
+
+/// Cada envío desde el teléfono, para no registrarlo dos veces (SPEC-CALLE-002; la reutiliza SPEC-CALLE-003 D17).
+model OperacionCalle {
+  Id             BigInt   @id @default(autoincrement())
+  TenantId       BigInt
+  UsuarioId      BigInt
+  /// Generada en el teléfono
+  Clave          String   @db.VarChar(40)
+  /// PEDIDO (SPEC-CALLE-003 suma PARADA, COBRO y GASTO)
+  Tipo           String   @db.VarChar(30)
+  FechaRecepcion DateTime @default(now())
+  /// Ids creados y huella de lo enviado
+  Resultado      Json
+  Tenant         Tenant   @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  Usuario        Usuario  @relation(fields: [UsuarioId], references: [Id], onDelete: Cascade)
+
+  @@unique([TenantId, UsuarioId, Clave])
+  @@index([UsuarioId])
 }

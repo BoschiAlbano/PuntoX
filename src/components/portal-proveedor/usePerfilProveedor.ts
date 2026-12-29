@@ -28,6 +28,8 @@ export interface CambiosPerfilProveedor {
   preciosPublicos?: "OCULTOS" | "LISTA_POR_DEFECTO";
   // Módulo de preventa (SPEC-CALLE-001)
   moduloPreventaActivo?: boolean;
+  // Aviso de visita (SPEC-CALLE-002)
+  avisarVisita?: boolean;
 }
 
 export const PERFIL_PROVEEDOR_QUERY_KEY = ["portal-proveedor", "perfil"] as const;

@@ -10,6 +10,7 @@ import type {
   OpcionUbicacion,
   PanelPreventa,
   RutaDelDia,
+  VisitaDelDia,
   ZonaVenta,
 } from "./tipos";
 
@@ -96,14 +97,31 @@ export const useRuta = (preventistaId: number | null, fecha: string) =>
       ),
   });
 
-export const usePanel = (periodo: string, preventistaId: number | null) =>
+/** `fecha`: qué día mirar cuando el período es un solo día (SPEC-CALLE-002 PQ5). */
+export const usePanel = (periodo: string, preventistaId: number | null, fecha?: string) =>
   useQuery({
-    queryKey: ["preventa-panel", periodo, preventistaId],
+    queryKey: ["preventa-panel", periodo, preventistaId, fecha],
     placeholderData: (anterior: PanelPreventa | undefined) => anterior,
     queryFn: () =>
       pedir<PanelPreventa>(
-        `${BASE}/panel?periodo=${periodo}${preventistaId ? `&preventistaId=${preventistaId}` : ""}`,
+        `${BASE}/panel?periodo=${periodo}${preventistaId ? `&preventistaId=${preventistaId}` : ""}${fecha ? `&fecha=${fecha}` : ""}`,
         "No se pudo cargar el panel",
+      ),
+  });
+
+export const VISITAS_POR_PAGINA = 20;
+
+export const useVisitasDelDia = (fecha: string, preventistaId: number | null, page: number) =>
+  useQuery({
+    queryKey: ["preventa-visitas", fecha, preventistaId, page],
+    // Los links de las fotos vencen a los 10 minutos
+    refetchInterval: 8 * 60_000,
+    staleTime: 60_000,
+    refetchOnMount: true,
+    queryFn: () =>
+      pedir<{ data: VisitaDelDia[]; pagination: { total: number; totalPages: number } }>(
+        `${BASE}/visitas?fecha=${fecha}&page=${page}&limit=${VISITAS_POR_PAGINA}${preventistaId ? `&preventistaId=${preventistaId}` : ""}`,
+        "No se pudieron cargar las visitas",
       ),
   });
 

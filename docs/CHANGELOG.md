@@ -6,6 +6,19 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 28/12/2026 — El preventista en la calle, parte 1 (SPEC-CALLE-002)
+
+Spec [SPEC-CALLE-002](../Specs/portal-proveedores/calle-preventista/spec.md); [módulo](modules/preventa.md).
+- **`/calle`, para el teléfono:** la ruta de hoy, la ficha de cada cliente, la visita y el pedido. Quien tiene solo permisos de calle entra directo ahí y ve solo su cartera.
+- **Visitas:** resultado, motivo, notas, foto y ubicación. Si está a más de 300 m avisa y deja seguir.
+- **Pedidos:** con las reglas de siempre; se puede repetir el último o agregar a uno sin facturar. Reintentar después de un corte no lo duplica, y el borrador queda en el teléfono.
+- **Panel:** visitas de cada día, no visitados y clientes con tres visitas seguidas sin pedido. La bandeja de pedidos filtra por preventista.
+- **Aviso de visita:** la tienda recibe una novedad la víspera. Se prende en Perfil comercial y se puede silenciar.
+- **Corrección:** en celular, una tabla ancha corría toda la pantalla y cerraba el menú "Más opciones", en las pantallas con pestañas.
+- **Todavía no:** la devolución desde la calle (espera la spec 13) y la parte 2 (carga, entrega y cobro).
+- **Base de prueba:** migración `20261228230000_calle_preventista` aplicada el 28/12/2026.
+- **Pruebas:** unitarios, 12859 pasaron, 247 salteados y 0 fallaron (695 archivos, en dos mitades); concurrencia en PostgreSQL, 7/7 en la calle y 44/44 en pedidos; E2E, 319 en verde y 1 salteado (5.10), en tandas (ver [TESTING](TESTING.md)). Sin probar en un teléfono real.
+
 ## 28/12/2026 — Preventa: zonas, cartera y ruta (SPEC-CALLE-001)
 
 Spec [SPEC-CALLE-001](../Specs/portal-proveedores/preventa-cartera/spec.md); [módulo](modules/preventa.md).
