@@ -26,6 +26,7 @@ import {
   type ProximoCambio,
 } from "@/lib/marketplace/cambiosDePrecio";
 import { redondear2 } from "@/lib/marketplace/importes";
+import { loQueLleva } from "@/lib/calle/loQueLleva";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 import { preciosDeLista, resolverListaCliente, type ListaTienda } from "@/lib/marketplace/precioTienda";
 import { calcularTramos, type TramoPrecio } from "@/lib/marketplace/promociones";
@@ -74,6 +75,8 @@ export type DbCarrito = Pick<
   | "zonaRepartoLocalidad"
   // SPEC-PREC-001: próximo cambio de precio en la lista del cliente
   | "cambioPrecioDetalle"
+  // SPEC-CALLE-002 PQ1: lo que el preventista lleva en su carga
+  | "cargaPreventistaRenglon"
 >;
 
 /** Código del error de D5 (`400`, con el mínimo y lo que falta en `details`). */
@@ -141,20 +144,22 @@ export interface EntradaRenglon {
   permitePedirSinStock: boolean;
   /** `Stock - CantidadReservada` del depósito; `null` si el artículo no descuenta stock (`STOCK-11`). */
   disponible: number | null;
+  /** Lo que el preventista lleva en su carga: lo que no hay en el depósito puede salir de ahí (SPEC-CALLE-002 PQ1). */
+  enCarga?: number;
 }
 
 export interface EvaluacionRenglon {
   error: ErrorRenglon | null;
   /** Lo que se puede reservar hoy (D4); 0 si el artículo no descuenta stock. */
   reservable: number;
-  /** Lo que quedaría sin reserva, "a reponer" (solo si la publicación permite pedir sin stock). */
+  /** Lo que quedaría sin reserva, "a reponer" (si se puede pedir sin stock o lo lleva el preventista). */
   aReponer: number;
 }
 
 /**
  * D4: controla un renglón. Orden de los errores: cantidad válida, mínimo, múltiplo y
  * stock. Con un artículo que descuenta stock y no alcanza, es error salvo que la
- * publicación permita pedir sin stock: ahí se reserva lo que hay y el resto queda "a reponer".
+ * publicación permita pedir sin stock o el preventista lo lleve encima: ahí se reserva lo que hay y el resto queda "a reponer".
  */
 export function evaluarRenglon(entrada: EntradaRenglon): EvaluacionRenglon {
   const { cantidad, unidad } = entrada;
@@ -184,14 +189,15 @@ export function evaluarRenglon(entrada: EntradaRenglon): EvaluacionRenglon {
 
   const hay = Math.max(entrada.disponible, 0);
   if (cantidad <= hay) return { error: null, reservable: cantidad, aReponer: 0 };
-  if (entrada.permitePedirSinStock) {
+  const enCarga = entrada.enCarga ?? 0;
+  if (entrada.permitePedirSinStock || cantidad <= redondearCantidad(hay + enCarga)) {
     return { error: null, reservable: hay, aReponer: redondearCantidad(cantidad - hay) };
   }
   return sinReserva({
     codigo: "SIN_STOCK",
     texto: textoStockInsuficiente({
       mostrarStock: entrada.mostrarStock,
-      disponible: entrada.disponible,
+      disponible: redondearCantidad(hay + enCarga),
       descripcion: entrada.descripcion,
       nombreUnidad: unidad.nombre,
     }),
@@ -479,6 +485,8 @@ export interface RenglonArmado {
   ahorro: number;
   /** `Stock - CantidadReservada`; `null` si no descuenta stock. */
   disponible: number | null;
+  /** Lo que el preventista lleva en su carga (SPEC-CALLE-002 PQ1); 0 en los demás modos. */
+  enCarga: number;
   error: ErrorRenglon | null;
   reservable: number;
   aReponer: number;
@@ -570,6 +578,8 @@ export async function armarRenglones(
     contexto: ContextoPedido;
     renglones: readonly RenglonEntrada[];
     modo: ModoPedido;
+    /** Con modo `PREVENTISTA`: quién vende, para contar lo que lleva en su carga (SPEC-CALLE-002 PQ1). */
+    preventistaUsuarioId?: number | bigint;
     ahora?: Date;
     /** Al agregar a un pedido: el mínimo y el tope por pedido cuentan lo que ya tenía. */
     yaEnPedido?: ReadonlyMap<number, YaEnPedido>;
@@ -582,7 +592,7 @@ export async function armarRenglones(
   const tenantId = BigInt(contexto.proveedorTenantId);
   const ids = renglones.map((r) => BigInt(r.articuloId));
 
-  const [articulos, precios, disponibles, promociones] = await Promise.all([
+  const [articulos, precios, disponibles, promociones, enCargas] = await Promise.all([
     db.articulo.findMany({
       where: { Id: { in: ids }, TenantId: tenantId, EstaEliminado: false, TipoVenta: "UNIDAD", EsCombo: false },
       select: {
@@ -628,6 +638,9 @@ export async function armarRenglones(
       articuloIds: ids,
       ahora: params.ahora,
     }),
+    modo === "PREVENTISTA" && params.preventistaUsuarioId !== undefined
+      ? loQueLleva(db, { tenantId, usuarioId: params.preventistaUsuarioId, articuloIds: ids })
+      : new Map<number, number>(),
   ]);
   const porId = new Map(articulos.map((a) => [Number(a.Id), a]));
   const tramosDe = calculadorDeTramos(promociones, params.yaEnPedido);
@@ -655,6 +668,7 @@ export async function armarRenglones(
       subtotal: 0,
       ahorro: 0,
       disponible: null,
+      enCarga: 0,
       error,
       reservable: 0,
       aReponer: 0,
@@ -685,6 +699,7 @@ export async function armarRenglones(
     const mostrarStock: "EXACTO" | "RANGO" =
       modo !== "TIENDA" ? "EXACTO" : (publicacion?.MostrarStock ?? "RANGO");
     const disponible = disponibles.get(articuloId)?.disponible ?? (articulo.DescuentaStock ? 0 : null);
+    const enCarga = enCargas.get(articuloId) ?? 0;
     const permitePedirSinStock = publicacion?.PermitePedirSinStock ?? false;
     const cantidadMinima = Math.max(
       (publicacion?.CantidadMinima ?? 1) - (params.yaEnPedido?.get(articuloId)?.cantidad ?? 0),
@@ -701,6 +716,7 @@ export async function armarRenglones(
       mostrarStock,
       permitePedirSinStock,
       disponible: articulo.DescuentaStock ? disponible : null,
+      enCarga,
     });
     const tramos = tramosDe({
       articuloId,
@@ -733,6 +749,7 @@ export async function armarRenglones(
       subtotal,
       ahorro: tramos.length > 0 ? Math.max(redondear2(precio * cantidad - subtotal), 0) : 0,
       disponible: articulo.DescuentaStock ? disponible : null,
+      enCarga,
       error: evaluacion.error,
       reservable: evaluacion.reservable,
       aReponer: evaluacion.aReponer,
@@ -755,6 +772,8 @@ export interface DatosEvaluacion {
   condicionPago: CondicionPagoPedido;
   formaEntrega: FormaEntregaPedido;
   modo: ModoPedido;
+  /** Con modo `PREVENTISTA`: quién vende (SPEC-CALLE-002 PQ1). */
+  preventistaUsuarioId?: number | bigint;
   /** Momento del pedido, para la vigencia de las promociones. */
   ahora?: Date;
 }
@@ -839,6 +858,7 @@ export async function evaluarPedido(db: DbCarrito, datos: DatosEvaluacion): Prom
     contexto,
     renglones: datos.renglones,
     modo,
+    preventistaUsuarioId: datos.preventistaUsuarioId,
     ahora: datos.ahora,
   });
   if (armados.length === 0) {

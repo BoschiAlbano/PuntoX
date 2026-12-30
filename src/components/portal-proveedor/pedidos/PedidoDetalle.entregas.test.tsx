@@ -174,6 +174,57 @@ describe("PedidoDetalle con entregas", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  describe("Entregado en el momento por el preventista (SPEC-CALLE-002 D9, D15)", () => {
+    const entregado = {
+      ...pedidoBase,
+      estado: "PENDIENTE",
+      estadoTexto: "Pendiente",
+      venta: null,
+      // Una reserva vieja no cuenta: la mercadería ya la tiene el cliente
+      reserva: { venceEn: "2026-12-10T15:00:00.000Z", vencida: true },
+      renglones: [{ ...pedidoBase.renglones[0], cantidadEntregada: 3 }],
+      entregadoEnElMomento: {
+        por: "Juan", fecha: "2026-12-16T15:00:00.000Z", papelesPendientes: false,
+        remito: { id: 70, numero: 3, total: 18000 },
+        cobros: [{ id: 71, numero: 8, total: 10000, rendido: false }],
+      },
+    };
+
+    it("sin facturar: junta el remito y los recibos, y solo deja generar la venta", async () => {
+      detalle = entregado;
+      renderDetalle();
+      const papeles = within(await screen.findByTestId("papeles-de-la-entrega"));
+      expect(papeles.getByRole("link", { name: "Remito N.º 3" })).toHaveAttribute("href", "/comprobantes/70");
+      expect(papeles.getByRole("link", { name: "Recibo N.º 8" })).toHaveAttribute("href", "/comprobantes/71");
+      expect(papeles.getByText("A rendir")).toBeInTheDocument();
+      expect(papeles.getByText(/falta hacerla en la caja/)).toBeInTheDocument();
+      expect(screen.getByText("Entregado, sin facturar")).toBeInTheDocument();
+
+      expect(screen.getByRole("button", { name: "Generar venta" })).toBeInTheDocument();
+      for (const nombre of [/Rechazar/, /Cambiar a/, /Volver a reservar/]) {
+        expect(screen.queryByRole("button", { name: nombre })).toBeNull();
+      }
+      expect(screen.queryByText(/Reserva vencida/)).toBeNull();
+      const fila = screen.getByRole("row", { name: /Coca-Cola/ });
+      expect(fila).toHaveTextContent(/43\$\s?6\.000/);
+    });
+
+    it("facturado: suma la factura, avisa que falta llevarla y se puede compartir el aviso", async () => {
+      detalle = {
+        ...entregado,
+        estado: "ENTREGADO",
+        venta: pedidoBase.venta,
+        textoAviso: "Tu pedido PED-000007 fue facturado. Ya lo recibiste",
+        entregadoEnElMomento: { ...entregado.entregadoEnElMomento, papelesPendientes: true },
+      };
+      renderDetalle();
+      const papeles = within(await screen.findByTestId("papeles-de-la-entrega"));
+      expect(papeles.getByRole("link", { name: "Factura A 0001-00000123" })).toHaveAttribute("href", "/comprobantes/55");
+      expect(papeles.getByRole("status")).toHaveTextContent("Falta llevarle la factura");
+      expect(screen.getByRole("button", { name: "Compartir aviso" })).toBeInTheDocument();
+    });
+  });
+
   describe("Entregar en el local (D18)", () => {
     const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
     const conSaldo = {

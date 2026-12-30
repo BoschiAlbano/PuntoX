@@ -93,11 +93,21 @@ function preparar(escenario: Escenario = {}) {
   });
   Object.assign(falsa.pedidoB2B, { update: vi.fn(), findMany: vi.fn().mockResolvedValue([]) });
   Object.assign(falsa.detallePedidoB2B, { createMany: vi.fn() });
+  llevar(falsa, {});
   m.db = falsa as unknown as Record<string, unknown>;
   return falsa as typeof falsa & {
     pedidoB2B: { update: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
     detallePedidoB2B: { createMany: ReturnType<typeof vi.fn> };
   };
+}
+
+/** Lo que el preventista tiene en su carga abierta. */
+function llevar(db: object, carga: Record<number, number>) {
+  const findMany = vi.fn().mockResolvedValue(
+    Object.entries(carga).map(([id, queda]) => ({ ArticuloId: BigInt(id), CantidadSalida: String(queda + 1), CantidadEntregada: "1" })),
+  );
+  Object.assign(db, { cargaPreventistaRenglon: { findMany } });
+  return findMany;
 }
 
 function stock(disponibles: Record<number, number>) {
@@ -203,6 +213,62 @@ describe("POST pedidos", () => {
   });
 });
 
+describe("con lo que lleva en su carga (SPEC-CALLE-002 PQ1)", () => {
+  it("con 0 en el depósito y 20 en su carga, 12 se aceptan, no reservan y quedan a reponer", async () => {
+    stock({ 10: 0 });
+    const carga = llevar(db, { 10: 20 });
+    m.reservarHasta.mockResolvedValue(0);
+    const r = await enviar({ renglones: [{ articuloId: 10, cantidad: 12 }] });
+    expect(r.status).toBe(201);
+    expect(await r.json()).toMatchObject({ estado: "PENDIENTE", hayAReponer: true });
+    expect(creado().Detalles.create[0]).toMatchObject({ CantidadPedida: 12, CantidadReservada: 0 });
+    expect(m.reservar).not.toHaveBeenCalled();
+    expect(carga.mock.calls[0][0].where.Carga).toEqual({ TenantId: 7n, PreventistaUsuarioId: 40n, Estado: "ABIERTA" });
+  });
+
+  it("reserva lo que hay en el depósito y completa con la carga", async () => {
+    stock({ 10: 8 });
+    llevar(db, { 10: 20 });
+    m.reservarHasta.mockResolvedValue(8);
+    expect((await enviar({ renglones: [{ articuloId: 10, cantidad: 25 }] })).status).toBe(201);
+    expect(creado().Detalles.create[0]).toMatchObject({ CantidadPedida: 25, CantidadReservada: 8 });
+  });
+
+  it("25 con 20 en la carga y nada en el depósito se rechazan por stock", async () => {
+    stock({ 10: 0 });
+    llevar(db, { 10: 20 });
+    const r = await enviar({ renglones: [{ articuloId: 10, cantidad: 25 }] });
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(await r.json())).toContain("Quedan 20 cajas");
+    expect(db.pedidoB2B.create).not.toHaveBeenCalled();
+  });
+
+  it("si otro se lleva lo del depósito en el medio y ya no alcanza, no se crea", async () => {
+    stock({ 10: 8 });
+    llevar(db, { 10: 20 });
+    m.reservarHasta.mockImplementation(async () => {
+      stock({ 10: 0 });
+      return 2;
+    });
+    const r = await enviar({ renglones: [{ articuloId: 10, cantidad: 25 }] });
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(await r.json())).toContain("Quedan 22 cajas");
+    expect(db.pedidoB2B.create).not.toHaveBeenCalled();
+  });
+
+  it("cada artículo dice lo que hay en la carga", async () => {
+    db = preparar({ articulos: [articulo(10)] });
+    stock({ 10: 0 });
+    llevar(db, { 10: 20 });
+    const buscar = db.articulo.findMany.getMockImplementation()!;
+    db.articulo.findMany.mockImplementation(async (a: { where: { Id?: { in: bigint[] } } }) =>
+      a.where.Id ? buscar(a) : [{ Id: 10n, CodigoBarra: "77910", Publicacion: null }],
+    );
+    const r = await (await get("?clienteId=9&q=art")).json();
+    expect(r.articulos[0]).toMatchObject({ disponible: 0, enTuCarga: 20, problema: null });
+  });
+});
+
 describe("artículos y repetir", () => {
   it("trae precio, disponible y mínimo del cliente, sin costo ni ganancia", async () => {
     db = preparar({ articulos: [articulo(10, { Publicacion: { CantidadMinima: 3 } })] });
@@ -243,6 +309,15 @@ describe("artículos y repetir", () => {
 });
 
 describe("PATCH agregar", () => {
+  it("cuenta lo que lleva en su carga (PQ1)", async () => {
+    previo();
+    stock({ 10: 0 });
+    llevar(db, { 10: 20 });
+    m.reservarHasta.mockResolvedValue(0);
+    expect((await agregar()).status).toBe(200);
+    expect(renglones()[0]).toMatchObject({ CantidadPedida: 2, CantidadReservada: 0 });
+  });
+
   const previo = (cambios: object = {}) =>
     db.pedidoB2B.findFirst.mockResolvedValue({
       Id: 55n, NumeroPedido: 123, Estado: "PENDIENTE", Origen: "MARKETPLACE", Total: "30000", CondicionPago: "CTA_CTE",
@@ -331,6 +406,19 @@ describe("PATCH agregar", () => {
     previo();
     db.carteraCliente.findFirst.mockResolvedValue(null);
     expect((await agregar()).status).toBe(404);
+  });
+});
+
+describe("un pedido entregado en el momento (SPEC-CALLE-002 D9)", () => {
+  it("no admite agregados", async () => {
+    db.pedidoB2B.findFirst.mockResolvedValue({
+      Id: 55n, NumeroPedido: 123, Estado: "PENDIENTE", EntregadoEnCalle: true, Origen: "MARKETPLACE", Total: "30000",
+      CondicionPago: "CTA_CTE", DepositoId: 2n, PersonaClienteId: 9n, ReservaVencida: false, ComprobanteVentaId: null, Detalles: [],
+    });
+    const r = await agregar();
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(await r.json())).toContain("Ya se entregó: se factura o se deshace la entrega");
+    expect(db.detallePedidoB2B.createMany).not.toHaveBeenCalled();
   });
 });
 

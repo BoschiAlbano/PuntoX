@@ -68,9 +68,9 @@ function pedidoEn(estado: Estado) {
 }
 
 describe("TRANSICIONES (tabla de flujo-y-reglas §4.1)", () => {
-  it("tiene T1, T2, T4, T5 a T8 y T11 a T17", () => {
+  it("tiene T1, T2 y T4 a T17", () => {
     expect([...new Set(TRANSICIONES.map((t) => t.id))].sort()).toEqual([
-      "T1", "T11", "T12", "T13", "T13b", "T14", "T15", "T16", "T17", "T2", "T4", "T5", "T6", "T7", "T8",
+      "T1", "T10", "T11", "T12", "T13", "T13b", "T14", "T15", "T16", "T17", "T2", "T4", "T5", "T6", "T7", "T8", "T9",
     ]);
   });
 
@@ -113,6 +113,46 @@ describe("TRANSICIONES (tabla de flujo-y-reglas §4.1)", () => {
  * Entregas (SPEC-PROV-008, PD2): cada fila acepta su origen y rechaza el resto.
  * Las acciones con dos destinos (T12 y T16) se piden con `hacia`.
  */
+describe("lo entregado en el momento (SPEC-CALLE-002 D9, D19)", () => {
+  const leer = (EntregadoEnCalle: boolean, count = 1) => ({
+    pedidoB2B: {
+      findFirst: vi.fn().mockResolvedValue({ Estado: "PENDIENTE", ProveedorTenantId: 7n, EntregadoEnCalle }),
+      updateMany: vi.fn().mockResolvedValue({ count }),
+    },
+    pedidoB2BEvento: { create: vi.fn() },
+  });
+  const args = { pedidoId: 5, tenantId: 7, tenantLado: "PROVEEDOR", usuarioId: 1 } as const;
+
+  it("T9: facturar lo ya entregado lo deja ENTREGADO; lo demás, FACTURADO (T8)", async () => {
+    for (const [entregado, hacia, id] of [[true, "ENTREGADO", "T9"], [false, "FACTURADO", "T8"]] as const) {
+      const db = leer(entregado);
+      const r = await transicionarPedido(db as never, { ...args, accion: "FACTURAR" });
+      expect(r).toMatchObject({ estadoNuevo: hacia, transicion: { id } });
+      expect(db.pedidoB2B.updateMany.mock.calls[0][0].where.EntregadoEnCalle).toBe(entregado);
+    }
+  });
+
+  it("no se cancela ni se rechaza: 400", async () => {
+    for (const p of [{ ...args, accion: "RECHAZAR" }, { ...args, tenantLado: "TIENDA", accion: "CANCELAR" }] as const) {
+      const db = leer(true);
+      await expect(transicionarPedido(db as never, p)).rejects.toMatchObject({
+        statusCode: 400, message: "Ya se entregó: se factura o se deshace la entrega",
+      });
+      expect(db.pedidoB2B.updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it("si se entrega entre la lectura y la escritura, 409", async () => {
+    const db = leer(false, 0);
+    db.pedidoB2B.findFirst.mockResolvedValueOnce({ Estado: "PENDIENTE", ProveedorTenantId: 7n, EntregadoEnCalle: false })
+      .mockResolvedValueOnce({ Estado: "PENDIENTE", EntregadoEnCalle: true });
+    await expect(transicionarPedido(db as never, { ...args, accion: "RECHAZAR" })).rejects.toMatchObject({
+      statusCode: 409, message: "El pedido cambió: volvé a abrirlo",
+    });
+    expect(db.pedidoB2BEvento.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("TRANSICIONES de entregas (T11 a T17)", () => {
   const FILAS: Array<{ id: string; accion: Parameters<typeof buscarTransicion>[1]; origenes: Estado[]; destinos: Estado[] }> = [
     { id: "T11", accion: "ARMAR_CARGA", origenes: ["FACTURADO", "NO_ENTREGADO"], destinos: ["EN_REPARTO"] },
@@ -127,6 +167,8 @@ describe("TRANSICIONES de entregas (T11 a T17)", () => {
 
   it.each(FILAS)("$id ($accion): solo desde $origenes, hacia $destinos, lado proveedor", ({ id, accion, origenes, destinos }) => {
     for (const e of ESTADOS) {
+      // T10 (SPEC-CALLE-002): deshacer también vale para lo que entregó el preventista, sin facturar
+      if (id === "T13b" && e === "PENDIENTE") continue;
       expect(buscarTransiciones(e, accion).length > 0, `${e}:${accion}`).toBe(origenes.includes(e));
     }
     expect(buscarTransiciones(null, accion)).toEqual([]);

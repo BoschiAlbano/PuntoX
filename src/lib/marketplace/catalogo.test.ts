@@ -694,6 +694,7 @@ describe("armarCatalogo: stock del depósito de pedidos (D5, D13, R6)", () => {
       SucursalId: true,
       Stock: true,
       CantidadReservada: true,
+      CantidadEnCalle: true,
       StockMinimo: true,
     });
   });

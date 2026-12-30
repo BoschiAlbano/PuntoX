@@ -6,11 +6,13 @@ import { ventasPorCliente } from "@/lib/analiticas/ventas";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { estadoDeClientes } from "@/lib/cuentaCorriente";
 import { plataEnLaCalle } from "@/lib/calle/resumen";
+import { cargasDelPanel } from "@/lib/preventa/cargasPanel";
 import { rangoDelPeriodo } from "@/lib/preventa/panel";
 import { GET } from "./route";
 
 vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/lib/calle/resumen", () => ({ plataEnLaCalle: vi.fn() }));
+vi.mock("@/lib/preventa/cargasPanel", () => ({ cargasDelPanel: vi.fn() }));
 vi.mock("@/lib/analiticas/ventas", () => ({ ventasPorCliente: vi.fn() }));
 vi.mock("@/lib/cuentaCorriente", async (original) => ({
   ...(await original<object>()),
@@ -71,6 +73,12 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("GET panel", () => {
+  it("trae lo de las cargas del período (SPEC-CALLE-002 D16)", async () => {
+    vi.mocked(cargasDelPanel).mockResolvedValue({ abiertas: [] } as never);
+    expect((await ver()).cargas).toEqual({ abiertas: [] });
+    expect(vi.mocked(cargasDelPanel).mock.calls[0][0]).toMatchObject({ tenantId: 7n, rango: { desde: expect.any(Date) } });
+  });
+
   it("resume la cartera de cada preventista", async () => {
     const { preventistas } = await ver();
     expect(preventistas).toEqual([

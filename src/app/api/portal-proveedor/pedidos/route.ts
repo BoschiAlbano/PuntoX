@@ -102,6 +102,7 @@ const selectFila = {
   PersonaClienteId: true,
   PreventistaUsuarioId: true,
   EstadoDiferencia: true,
+  EntregadoEnCalle: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
   Tienda: { select: { Id: true, Nombre: true } },
   ...SELECT_ENTREGA_PEDIDO,
@@ -118,7 +119,8 @@ type FilaLeida = Prisma.PedidoB2BGetPayload<{ select: typeof selectFila }>;
  * (D11). `entrega` (SPEC-PROV-007): la fecha estimada de entrega o de retiro y su zona; todo
  * `null` si el proveedor no tiene zonas (R6). `estadoDiferencia` (SPEC-PROV-009): `INFORMADA`,
  * `ACEPTADA`, `RECHAZADA` o `null` si la tienda no informó ninguna. `preventista` (SPEC-CALLE-002):
- * el nombre de quien lo tomó en la calle; solo viene en esos pedidos.
+ * el nombre de quien lo tomó en la calle; solo viene en esos pedidos. `entregadoEnCalle: true`: ya lo
+ * entregó un preventista; solo viene en esos.
  */
 function filaPedido(p: FilaLeida, preventistas: ReadonlyMap<bigint, string>) {
   const reserva = reservaDelPedido(p);
@@ -139,6 +141,7 @@ function filaPedido(p: FilaLeida, preventistas: ReadonlyMap<bigint, string>) {
     reservaVencida: reserva.vencida,
     entrega: entregaDelPedido(p),
     estadoDiferencia: p.EstadoDiferencia,
+    ...(p.EntregadoEnCalle && { entregadoEnCalle: true }),
     ...(p.PreventistaUsuarioId && {
       preventista: preventistas.get(p.PreventistaUsuarioId) ?? "Preventista",
     }),
@@ -239,6 +242,12 @@ function selectDetalle(proveedorTenantId: bigint) {
         Articulo: { select: { DescuentaStock: true } },
       },
     },
+    // SPEC-CALLE-002 D9: lo entregó el preventista en el momento
+    EntregadoEnCalle: true,
+    FechaEntregaCalle: true,
+    EntregadoPorUsuarioId: true,
+    PapelesPendientes: true,
+    RemitoEntrega: { select: { Id: true, Numero: true, Total: true } },
     // SPEC-CALLE-003 D6: la entrega que marcó el repartidor con el teléfono
     Paradas: {
       where: { MarcadaDesdeCalle: true },
@@ -283,6 +292,7 @@ async function autoresDelPedido(
   const ids = new Set<bigint>([pedido.UsuarioCreadorId]);
   if (pedido.UsuarioAceptacionId) ids.add(pedido.UsuarioAceptacionId);
   if (pedido.UsuarioFacturacionId) ids.add(pedido.UsuarioFacturacionId);
+  if (pedido.EntregadoPorUsuarioId) ids.add(pedido.EntregadoPorUsuarioId);
   for (const e of pedido.Eventos) if (e.UsuarioId) ids.add(e.UsuarioId);
   for (const p of pedido.Paradas ?? []) if (p.UsuarioResultadoId) ids.add(p.UsuarioResultadoId);
 
@@ -309,6 +319,28 @@ async function autoresDelPedido(
   };
 }
 
+/** Los recibos que hizo el preventista al entregar (SPEC-CALLE-002 D18), y si ya los rindió. */
+async function cobrosDeLaEntrega(proveedorTenantId: bigint, pedidoId: bigint) {
+  const cobros = await prisma.comprobante_CuentaCorriente.findMany({
+    where: {
+      PedidoB2BId: pedidoId,
+      Comprobante: { TenantId: proveedorTenantId, EstaEliminado: false },
+    },
+    orderBy: { Id: "asc" },
+    select: {
+      Id: true,
+      Comprobante: { select: { Numero: true, Total: true } },
+      RendicionCalle: { select: { Estado: true } },
+    },
+  });
+  return cobros.map((c) => ({
+    id: Number(c.Id),
+    numero: c.Comprobante.Numero,
+    total: Number(c.Comprobante.Total),
+    rendido: c.RendicionCalle?.Estado === "RECIBIDA",
+  }));
+}
+
 /**
  * Detalle del pedido:
  * `{ id, numero, numeroTexto, estado, estadoTexto, resumen, origen, cliente { id, nombre,
@@ -326,6 +358,10 @@ async function autoresDelPedido(
  *
  * `entregaEnLaCalle` (SPEC-CALLE-003): `{ por, fecha, foto }`, quién la marcó desde el teléfono y el link
  * (vence) de la foto o la firma; solo viene en esos pedidos.
+ *
+ * `entregadoEnElMomento` (SPEC-CALLE-002 D9): `{ por, fecha, papelesPendientes, remito { id, numero,
+ * total } | null, cobros [{ id, numero, total, rendido }] }`, lo que entregó y cobró un preventista;
+ * solo viene en esos pedidos.
  *
  * `reserva`: `{ venceEn, vencida }`, solo con valores en un pedido `PENDIENTE` (D11).
  * `venta`: `null` hasta que se factura; después `{ comprobanteId, numero ("0001-00000123"),
@@ -382,9 +418,23 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
       : null,
   };
 
+  const entregadoEnElMomento = pedido.EntregadoEnCalle && {
+    por: autor(pedido.EntregadoPorUsuarioId).usuario,
+    fecha: pedido.FechaEntregaCalle,
+    papelesPendientes: pedido.PapelesPendientes,
+    remito: pedido.RemitoEntrega && {
+      id: Number(pedido.RemitoEntrega.Id),
+      numero: pedido.RemitoEntrega.Numero,
+      total: Number(pedido.RemitoEntrega.Total),
+    },
+    cobros: await cobrosDeLaEntrega(proveedorTenantId, pedido.Id),
+  };
+
   // "Compartir aviso": con la factura todavía sin autorizar no hay nada que compartir
   let textoAviso: string | null = null;
-  if (pedido.Estado === "FACTURADO" && !pedido.AvisoFacturaPendiente) {
+  const facturado =
+    pedido.Estado === "FACTURADO" || (pedido.EntregadoEnCalle && comprobante !== null);
+  if (facturado && !pedido.AvisoFacturaPendiente) {
     const aviso = textoAvisoFactura({
       numeroTexto: formatearNumeroPedido(pedido.NumeroPedido),
       formaEntrega: pedido.FormaEntrega,
@@ -393,6 +443,7 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
       // SPEC-PROV-007 D8: el aviso dice el día; si se corrió al facturar, lo cuenta
       fechaEntrega: fechaDeDb(pedido.FechaEntregaEstimada),
       fechaCambio: huboCorrimientoAlFacturar(pedido.Eventos),
+      yaEntregado: pedido.EntregadoEnCalle,
     });
     textoAviso = link ? `${aviso}. Factura: ${link}` : `${aviso}.`;
   }
@@ -438,6 +489,7 @@ async function detallePedido(proveedorTenantId: bigint, pedido: DetalleLeido, or
     reserva: reservaDelPedido(pedido),
     entrega: entregaDelPedido(pedido),
     ...(entregaEnLaCalle && { entregaEnLaCalle }),
+    ...(entregadoEnElMomento && { entregadoEnElMomento }),
     venta,
     textoAviso,
     recepcion: {

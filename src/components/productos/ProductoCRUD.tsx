@@ -106,6 +106,11 @@ function ProductoPreviewContent({ item }: { item: Producto }) {
               Reservado por pedidos: {textoCantidad(item.CantidadReservada ?? 0)}
             </p>
           )}
+          {(item.CantidadEnCalle ?? 0) > 0 && (
+            <p className="text-amber-600 text-xs font-medium">
+              En la calle: {textoCantidad(item.CantidadEnCalle ?? 0)}
+            </p>
+          )}
         </div>
         <div>
           <p className="text-slate-500 text-xs mb-0.5">Ubicación</p>
@@ -570,6 +575,14 @@ export default function ProductoCRUD() {
                       title="Reservado por pedidos de clientes"
                     >
                       Reservado: {textoCantidad(item.CantidadReservada ?? 0)}
+                    </span>
+                  )}
+                  {(item.CantidadEnCalle ?? 0) > 0 && (
+                    <span
+                      className="text-[10px] font-semibold text-amber-600"
+                      title="En la carga de un preventista"
+                    >
+                      En la calle: {textoCantidad(item.CantidadEnCalle ?? 0)}
                     </span>
                   )}
                   {item.SucursalNombre && (

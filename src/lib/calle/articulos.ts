@@ -19,10 +19,16 @@ const CODIGO_MAXIMO = 2_147_483_647;
 
 /** Cada artículo como lo ve el preventista, para la cantidad pedida. */
 export async function articulosParaPedido(
+  ctx: Pick<ContextoCalle, "usuarioId">,
   contexto: ContextoPedido,
   renglones: readonly RenglonEntrada[],
 ) {
-  const armados = await armarRenglones(prisma, { contexto, renglones, modo: "PREVENTISTA" });
+  const armados = await armarRenglones(prisma, {
+    contexto,
+    renglones,
+    modo: "PREVENTISTA",
+    preventistaUsuarioId: ctx.usuarioId,
+  });
   return armados.map((r) => ({
     id: r.articuloId,
     descripcion: r.descripcion,
@@ -37,6 +43,8 @@ export async function articulosParaPedido(
     promocion: r.tramos[0]?.promocion ?? null,
     /** `null`: no controla stock */
     disponible: r.disponible,
+    /** Lo que lleva en su carga, además del depósito (PQ1) */
+    enTuCarga: r.enCarga,
     permitePedirSinStock: r.permitePedirSinStock,
     /** Por qué no se puede pedir así; `null` si está bien */
     problema: r.error?.texto ?? null,
@@ -74,6 +82,7 @@ export async function buscarArticulos(ctx: ContextoCalle, clienteId: number, q: 
     select: { Id: true, CodigoBarra: true, Publicacion: { select: { CantidadMinima: true, EstaEliminado: true } } },
   });
   const articulos = await articulosParaPedido(
+    ctx,
     contexto,
     encontrados.map((a) => ({
       articuloId: Number(a.Id),

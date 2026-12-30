@@ -5,6 +5,9 @@
 import { z } from "zod";
 import { FRECUENCIAS } from "@/lib/preventa/ruta";
 import { fechaArgentina, fechaStringADb, sumarDias } from "@/lib/utils/rangoFechas";
+import { claveSchema } from "./calle.schema";
+import { CANTIDAD_MAXIMA } from "@/lib/marketplace/publicacion";
+import { renglonesSchema } from "./pedido.schema";
 
 /** Tope de clientes de una acción masiva (PD7). */
 export const MAX_CLIENTES_POR_ACCION = 2000;
@@ -241,6 +244,66 @@ export const visitasDelDiaSchema = z.object({
   limit: z.coerce.number({ message: "Límite inválido" }).int().min(1).max(100).default(20),
 });
 
+/* ------------------------------ Cargas (SPEC-CALLE-002 D16, D17, D19) ------------------------------ */
+
+export const salidaCargaSchema = z
+  .object({
+    clave: claveSchema,
+    preventistaUsuarioId: idSchema,
+    renglones: renglonesSchema.refine((lista) => lista.length > 0, {
+      message: "Elegí qué mercadería sale",
+    }),
+  })
+  .strict();
+
+export const vueltaCargaSchema = z
+  .object({
+    id: idSchema,
+    accion: z.literal("VUELTA", { message: "Acción inválida" }),
+    renglones: z
+      .array(
+        z
+          .object({
+            articuloId: idSchema,
+            cantidadVuelta: z
+              .number({ message: "Lo que vuelve tiene que ser un número" })
+              .int({ message: "Lo que vuelve tiene que ser un número entero" })
+              .min(0, { message: "Lo que vuelve no puede ser negativo" })
+              .max(CANTIDAD_MAXIMA, { message: `Lo que vuelve no puede superar ${CANTIDAD_MAXIMA}` }),
+          })
+          .strict(),
+        { message: "Lo que vuelve tiene que ser una lista" },
+      )
+      .refine((lista) => new Set(lista.map((r) => r.articuloId)).size === lista.length, {
+        message: "Hay artículos repetidos",
+      }),
+    observacion: textoOpcional(400, "La observación").optional(),
+    /** Vuelve más de lo esperado y se registra igual. */
+    confirmarDeMas: z.boolean().optional(),
+  })
+  .strict();
+
+/** "Deshacer entrega" (D19): el pedido de esta carga. */
+const deshacerEntregaSchema = z
+  .object({ id: idSchema, accion: z.literal("DESHACER_ENTREGA"), pedidoId: idSchema })
+  .strict();
+
+export const cambiarCargaSchema = z.discriminatedUnion(
+  "accion",
+  [vueltaCargaSchema, deshacerEntregaSchema],
+  { message: "Acción inválida" },
+);
+
+export const listarCargasSchema = z.object({
+  Id: opcional(idSchema),
+  estado: opcional(z.enum(["ABIERTA", "CERRADA"], { message: "Estado inválido" })),
+  preventistaId: opcional(idSchema),
+  page: z.coerce.number({ message: "Página inválida" }).int().min(1).default(1),
+  limit: z.coerce.number({ message: "Límite inválido" }).int().min(1).max(100).default(20),
+});
+
+export type SalidaCargaInput = z.output<typeof salidaCargaSchema>;
+export type VueltaCargaInput = z.output<typeof vueltaCargaSchema>;
 export type ZonaVentaInput = z.output<typeof crearZonaVentaSchema>;
 export type ReasignarZonaInput = z.output<typeof reasignarZonaSchema>;
 export type EditarCarteraInput = z.output<typeof editarCarteraSchema>;

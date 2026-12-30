@@ -3,6 +3,7 @@
 /** Datos de las pantallas de `/calle` (SPEC-CALLE-002). El comercio y el usuario salen de la sesión. */
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ArticuloCalle } from "@/lib/calle/articulos";
+import type { MiCarga as CargaDelPreventista } from "@/lib/calle/cargaPreventista";
 import type { MiCarga as HojaCarga, FilaMiCarga } from "@/lib/calle/cargas";
 import type { CuentaParaCobrar } from "@/lib/calle/cobro";
 import type { FichaCliente } from "@/lib/calle/ficha";
@@ -143,6 +144,8 @@ const useLectura = <T>(ruta: string, enabled = true) =>
 export const useMisCargas = () => useLectura<{ data: FilaCarga[] }>("cargas");
 export const useMiCarga = (id: number | null) => useLectura<Carga>(`cargas/${id}`, id !== null);
 export const useMiParada = (id: number) => useLectura<Parada>(`paradas/${id}`);
+/** La mercadería que lleva el preventista para entregar en el momento (SPEC-CALLE-002 D16). */
+export const useCargaPropia = () => useLectura<EnJson<CargaDelPreventista>>("carga");
 export const useMiRendicion = () => useLectura<Rendicion>("rendicion");
 export const useCuenta = (clienteId: number) => useLectura<Cuenta>(`cobros?clienteId=${clienteId}`);
 export const useConceptosGasto = () => useLectura<{ data: { id: number; nombre: string }[] }>("gastos");

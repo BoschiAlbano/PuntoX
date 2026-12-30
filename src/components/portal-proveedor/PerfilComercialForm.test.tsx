@@ -272,6 +272,17 @@ describe("PerfilComercialForm", () => {
     });
   });
 
+  it("la entrega en el momento viene apagada y se prende con la preventa (SPEC-CALLE-002 D9)", async () => {
+    const fetchMock = montar();
+    fireEvent.click(await screen.findByRole("switch", { name: "Usar el módulo de preventa" }));
+    const entregan = screen.getByRole("switch", { name: "Los preventistas pueden entregar en el momento" });
+    expect(entregan).not.toBeChecked();
+    fireEvent.click(entregan);
+    fireEvent.click(botonGuardar());
+    await waitFor(() => expect(patchs(fetchMock)).toHaveLength(1));
+    expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ moduloPreventaActivo: true, entregaEnCalle: true });
+  });
+
   it("prender la preventa se guarda y el menú lo sabe sin reiniciar la sesión (SPEC-CALLE-001 D1)", async () => {
     useUserStore.setState({ tenant: { Tipo: "PROVEEDOR" } as never });
     const fetchMock = montar();

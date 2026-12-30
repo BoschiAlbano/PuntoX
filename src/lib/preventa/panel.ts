@@ -19,6 +19,7 @@ import {
 } from "@/lib/utils/rangoFechas";
 import type { PeriodoPanel } from "@/lib/validations/preventa.schema";
 import { nombreCliente } from "@/lib/vinculos/nombreCliente";
+import { cargasDelPanel } from "./cargasPanel";
 import { clientesDeCartera } from "./cartera";
 import { SELECT_NOMBRE_USUARIO, nombreDeUsuario, preventistasDelComercio } from "./preventistas";
 import { diaDeSemana, tocaVisita } from "./ruta";
@@ -144,7 +145,10 @@ export async function panelPreventa(params: {
   const sumar = (lista: Cliente[], de: (c: Cliente) => number) =>
     centavos(lista.reduce((total, c) => total + de(c), 0));
 
-  const calle = await plataEnLaCalle({ tenantId, rango, mes: rangoMesArgentina(ahora) });
+  const [calle, cargas] = await Promise.all([
+    plataEnLaCalle({ tenantId, rango, mes: rangoMesArgentina(ahora) }),
+    cargasDelPanel({ tenantId, rango }),
+  ]);
   const actividad = await actividadPreventa({
     tenantId,
     desde: periodo === "hoy" ? dia : fechaArgentina(rango.desde),
@@ -188,6 +192,8 @@ export async function panelPreventa(params: {
     fecha: hoy,
     /** Cobros, gastos y rendiciones de cada persona (SPEC-CALLE-003 D13) */
     calle,
+    /** Mercadería en la calle, faltantes, entregado sin facturar y papeles (SPEC-CALLE-002) */
+    cargas,
     /** Lo que pasó en la calle en el período, o en `dia` si es uno solo (SPEC-CALLE-002 D13) */
     actividad: {
       dia: periodo === "hoy" ? dia : null,

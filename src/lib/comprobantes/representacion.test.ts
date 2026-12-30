@@ -1058,6 +1058,14 @@ describe("armarRepresentacion", () => {
     });
   });
 
+  it("remito de entrega (SPEC-CALLE-002 D14): no fiscal y sin condición de venta", async () => {
+    cargar(comprobanteDb({ TipoComprobante: 12, FormaPago: [] }));
+    expect(await armarRepresentacion(COMPROBANTE, TENANT)).toMatchObject({
+      tipo: "REMITO DE ENTREGA", letra: null, arca: null, codigoArca: null, condicionVenta: null,
+      leyendaNoValida: "Documento no válido como factura",
+    });
+  });
+
   describe("recibo de la calle (SPEC-CALLE-003 D8)", () => {
     const recibo = (extra: object = {}) =>
       comprobanteDb({

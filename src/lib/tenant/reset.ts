@@ -6,7 +6,7 @@
  * Se borra: comprobantes (ventas, compras, notas de crédito y débito, presupuestos,
  * remitos, cuentas corrientes) con sus detalles y formas de pago, facturas
  * electrónicas (incluidas las autorizadas por ARCA), cajas y sus movimientos,
- * gastos, rendiciones de la calle, cheques y depósitos, bajas de artículos y la numeración local.
+ * gastos, rendiciones y cargas de la calle, cheques y depósitos, bajas de artículos y la numeración local.
  * El stock de todos los artículos queda en cero.
  *
  * Se conserva: artículos y precios, clientes, proveedores, empleados y roles,
@@ -148,6 +148,25 @@ export async function resetearTienda(
         DELETE FROM "Movimiento_CuentaCorrienteProveedor" WHERE "Id" IN (SELECT "Id" FROM "Movimiento" WHERE "TenantId" = ${t})`;
       r.movimientos = await tx.$executeRaw`DELETE FROM "Movimiento" WHERE "TenantId" = ${t}`;
 
+      // Cargas de los preventistas (los renglones se borran en cascada). Un pedido entregado en el
+      // momento se queda sin su remito y su carga: vuelve a estar sin entregar.
+      await tx.pedidoB2B.updateMany({
+        where: {
+          ProveedorTenantId: t,
+          OR: [{ CargaPreventistaId: { not: null } }, { RemitoComprobanteId: { not: null } }],
+        },
+        data: {
+          CargaPreventistaId: null,
+          RemitoComprobanteId: null,
+          EntregadoEnCalle: false,
+          FechaEntregaCalle: null,
+          EntregadoPorUsuarioId: null,
+          PapelesPendientes: false,
+        },
+      });
+      r.cargasPreventista = await tx.$executeRaw`DELETE FROM "CargaPreventista" WHERE "TenantId" = ${t}`;
+      await tx.$executeRaw`UPDATE "PerfilProveedor" SET "UltimoNumeroCargaPreventista" = 0 WHERE "TenantId" = ${t}`;
+
       // Comprobantes y sus líneas
       await tx.$executeRaw`DELETE FROM "DetalleComprobante" WHERE "TenantId" = ${t}`;
       r.gastos = await tx.$executeRaw`DELETE FROM "Gasto" WHERE "TenantId" = ${t}`;
@@ -165,7 +184,7 @@ export async function resetearTienda(
       // Bajas de artículos, stock y numeración local
       r.bajasArticulo = await tx.$executeRaw`DELETE FROM "BajaArticulo" WHERE "TenantId" = ${t}`;
       r.articulosStockEnCero = await tx.$executeRaw`
-        UPDATE "ArticuloStock" SET "Stock" = 0, "FechaActualizacion" = now() WHERE "TenantId" = ${t}`;
+        UPDATE "ArticuloStock" SET "Stock" = 0, "CantidadEnCalle" = 0, "FechaActualizacion" = now() WHERE "TenantId" = ${t}`;
       // Stock global (deprecado, ver ArticuloStock): también a cero
       await tx.$executeRaw`UPDATE "Articulo" SET "Stock" = 0 WHERE "TenantId" = ${t}`;
       r.contadores = await tx.$executeRaw`DELETE FROM "Contador" WHERE "TenantId" = ${t}`;

@@ -330,7 +330,11 @@ export default function ComprobanteDetalleScreen({
     Number(selectedTicket.Total) > 0
       ? (gananciaNeta / Number(selectedTicket.Total)) * 100
       : 0;
-  const showRentabilidad = isAdmin && esVenta;
+  // Un remito de entrega no es una venta: no tiene ganancia
+  const showRentabilidad =
+    isAdmin &&
+    esVenta &&
+    selectedTicket.TipoComprobante !== TIPO_COMPROBANTE_VENTA.REMITO_ENTREGA;
   // Nota de Crédito / Débito: la letra y el color son los de la factura
   // que corrige.
   const facturaAsociada: {

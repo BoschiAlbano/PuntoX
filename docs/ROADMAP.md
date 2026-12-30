@@ -94,7 +94,6 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
   - **Texto del aviso de retiro con la fecha corrida:** "Tu pedido PED-000123 fue facturado. Cambió la fecha: listo para retirar en Casa Central desde el …" (`textoAvisoFactura()` en `src/lib/pedidos/facturarPedido.ts`) no está en la spec (D8 solo da el de reparto, "Cambió la fecha de entrega: ahora llega el …"). Confirmar la redacción.
 - [ ] **Retoques de SPEC-PROV-006** ([CHANGELOG](CHANGELOG.md), [módulo](modules/pedidos-b2b.md#10-del-pedido-a-la-venta-spec-prov-006)):
   - **Resumen del pedido facturado:** dice "Facturado · Sin factura", porque `resumenPedido()` (`src/lib/pedidos/estado.ts`) fija el pago en "Sin factura". Desde SPEC-PROV-008 los detalles muestran aparte el estado de pago correcto, pero el encabezado del detalle del proveedor conserva este texto: hay que sacarlo o armarlo con `estadoPago.ts`.
-  - **Tarea de reservas y lo entregado en la calle:** `/api/cron/reservas-pedidos` tiene que excluir los pedidos entregados en la calle sin facturar cuando exista ese dato (spec 19, `STOCK-7`, R11).
   - **Factura que nunca obtiene CAE:** si ARCA la rechaza y nunca se corrige, la tarea diaria la vuelve a consultar todos los días (queda con `AvisoFacturaPendiente`). Decidir un tope o un aviso al proveedor.
   - **Artículo del pedido que ya no está en el POS:** el modo pedido lo carga sin IVA ni stock (`armarItemsDePedido` en `src/components/ventas/modoPedido.ts`) y lo valida el servidor al cobrar.
   - **Bandeja de pedidos al volver del POS:** depende del refresco de la tabla genérica; el detalle del pedido y la lista de Caja › Cobros ya refrescan al montar.
@@ -159,6 +158,7 @@ Lo verificado y no corregido por [SPEC-COR-001](../Specs/correcciones-auditoria/
 - [ ] **Cambios de precio, volumen:** medir 30.000 renglones contra los 45 s de la tarea diaria (SPEC-PREC-001; medido hasta 3.000).
 - [ ] **Devolución desde la calle:** sumarla a `/calle` cuando la spec 13 esté en master (SPEC-CALLE-002 D10).
 - [ ] **`/calle` en un teléfono real:** probar ubicación, cámara y lector con https (SPEC-CALLE-002), y la foto del remito y la firma con el dedo (SPEC-CALLE-003).
+- [ ] **Remito de entrega, consulta al contador (V1):** si hace falta el remito "R" con CAI para la mercadería que sale a la calle (SPEC-CALLE-002, parte 2).
 - [ ] **Retiro en la parada:** sumar "Retiro" a `/calle/paradas/[id]` cuando la spec 13 esté en master (SPEC-CALLE-003, PQ1).
 - [ ] **Preventa, volumen:** medir la cartera, la ruta y el panel con 2.000 clientes (SPEC-CALLE-001).
 - [ ] **Eliminar un comercio desde el panel (`DELETE /api/admin/tenants`):** la transacción supera los 5 s por defecto (500, comprobado desde una PC el 28/12/2026). Además, según el código, borra los artículos antes que sus precios de lista y no borra listas ni sucursales.

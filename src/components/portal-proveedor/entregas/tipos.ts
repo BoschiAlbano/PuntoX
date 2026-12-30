@@ -317,10 +317,10 @@ export const aCentavos = (monto: number) => Math.round(Number(monto) * 100);
  * Aviso de cobro mayor (R4): si se cobra más de lo que debe la factura, lo que sobra va a la cuenta
  * corriente. "La factura debe $124.630: los $5.370 restantes van a cuenta". `null` si no sobra nada.
  */
-export function avisoCobroMayor(debe: number, cobrado: number): string | null {
+export function avisoCobroMayor(debe: number, cobrado: number, queDebe = "La factura debe"): string | null {
   const sobra = aCentavos(cobrado) - aCentavos(debe);
   if (debe <= 0 || sobra <= 0) return null;
-  return `La factura debe ${formatearPesos(debe)}: los ${formatearPesos(sobra / 100)} restantes van a cuenta`;
+  return `${queDebe} ${formatearPesos(debe)}: los ${formatearPesos(sobra / 100)} restantes van a cuenta`;
 }
 
 /** Texto de lo que pasó con el cobro, con lo que quedó a cuenta si hubo excedente. */

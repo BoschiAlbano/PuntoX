@@ -111,3 +111,19 @@ export async function resolverCobrosDelPedido(
     facturaId: p.facturaId,
   });
 }
+
+/** Lo ya cobrado por un pedido y que espera su factura: no se cobra dos veces (SPEC-CALLE-002 D19). */
+export async function cobradoDelPedido(
+  db: Pick<Prisma.TransactionClient, "comprobante">,
+  p: { tenantId: bigint; pedidoId: bigint },
+): Promise<number> {
+  const { _sum } = await db.comprobante.aggregate({
+    where: {
+      TenantId: p.tenantId,
+      EstaEliminado: false,
+      Comprobante_CuentaCorriente: { PedidoB2BId: p.pedidoId, EsperaFactura: true },
+    },
+    _sum: { Total: true },
+  });
+  return Number(_sum.Total ?? 0);
+}

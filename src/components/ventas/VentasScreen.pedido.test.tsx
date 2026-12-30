@@ -358,6 +358,63 @@ describe("VentasScreen en modo pedido", () => {
     ]);
   });
 
+  describe("un pedido ya entregado en el momento (SPEC-CALLE-002 PQ3)", () => {
+    const entregado = (cobrado = 2000) => {
+      const datos: any = datosPedido({
+        pedido: { condicionPago: "ANTICIPADO", entregado: { fecha: "2026-12-29T13:00:00.000Z", cobrado } },
+        cliente: { activarCtaCte: false },
+      });
+      datos.renglones[0].cantidadEntregada = 3;
+      datos.renglones[1].cantidadEntregada = 2;
+      return datos;
+    };
+
+    it("se ve bloqueado, con lo entregado, y explica por qué", async () => {
+      stubFetch({ datos: entregado() });
+      montar();
+      const franja = await screen.findByTestId("franja-pedido");
+      expect(franja).toHaveTextContent(/Ya está entregado:.*sin cambiar artículos, cantidades ni precios/);
+
+      expect(useVentaStore.getState().items.map((i) => i.cantidad)).toEqual([3, 2]);
+      for (const nombre of [/Aumentar cantidad/, /Reducir cantidad/, /Agregar pago/]) {
+        expect(screen.queryByRole("button", { name: nombre })).toBeNull();
+      }
+      expect(screen.queryByText("elegir-producto")).toBeNull();
+      for (const boton of screen.queryAllByRole("button", { name: /^Eliminar/ })) expect(boton).toBeDisabled();
+      for (const campo of screen.queryAllByRole("spinbutton")) expect(campo).toBeDisabled();
+      for (const casilla of screen.queryAllByRole("checkbox")) expect(casilla).toBeDisabled();
+    });
+
+    it("va entero a cuenta corriente aunque sea anticipado y el cliente no la tenga activa", async () => {
+      stubFetch({ datos: entregado() });
+      montar({ pedidoId: 7, desde: "caja" });
+      const pago = await screen.findByTestId("pago-pedido-entregado");
+      expect(pago).toHaveTextContent(/ya cobró \$2\.000,00: se descuenta solo/);
+      await waitFor(() =>
+        expect(useVentaStore.getState().pagos).toEqual([{ tipoPago: 4, monto: 4600 }]),
+      );
+      expect(screen.queryByTestId("aviso-condicion-pedido")).toBeNull();
+
+      const confirmar = screen.getByRole("button", { name: "Confirmar venta" });
+      await waitFor(() => expect(confirmar).toBeEnabled());
+      fireEvent.click(confirmar);
+      await waitFor(() => expect(llamadas.some((l) => l.url === "/api/comprobantes")).toBe(true));
+      const cuerpo = JSON.parse(String(llamadas.find((l) => l.url === "/api/comprobantes")!.init!.body));
+      expect(cuerpo.pedidoB2BId).toBe(7);
+      expect(cuerpo.detalles.map((d: any) => [d.articuloId, d.cantidad, d.precio, d.subtotal])).toEqual([
+        [11, 3, 1000, 3000],
+        [12, 2, 800, 1600],
+      ]);
+      await waitFor(() => expect(mocks.push).toHaveBeenCalled());
+    });
+
+    it("si no cobró nada, dice que queda como deuda", async () => {
+      stubFetch({ datos: entregado(0) });
+      montar();
+      expect(await screen.findByTestId("pago-pedido-entregado")).toHaveTextContent("queda como deuda");
+    });
+  });
+
   it("si vino de la caja vuelve a Caja › Cobros", async () => {
     montar({ pedidoId: 7, desde: "caja" });
     await waitFor(() => expect(useVentaStore.getState().pagos).toHaveLength(1));

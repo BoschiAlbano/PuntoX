@@ -25,7 +25,8 @@ Módulo opcional de los proveedores, incluido en el plan. Organiza a los cliente
 
 - `ZonaVenta` y `CarteraCliente` (un registro por cliente; se borra con él).
 - `Visita` (una por cliente, preventista y día) y `OperacionCalle` (clave de cada envío).
-- `PerfilProveedor.ModuloPreventaActivo`, `PerfilProveedor.AvisarVisita` y `Perfiles.Clave`, que marca los roles predefinidos.
+- `CargaPreventista` y `CargaPreventistaRenglon` (lo que salió, se entregó, volvió y faltó), y `ArticuloStock.CantidadEnCalle`.
+- `PerfilProveedor.ModuloPreventaActivo`, `AvisarVisita`, `EntregaEnCalle` y `Perfiles.Clave`, que marca los roles predefinidos.
 
 ## 3. Permisos
 
@@ -33,7 +34,7 @@ Módulo opcional de los proveedores, incluido en el plan. Organiza a los cliente
 
 ## 4. Pantallas
 
-Menú **Preventa** (`/portal-proveedor/preventa`): Panel (con las visitas de cada día), Cartera, Ruta del día, Zonas de venta y Preventistas. En Cartera, "Seleccionar los N" marca todos los resultados de la búsqueda, hasta 2.000.
+Menú **Preventa** (`/portal-proveedor/preventa`): Panel (con las visitas de cada día), Cartera, Ruta del día, Zonas de venta, Preventistas y Cargas. En Cartera, "Seleccionar los N" marca todos los resultados de la búsqueda, hasta 2.000.
 
 ## 5. Mapa y direcciones
 
@@ -82,12 +83,42 @@ Unitarios junto al código y la fase E2E 18 (`e2e/journey/18-preventa.spec.ts`).
 - **Sin duplicados:** cada envío lleva su clave. Sin respuesta, la pantalla deja lo cargado fijo y solo ofrece "Reintentar".
 - **Panel:** por persona, lo cobrado por medio, gastos, entregas, diferencias del mes y lo que tiene sin rendir.
 
+**Entrega en el momento (SPEC-CALLE-002, parte 2):** sección 9.
+
 **Aviso de visita:** en Perfil comercial, apagado por defecto. Le avisa a cada tienda la víspera ([comunicados.md](comunicados.md)).
 
 **Oficina:** el panel muestra visitados sobre previstos, no visitados, resultados, visitas lejos y clientes con tres visitas seguidas sin pedido. Los previstos y no visitados se ven por día, hasta 30 días atrás.
 
-**Todavía no:** devoluciones y retiros desde la calle (esperan la spec 13); carga y entrega en el momento (parte 2); trabajar sin señal (spec 24).
+**Todavía no:** devoluciones y retiros desde la calle (esperan la spec 13); trabajar sin señal (spec 24).
 
 **Código:** `src/lib/calle/`, `src/lib/pedidos/agregar.ts`, `src/components/calle/`, `src/store/useBorradorCalle.ts`. Toda ruta de `/api/calle` empieza con `contextoCalle()`.
 
 **Para probar en un teléfono** hace falta https: sin eso el navegador no da la ubicación ni la cámara.
+
+## 9. Carga y entrega en el momento
+
+Apagada por defecto. Se prende en Perfil comercial, "Los preventistas pueden entregar en el momento".
+
+**La carga**
+- La oficina registra la salida en Preventa › Cargas, con la sucursal activa en el depósito de pedidos. Cada preventista tiene **una sola carga abierta**: otra salida suma a la misma.
+- Lo que sale **no baja el stock**: baja el disponible (`Disponible = Stock − Reservado − En la calle`). Se llevan solo artículos por unidad, que descuenten stock y que no sean combos.
+- A la vuelta se cuenta lo que trae. Lo que falta sale del stock como baja "Faltante en calle", a nombre del preventista y con el costo de ese día. Si vuelve de más, avisa y no toca el stock.
+- Con cargas abiertas no se apagan la entrega ni el módulo, no se cambia el depósito y no se da de baja un artículo que está en la calle.
+
+**El pedido:** el del preventista cuenta lo disponible en el depósito más lo que le queda en su carga. Nadie más ve ni usa esa mercadería.
+
+**La entrega**
+- Entrega un pedido aceptado de su cartera, entero o en parte, solo con lo de su carga. Sale con un **remito de entrega** (tipo 12, con numeración propia), que no es factura ni mueve caja, stock o ventas.
+- Puede cobrar: es un cobro a rendir que espera la factura del pedido. Un pedido anticipado se entrega solo si cobra el total.
+- El pedido queda "Entregado, sin facturar": no se cancela, no se rechaza y su reserva no vence.
+- **"Deshacer entrega"**, desde la carga: solo con la carga abierta y el pedido sin facturar. La mercadería vuelve a la carga y el remito se anula.
+
+**La factura** la hace la caja, tal cual se entregó: el POS no deja cambiar artículos, cantidades ni precios. Va siempre a cuenta corriente y lo cobrado se descuenta solo. Recién ahí baja el stock y el pedido pasa a "Entregado".
+
+**Papeles:** el remito, el recibo y la factura se comparten por link. Si el cliente los quiere impresos, la ficha se lo recuerda al preventista hasta que toca "Papeles entregados".
+
+**Pantallas:** en el teléfono, `/calle/carga` y `/calle/pedidos/[id]`; en la oficina, Preventa › Cargas y "Entregas en el momento" en el panel.
+
+**Código:** `cargaPreventista.ts`, `entrega.ts` y `loQueLleva.ts` en `src/lib/calle/`; `src/lib/stock/enCalle.ts`; `src/lib/comprobantes/remitoEntrega.ts`; `src/lib/preventa/cargasPanel.ts`.
+
+**Pruebas a la vez:** `src/lib/calle/entrega.concurrent.test.ts`, contra la base de prueba y con autorización.

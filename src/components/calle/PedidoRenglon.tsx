@@ -13,37 +13,53 @@ import type { Validacion } from "./usePedidoCalle";
 const BOTON_CANTIDAD =
   "flex size-11 items-center justify-center rounded-xl bg-slate-100 text-slate-800 disabled:opacity-40";
 
-function Cantidad({ renglon: r, onCambiar }: { renglon: RenglonBorrador; onCambiar: (n: number) => void }) {
+/** Restar, escribir o sumar, entre `minimo` y `maximo`. */
+export function Cantidad({
+  descripcion,
+  cantidad,
+  paso = 1,
+  minimo = paso,
+  maximo = Infinity,
+  onCambiar,
+}: {
+  descripcion: string;
+  cantidad: number;
+  paso?: number;
+  minimo?: number;
+  maximo?: number;
+  onCambiar: (n: number) => void;
+}) {
   /** Lo que se está escribiendo: se puede dejar vacío un momento para poner otro número. */
   const [texto, setTexto] = useState<string | null>(null);
   return (
     <div className="flex items-center gap-1">
       <button
         type="button"
-        aria-label={`Restar ${r.descripcion}`}
-        disabled={r.cantidad <= r.paso}
-        onClick={() => onCambiar(r.cantidad - r.paso)}
+        aria-label={`Restar ${descripcion}`}
+        disabled={cantidad <= minimo}
+        onClick={() => onCambiar(Math.max(cantidad - paso, minimo))}
         className={BOTON_CANTIDAD}
       >
         <Minus size={18} aria-hidden />
       </button>
       <input
         inputMode="numeric"
-        aria-label={`Cantidad de ${r.descripcion}`}
-        value={texto ?? String(r.cantidad)}
+        aria-label={`Cantidad de ${descripcion}`}
+        value={texto ?? String(cantidad)}
         onFocus={(e) => e.target.select()}
         onChange={(e) => {
           const limpio = e.target.value.replace(/\D/g, "").slice(0, 6);
           setTexto(limpio);
-          if (Number(limpio) > 0) onCambiar(Number(limpio));
+          if (Number(limpio) > 0 || (limpio && minimo === 0)) onCambiar(Math.min(Number(limpio), maximo));
         }}
         onBlur={() => setTexto(null)}
         className="h-11 w-16 rounded-xl border border-slate-300 bg-white text-center text-base font-bold"
       />
       <button
         type="button"
-        aria-label={`Sumar ${r.descripcion}`}
-        onClick={() => onCambiar(r.cantidad + r.paso)}
+        aria-label={`Sumar ${descripcion}`}
+        disabled={cantidad >= maximo}
+        onClick={() => onCambiar(Math.min(cantidad + paso, maximo))}
         className={BOTON_CANTIDAD}
       >
         <Plus size={18} aria-hidden />
@@ -83,6 +99,7 @@ export function PedidoRenglon({
               </>
             )}
             {disponible && ` · ${disponible}`}
+            {!!v?.enTuCarga && ` · En tu carga: ${textoCantidad(v.enTuCarga)}`}
           </p>
           {conPromo.map((t) => (
             <p key={t.promocion} className="text-sm font-semibold text-emerald-700">
@@ -102,7 +119,7 @@ export function PedidoRenglon({
         </button>
       </div>
       <div className="flex items-center justify-between gap-2">
-        <Cantidad renglon={r} onCambiar={onCambiar} />
+        <Cantidad descripcion={r.descripcion} cantidad={r.cantidad} paso={r.paso} onCambiar={onCambiar} />
         {v && !v.error && <strong className="text-right wrap-anywhere">{pesos(v.subtotal)}</strong>}
       </div>
       {v?.error ? (
@@ -112,7 +129,9 @@ export function PedidoRenglon({
       ) : (
         !!v?.aReponer && (
           <p className="text-sm font-medium text-amber-800">
-            {textoCantidad(v.aReponer)} sin stock: quedan a reponer
+            {v.enTuCarga
+              ? `${textoCantidad(v.aReponer)} salen de tu carga: si no los entregás ahora, quedan a reponer`
+              : `${textoCantidad(v.aReponer)} sin stock: quedan a reponer`}
           </p>
         )
       )}

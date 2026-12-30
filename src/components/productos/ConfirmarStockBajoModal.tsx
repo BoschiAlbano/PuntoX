@@ -17,6 +17,8 @@ export const CODIGO_STOCK_BAJO_COMPROMETIDO = "STOCK_BAJO_COMPROMETIDO";
 export interface StockBajoComprometido {
   /** Cantidad reservada por pedidos en la sucursal. */
   reservado: number;
+  /** Lo que llevan los preventistas; ausente = nada. */
+  enCalle?: number;
   /** Mensaje del servidor, tal cual ("Hay 8 reservadas para pedidos: ..."). */
   mensaje: string;
 }
@@ -34,11 +36,12 @@ export function leerStockBajoComprometido(
   const { code, message, details } = e as {
     code?: unknown;
     message?: unknown;
-    details?: { reservado?: unknown };
+    details?: { reservado?: unknown; enCalle?: unknown };
   };
   if (code !== CODIGO_STOCK_BAJO_COMPROMETIDO) return null;
   return {
     reservado: Number(details?.reservado ?? 0),
+    ...(Number(details?.enCalle ?? 0) > 0 && { enCalle: Number(details?.enCalle) }),
     mensaje:
       typeof message === "string" && message.trim()
         ? message
@@ -91,7 +94,7 @@ export default function ConfirmarStockBajoModal({
             <AlertTriangle className="text-[#D97706] w-4 h-4" />
           </div>
           <span className="font-bold text-[#0F2233]">
-            El stock queda por debajo de lo reservado
+            El stock queda por debajo de lo {aviso?.enCalle ? "comprometido" : "reservado"}
           </span>
         </ModalHeader>
         <ModalBody className="py-5">
@@ -100,6 +103,12 @@ export default function ConfirmarStockBajoModal({
             Los pedidos conservan su reserva: vas a tener que reponer mercadería
             para entregarlos. ¿Querés guardar igual?
           </p>
+          {aviso?.enCalle ? (
+            <p className="text-sm text-[#475569]">
+              Lo que está en la calle también cuenta como stock del depósito: si contaste solo lo que
+              hay en el estante, sumale lo que lleva el preventista.
+            </p>
+          ) : null}
         </ModalBody>
         <ModalFooter>
           <Button

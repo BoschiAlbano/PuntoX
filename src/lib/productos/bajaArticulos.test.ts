@@ -8,7 +8,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import prisma from "@/DB/prisma";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { AppErrorClass } from "@/lib/errors/types";
-import { darDeBajaArticulos, darDeBajaArticulosEnTx, validarBajaArticulos } from "./bajaArticulos";
+import {
+  darDeBajaArticulos,
+  darDeBajaArticulosEnTx,
+  validarBajaArticulos,
+  validarSinMercaderiaEnLaCalle,
+} from "./bajaArticulos";
 
 vi.mock("@/lib/db/lock", () => ({ configurarTimeoutLocks: vi.fn() }));
 vi.mock("@/DB/prisma", () => {
@@ -112,6 +117,22 @@ describe("validarBajaArticulos", () => {
     await expect(validarBajaArticulos(db as never, TENANT, [3])).rejects.toMatchObject({
       details: { productos: [{ id: 3, reservado: 0.3 }] },
     });
+  });
+
+  it("409 si está en la carga de un preventista (SPEC-CALLE-002)", async () => {
+    db.articuloStock.findMany.mockResolvedValue([{ ArticuloId: 3n, CantidadEnCalle: "5" }]);
+    const e = await fallo(validarBajaArticulos(db as never, TENANT, [1, 3]));
+    expect(e.statusCode).toBe(409);
+    expect(e.details).toMatchObject({ codigo: "PRODUCTOS_EN_LA_CALLE", productos: [{ id: 3, descripcion: "Caramelo" }] });
+  });
+
+  it("lo que está en la calle no puede dejar de llevar stock; sin nada en la calle, sí", async () => {
+    const articulo = { Id: 3n, Descripcion: "Caramelo" };
+    await expect(validarSinMercaderiaEnLaCalle(db as never, TENANT, articulo)).resolves.toBeUndefined();
+    db.articuloStock.findMany.mockResolvedValue([{ ArticuloId: 3n, CantidadEnCalle: "5" }]);
+    const e = await fallo(validarSinMercaderiaEnLaCalle(db as never, TENANT, articulo));
+    expect(e.statusCode).toBe(409);
+    expect(e.message).toContain("Cerrá esa carga antes de cambiar cómo maneja el stock");
   });
 
   it("409 con un pedido abierto sin reserva (EN_REVISION o artículo sin control de stock), cuenta pedidos distintos", async () => {

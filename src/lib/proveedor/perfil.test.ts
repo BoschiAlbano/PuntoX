@@ -6,6 +6,7 @@ import { AppErrorClass } from "@/lib/errors/types";
 vi.mock("@/DB/prisma", () => {
   const db = {
     perfilProveedor: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
+    cargaPreventista: { findMany: vi.fn() },
     configuracion: { findFirst: vi.fn() },
     zonaReparto: { count: vi.fn() },
     publicacionArticulo: { findFirst: vi.fn() },
@@ -84,6 +85,7 @@ describe("leerPerfilProveedor", () => {
         avisarVisita: false,
         pedirComprobanteEntrega: false,
         preventistaCobra: true,
+        entregaEnCalle: false,
       },
       comercio: {
         razonSocial: "Distribuidora SA",
@@ -144,6 +146,7 @@ describe("leerPerfilProveedor", () => {
         avisarVisita: false,
         pedirComprobanteEntrega: false,
         preventistaCobra: true,
+        entregaEnCalle: false,
       },
       comercio: null,
       sucursales: [],
@@ -274,6 +277,26 @@ describe("guardarPerfilProveedor: depósito en uso (D16) y campos de pedidos (PR
       "Hay 1 pedido sin entregar en Casa Central: terminalos antes de cambiar el depósito",
     );
     expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["apagar la entrega en el momento", { entregaEnCalle: false }],
+    ["apagar la preventa", { moduloPreventaActivo: false }],
+    ["cambiar el depósito", { depositoPedidosId: 7 }],
+  ])("con una carga abierta no deja %s (SPEC-CALLE-002)", async (_n, datos) => {
+    vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
+      TenantId: 3n, DepositoPedidosId: 5n, EntregaEnCalle: true,
+    } as never);
+    vi.mocked(prisma.cargaPreventista.findMany).mockResolvedValue([
+      { Preventista: { Id: 1n, Nombre: "juan", Persona_Empleado: { Persona: { Nombre: "Juan", Apellido: "" } } } },
+    ] as never);
+    const error = await guardarPerfilProveedor(3, datos).catch((e) => e);
+    expect(error.message).toBe("Juan tiene una carga abierta: registrá la vuelta");
+    expect(prisma.perfilProveedor.update).not.toHaveBeenCalled();
+
+    vi.mocked(prisma.cargaPreventista.findMany).mockResolvedValue([]);
+    await guardarPerfilProveedor(3, datos);
+    expect(prisma.perfilProveedor.update).toHaveBeenCalled();
   });
 
   it("D16: toma la fila del perfil (FOR UPDATE) antes de contar los pedidos", async () => {

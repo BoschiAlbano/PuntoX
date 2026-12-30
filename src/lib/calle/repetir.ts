@@ -45,6 +45,7 @@ export async function repetirUltimoPedido(ctx: ContextoCalle, clienteId: number)
     descripciones.set(id, d.DescripcionSnapshot);
   }
   const articulos = await articulosParaPedido(
+    ctx,
     contexto,
     [...cantidades].map(([articuloId, c]) => ({ articuloId, cantidad: Math.max(Math.round(c), 1) })),
   );

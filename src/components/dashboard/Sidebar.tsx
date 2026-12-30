@@ -13,6 +13,7 @@ import {
   Route,
   Smartphone,
   Tags,
+  Truck,
   UserRoundCheck,
   Users,
 } from "lucide-react";
@@ -252,6 +253,12 @@ const menuSections: MenuSection[] = [
         icon: <UserRoundCheck className="w-5 h-5" strokeWidth={2} />,
         label: "Preventistas",
         href: "/portal-proveedor/preventa/preventistas",
+      },
+      {
+        // La mercadería que llevan para entregar en el momento (SPEC-CALLE-002 D16)
+        icon: <Truck className="w-5 h-5" strokeWidth={2} />,
+        label: "Cargas",
+        href: "/portal-proveedor/preventa/cargas",
       },
       {
         // La pantalla de teléfono del preventista (SPEC-CALLE-002)

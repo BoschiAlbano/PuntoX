@@ -41,6 +41,7 @@ export const productoAdapter = (data: any): Producto => {
     ...(data.CantidadReservada != null && {
       CantidadReservada: Number(data.CantidadReservada),
     }),
+    ...(data.CantidadEnCalle != null && { CantidadEnCalle: Number(data.CantidadEnCalle) }),
     ...(data.Disponible != null && { Disponible: Number(data.Disponible) }),
     SucursalNombre: data.SucursalNombre || null,
     FechaActualizacion: data.FechaActualizacion || undefined,

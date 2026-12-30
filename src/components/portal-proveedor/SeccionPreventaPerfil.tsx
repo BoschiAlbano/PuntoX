@@ -13,6 +13,8 @@ export interface OpcionesPreventa {
   pedirComprobanteEntrega: boolean;
   /** Los preventistas cobran en sus visitas (SPEC-CALLE-003 D7). */
   preventistaCobra: boolean;
+  /** Llevan mercadería y la entregan en la visita (SPEC-CALLE-002 D9). */
+  entregaEnCalle: boolean;
 }
 
 const OPCIONES: { clave: keyof OpcionesPreventa; titulo: string; detalle: string }[] = [
@@ -27,6 +29,12 @@ const OPCIONES: { clave: keyof OpcionesPreventa; titulo: string; detalle: string
     titulo: "Los preventistas pueden cobrar",
     detalle:
       "Cobran en la visita y rinden la plata en la caja del depósito. Los repartidores cobran siempre.",
+  },
+  {
+    clave: "entregaEnCalle",
+    titulo: "Los preventistas pueden entregar en el momento",
+    detalle:
+      "Salen con mercadería, que se registra en Preventa › Cargas, y la entregan en la visita con un remito. La factura la hace después la caja. No se puede apagar con cargas en la calle.",
   },
   {
     clave: "pedirComprobanteEntrega",

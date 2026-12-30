@@ -134,6 +134,7 @@ export function PerfilComercialForm() {
     avisarVisita: data?.perfil.avisarVisita ?? false,
     pedirComprobanteEntrega: data?.perfil.pedirComprobanteEntrega ?? false,
     preventistaCobra: data?.perfil.preventistaCobra ?? true,
+    entregaEnCalle: data?.perfil.entregaEnCalle ?? false,
   };
   const cambiosOpciones = Object.fromEntries(
     Object.entries(opcionesBorrador).filter(

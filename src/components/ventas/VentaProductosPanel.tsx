@@ -27,6 +27,8 @@ interface VentaProductosPanelProps {
 
   /** Modo pedido: cantidad pedida por artículo (marca "pedido: N" y "Agregado"). */
   cantidadesPedidas?: Record<number, number>;
+  /** Pedido ya entregado: no se cambia ningún renglón (SPEC-CALLE-002 PQ3). */
+  bloqueado?: boolean;
 
   // Tab activo controlado desde afuera
   activeTab: "carrito" | "buscar";
@@ -51,6 +53,7 @@ export default function VentaProductosPanel({
   searchQuery,
   onProductAdd,
   cantidadesPedidas,
+  bloqueado,
   activeTab,
   onTabChange,
   highlightedIndex,
@@ -89,6 +92,7 @@ export default function VentaProductosPanel({
             onRemoveItems={onRemoveItems}
             onApplyDiscount={onApplyDiscount}
             cantidadesPedidas={cantidadesPedidas}
+            bloqueado={bloqueado}
           />
         ) : (
           <div className="flex-1 min-h-0 h-full w-full overflow-y-auto">

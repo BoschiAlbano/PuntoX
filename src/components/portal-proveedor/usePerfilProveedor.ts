@@ -33,6 +33,8 @@ export interface CambiosPerfilProveedor {
   // Reparto y cobros en la calle (SPEC-CALLE-003)
   pedirComprobanteEntrega?: boolean;
   preventistaCobra?: boolean;
+  // Entrega en el momento (SPEC-CALLE-002)
+  entregaEnCalle?: boolean;
 }
 
 export const PERFIL_PROVEEDOR_QUERY_KEY = ["portal-proveedor", "perfil"] as const;

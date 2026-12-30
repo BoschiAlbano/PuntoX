@@ -457,7 +457,7 @@ async function createBaseComprobante(
   /**
    * Descuenta stock de forma atómica. Si el artículo no permite stock negativo,
    * el `UPDATE` condicional exige que alcance el **disponible** (`Stock -
-   * CantidadReservada >= cantidad`, SPEC-PROV-005 PD2): dos ventas simultáneas no
+   * CantidadReservada - CantidadEnCalle >= cantidad`, SPEC-PROV-005 PD2, `STOCK-1`): dos ventas simultáneas no
    * dejan el stock en negativo ni se llevan lo reservado por un pedido. Sin
    * reservas es lo mismo que `Stock >= cantidad`. Sin filas afectadas se revierte
    * la transacción (INV-01).
@@ -475,7 +475,7 @@ async function createBaseComprobante(
         WHERE "TenantId" = ${tenantId}
           AND "ArticuloId" = ${articuloId}
           AND "SucursalId" = ${sucursalId}
-          AND "Stock" - "CantidadReservada" >= ${cantidad}::numeric`;
+          AND "Stock" - "CantidadReservada" - "CantidadEnCalle" >= ${cantidad}::numeric`;
       if (filas === 0) {
         throw createError.validation(`Stock insuficiente para ${descripcion}`);
       }

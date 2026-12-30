@@ -29,6 +29,7 @@ vi.mock("@/DB/prisma", () => ({
   default: {
     pedidoB2B: { count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
     usuario: { findMany: vi.fn() },
+    comprobante_CuentaCorriente: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/pedidos/crearPedido", () => ({
@@ -58,6 +59,7 @@ type Mocks<K extends string> = Record<K, ReturnType<typeof vi.fn>>;
 const db = prisma as unknown as {
   pedidoB2B: Mocks<"count" | "findMany" | "findFirst">;
   usuario: Mocks<"findMany">;
+  comprobante_CuentaCorriente: Mocks<"findMany">;
 };
 
 const TENANT = 7;
@@ -456,6 +458,35 @@ describe("GET /api/portal-proveedor/pedidos?Id=", () => {
 
     db.pedidoB2B.findFirst.mockResolvedValue(detalle({ Paradas: [] }));
     expect(await (await GET(get("?Id=11"))).json()).not.toHaveProperty("entregaEnLaCalle");
+  });
+
+  it("lo entregado en el momento: quién, el remito y los recibos (SPEC-CALLE-002 D9)", async () => {
+    db.usuario.findMany.mockResolvedValue([{ Id: 40n, Nombre: "Pedro", Persona_Empleado: null }]);
+    db.comprobante_CuentaCorriente.findMany.mockResolvedValue([
+      { Id: 9n, Comprobante: { Numero: 4, Total: "24000" }, RendicionCalle: { Estado: "ABIERTA" } },
+    ]);
+    db.pedidoB2B.findFirst.mockResolvedValue(
+      detalle({
+        EntregadoEnCalle: true,
+        FechaEntregaCalle: new Date("2026-12-28T15:00:00Z"),
+        EntregadoPorUsuarioId: 40n,
+        PapelesPendientes: true,
+        RemitoEntrega: { Id: 77n, Numero: 3, Total: "24000" },
+      }),
+    );
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.entregadoEnElMomento).toEqual({
+      por: "Pedro",
+      fecha: "2026-12-28T15:00:00.000Z",
+      papelesPendientes: true,
+      remito: { id: 77, numero: 3, total: 24000 },
+      cobros: [{ id: 9, numero: 4, total: 24000, rendido: false }],
+    });
+    // Todavía sin factura no hay aviso para compartir
+    expect(b.textoAviso).toBeNull();
+
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle());
+    expect(await (await GET(get("?Id=11"))).json()).not.toHaveProperty("entregadoEnElMomento");
   });
 
   it("devuelve el detalle completo con renglones, reservas y línea de tiempo", async () => {

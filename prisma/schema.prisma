@@ -18,54 +18,58 @@ enum TipoTenant {
 /// Perfil comercial del proveedor (SPEC-PROV-002). Razón social, CUIT, logo,
 /// dirección y contacto están en Configuracion: no se repiten acá.
 model PerfilProveedor {
-  TenantId                   BigInt             @id
-  Descripcion                String?            @db.VarChar(1000)
+  TenantId                     BigInt             @id
+  Descripcion                  String?            @db.VarChar(1000)
   /// Sucursal desde la que se reservan y facturan los pedidos B2B
-  DepositoPedidosId          BigInt
+  DepositoPedidosId            BigInt
   /// Pedidos B2B (SPEC-PROV-005)
-  MontoMinimoPedido          Decimal            @default(0) @db.Decimal(18, 2)
-  AceptaContraEntrega        Boolean            @default(true)
-  AceptaAnticipado           Boolean            @default(false)
-  DiasToleranciaDeudaVencida Int                @default(0)
-  RevisarTodosLosPedidos     Boolean            @default(false)
-  UltimoNumeroPedido         Int                @default(0)
+  MontoMinimoPedido            Decimal            @default(0) @db.Decimal(18, 2)
+  AceptaContraEntrega          Boolean            @default(true)
+  AceptaAnticipado             Boolean            @default(false)
+  DiasToleranciaDeudaVencida   Int                @default(0)
+  RevisarTodosLosPedidos       Boolean            @default(false)
+  UltimoNumeroPedido           Int                @default(0)
   /// Último número de hoja de carga del proveedor (SPEC-PROV-008 D2)
-  UltimoNumeroCarga          Int                @default(0)
+  UltimoNumeroCarga            Int                @default(0)
   /// Los clientes pueden retirar en el local (D17)
-  PermiteRetiro              Boolean            @default(false)
+  PermiteRetiro                Boolean            @default(false)
   /// Días que dura la reserva de un pedido; 0 = no vence (SPEC-PROV-006 D11)
-  DiasVigenciaReserva        Int                @default(3)
+  DiasVigenciaReserva          Int                @default(3)
   /// Reparto (SPEC-PROV-007): "HH:mm" en hora Argentina; vacío = sin corte
-  HorarioCorte               String?            @db.VarChar(5)
+  HorarioCorte                 String?            @db.VarChar(5)
   /// Días corridos de preparación
-  DiasPreparacion            Int                @default(1)
+  DiasPreparacion              Int                @default(1)
   /// Días estimados fuera de zona; vacío = no se estima
-  DiasEntregaFueraZona       Int?
-  FechaActualizacion         DateTime           @updatedAt
+  DiasEntregaFueraZona         Int?
+  FechaActualizacion           DateTime           @updatedAt
   /// Verificación y directorio del Marketplace (SPEC-PROV-011)
-  EstadoVerificacion         EstadoVerificacion @default(SIN_SOLICITAR)
-  FechaSolicitudVerificacion DateTime?
-  FechaVerificacion          DateTime?
+  EstadoVerificacion           EstadoVerificacion @default(SIN_SOLICITAR)
+  FechaSolicitudVerificacion   DateTime?
+  FechaVerificacion            DateTime?
   /// Superadmin que decidió la verificación
-  VerificadoPorUsuarioId     BigInt?
+  VerificadoPorUsuarioId       BigInt?
   /// Motivo visible al proveedor (rechazo o retiro)
-  ObservacionVerificacion    String?            @db.VarChar(500)
+  ObservacionVerificacion      String?            @db.VarChar(500)
   /// El proveedor eligió aparecer en el directorio (apagado por defecto)
-  MostrarEnDirectorio        Boolean            @default(false)
+  MostrarEnDirectorio          Boolean            @default(false)
   /// Qué precios ve quien no es cliente
-  PreciosPublicos            PreciosPublicos    @default(OCULTOS)
+  PreciosPublicos              PreciosPublicos    @default(OCULTOS)
   /// Módulo opcional de preventa (SPEC-CALLE-001 D1)
-  ModuloPreventaActivo       Boolean            @default(false)
+  ModuloPreventaActivo         Boolean            @default(false)
   /// Avisar a los clientes la víspera de la visita (SPEC-CALLE-002 D11)
-  AvisarVisita               Boolean            @default(false)
+  AvisarVisita                 Boolean            @default(false)
   /// Foto o firma obligatoria al entregar desde la calle (SPEC-CALLE-003 D6)
-  PedirComprobanteEntrega    Boolean            @default(false)
+  PedirComprobanteEntrega      Boolean            @default(false)
   /// Los preventistas pueden cobrar en sus visitas (SPEC-CALLE-003 D7)
-  PreventistaCobra           Boolean            @default(true)
+  PreventistaCobra             Boolean            @default(true)
   /// Último número de rendición de la calle (SPEC-CALLE-003 D4)
-  UltimoNumeroRendicion      Int                @default(0)
-  Tenant                     Tenant             @relation(fields: [TenantId], references: [Id])
-  DepositoPedidos            Sucursal           @relation(fields: [DepositoPedidosId], references: [Id])
+  UltimoNumeroRendicion        Int                @default(0)
+  /// Los preventistas pueden entregar en el momento lo de su carga (SPEC-CALLE-002 D9)
+  EntregaEnCalle               Boolean            @default(false)
+  /// Último número de carga de preventista (SPEC-CALLE-002 D16)
+  UltimoNumeroCargaPreventista Int                @default(0)
+  Tenant                       Tenant             @relation(fields: [TenantId], references: [Id])
+  DepositoPedidos              Sucursal           @relation(fields: [DepositoPedidosId], references: [Id])
 
   @@index([EstadoVerificacion, MostrarEnDirectorio])
 }
@@ -563,6 +567,7 @@ model Tenant {
   Visitas                   Visita[]
   OperacionesCalle          OperacionCalle[]
   RendicionesCalle          RendicionCalle[]
+  CargasPreventista         CargaPreventista[]
 
   @@index([PlanId])
 }
@@ -622,6 +627,7 @@ model Sucursal {
   RepartosDeposito          Reparto[]                    @relation("RepartoDeposito")
   PendientesCaja            PendienteCaja[]              @relation("PendienteCajaSucursal")
   RendicionesCalle          RendicionCalle[]
+  CargasPreventista         CargaPreventista[]
   TransferenciasOrigen      TransferenciaStock[]         @relation("TransferenciaOrigen")
   TransferenciasDestino     TransferenciaStock[]         @relation("TransferenciaDestino")
 
@@ -661,8 +667,11 @@ model ArticuloStock {
   /// Cantidad actual en stock
   Stock              Decimal  @default(0) @db.Decimal(18, 3)
   /// Comprometido por pedidos B2B pendientes de facturar (SPEC-PROV-005 D1).
-  /// Disponible = Stock - CantidadReservada
+  /// Disponible = Stock - CantidadReservada - CantidadEnCalle
   CantidadReservada  Decimal  @default(0) @db.Decimal(18, 3)
+  /// Lo que llevan las cargas abiertas de los preventistas (SPEC-CALLE-002 D16). Solo la mueve
+  /// src/lib/stock/enCalle.ts
+  CantidadEnCalle    Decimal  @default(0) @db.Decimal(18, 3)
   /// Stock mÃ­nimo para alertas (hereda de Articulo si es null)
   StockMinimo        Decimal? @db.Decimal(18, 3)
   /// UbicaciÃ³n fÃ­sica dentro de la sucursal
@@ -698,58 +707,59 @@ model PlanSaaS {
 /// El catÃ¡logo de productos es global del tenant.
 /// El stock se maneja por sucursal en la tabla ArticuloStock.
 model Articulo {
-  Id                    BigInt                        @id @default(autoincrement())
-  MarcaId               BigInt
-  RubroId               BigInt
-  UnidadMedidaId        BigInt
-  IvaId                 BigInt
-  Codigo                Int
-  CodigoBarra           String                        @db.VarChar(100)
-  Abreviatura           String?                       @db.VarChar(20)
-  Descripcion           String                        @db.VarChar(250)
-  Detalle               String?                       @db.VarChar(500)
-  Ubicacion             String?                       @db.VarChar(500)
-  PrecioCosto           Decimal                       @default(0) @db.Decimal(18, 2)
-  Foto                  String?                       @db.VarChar(1000)
-  ActivarLimiteVenta    Boolean
-  LimiteVenta           Decimal                       @db.Decimal(18, 3)
-  ActivarHoraVenta      Boolean
-  HoraLimiteVentaDesde  DateTime
-  HoraLimiteVentaHasta  DateTime
-  PermiteStockNegativo  Boolean
-  DescuentaStock        Boolean
-  StockMinimo           Decimal                       @db.Decimal(18, 3)
-  VencimientoDias       Int
-  TipoVenta             TiposVenta                    @default(UNIDAD)
-  EstaEliminado         Boolean
-  EsCombo               Boolean                       @default(false)
+  Id                        BigInt                        @id @default(autoincrement())
+  MarcaId                   BigInt
+  RubroId                   BigInt
+  UnidadMedidaId            BigInt
+  IvaId                     BigInt
+  Codigo                    Int
+  CodigoBarra               String                        @db.VarChar(100)
+  Abreviatura               String?                       @db.VarChar(20)
+  Descripcion               String                        @db.VarChar(250)
+  Detalle                   String?                       @db.VarChar(500)
+  Ubicacion                 String?                       @db.VarChar(500)
+  PrecioCosto               Decimal                       @default(0) @db.Decimal(18, 2)
+  Foto                      String?                       @db.VarChar(1000)
+  ActivarLimiteVenta        Boolean
+  LimiteVenta               Decimal                       @db.Decimal(18, 3)
+  ActivarHoraVenta          Boolean
+  HoraLimiteVentaDesde      DateTime
+  HoraLimiteVentaHasta      DateTime
+  PermiteStockNegativo      Boolean
+  DescuentaStock            Boolean
+  StockMinimo               Decimal                       @db.Decimal(18, 3)
+  VencimientoDias           Int
+  TipoVenta                 TiposVenta                    @default(UNIDAD)
+  EstaEliminado             Boolean
+  EsCombo                   Boolean                       @default(false)
   /// true si el CodigoBarra fue autogenerado (botÃ³n "Generar cÃ³digo automÃ¡tico"), no un cÃ³digo real.
   /// Estos cÃ³digos no son Ãºnicos globalmente entre tenants: nunca deben participar del cachÃ© de imÃ¡genes.
-  CodigoBarraGenerado   Boolean                       @default(false)
+  CodigoBarraGenerado       Boolean                       @default(false)
   /// Tenant dueÃ±o de este artÃ­culo
-  TenantId              BigInt
+  TenantId                  BigInt
   /// Stock global (DEPRECADO: usar ArticuloStock para stock por sucursal)
   /// Se mantiene por compatibilidad durante la migraciÃ³n
-  Stock                 Decimal                       @default(0) @db.Decimal(18, 3)
-  Iva                   Iva                           @relation(fields: [IvaId], references: [Id], onUpdate: NoAction)
-  Marca                 Marca                         @relation(fields: [MarcaId], references: [Id], onUpdate: NoAction)
-  Rubro                 Rubro                         @relation(fields: [RubroId], references: [Id], onUpdate: NoAction)
-  Tenant                Tenant                        @relation(fields: [TenantId], references: [Id])
-  UnidadMedida          UnidadMedida                  @relation(fields: [UnidadMedidaId], references: [Id], onUpdate: NoAction)
-  ArticuloStock         ArticuloStock[]
-  BajaArticulo          BajaArticulo[]
-  DetalleComprobante    DetalleComprobante[]
-  Precios               PrecioLista[]
-  PromocionesCantidad   PromocionCantidad[]
-  ArticulosCombo        ArticuloComboItem[]           @relation("ComboParent")
-  Publicacion           PublicacionArticulo?
-  CombosQueIntegra      ArticuloComboItem[]           @relation("ComboComponent")
-  DetallesPedidoB2B     DetallePedidoB2B[]
-  PromocionesProveedor  PromocionProveedorArticulo[]
-  CambiosPrecio         CambioPrecioDetalle[]
+  Stock                     Decimal                       @default(0) @db.Decimal(18, 3)
+  Iva                       Iva                           @relation(fields: [IvaId], references: [Id], onUpdate: NoAction)
+  Marca                     Marca                         @relation(fields: [MarcaId], references: [Id], onUpdate: NoAction)
+  Rubro                     Rubro                         @relation(fields: [RubroId], references: [Id], onUpdate: NoAction)
+  Tenant                    Tenant                        @relation(fields: [TenantId], references: [Id])
+  UnidadMedida              UnidadMedida                  @relation(fields: [UnidadMedidaId], references: [Id], onUpdate: NoAction)
+  ArticuloStock             ArticuloStock[]
+  BajaArticulo              BajaArticulo[]
+  DetalleComprobante        DetalleComprobante[]
+  Precios                   PrecioLista[]
+  PromocionesCantidad       PromocionCantidad[]
+  ArticulosCombo            ArticuloComboItem[]           @relation("ComboParent")
+  Publicacion               PublicacionArticulo?
+  CombosQueIntegra          ArticuloComboItem[]           @relation("ComboComponent")
+  DetallesPedidoB2B         DetallePedidoB2B[]
+  RenglonesCargaPreventista CargaPreventistaRenglon[]
+  PromocionesProveedor      PromocionProveedorArticulo[]
+  CambiosPrecio             CambioPrecioDetalle[]
   /// Asociaciones con artículos de proveedores (SPEC-PROV-009 D3)
-  AsociacionesProveedor AsociacionArticuloProveedor[]
-  DetallesTransferencia DetalleTransferenciaStock[]
+  AsociacionesProveedor     AsociacionArticuloProveedor[]
+  DetallesTransferencia     DetalleTransferenciaStock[]
 
   @@index([TenantId])
   @@index([TenantId, Codigo])
@@ -1045,6 +1055,7 @@ model Comprobante {
   PedidosB2BCompra                PedidoB2B[]           @relation("PedidoB2BCompra")
   /// Pedidos B2B cuya diferencia aceptada se resolvió con esta NC (SPEC-PROV-009 D11)
   PedidosB2BNotaCreditoDiferencia PedidoB2B[]           @relation("PedidoB2BNotaCreditoDiferencia")
+  PedidosB2BRemitoEntrega         PedidoB2B[]           @relation("PedidoB2BRemitoEntrega")
   /// Medios de este recibo confirmados al recibir la rendición (SPEC-CALLE-003 D15)
   MediosRendicion                 RendicionCalleMedio[]
 
@@ -1966,6 +1977,7 @@ model Usuario {
   OperacionesCalle                     OperacionCalle[]
   RendicionesCalle                     RendicionCalle[]             @relation("RendicionPersona")
   RendicionesRecibidas                 RendicionCalle[]             @relation("RendicionRecepcion")
+  CargasPreventista                    CargaPreventista[]           @relation("CargaPreventistaPersona")
 
   @@index([TenantId])
   @@index([EmpleadoId])
@@ -2778,6 +2790,17 @@ model PedidoB2B {
   FechaConteo             DateTime?
   /// Usuario de la tienda
   UsuarioConteoId         BigInt?
+  /// SPEC-CALLE-002 D9: el preventista lo entregó en el momento, de su carga
+  EntregadoEnCalle        Boolean                       @default(false)
+  FechaEntregaCalle       DateTime?
+  EntregadoPorUsuarioId   BigInt?
+  /// De qué carga salió lo entregado
+  CargaPreventistaId      BigInt?
+  /// Remito de entrega, tipo 12 (D14)
+  RemitoComprobanteId     BigInt?
+  /// El cliente quiere los papeles impresos (D15)
+  PapelesPendientes       Boolean                       @default(false)
+  FechaPapelesEntregados  DateTime?
   ComprobanteVenta        Comprobante?                  @relation("PedidoB2BVenta", fields: [ComprobanteVentaId], references: [Id], onDelete: Restrict)
   Proveedor               Tenant                        @relation("PedidoB2BProveedor", fields: [ProveedorTenantId], references: [Id], onDelete: Restrict)
   Tienda                  Tenant?                       @relation("PedidoB2BTienda", fields: [TiendaTenantId], references: [Id], onDelete: Restrict)
@@ -2788,6 +2811,8 @@ model PedidoB2B {
   NotaCredito             Comprobante?                  @relation("PedidoB2BNotaCredito", fields: [NotaCreditoId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   ComprobanteCompra       Comprobante?                  @relation("PedidoB2BCompra", fields: [ComprobanteCompraId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   NotaCreditoDiferencia   Comprobante?                  @relation("PedidoB2BNotaCreditoDiferencia", fields: [NotaCreditoDiferenciaId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  CargaPreventista        CargaPreventista?             @relation(fields: [CargaPreventistaId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
+  RemitoEntrega           Comprobante?                  @relation("PedidoB2BRemitoEntrega", fields: [RemitoComprobanteId], references: [Id], onDelete: Restrict, onUpdate: NoAction)
   Detalles                DetallePedidoB2B[]
   Eventos                 PedidoB2BEvento[]
   Paradas                 ParadaReparto[]
@@ -2806,6 +2831,8 @@ model PedidoB2B {
   @@index([TiendaTenantId, RecepcionConfirmada])
   @@index([ComprobanteCompraId])
   @@index([NotaCreditoDiferenciaId])
+  @@index([CargaPreventistaId])
+  @@index([RemitoComprobanteId])
 }
 
 model DetallePedidoB2B {
@@ -3396,4 +3423,61 @@ model MovimientoRendicion {
   @@index([TenantId, CajaId])
   @@index([CajaId])
   @@index([RendicionId])
+}
+
+// SPEC-CALLE-002, parte 2: la carga del preventista ------------------------
+
+enum EstadoCargaPreventista {
+  ABIERTA
+  CERRADA
+}
+
+/// Lo que lleva un preventista para entregar en el momento (SPEC-CALLE-002 D16, D17).
+/// Una sola ABIERTA por persona: índice único parcial "CargaPreventista_abierta_key" en la migración.
+model CargaPreventista {
+  Id                   BigInt                    @id @default(autoincrement())
+  TenantId             BigInt
+  /// Número propio por comercio (PerfilProveedor.UltimoNumeroCargaPreventista)
+  Numero               Int
+  PreventistaUsuarioId BigInt
+  /// El depósito de pedidos
+  SucursalId           BigInt
+  Estado               EstadoCargaPreventista    @default(ABIERTA)
+  UsuarioSalidaId      BigInt
+  FechaSalida          DateTime                  @default(now())
+  UsuarioVueltaId      BigInt?
+  FechaVuelta          DateTime?
+  Observacion          String?                   @db.VarChar(500)
+  Tenant               Tenant                    @relation(fields: [TenantId], references: [Id], onDelete: Restrict)
+  Sucursal             Sucursal                  @relation(fields: [SucursalId], references: [Id], onDelete: Restrict)
+  Preventista          Usuario                   @relation("CargaPreventistaPersona", fields: [PreventistaUsuarioId], references: [Id], onDelete: Restrict)
+  Renglones            CargaPreventistaRenglon[]
+  Pedidos              PedidoB2B[]
+
+  @@unique([TenantId, Numero])
+  @@index([TenantId, PreventistaUsuarioId, Estado])
+  @@index([TenantId, SucursalId, Estado])
+  @@index([PreventistaUsuarioId])
+}
+
+model CargaPreventistaRenglon {
+  Id                BigInt           @id @default(autoincrement())
+  CargaId           BigInt
+  ArticuloId        BigInt
+  /// Suma lo que se agrega con la carga abierta
+  CantidadSalida    Decimal          @db.Decimal(18, 3)
+  /// Entregas en el momento (D9)
+  CantidadEntregada Decimal          @default(0) @db.Decimal(18, 3)
+  /// Lo contado a la vuelta (D17)
+  CantidadVuelta    Decimal?         @db.Decimal(18, 3)
+  CantidadFaltante  Decimal?         @db.Decimal(18, 3)
+  /// Costo del artículo el día de la vuelta, para valuar el faltante
+  CostoUnitario     Decimal?         @db.Decimal(18, 2)
+  /// La baja "Faltante en calle"
+  BajaArticuloId    BigInt?
+  Carga             CargaPreventista @relation(fields: [CargaId], references: [Id], onDelete: Cascade)
+  Articulo          Articulo         @relation(fields: [ArticuloId], references: [Id], onDelete: Restrict)
+
+  @@unique([CargaId, ArticuloId])
+  @@index([ArticuloId])
 }

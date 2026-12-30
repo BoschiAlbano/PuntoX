@@ -22,6 +22,8 @@ const SOLAPAS = [
 const SECCION_DE = [
   ["/calle/paradas", "/calle/cargas"],
   ["/calle/gasto", "/calle/rendicion"],
+  ["/calle/carga", "/calle/mas"],
+  ["/calle/pedidos", "/calle/mas"],
 ];
 
 export function Marco({ children }: { children: ReactNode }) {
@@ -31,7 +33,7 @@ export function Marco({ children }: { children: ReactNode }) {
   const solapas = SOLAPAS.filter(
     ({ de }) => de === "todos" || (de === "preventista" ? esPreventista : esRepartidor),
   );
-  const seccion = SECCION_DE.find(([prefijo]) => pathname.startsWith(prefijo))?.[1] ?? pathname;
+  const seccion = SECCION_DE.find(([prefijo]) => `${pathname}/`.startsWith(`${prefijo}/`))?.[1] ?? pathname;
   // El pedido trae su propio pie, con el total y "Enviar"
   const enPedido = pathname.endsWith("/pedido");
   const enSolapa = (href: string) =>

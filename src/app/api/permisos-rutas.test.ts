@@ -57,7 +57,9 @@ import * as rutaPreventa from "./portal-proveedor/preventa/ruta/route";
 import * as ubicacionPreventa from "./portal-proveedor/preventa/ubicacion/route";
 import * as panelPreventa from "./portal-proveedor/preventa/panel/route";
 import * as visitasPreventa from "./portal-proveedor/preventa/visitas/route";
+import * as cargasPreventa from "./portal-proveedor/preventa/cargas/route";
 import * as rutaCalle from "./calle/ruta/route";
+import * as miCargaCalle from "./calle/carga/route";
 import * as clientesCalle from "./calle/clientes/route";
 import * as fichaCalle from "./calle/clientes/[id]/route";
 import * as ubicacionCalle from "./calle/clientes/[id]/ubicacion/route";
@@ -65,6 +67,7 @@ import * as visitasCalle from "./calle/visitas/route";
 import * as articulosCalle from "./calle/articulos/route";
 import * as pedidosCalle from "./calle/pedidos/route";
 import * as pedidoCalle from "./calle/pedidos/[id]/route";
+import * as enlacePedidoCalle from "./calle/pedidos/[id]/enlace/route";
 import * as cargasCalle from "./calle/cargas/route";
 import * as cargaCalle from "./calle/cargas/[id]/route";
 import * as paradaCalle from "./calle/paradas/[id]/route";
@@ -330,7 +333,11 @@ const casos: [string, Handler, string, string][] = [
   ["POST ubicación de un cliente", ubicacionPreventa.POST, "POST", SET_PERMISSIONS.PREVENTA],
   ["GET panel de preventa", panelPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
   ["GET visitas del día", visitasPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["GET cargas de los preventistas", cargasPreventa.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["POST salida de una carga", cargasPreventa.POST, "POST", SET_PERMISSIONS.PREVENTA],
+  ["PATCH vuelta de una carga", cargasPreventa.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
   // CALLE-002: el preventista en la calle (tipoComercio PROVEEDOR)
+  ["GET mi carga", miCargaCalle.GET, "GET", GET_PERMISSIONS.CALLE_PREVENTA],
   ["GET ruta de hoy", rutaCalle.GET, "GET", GET_PERMISSIONS.CALLE_PREVENTA],
   ["GET clientes de mi cartera", clientesCalle.GET, "GET", GET_PERMISSIONS.CALLE_PREVENTA],
   ["GET ficha del cliente", conId(fichaCalle.GET), "GET", GET_PERMISSIONS.CALLE_PREVENTA],
@@ -341,6 +348,7 @@ const casos: [string, Handler, string, string][] = [
   ["POST pedido del preventista", pedidosCalle.POST, "POST", SET_PERMISSIONS.CALLE_PREVENTA],
   ["GET pedido", conId(pedidoCalle.GET), "GET", GET_PERMISSIONS.CALLE_PREVENTA],
   ["PATCH agregar a un pedido", conId(pedidoCalle.PATCH), "PATCH", SET_PERMISSIONS.CALLE_PREVENTA],
+  ["POST link del remito o la factura", conId(enlacePedidoCalle.POST), "POST", SET_PERMISSIONS.CALLE_PREVENTA],
   // CALLE-003: el repartidor y los cobros a rendir. Cobrar, gastar y rendir aceptan los dos roles
   ["GET mis cargas", cargasCalle.GET, "GET", GET_PERMISSIONS.CALLE_REPARTO],
   ["GET una carga mía", conId(cargaCalle.GET), "GET", GET_PERMISSIONS.CALLE_REPARTO],

@@ -54,8 +54,15 @@ export function useCobro(debe: number | null) {
   };
 }
 
-export function CamposCobro({ cobro }: { cobro: ReturnType<typeof useCobro> }) {
-  const aviso = cobro.debe === null ? null : avisoCobroMayor(cobro.debe, cobro.total);
+export function CamposCobro({
+  cobro,
+  queDebe,
+}: {
+  cobro: ReturnType<typeof useCobro>;
+  /** Cómo empieza el aviso si cobra de más */
+  queDebe?: string;
+}) {
+  const aviso = cobro.debe === null ? null : avisoCobroMayor(cobro.debe, cobro.total, queDebe);
   return (
     <div className="flex flex-col gap-3">
       {MEDIOS.filter((m) => cobro.habilitados.includes(m.tipo)).map((m) => (

@@ -14,6 +14,9 @@
  * - `textoAvisoFactura()` y `textoCambiosFactura()`: los textos del aviso (también los usan
  *   "Compartir aviso" y la tarea diaria).
  *
+ * Lo ya entregado en el momento (SPEC-CALLE-002 D9, T9, PQ3) se factura tal cual: mismas cantidades y
+ * precios, en cuenta corriente, y pasa directo a `ENTREGADO`.
+ *
  * Fecha de entrega (SPEC-PROV-007, D8, R5): `alConfirmar` recalcula la fecha del pedido con la
  * hora de la factura, solo para adelante, y el aviso de facturado dice el día de entrega.
  *
@@ -28,16 +31,18 @@ import type {
   Prisma,
 } from "../../../prisma/generated/prisma";
 import { crearOReutilizarEnlace } from "@/lib/comprobantes/enlaces";
-import { TIPO_COMPROBANTE_VENTA } from "@/lib/constants/comprobantes";
+import { TIPO_COMPROBANTE_VENTA, TIPO_PAGO } from "@/lib/constants/comprobantes";
 import { resolverCobrosDelPedido } from "@/lib/cuentaCorriente";
+import { cobradoDelPedido } from "@/lib/cuentaCorriente/cobrosEnEspera";
 import { requiereAutorizacionAfip } from "@/lib/constants/afip";
 import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
 import { redondearCantidad } from "@/lib/stock/cantidad";
-import { notificarAdministradores } from "@/lib/notificaciones/notificar";
+import { notificarAdministradores, notificarUsuarios } from "@/lib/notificaciones/notificar";
 import type { CreateComprobanteData } from "@/lib/services/comprobantes";
 import { correrFechaSiHaceFalta, fechaDeDb } from "@/lib/reparto/contexto";
 import { textoDia } from "@/lib/reparto/fechaEntrega";
+import { fechaArgentina } from "@/lib/utils/rangoFechas";
 import { nombreCliente } from "@/lib/vinculos/nombreCliente";
 import type { OpcionesCrearVenta, TransaccionVenta } from "@/lib/ventas/crearVenta";
 import {
@@ -97,11 +102,14 @@ export function textoAvisoFactura(params: {
   fechaEntrega?: string | null;
   /** `true` si la fecha se corrió al facturar (D8). */
   fechaCambio?: boolean;
+  /** `true` si el preventista ya lo entregó en el momento (SPEC-CALLE-002 D9). */
+  yaEntregado?: boolean;
 }): string {
   const proveedor = params.proveedorNombre?.trim();
   const inicio = proveedor
     ? `${proveedor}: tu pedido ${params.numeroTexto} fue facturado`
     : `Tu pedido ${params.numeroTexto} fue facturado`;
+  if (params.yaEntregado) return `${inicio}. Ya lo recibiste`;
   const dia = params.fechaEntrega ? textoDia(params.fechaEntrega) : null;
   if (params.formaEntrega === "RETIRO") {
     const lugar = params.sucursalNombre?.trim() || "el local";
@@ -253,6 +261,50 @@ function consolidarVenta(detalles: CreateComprobanteData["detalles"]) {
   return porArticulo;
 }
 
+/**
+ * 400 si la venta de un pedido ya entregado no es exactamente lo que se entregó (SPEC-CALLE-002 PQ3,
+ * PD7): el cliente ya tiene el remito, y quizás un recibo, con esas cantidades y precios.
+ */
+function controlarLoEntregado(
+  detalles: ReadonlyArray<{ ArticuloId: bigint; CantidadEntregada: unknown; PrecioUnitario: unknown }>,
+  datos: CreateComprobanteData,
+): void {
+  const juntar = (lineas: { articuloId: number; precio: number; cantidad: number }[]) => {
+    const porPrecio = new Map<string, number>();
+    for (const l of lineas) {
+      if (l.cantidad <= 0) continue;
+      const clave = `${l.articuloId}:${redondear2(l.precio)}`;
+      porPrecio.set(clave, redondearCantidad((porPrecio.get(clave) ?? 0) + l.cantidad));
+    }
+    return porPrecio;
+  };
+  const entregado = juntar(
+    detalles.map((d) => ({
+      articuloId: Number(d.ArticuloId),
+      precio: Number(d.PrecioUnitario),
+      cantidad: Number(d.CantidadEntregada ?? 0),
+    })),
+  );
+  const vendido = juntar(datos.detalles);
+  const igual =
+    !datos.descuento &&
+    vendido.size === entregado.size &&
+    [...entregado].every(([clave, cantidad]) => vendido.get(clave) === cantidad) &&
+    datos.detalles.every((d) => redondear2(d.subtotal) === redondear2(d.cantidad * d.precio));
+  if (!igual) {
+    throw createError.validation(
+      "Este pedido ya se entregó: se factura con lo entregado y a los precios del pedido",
+      { codigo: "YA_ENTREGADO" },
+    );
+  }
+  if (datos.formasPago.some((f) => f.tipoPago !== TIPO_PAGO.CUENTA_CORRIENTE)) {
+    throw createError.validation(
+      "Este pedido ya se entregó: se factura en cuenta corriente y lo que cobró el preventista se descuenta solo",
+      { codigo: "YA_ENTREGADO" },
+    );
+  }
+}
+
 /** Renglón del pedido, leído bajo el lock. */
 interface RenglonBloqueado {
   Id: bigint;
@@ -317,7 +369,8 @@ function juntarPorArticulo(
  *    pantalla si está cancelado o rechazado);
  * 3. el comprobante es factura, presupuesto o remito (400);
  * 4. la sucursal activa es el depósito (400, D1);
- * 5. el cliente de la venta es el del pedido (400, R3).
+ * 5. el cliente de la venta es el del pedido (400, R3);
+ * 6. si ya se entregó en el momento, la venta es lo entregado (400, SPEC-CALLE-002 PQ3).
  *
  * Precios y descuentos (D2): el POS precarga el precio del pedido y se pueden cambiar con los
  * permisos de siempre del POS, como en cualquier venta; el artículo agregado toma la lista del
@@ -348,6 +401,9 @@ export async function prepararVentaPedido(
       DepositoId: true,
       CondicionPago: true,
       FormaEntrega: true,
+      EntregadoEnCalle: true,
+      FechaEntregaCalle: true,
+      EntregadoPorUsuarioId: true,
       Deposito: { select: { Nombre: true } },
       Detalles: {
         orderBy: { ArticuloId: "asc" },
@@ -355,6 +411,7 @@ export async function prepararVentaPedido(
           ArticuloId: true,
           DescripcionSnapshot: true,
           CantidadReservada: true,
+          CantidadEntregada: true,
           PrecioUnitario: true,
           Articulo: {
             select: {
@@ -384,6 +441,9 @@ export async function prepararVentaPedido(
     throw createError.validation("El cliente de la venta tiene que ser el del pedido");
   }
 
+  const entregado = pedido.EntregadoEnCalle === true;
+  if (entregado) controlarLoEntregado(pedido.Detalles, datos);
+
   // D6: lo reservado por el propio pedido, por artículo; con combos, a sus componentes
   const reservaPropia = new Map<number, number>();
   const sumarReserva = (articuloId: number, cantidad: number) =>
@@ -403,7 +463,19 @@ export async function prepararVentaPedido(
   // D3: el vencimiento y la cuenta corriente sin activar salen de la condición del pedido
   const opcionesPorCondicion: Pick<OpcionesCrearVenta, "vencimientoPago" | "permitirCtaCteSinActivar"> =
     pedido.CondicionPago === "CTA_CTE"
-      ? { vencimientoPago: { tipo: "PLAZO_CLIENTE" } }
+      ? {
+          vencimientoPago: { tipo: "PLAZO_CLIENTE" },
+          ...(entregado && { permitirCtaCteSinActivar: true }),
+        }
+      : entregado
+        ? // SPEC-CALLE-002 D18: lo que no se cobró al entregar vence ese día, también en un anticipado
+          {
+            vencimientoPago: {
+              tipo: "FECHA",
+              fecha: fechaArgentina(pedido.FechaEntregaCalle ?? new Date()),
+            },
+            permitirCtaCteSinActivar: true,
+          }
       : pedido.CondicionPago === "CONTRA_ENTREGA"
         ? { vencimientoPago: { tipo: "SIN_VENCIMIENTO" }, permitirCtaCteSinActivar: true }
         : {};
@@ -416,11 +488,14 @@ export async function prepararVentaPedido(
 
   const antesDeComprobante = async (tx: TransaccionVenta): Promise<void> => {
     // Dos facturaciones a la vez: la segunda espera acá y ve el pedido ya facturado
-    const filas = await tx.$queryRaw<Array<{ Estado: EstadoPedidoB2B }>>`
-      SELECT "Estado"::text AS "Estado" FROM "PedidoB2B"
+    const filas = await tx.$queryRaw<Array<{ Estado: EstadoPedidoB2B; EntregadoEnCalle?: boolean }>>`
+      SELECT "Estado"::text AS "Estado", "EntregadoEnCalle" FROM "PedidoB2B"
       WHERE "Id" = ${pedidoId} AND "ProveedorTenantId" = ${tenantId} FOR UPDATE`;
     if (filas.length === 0) throw createError.notFound("Pedido no encontrado");
     controlarFacturable(filas[0].Estado);
+    if ((filas[0].EntregadoEnCalle === true) !== entregado) {
+      throw createError.conflict("El pedido cambió: volvé a abrirlo para facturarlo");
+    }
 
     const detalles = await tx.detallePedidoB2B.findMany({
       where: { PedidoId: pedidoId },
@@ -431,9 +506,12 @@ export async function prepararVentaPedido(
         ArticuloId: true,
         CantidadPedida: true,
         CantidadReservada: true,
+        CantidadEntregada: true,
         PrecioUnitario: true,
       },
     });
+    // Si en el medio se deshizo y se entregó otra cosa, tampoco pasa
+    if (entregado) controlarLoEntregado(detalles, datos);
     // R4: el pedido deja de tener nada reservado antes de que la venta descuente el stock
     await liberarReservas(tx, {
       Id: pedidoId,
@@ -446,7 +524,7 @@ export async function prepararVentaPedido(
       detalles: detalles.map((d) => ({
         Id: d.Id,
         ArticuloId: d.ArticuloId,
-        pedida: Number(d.CantidadPedida),
+        pedida: Number(entregado ? d.CantidadEntregada : d.CantidadPedida),
         precio: Number(d.PrecioUnitario),
       })),
     };
@@ -513,7 +591,7 @@ export async function prepararVentaPedido(
       await tx.detallePedidoB2B.createMany({ data: filas });
     }
 
-    // T8 (D5, D16): estado, factura y quién facturó; en revisión, cuenta como aceptado
+    // T8, o T9 si ya se entregó (D5, D16): estado, factura y quién facturó; en revisión, cuenta como aceptado
     await transicionarPedido(tx, {
       pedidoId,
       tenantId,
@@ -531,19 +609,25 @@ export async function prepararVentaPedido(
         ...(bloqueado.estado === "EN_REVISION"
           ? { FechaAceptacion: ahora, UsuarioAceptacionId: usuarioId }
           : {}),
+        ...(entregado && {
+          FechaEntrega: pedido.FechaEntregaCalle,
+          UsuarioEntregaId: pedido.EntregadoPorUsuarioId,
+        }),
       },
     });
 
     // SPEC-CALLE-003 D14: lo cobrado al entregar en el momento va a esta factura. Un anticipado no
-    // deja deuda en ella
+    // deja deuda en ella, salvo que ya se haya entregado: esa factura va siempre a cuenta corriente
     await resolverCobrosDelPedido(tx, {
       tenantId,
       pedidoId,
-      facturaId: pedido.CondicionPago === "ANTICIPADO" ? null : comprobante.Id,
+      facturaId: pedido.CondicionPago === "ANTICIPADO" && !entregado ? null : comprobante.Id,
     });
 
     // SPEC-PROV-007 D8, R5: con la hora de la factura la fecha de entrega puede correrse, pero
     // solo para adelante. Queda el hecho FECHA_ENTREGA (después de FACTURAR) y el aviso lo lee.
+    // Lo ya entregado no tiene fecha que correr.
+    if (entregado) return;
     await correrFechaSiHaceFalta(tx, {
       pedidoId,
       proveedorTenantId: tenantId,
@@ -626,6 +710,8 @@ export async function avisarFactura(
         ComprobanteVentaId: true,
         AvisoFacturaPendiente: true,
         UsuarioFacturacionId: true,
+        EntregadoEnCalle: true,
+        EntregadoPorUsuarioId: true,
         Deposito: { select: { Nombre: true } },
         Detalles: {
           orderBy: { Id: "asc" },
@@ -663,7 +749,8 @@ export async function avisarFactura(
 
     // SPEC-PROV-007 D8: el aviso dice el día de entrega; si se corrió al facturar, lo cuenta.
     // Sin fecha (R6) no hace falta mirar el historial.
-    const fechaEntrega = fechaDeDb(pedido.FechaEntregaEstimada);
+    const yaEntregado = pedido.EntregadoEnCalle === true;
+    const fechaEntrega = yaEntregado ? null : fechaDeDb(pedido.FechaEntregaEstimada);
     const fechaCambio = fechaEntrega
       ? huboCorrimientoAlFacturar(
           await db.pedidoB2BEvento.findMany({
@@ -696,6 +783,7 @@ export async function avisarFactura(
             sucursalNombre: pedido.Deposito.Nombre,
             fechaEntrega,
             fechaCambio,
+            yaEntregado,
           }),
           cambios,
           url: urlFactura(token, params.origen),
@@ -705,6 +793,18 @@ export async function avisarFactura(
         entidadId: String(pedido.Id),
       });
       tiendaNotificada = true;
+    }
+
+    // SPEC-CALLE-002 D14: quien lo entregó le comparte la factura al cliente
+    if (yaEntregado && pedido.EntregadoPorUsuarioId) {
+      await notificarUsuarios(tenantId, [pedido.EntregadoPorUsuarioId], {
+        tipo: "SUCCESS",
+        titulo: `La factura del pedido ${numeroTexto} está lista`,
+        mensaje: "Compartila con el cliente desde el pedido",
+        accionUrl: `/calle/pedidos/${pedido.Id}`,
+        entidadTipo: "PEDIDO_B2B",
+        entidadId: String(pedido.Id),
+      });
     }
 
     await registrarEventoPedido(db, {
@@ -751,6 +851,11 @@ export interface DatosParaVenta {
     formaEntrega: FormaEntregaPedido;
     origen: OrigenPedidoB2B;
     total: number;
+    /**
+     * Ya entregado en el momento (SPEC-CALLE-002 D9): se factura lo entregado, sin cambiar nada.
+     * Ausente si no.
+     */
+    entregado?: { fecha: Date | null; cobrado: number };
   };
   cliente: {
     id: number;
@@ -770,6 +875,8 @@ export interface DatosParaVenta {
     descripcion: string;
     unidad: string;
     cantidadPedida: number;
+    /** Solo en un pedido ya entregado: lo que se factura. */
+    cantidadEntregada?: number;
     cantidadReservada: number;
     precioUnitario: number;
     subtotal: number;
@@ -788,7 +895,7 @@ export interface DatosParaVenta {
  * pantalla lo explique; la venta lo vuelve a controlar. 404 si el pedido no es del comercio.
  */
 export async function datosParaVenta(
-  db: Pick<Prisma.TransactionClient, "pedidoB2B">,
+  db: Pick<Prisma.TransactionClient, "pedidoB2B" | "comprobante">,
   params: { tenantId: IdEntrada; pedidoId: IdEntrada },
 ): Promise<DatosParaVenta> {
   const pedido = await db.pedidoB2B.findFirst({
@@ -801,6 +908,8 @@ export async function datosParaVenta(
       FormaEntrega: true,
       Origen: true,
       Total: true,
+      EntregadoEnCalle: true,
+      FechaEntregaCalle: true,
       PersonaClienteId: true,
       DepositoId: true,
       Deposito: { select: { Nombre: true } },
@@ -821,6 +930,7 @@ export async function datosParaVenta(
           DescripcionSnapshot: true,
           NombreUnidadVentaSnapshot: true,
           CantidadPedida: true,
+          CantidadEntregada: true,
           CantidadReservada: true,
           PrecioUnitario: true,
           Subtotal: true,
@@ -832,6 +942,9 @@ export async function datosParaVenta(
     },
   });
   if (!pedido) throw createError.notFound("Pedido no encontrado");
+  const entregado = pedido.EntregadoEnCalle === true;
+  const loEntregado = (d: (typeof pedido.Detalles)[number]) => Number(d.CantidadEntregada ?? 0);
+  const renglones = entregado ? pedido.Detalles.filter((d) => loEntregado(d) > 0) : pedido.Detalles;
 
   return {
     pedido: {
@@ -844,6 +957,15 @@ export async function datosParaVenta(
       formaEntrega: pedido.FormaEntrega,
       origen: pedido.Origen,
       total: Number(pedido.Total),
+      ...(entregado && {
+        entregado: {
+          fecha: pedido.FechaEntregaCalle,
+          cobrado: await cobradoDelPedido(db, {
+            tenantId: BigInt(params.tenantId),
+            pedidoId: pedido.Id,
+          }),
+        },
+      }),
     },
     cliente: {
       id: Number(pedido.PersonaClienteId),
@@ -856,15 +978,18 @@ export async function datosParaVenta(
     },
     deposito: { id: Number(pedido.DepositoId), nombre: pedido.Deposito.Nombre },
     tienda: pedido.Tienda ? { tenantId: Number(pedido.Tienda.Id), nombre: pedido.Tienda.Nombre } : null,
-    renglones: pedido.Detalles.map((d) => ({
+    renglones: renglones.map((d) => ({
       articuloId: Number(d.ArticuloId),
       codigo: d.CodigoSnapshot,
       descripcion: d.DescripcionSnapshot,
       unidad: d.NombreUnidadVentaSnapshot,
       cantidadPedida: Number(d.CantidadPedida),
+      ...(entregado && { cantidadEntregada: loEntregado(d) }),
       cantidadReservada: Number(d.CantidadReservada),
       precioUnitario: Number(d.PrecioUnitario),
-      subtotal: Number(d.Subtotal),
+      subtotal: entregado
+        ? redondear2(loEntregado(d) * Number(d.PrecioUnitario))
+        : Number(d.Subtotal),
       descuentaStock: d.Articulo.DescuentaStock,
       ...(d.Promocion && { promocion: { nombre: d.Promocion.Nombre } }),
       ...(d.PromocionCantidadId && { conDescuentoPorCantidad: true as const }),

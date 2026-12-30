@@ -64,6 +64,7 @@ function Encontrado({
                 {precio !== null && <strong>{formatCurrency(precio, moneda)}</strong>}
                 {a.promocion && <span className="font-semibold text-emerald-700"> · {a.promocion.nombre}</span>}
                 {textoDisponible(a.disponible) && ` · ${textoDisponible(a.disponible)}`}
+                {a.enTuCarga > 0 && ` · En tu carga: ${textoCantidad(a.enTuCarga)}`}
               </>
             ) : (
               a.problema

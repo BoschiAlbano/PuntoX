@@ -254,7 +254,7 @@ async function publicacionesConStock(
       SucursalId: depositoId,
       ArticuloId: { in: publicaciones.map((x) => x.ArticuloId) },
     },
-    select: { ArticuloId: true, Stock: true, CantidadReservada: true },
+    select: { ArticuloId: true, Stock: true, CantidadReservada: true, CantidadEnCalle: true },
   });
   const porArticulo = new Map(stocks.map((s) => [s.ArticuloId, s]));
   return publicaciones

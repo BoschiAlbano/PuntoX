@@ -67,6 +67,11 @@ export interface PedidoEnVenta {
   cantidadesPedidas: Record<number, number>;
   /** Cantidad reservada por artículo: se suma al disponible del POS. */
   cantidadesReservadas: Record<number, number>;
+  /**
+   * Ya entregado en el momento (SPEC-CALLE-002 PQ3): se factura lo entregado, sin cambiar nada y en
+   * cuenta corriente. `cobrado` es lo que cobró el preventista, que se descuenta solo.
+   */
+  entregado?: { cobrado: number };
 }
 
 interface VentaState {

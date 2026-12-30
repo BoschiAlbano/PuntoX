@@ -17,8 +17,15 @@ const TEXTO_CORTO: Record<EstadoPedido, string> = {
   ANULADO: "Anulado",
 };
 
-/** Chip con el estado de un pedido. */
-export function EstadoPedidoChip({ estado }: { estado: EstadoPedido }) {
+/** Chip con el estado de un pedido. `entregado`: en el momento, y falta facturarlo (SPEC-CALLE-002). */
+export function EstadoPedidoChip({ estado, entregado }: { estado: EstadoPedido; entregado?: boolean }) {
+  if (entregado && estado === "PENDIENTE") {
+    return (
+      <Chip size="sm" variant="flat" color="warning">
+        Entregado, sin facturar
+      </Chip>
+    );
+  }
   return (
     <Chip size="sm" variant="flat" color={COLOR_ESTADO[estado]}>
       {TEXTO_CORTO[estado]}

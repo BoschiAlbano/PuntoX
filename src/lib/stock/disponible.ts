@@ -1,9 +1,9 @@
 /**
  * Disponible, reserva y liberación de stock (SPEC-PROV-005, D1, D2, D15, PD1).
  *
- * El disponible de un artículo en una sucursal es `Stock - CantidadReservada`
- * (la spec 19 le resta además lo que está en la calle: se suma acá y en ningún
- * otro lado). Reservar y liberar son actualizaciones condicionales y atómicas
+ * El disponible de un artículo en una sucursal es `Stock - CantidadReservada -
+ * CantidadEnCalle` (`STOCK-1`): la cuenta vive acá y en ningún otro lado. Lo que está en la
+ * calle lo mueve `enCalle.ts`. Reservar y liberar son actualizaciones condicionales y atómicas
  * en SQL, y tienen que correr dentro de la transacción que cambia el pedido (R1).
  *
  * Reglas que valen para todas las funciones:
@@ -35,6 +35,8 @@ type Importe = number | string | { toString(): string } | null | undefined;
 export type FilaStock = {
   Stock: Importe;
   CantidadReservada?: Importe;
+  /** Obligatoria a propósito: el compilador marca la consulta que se olvide de leerla. */
+  CantidadEnCalle: Importe;
 };
 
 /** Datos de un artículo para controlar su venta en una sucursal. */
@@ -44,8 +46,10 @@ export type DisponibleArticulo = {
   stock: number;
   /** Lo comprometido por pedidos (0 si no hay fila). */
   reservado: number;
+  /** Lo que llevan los preventistas en sus cargas (0 si no hay fila). */
+  enCalle: number;
   /**
-   * `Stock - CantidadReservada` (más la reserva propia, si se pasó). Puede ser
+   * `Stock - CantidadReservada - CantidadEnCalle` (más la reserva propia, si se pasó). Puede ser
    * negativo. `null` si el artículo no descuenta stock: no se controla (`STOCK-11`).
    */
   disponible: number | null;
@@ -70,12 +74,14 @@ function cantidadValida(cantidad: number): number {
 }
 
 /**
- * Disponible de una fila de stock: `Stock - CantidadReservada`.
+ * Disponible de una fila de stock: `Stock - CantidadReservada - CantidadEnCalle`.
  * Sin fila (`null` o `undefined`) es 0. Puede dar negativo (D15).
  */
 export function disponible(fila: FilaStock | null | undefined): number {
   if (!fila) return 0;
-  return redondearCantidad(aNumero(fila.Stock) - aNumero(fila.CantidadReservada));
+  return redondearCantidad(
+    aNumero(fila.Stock) - aNumero(fila.CantidadReservada) - aNumero(fila.CantidadEnCalle),
+  );
 }
 
 /**
@@ -107,7 +113,7 @@ export async function disponibleParaVenta(
     }),
     db.articuloStock.findMany({
       where: { ArticuloId: { in: ids }, SucursalId: sucursalId, TenantId: tenantId },
-      select: { ArticuloId: true, Stock: true, CantidadReservada: true },
+      select: { ArticuloId: true, Stock: true, CantidadReservada: true, CantidadEnCalle: true },
     }),
   ]);
 
@@ -120,6 +126,7 @@ export async function disponibleParaVenta(
       articuloId: id,
       stock: aNumero(fila?.Stock),
       reservado: aNumero(fila?.CantidadReservada),
+      enCalle: aNumero(fila?.CantidadEnCalle),
       disponible: articulo.DescuentaStock
         ? redondearCantidad(disponible(fila) + Math.max(propia, 0))
         : null,
@@ -192,7 +199,7 @@ type ParamsReserva = {
 
 /**
  * Reserva **todo o nada**: suma `cantidad` a `CantidadReservada` solo si el
- * disponible alcanza (`Stock - CantidadReservada >= cantidad`), en un único
+ * disponible alcanza (`Stock - CantidadReservada - CantidadEnCalle >= cantidad`), en un único
  * `UPDATE` condicional. Va dentro de la transacción del pedido (R1).
  *
  * - `alcanzo`: `true` si se reservó (o si no hacía falta: el artículo no
@@ -221,7 +228,7 @@ export async function reservar(
     WHERE "TenantId" = ${tenantId}
       AND "ArticuloId" = ${articuloId}
       AND "SucursalId" = ${sucursalId}
-      AND "Stock" - "CantidadReservada" >= ${cantidad}::numeric`;
+      AND "Stock" - "CantidadReservada" - "CantidadEnCalle" >= ${cantidad}::numeric`;
   return filas > 0
     ? { alcanzo: true, reservado: cantidad }
     : { alcanzo: false, reservado: 0 };
@@ -252,7 +259,7 @@ export async function reservarHasta(
     SET "CantidadReservada" = s."CantidadReservada" + x."Reservar"
     FROM (
       SELECT "Id",
-             LEAST(${cantidad}::numeric, GREATEST("Stock" - "CantidadReservada", 0)) AS "Reservar"
+             LEAST(${cantidad}::numeric, GREATEST("Stock" - "CantidadReservada" - "CantidadEnCalle", 0)) AS "Reservar"
       FROM "ArticuloStock"
       WHERE "TenantId" = ${tenantId}
         AND "ArticuloId" = ${articuloId}
@@ -284,10 +291,9 @@ export async function liberar(tx: TxStock, params: ParamsReserva): Promise<void>
 }
 
 /**
- * Lo comprometido por pedidos (`CantidadReservada`) por artículo en una
- * sucursal, para el aviso de bajar el stock por debajo de lo comprometido (D15).
- * Devuelve un mapa solo con los artículos que tienen fila de stock; la spec 19
- * le suma lo que está en la calle.
+ * Lo comprometido por artículo en una sucursal: lo reservado por pedidos más lo que está en la
+ * calle (`STOCK-10`), para el aviso de bajar el stock por debajo de eso (D15). Devuelve un mapa
+ * solo con los artículos que tienen fila de stock.
  */
 export async function comprometido(
   db: Pick<Prisma.TransactionClient, "articuloStock">,
@@ -303,10 +309,13 @@ export async function comprometido(
       SucursalId: BigInt(params.sucursalId),
       TenantId: BigInt(params.tenantId),
     },
-    select: { ArticuloId: true, CantidadReservada: true },
+    select: { ArticuloId: true, CantidadReservada: true, CantidadEnCalle: true },
   });
   for (const fila of filas) {
-    resultado.set(Number(fila.ArticuloId), aNumero(fila.CantidadReservada));
+    resultado.set(
+      Number(fila.ArticuloId),
+      redondearCantidad(aNumero(fila.CantidadReservada) + aNumero(fila.CantidadEnCalle)),
+    );
   }
   return resultado;
 }
@@ -322,6 +331,42 @@ export type FaltanteStock = {
   disponible: number;
 };
 
+/** Renglones listos para SQL: con cantidad y en orden de artículo, para que nadie se bloquee. */
+function ordenarRenglones(renglones: RenglonDescuento[]) {
+  return renglones
+    .map((r) => ({ id: BigInt(r.articuloId), cantidad: cantidadValida(r.cantidad) }))
+    .filter((r) => r.cantidad > 0)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * Bloquea las filas de stock en orden de artículo y devuelve los renglones que no alcanzan con lo
+ * disponible (lista vacía = alcanza todo). Un artículo por renglón.
+ */
+export async function bloquearYControlarDisponible(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw">,
+  params: { tenantId: Id; sucursalId: Id; renglones: RenglonDescuento[] },
+): Promise<FaltanteStock[]> {
+  const renglones = ordenarRenglones(params.renglones);
+  if (renglones.length === 0) return [];
+  const ids = renglones.map((r) => r.id);
+  const filas = await tx.$queryRaw<(FilaStock & { ArticuloId: bigint })[]>`
+    SELECT "ArticuloId", "Stock", "CantidadReservada", "CantidadEnCalle"
+    FROM "ArticuloStock"
+    WHERE "TenantId" = ${BigInt(params.tenantId)}
+      AND "SucursalId" = ${BigInt(params.sucursalId)}
+      AND "ArticuloId" = ANY(${ids}::bigint[])
+    ORDER BY "ArticuloId"
+    FOR UPDATE`;
+  const porArticulo = new Map(filas.map((f) => [Number(f.ArticuloId), f]));
+  return renglones.flatMap((r) => {
+    const hay = disponible(porArticulo.get(Number(r.id)));
+    return milesimas(hay) < milesimas(r.cantidad)
+      ? [{ articuloId: Number(r.id), pedido: r.cantidad, disponible: Math.max(hay, 0) }]
+      : [];
+  });
+}
+
 /**
  * Descuenta del stock **todo o nada** y solo lo disponible (`STOCK-13`, SPEC-STOCK-001
  * R2 y R3): nunca deja stock negativo ni se lleva lo reservado, aunque el artículo permita
@@ -335,32 +380,13 @@ export async function descontarDisponible(
   tx: Pick<Prisma.TransactionClient, "$queryRaw" | "$executeRaw">,
   params: { tenantId: Id; sucursalId: Id; renglones: RenglonDescuento[] },
 ): Promise<FaltanteStock[]> {
-  const renglones = params.renglones
-    .map((r) => ({ id: BigInt(r.articuloId), cantidad: cantidadValida(r.cantidad) }))
-    .filter((r) => r.cantidad > 0)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const renglones = ordenarRenglones(params.renglones);
   if (renglones.length === 0) return [];
   const tenantId = BigInt(params.tenantId);
   const sucursalId = BigInt(params.sucursalId);
   const ids = renglones.map((r) => r.id);
 
-  const filas = await tx.$queryRaw<(FilaStock & { ArticuloId: bigint })[]>`
-    SELECT "ArticuloId", "Stock", "CantidadReservada"
-    FROM "ArticuloStock"
-    WHERE "TenantId" = ${tenantId}
-      AND "SucursalId" = ${sucursalId}
-      AND "ArticuloId" = ANY(${ids}::bigint[])
-    ORDER BY "ArticuloId"
-    FOR UPDATE`;
-  const porArticulo = new Map(filas.map((f) => [Number(f.ArticuloId), f]));
-
-  const faltantes: FaltanteStock[] = [];
-  for (const r of renglones) {
-    const hay = disponible(porArticulo.get(Number(r.id)));
-    if (milesimas(hay) < milesimas(r.cantidad)) {
-      faltantes.push({ articuloId: Number(r.id), pedido: r.cantidad, disponible: Math.max(hay, 0) });
-    }
-  }
+  const faltantes = await bloquearYControlarDisponible(tx, params);
   if (faltantes.length > 0) return faltantes;
 
   // Las cantidades van como texto: un arreglo de números viaja como coma flotante
@@ -372,7 +398,7 @@ export async function descontarDisponible(
     WHERE s."TenantId" = ${tenantId}
       AND s."SucursalId" = ${sucursalId}
       AND s."ArticuloId" = r."ArticuloId"
-      AND s."Stock" - s."CantidadReservada" >= r."Cantidad"`;
+      AND s."Stock" - s."CantidadReservada" - s."CantidadEnCalle" >= r."Cantidad"`;
   if (descontadas !== renglones.length) {
     // Con las filas bloqueadas no debería pasar; si pasa, se revierte todo
     throw createError.conflict("El stock cambió mientras se guardaba. Volvé a intentar.");

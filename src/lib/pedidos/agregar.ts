@@ -30,7 +30,7 @@ import {
   usosDePromocion,
   validacionDe,
 } from "./crearPedido";
-import { registrarEventoPedido } from "./estado";
+import { exigirSinEntregar, registrarEventoPedido } from "./estado";
 import { formatearNumeroPedido, formatearPesos } from "./numero";
 import { leerSituacionCliente } from "./revision";
 import { descontarTope } from "./topePromocion";
@@ -43,6 +43,8 @@ export const MOTIVO_PEDIDO_APARTE = "PEDIDO_APARTE";
 export interface AgregarParams {
   proveedorTenantId: bigint;
   pedidoId: bigint;
+  /** El preventista que agrega: cuenta lo que lleva en su carga (PQ1). */
+  usuarioId: bigint;
   renglones: readonly RenglonEntrada[];
 }
 
@@ -50,6 +52,7 @@ const SELECT_PEDIDO = {
   Id: true,
   NumeroPedido: true,
   Estado: true,
+  EntregadoEnCalle: true,
   Origen: true,
   Total: true,
   CondicionPago: true,
@@ -68,6 +71,7 @@ async function leerPedidoAbierto(tx: Tx, p: AgregarParams): Promise<PedidoLeido>
     select: SELECT_PEDIDO,
   });
   if (!pedido) throw createError.notFound("Pedido no encontrado");
+  if (pedido.ComprobanteVentaId === null) exigirSinEntregar(pedido);
   const abierto = pedido.Estado === "EN_REVISION" || pedido.Estado === "PENDIENTE";
   if (!abierto || pedido.ComprobanteVentaId !== null) {
     throw createError.conflict(
@@ -115,6 +119,7 @@ async function evaluarAgregado(tx: Tx, pedido: PedidoLeido, p: AgregarParams, ah
     contexto,
     renglones: p.renglones,
     modo: "PREVENTISTA",
+    preventistaUsuarioId: p.usuarioId,
     ahora,
     yaEnPedido: loQueYaLleva(pedido),
   });
@@ -178,7 +183,7 @@ export async function validarAgregado(tx: Tx, p: AgregarParams) {
 /** Agrega los renglones dentro de la transacción del llamador. */
 export async function agregarAlPedido(
   tx: Tx,
-  p: AgregarParams & { usuarioId: bigint; totalVisto?: number },
+  p: AgregarParams & { totalVisto?: number },
 ) {
   const ahora = new Date();
   // Primero el perfil, como el alta de un pedido: dos a la vez no pasan juntos el crédito (R5)

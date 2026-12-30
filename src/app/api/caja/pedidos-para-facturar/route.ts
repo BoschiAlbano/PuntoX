@@ -19,6 +19,8 @@ import { handleError } from "@/lib/errors/handler";
 import { createError } from "@/lib/errors/types";
 import { createPaginationResponse, parsePaginationParams } from "@/lib/pagination";
 import { datosParaVenta } from "@/lib/pedidos/facturarPedido";
+import { redondear2 } from "@/lib/marketplace/importes";
+import { nombreDeUsuario, SELECT_NOMBRE_USUARIO } from "@/lib/preventa/preventistas";
 import { formatearNumeroPedido, leerNumeroPedido } from "@/lib/pedidos/numero";
 import { nombreCliente } from "@/lib/vinculos/nombreCliente";
 
@@ -37,8 +39,52 @@ const selectFila = {
   FechaCreacion: true,
   ReservaVenceEn: true,
   ReservaVencida: true,
+  EntregadoEnCalle: true,
+  FechaEntregaCalle: true,
+  EntregadoPorUsuarioId: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
 } satisfies Prisma.PedidoB2BSelect;
+
+/**
+ * De los que ya entregó un preventista (SPEC-CALLE-002 D9): quién, cuándo y lo que cobró, que espera
+ * la factura. No consulta nada si en la página no hay ninguno.
+ */
+async function entregasEnLaCalle(
+  tenantId: bigint,
+  pedidos: Prisma.PedidoB2BGetPayload<{ select: typeof selectFila }>[],
+) {
+  const entregados = pedidos.filter((p) => p.EntregadoEnCalle);
+  if (entregados.length === 0) return new Map<bigint, object>();
+  const [usuarios, cobros] = await Promise.all([
+    prisma.usuario.findMany({
+      where: { TenantId: tenantId, Id: { in: entregados.flatMap((p) => p.EntregadoPorUsuarioId ?? []) } },
+      select: SELECT_NOMBRE_USUARIO,
+    }),
+    prisma.comprobante_CuentaCorriente.findMany({
+      where: {
+        PedidoB2BId: { in: entregados.map((p) => p.Id) },
+        EsperaFactura: true,
+        Comprobante: { TenantId: tenantId, EstaEliminado: false },
+      },
+      select: { PedidoB2BId: true, Comprobante: { select: { Total: true } } },
+    }),
+  ]);
+  const nombres = new Map(usuarios.map((u) => [u.Id, nombreDeUsuario(u)]));
+  return new Map(
+    entregados.map((p) => [
+      p.Id,
+      {
+        por: (p.EntregadoPorUsuarioId && nombres.get(p.EntregadoPorUsuarioId)) || "Preventista",
+        fecha: p.FechaEntregaCalle,
+        cobrado: redondear2(
+          cobros
+            .filter((c) => c.PedidoB2BId === p.Id)
+            .reduce((suma, c) => suma + Number(c.Comprobante.Total), 0),
+        ),
+      },
+    ]),
+  );
+}
 
 /** Id (de pedido) del query string: solo dígitos (hasta 18) y mayor a 0; si no, null. */
 function parsearId(valor: string | null): bigint | null {
@@ -121,6 +167,7 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
+    const entregas = await entregasEnLaCalle(ProveedorTenantId, pedidos);
     return NextResponse.json(
       createPaginationResponse(
         pedidos.map((p) => ({
@@ -135,6 +182,7 @@ export async function GET(req: NextRequest) {
           fechaCreacion: p.FechaCreacion,
           reservaVenceEn: p.ReservaVenceEn,
           reservaVencida: p.ReservaVencida,
+          ...(p.EntregadoEnCalle && { entregado: entregas.get(p.Id) }),
         })),
         total,
         pagination,

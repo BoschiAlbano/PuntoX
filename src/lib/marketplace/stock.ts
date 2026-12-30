@@ -20,14 +20,17 @@ export type EstadoStock = {
 };
 
 /**
- * Disponible en el depósito de pedidos: `Stock - CantidadReservada` (0 si no hay
- * fila). Resta lo que reservan los pedidos de otras tiendas (SPEC-PROV-005 R6) y
- * delega en `disponible()`, el único lugar de la cuenta (`STOCK-1`; la spec 19 le
- * resta además lo que está en la calle). Sin reservas es el `Stock`.
+ * Disponible en el depósito de pedidos (0 si no hay fila). Resta lo que reservan los pedidos de
+ * otras tiendas (SPEC-PROV-005 R6) y lo que está en la calle; delega en `disponible()`, el único
+ * lugar de la cuenta (`STOCK-1`).
  */
 export function disponibleEnDeposito(
   fila:
-    | { Stock: Importe | null | undefined; CantidadReservada?: Importe | null }
+    | {
+        Stock: Importe | null | undefined;
+        CantidadReservada?: Importe | null;
+        CantidadEnCalle: Importe | null | undefined;
+      }
     | null
     | undefined,
 ): number {

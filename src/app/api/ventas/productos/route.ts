@@ -90,7 +90,7 @@ export async function GET(req: NextRequest) {
                   ArticuloStock: {
                     where: { SucursalId: BigInt(sucursalId) },
                     take: 1,
-                    select: { Stock: true, CantidadReservada: true },
+                    select: { Stock: true, CantidadReservada: true, CantidadEnCalle: true },
                   },
                 },
               },
@@ -126,6 +126,7 @@ export async function GET(req: NextRequest) {
             select: {
               Stock: true,
               CantidadReservada: true,
+              CantidadEnCalle: true,
               StockMinimo: true,
               Ubicacion: true,
             },
@@ -175,7 +176,7 @@ export async function GET(req: NextRequest) {
                   ArticuloStock: {
                     where: { SucursalId: BigInt(sucursalId) },
                     take: 1,
-                    select: { Stock: true, CantidadReservada: true },
+                    select: { Stock: true, CantidadReservada: true, CantidadEnCalle: true },
                   },
                 },
               },
@@ -211,6 +212,7 @@ export async function GET(req: NextRequest) {
             select: {
               Stock: true,
               CantidadReservada: true,
+              CantidadEnCalle: true,
               StockMinimo: true,
               Ubicacion: true,
             },
@@ -230,7 +232,7 @@ export async function GET(req: NextRequest) {
     const data = productos.map((p) => {
       const stockSucursal = p.ArticuloStock[0];
       let stockReal = stockSucursal ? Number(stockSucursal.Stock) : 0;
-      // Disponible = Stock - CantidadReservada (SPEC-PROV-005 D2): lo que el POS puede vender
+      // Disponible = Stock - CantidadReservada - CantidadEnCalle (STOCK-1): lo que el POS puede vender
       let disponibleReal = disponible(stockSucursal);
 
       // Si es combo, calcular el stock dinámico en base a los componentes

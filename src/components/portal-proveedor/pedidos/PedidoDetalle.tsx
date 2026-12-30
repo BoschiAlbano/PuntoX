@@ -221,9 +221,121 @@ function TarjetaFactura({ pedido }: { pedido: PedidoDetalleDto }) {
   );
 }
 
+/** Lo pedido y lo que ya recibió el cliente, hasta que se factura (SPEC-CALLE-002 D9). */
+function TablaEntregado({ pedido }: { pedido: PedidoDetalleDto }) {
+  const currency = useCurrency();
+  const entregada = (r: PedidoDetalleDto["renglones"][number]) => r.cantidadEntregada ?? 0;
+  const total =
+    pedido.entregadoEnElMomento?.remito?.total ??
+    pedido.renglones.reduce((s, r) => s + entregada(r) * r.precioUnitario, 0);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[480px] text-left text-sm">
+        <thead>
+          <tr className="border-b border-slate-100 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            <th className="py-2 pr-3">Artículo</th>
+            <th className="px-3 py-2 text-right">Pedido</th>
+            <th className="px-3 py-2 text-right">Entregado</th>
+            <th className="px-3 py-2 text-right">Precio</th>
+            <th className="py-2 pl-3 text-right">Subtotal</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pedido.renglones.map((r) => (
+            <tr key={r.id} className="border-b border-slate-50 align-top text-slate-700">
+              <td className="py-2 pr-3">
+                <span className="font-semibold text-slate-800">{r.descripcion}</span>
+                <span className="block text-[11px] text-slate-400">
+                  Cód. {r.codigo} · {r.unidad}
+                </span>
+              </td>
+              <td className="px-3 py-2 text-right">{formatearCantidad(r.cantidad)}</td>
+              <td className="px-3 py-2 text-right font-bold">{formatearCantidad(entregada(r))}</td>
+              <td className="px-3 py-2 text-right">{formatCurrency(r.precioUnitario, currency)}</td>
+              <td className="py-2 pl-3 text-right font-medium text-slate-800">
+                {formatCurrency(entregada(r) * r.precioUnitario, currency)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={4} className="pt-3 text-right text-sm font-bold text-slate-500">
+              Total entregado (con IVA)
+            </td>
+            <td className="pt-3 text-right text-base font-extrabold text-slate-900">
+              {formatCurrency(total, currency)}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+/** El remito, los recibos y la factura de una entrega en el momento, juntos (SPEC-CALLE-002 D15). */
+function PapelesDeLaEntrega({ pedido }: { pedido: PedidoDetalleDto }) {
+  const currency = useCurrency();
+  const entrega = pedido.entregadoEnElMomento;
+  if (!entrega) return null;
+  const papel = "flex flex-wrap items-center justify-between gap-2 py-2 text-sm";
+  const link = "font-bold text-[#0066FF] hover:underline";
+  return (
+    <Tarjeta titulo="Entregado en el momento">
+      <div data-testid="papeles-de-la-entrega">
+        <p className="text-sm text-slate-600">
+          {entrega.por ? `Lo entregó ${entrega.por}` : "Entregado"}
+          {entrega.fecha && ` el ${formatearFechaHora(entrega.fecha)}`}.
+        </p>
+        <ul className="mt-2 divide-y divide-slate-100">
+          {entrega.remito && (
+            <li className={papel}>
+              <Link href={`/comprobantes/${entrega.remito.id}`} className={link}>
+                Remito N.º {entrega.remito.numero}
+              </Link>
+              <span className="font-bold text-slate-800">{formatCurrency(entrega.remito.total, currency)}</span>
+            </li>
+          )}
+          {entrega.cobros.map((c) => (
+            <li key={c.id} className={papel}>
+              <span className="flex flex-wrap items-center gap-2">
+                <Link href={`/comprobantes/${c.id}`} className={link}>
+                  Recibo N.º {c.numero}
+                </Link>
+                <Chip size="sm" variant="flat" color={c.rendido ? "success" : "warning"}>
+                  {c.rendido ? "Rendido" : "A rendir"}
+                </Chip>
+              </span>
+              <span className="font-bold text-slate-800">{formatCurrency(c.total, currency)}</span>
+            </li>
+          ))}
+          <li className={papel}>
+            {pedido.venta ? (
+              <>
+                <Link href={`/comprobantes/${pedido.venta.comprobanteId}`} className={link}>
+                  {pedido.venta.tipo} {pedido.venta.numero}
+                </Link>
+                <span className="font-bold text-slate-800">{formatCurrency(pedido.venta.total, currency)}</span>
+              </>
+            ) : (
+              <span className="text-slate-500">Factura: falta hacerla en la caja</span>
+            )}
+          </li>
+        </ul>
+        {entrega.papelesPendientes && pedido.venta && (
+          <p role="status" className="mt-2 text-sm font-medium text-amber-700">
+            Falta llevarle la factura al cliente: el preventista la ve en la próxima visita.
+          </p>
+        )}
+      </div>
+    </Tarjeta>
+  );
+}
+
 /** Los renglones con lo pedido, lo reservado y lo que quedó "a reponer". */
 function TablaRenglones({ pedido }: { pedido: PedidoDetalleDto }) {
   const currency = useCurrency();
+  if (pedido.entregadoEnElMomento) return <TablaEntregado pedido={pedido} />;
   // Solo un pedido pendiente tiene reserva; en revisión todavía no, y cerrado ya se liberó
   const conReserva = pedido.estado === "PENDIENTE";
   return (
@@ -329,9 +441,11 @@ export function PedidoDetalle({ id }: { id: number }) {
   }
 
   const abierto = pedido.estado === "EN_REVISION" || pedido.estado === "PENDIENTE";
+  /** Ya lo tiene el cliente (SPEC-CALLE-002): solo queda facturarlo. */
+  const entregado = !!pedido.entregadoEnElMomento;
   const nuevaForma = pedido.formaEntrega === "RETIRO" ? "REPARTO" : "RETIRO";
   // Retiro solo si el proveedor lo ofrece (R11); volver a reparto siempre se puede
-  const puedeCambiarEntrega = abierto && (nuevaForma === "REPARTO" || permiteRetiro);
+  const puedeCambiarEntrega = abierto && !entregado && (nuevaForma === "REPARTO" || permiteRetiro);
   const conFactura = ESTADOS_CON_FACTURA.includes(pedido.estado);
   const puedeAnularEste = puedeAnular && sePuedeAnularPedido(pedido.estado);
   const puedeEntregarEste = puedeEntregar && sePuedeEntregarEnLocal(pedido.estado);
@@ -437,7 +551,7 @@ export function PedidoDetalle({ id }: { id: number }) {
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">{pedido.numeroTexto}</h1>
-            <EstadoPedidoChip estado={pedido.estado} />
+            <EstadoPedidoChip estado={pedido.estado} entregado={entregado} />
             <Chip size="sm" variant="flat">
               {pedido.origen === "PREVENTISTA"
                 ? textoOrigen({ origen: pedido.origen, preventista: pedido.creadoPor.usuario ?? undefined })
@@ -448,7 +562,7 @@ export function PedidoDetalle({ id }: { id: number }) {
             {pedido.resumen.texto} · Creado el {formatearFechaHora(pedido.fechaCreacion)} por{" "}
             {textoAutorPedido(pedido.creadoPor)}
           </p>
-          {pedido.entrega?.texto && (
+          {pedido.entrega?.texto && !entregado && (
             <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700">
               {pedido.formaEntrega === "RETIRO" ? (
                 <Store size={14} aria-hidden />
@@ -460,7 +574,7 @@ export function PedidoDetalle({ id }: { id: number }) {
           )}
         </div>
 
-        {pedido.estado === "FACTURADO" && pedido.textoAviso && (
+        {(pedido.estado === "FACTURADO" || entregado) && pedido.textoAviso && (
           <Button
             variant="flat"
             startContent={<Share2 size={16} aria-hidden />}
@@ -524,14 +638,16 @@ export function PedidoDetalle({ id }: { id: number }) {
                 {nuevaForma === "RETIRO" ? "Cambiar a retiro" : "Cambiar a reparto"}
               </Button>
             )}
-            <Button
-              color="danger"
-              variant="flat"
-              startContent={<XCircle size={16} aria-hidden />}
-              onPress={() => setRechazando(true)}
-            >
-              Rechazar
-            </Button>
+            {!entregado && (
+              <Button
+                color="danger"
+                variant="flat"
+                startContent={<XCircle size={16} aria-hidden />}
+                onPress={() => setRechazando(true)}
+              >
+                Rechazar
+              </Button>
+            )}
           </div>
         )}
       </header>
@@ -551,7 +667,7 @@ export function PedidoDetalle({ id }: { id: number }) {
           </div>
         </div>
       )}
-      {pedido.estado === "PENDIENTE" && pedido.reserva.vencida && (
+      {pedido.estado === "PENDIENTE" && !entregado && pedido.reserva.vencida && (
         <div
           role="status"
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-900"
@@ -576,7 +692,7 @@ export function PedidoDetalle({ id }: { id: number }) {
           )}
         </div>
       )}
-      {pedido.estado === "PENDIENTE" && !pedido.reserva.vencida && pedido.reserva.venceEn && (
+      {pedido.estado === "PENDIENTE" && !entregado && !pedido.reserva.vencida && pedido.reserva.venceEn && (
         <p className="text-sm font-medium text-slate-500">
           Reserva hasta el {formatearDiaMes(pedido.reserva.venceEn)}
         </p>
@@ -640,6 +756,8 @@ export function PedidoDetalle({ id }: { id: number }) {
           </div>
         </Tarjeta>
       </div>
+
+      <PapelesDeLaEntrega pedido={pedido} />
 
       <TarjetaFactura pedido={pedido} />
 

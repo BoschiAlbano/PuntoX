@@ -69,6 +69,8 @@ export interface PedidoFila {
   entrega?: EntregaPedido;
   /** Diferencia informada por la tienda (SPEC-PROV-009); `null` o ausente si no hay. */
   estadoDiferencia?: EstadoDiferencia | null;
+  /** Ya lo entregó un preventista en el momento (SPEC-CALLE-002); ausente en el resto. */
+  entregadoEnCalle?: true;
 }
 
 /** Fila para `GenericCrud` (pide `Id`). */
@@ -187,6 +189,15 @@ export interface PedidoDetalle {
   entrega?: EntregaPedido;
   /** Quién la marcó desde el teléfono y la foto o firma (SPEC-CALLE-003); solo en esos pedidos. */
   entregaEnLaCalle?: { por: string | null; fecha: string | null; foto: string | null };
+  /** Lo que entregó y cobró un preventista en la visita (SPEC-CALLE-002 D9); solo en esos pedidos. */
+  entregadoEnElMomento?: {
+    por: string | null;
+    fecha: string | null;
+    /** La factura ya está y falta llevársela al cliente. */
+    papelesPendientes: boolean;
+    remito: { id: number; numero: number; total: number } | null;
+    cobros: { id: number; numero: number; total: number; rendido: boolean }[];
+  };
   venta: VentaDelPedido | null;
   /** Texto listo para WhatsApp; solo en un pedido facturado cuya factura no está pendiente. */
   textoAviso: string | null;
@@ -343,6 +354,8 @@ const TEXTO_ACCION: Record<string, string> = {
   ARMAR_CARGA: "Salió en una carga de reparto",
   QUITAR_DE_CARGA: "Se quitó de la carga",
   ENTREGAR_EN_LOCAL: "Entregado en el local",
+  // SPEC-CALLE-002 (entrega en el momento)
+  ENTREGADO_EN_CALLE: "Entregado en el momento por el preventista",
   DESHACER_ENTREGA: "Se corrigió el resultado de la entrega",
   NC_POR_EMITIR: "Nota de crédito por emitir",
   NC_EMITIDA: "Nota de crédito emitida",

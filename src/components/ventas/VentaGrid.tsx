@@ -46,6 +46,8 @@ interface VentaGridProps {
   onApplyDiscount: (ids: number[], porcentaje: number) => void;
   /** Modo pedido: cantidad pedida por `Id` de renglón; sin esto la grilla es la de siempre. */
   cantidadesPedidas?: Record<number, number>;
+  /** Pedido ya entregado: los renglones se ven, pero no se cambian (SPEC-CALLE-002 PQ3). */
+  bloqueado?: boolean;
 }
 
 /** "pedido: 2" al lado de la cantidad, o "Agregado" si el artículo no estaba en el pedido. */
@@ -138,6 +140,7 @@ export default function VentaGrid({
   onRemoveItems,
   onApplyDiscount,
   cantidadesPedidas,
+  bloqueado = false,
 }: VentaGridProps) {
   const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set());
   const [bulkLista, setBulkLista] = React.useState<string>("");
@@ -399,17 +402,19 @@ export default function VentaGrid({
                         ? "bg-yellow-50/40"
                         : "hover:bg-slate-50/50"
                   }`}
-                  onClick={() => toggleSelectOne(item.Id)}
+                  onClick={bloqueado ? undefined : () => toggleSelectOne(item.Id)}
                 >
                   {/* Row 1: Checkbox + Icon + Description + Delete */}
                   <div className="flex items-start gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleSelectOne(item.Id)}
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-0.5 shrink-0 h-3.5 w-3.5 rounded accent-[#0066ff] cursor-pointer"
-                    />
+                    {!bloqueado && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectOne(item.Id)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-0.5 shrink-0 h-3.5 w-3.5 rounded accent-[#0066ff] cursor-pointer"
+                      />
+                    )}
                     <ItemIcons item={item} warning={warning} />
                     <div className="flex-1 flex flex-col gap-0.5 min-w-0">
                       <span className="font-medium text-slate-700 text-xs leading-snug line-clamp-2">
@@ -422,16 +427,18 @@ export default function VentaGrid({
                       </span>
                       <MarcaPromoPedido item={item} />
                     </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveItem(item.Id);
-                      }}
-                      aria-label={`Eliminar ${item.Descripcion}`}
-                      className="shrink-0 p-1 rounded-md text-slate-300 hover:text-red-500 hover:bg-red-50 transition-colors"
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    {!bloqueado && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveItem(item.Id);
+                        }}
+                        aria-label={`Eliminar ${item.Descripcion}`}
+                        className="shrink-0 p-1 rounded-md text-slate-300 hover:text-red-500 hover:bg-red-50 transition-colors"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
                   </div>
 
                   {/* Row 2: Price · Quantity · Subtotal */}
@@ -455,6 +462,7 @@ export default function VentaGrid({
                         activarLimiteVenta={item.ActivarLimiteVenta}
                         limiteVenta={item.LimiteVenta}
                         onChange={(val) => onUpdateQuantity(item.Id, val)}
+                        bloqueado={bloqueado}
                         compact
                       />
                       <MarcaPedido item={item} cantidadesPedidas={cantidadesPedidas} />
@@ -496,6 +504,7 @@ export default function VentaGrid({
                     if (el) el.indeterminate = someSelected;
                   }}
                   onChange={toggleSelectAll}
+                  disabled={bloqueado}
                   aria-label="Seleccionar todos"
                   className="h-3.5 w-3.5 rounded accent-[#0066ff] cursor-pointer"
                 />
@@ -540,6 +549,7 @@ export default function VentaGrid({
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => toggleSelectOne(item.Id)}
+                        disabled={bloqueado}
                         aria-label={`Seleccionar ${item.Descripcion}`}
                         className="h-3.5 w-3.5 rounded accent-[#0066ff] cursor-pointer"
                       />
@@ -576,6 +586,7 @@ export default function VentaGrid({
                         activarLimiteVenta={item.ActivarLimiteVenta}
                         limiteVenta={item.LimiteVenta}
                         onChange={(val) => onUpdateQuantity(item.Id, val)}
+                        bloqueado={bloqueado}
                       />
                       <div className="flex justify-center mt-0.5">
                         <MarcaPedido item={item} cantidadesPedidas={cantidadesPedidas} />
@@ -604,6 +615,7 @@ export default function VentaGrid({
                             type="number"
                             min="0"
                             max="100"
+                            disabled={bloqueado}
                             value={item.porcentajeDescuentoAplicado || ""}
                             placeholder="0"
                             onChange={(e) => {
@@ -629,7 +641,7 @@ export default function VentaGrid({
                           </span>
                         </div>
 
-                        {item.precioPedido == null && (
+                        {!bloqueado && item.precioPedido == null && (
                           <Button
                             isIconOnly
                             size="sm"
@@ -675,6 +687,7 @@ export default function VentaGrid({
                         variant="light"
                         size="sm"
                         aria-label={`Eliminar ${item.Descripcion}`}
+                        isDisabled={bloqueado}
                         className="text-slate-300 hover:text-red-500 hover:bg-red-50 min-w-8 w-8 h-8 transition-colors"
                         onPress={() => onRemoveItem(item.Id)}
                       >
@@ -704,6 +717,8 @@ interface QuantitySelectorProps {
   limiteVenta?: number;
   onChange: (value: number) => void;
   compact?: boolean;
+  /** Solo se muestra la cantidad, sin poder cambiarla. */
+  bloqueado?: boolean;
 }
 
 function QuantitySelector({
@@ -716,6 +731,7 @@ function QuantitySelector({
   limiteVenta,
   onChange,
   compact = false,
+  bloqueado = false,
 }: QuantitySelectorProps) {
   const [localValue, setLocalValue] = React.useState(value.toString());
 
@@ -776,6 +792,12 @@ function QuantitySelector({
     const newValue = Math.min(max, val);
     onChange(newValue);
   };
+
+  if (bloqueado) {
+    return (
+      <span className="text-xs font-bold text-slate-700">{textoCantidad(Number(value))}</span>
+    );
+  }
 
   const btnSize = compact ? "min-w-[24px] w-6" : "min-w-[28px] w-7";
   const inputWidth = compact ? "w-9" : "w-11";

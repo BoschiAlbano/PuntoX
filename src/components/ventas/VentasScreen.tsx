@@ -101,6 +101,8 @@ export default function VentasScreen({
     cancelarReemplazo,
     salirDelPedido,
   } = usePedidoVenta(pedidoId, desde);
+  /** Pedido ya entregado: se factura tal cual, sin tocar los renglones (SPEC-CALLE-002 PQ3). */
+  const bloqueado = !!pedido?.entregado;
   const { currentBranch } = useUserStore();
   const sucursalDistinta =
     !!pedido &&
@@ -194,6 +196,7 @@ export default function VentasScreen({
     origenPrecio?: OrigenPrecio,
     ingresadoPorBalanza?: boolean,
   ): boolean => {
+    if (bloqueado) return false;
     try {
       // Se lee del store: en altas encadenadas `items` todavía es el anterior
       const currentQty = useVentaStore
@@ -574,7 +577,8 @@ export default function VentasScreen({
             mobileTab === "productos" ? "flex" : "hidden lg:flex"
           }`}
         >
-          {/* Toolbar */}
+          {/* Toolbar: en un pedido ya entregado no hay nada que agregar */}
+          {!bloqueado && (
           <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 items-stretch sm:items-center shrink-0">
             {/* Buscador */}
             <div className="flex-1 sm:min-w-[220px]">
@@ -606,6 +610,7 @@ export default function VentasScreen({
               setListaPrecios={setListaPrecios}
             />
           </div>
+          )}
 
           {/* Panel con pestañas Carrito / Buscar */}
           <VentaProductosPanel
@@ -622,6 +627,7 @@ export default function VentasScreen({
             searchQuery={searchQuery}
             onProductAdd={handlePanelSelect}
             cantidadesPedidas={pedido?.cantidadesPedidas}
+            bloqueado={bloqueado}
             activeTab={innerTab}
             onTabChange={setInnerTab}
             highlightedIndex={highlightedIndex}

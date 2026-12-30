@@ -66,6 +66,20 @@ beforeEach(() => {
 });
 
 describe("leerFicha", () => {
+  it("dice qué hay que llevar en papel: el remito, y la factura cuando está lista (D15)", async () => {
+    const papel = (Id: bigint, AvisoFacturaPendiente: boolean, ComprobanteVenta: object | null) => ({
+      Id, NumeroPedido: Number(Id), RemitoEntrega: { Numero: 3 }, AvisoFacturaPendiente, ComprobanteVenta,
+    });
+    const factura = { TipoComprobante: 4, Numero: 25, FacturaElectronica: null };
+    db.pedidoB2B.findMany.mockResolvedValue([papel(1n, false, null), papel(2n, true, factura), papel(3n, false, factura)]);
+    const { papeles } = await leerFicha(ctx, 20);
+    expect(papeles.map((p) => p.factura)).toEqual([null, null, "Presupuesto 00000025"]);
+    expect(papeles[0]).toMatchObject({ pedidoId: 1, numeroTexto: "PED-000001", remitoNumero: 3 });
+    expect(db.pedidoB2B.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ ProveedorTenantId: 5n, PersonaClienteId: 20n, PapelesPendientes: true }),
+    }));
+  });
+
   it("el cliente de otro preventista responde 404 sin leer nada más", async () => {
     db.carteraCliente.findFirst.mockResolvedValue(null);
     await expect(leerFicha(ctx, 20)).rejects.toMatchObject({ statusCode: 404 });
