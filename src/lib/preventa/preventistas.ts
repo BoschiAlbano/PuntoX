@@ -23,7 +23,7 @@ export interface PreventistaAsignado extends Preventista {
   vigente: boolean;
 }
 
-export const filtroPreventista = (tenantId: bigint) =>
+const filtroConPermiso = (tenantId: bigint, permiso: string) =>
   ({
     TenantId: tenantId,
     EstaEliminado: false,
@@ -34,12 +34,16 @@ export const filtroPreventista = (tenantId: bigint) =>
           Tipo: "EMPLEADO",
           EstaEliminado: false,
           PerfilPermiso: {
-            some: { Permiso: { Clave: "calle_preventa:get", EstaEliminado: false } },
+            some: { Permiso: { Clave: permiso, EstaEliminado: false } },
           },
         },
       },
     },
   }) satisfies Prisma.UsuarioWhereInput;
+
+export const filtroPreventista = (tenantId: bigint) => filtroConPermiso(tenantId, "calle_preventa:get");
+/** Repartidor: el mismo criterio, con `calle_reparto:get` (SPEC-CALLE-003 PQ6). */
+export const filtroRepartidor = (tenantId: bigint) => filtroConPermiso(tenantId, "calle_reparto:get");
 
 export const SELECT_NOMBRE_USUARIO = {
   Id: true,
@@ -130,4 +134,31 @@ export async function darAccesoDeposito(tx: Db, tenantId: bigint, usuarioId: num
     skipDuplicates: true,
   });
   return { agregado: count > 0, deposito: { id: Number(deposito.id), nombre: deposito.nombre } };
+}
+
+/**
+ * Los repartidores, para elegir el chofer de una carga (SPEC-CALLE-003 PQ6). Vacía con el módulo
+ * apagado: no podrían verla en el teléfono.
+ */
+export async function listarRepartidores(db: Db, tenantId: bigint) {
+  const perfil = await db.perfilProveedor.findUnique({
+    where: { TenantId: tenantId },
+    select: { ModuloPreventaActivo: true, DepositoPedidosId: true },
+  });
+  if (!perfil?.ModuloPreventaActivo) return [];
+  const usuarios = await db.usuario.findMany({
+    where: filtroRepartidor(tenantId),
+    select: {
+      ...SELECT_NOMBRE_USUARIO,
+      EmpleadoId: true,
+      Sucursales: { where: { SucursalId: perfil.DepositoPedidosId }, select: { SucursalId: true } },
+    },
+  });
+  return usuarios
+    .map((u) => ({
+      empleadoId: Number(u.EmpleadoId),
+      nombre: nombreDeUsuario(u),
+      tieneAccesoDeposito: u.Sucursales.length > 0,
+    }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
 }

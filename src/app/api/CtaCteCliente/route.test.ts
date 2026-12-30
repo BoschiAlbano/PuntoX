@@ -260,6 +260,28 @@ describe("GET /api/CtaCteCliente — resumen y estados (SPEC-CTA-001)", () => {
     );
   });
 
+  it("el cobro de la calle dice quién lo cobró, si está a rendir y qué pedido espera (SPEC-CALLE-003 D3)", async () => {
+    const sim = crearComprobanteSimulado([octubre, cobro(3n, "2026-11-20", 100), cobro(4n, "2026-11-21", 100)]);
+    const deLaCalle = (Estado: string, pedido: number | null) => ({
+      RendicionCalle: { Estado, Usuario: { Id: 40n, Nombre: "pedro", Persona_Empleado: { Persona: { Nombre: "Pedro", Apellido: "" } } } },
+      PedidoB2B: pedido ? { NumeroPedido: pedido } : null,
+    });
+    vi.mocked(prisma.comprobante.findMany).mockImplementation((async (args: any) => {
+      const filas: any[] = await sim.findMany(args);
+      if (!args.select?.Comprobante_CuentaCorriente?.select?.RendicionCalle) return filas;
+      return filas.map((x) => ({
+        ...x,
+        Comprobante_CuentaCorriente: x.Id === 3n ? deLaCalle("ENTREGADA", 123) : x.Id === 4n ? deLaCalle("RECIBIDA", null) : null,
+      }));
+    }) as any);
+    const res = await GET(new NextRequest("http://localhost:3000/api/CtaCteCliente?clienteId=10"));
+    const { items } = await res.json();
+    const de = (id: number) => items.find((i: any) => i.id === id).cobradoEnLaCalle;
+    expect(de(3)).toEqual({ por: "Pedro", aRendir: true, pedido: "PED-000123" });
+    expect(de(4)).toEqual({ por: "Pedro", aRendir: false, pedido: null });
+    expect(de(1)).toBeUndefined();
+  });
+
   it("R1/R7: lee con el comercio de la sesión, no suma FormaPago por su cuenta y no mira a otros clientes ni comercios", async () => {
     const { data, llamadas } = await consultar([
       octubre,

@@ -42,6 +42,8 @@ export interface EntradaCompartible {
    * lo que es "No aplica" (el comercio no usa ARCA). Sin él, decide si hay registro de ARCA.
    */
   estadoVisible?: EstadoVisibleFiscal | null;
+  /** Un recibo cobrado en la calle: el cliente se lo lleva por WhatsApp (SPEC-CALLE-003 D8). */
+  esReciboDeLaCalle?: boolean;
 }
 
 export interface ResultadoCompartible {
@@ -61,7 +63,9 @@ export function evaluarCompartible({
   tipoComprobante,
   facturaElectronica,
   estadoVisible,
+  esReciboDeLaCalle,
 }: EntradaCompartible): ResultadoCompartible {
+  if (esReciboDeLaCalle) return { compartible: true };
   if (!TIPOS_COMPARTIBLES.includes(tipoComprobante)) {
     return {
       compartible: false,

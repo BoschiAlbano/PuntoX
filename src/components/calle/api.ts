@@ -3,8 +3,12 @@
 /** Datos de las pantallas de `/calle` (SPEC-CALLE-002). El comercio y el usuario salen de la sesión. */
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ArticuloCalle } from "@/lib/calle/articulos";
+import type { MiCarga as HojaCarga, FilaMiCarga } from "@/lib/calle/cargas";
+import type { CuentaParaCobrar } from "@/lib/calle/cobro";
 import type { FichaCliente } from "@/lib/calle/ficha";
+import type { MiParada } from "@/lib/calle/parada";
 import type { MiPedido, PedidoCalle } from "@/lib/calle/pedido";
+import type { MiRendicion } from "@/lib/calle/rendicion";
 import type { ClienteBuscado, RutaDeHoy } from "@/lib/calle/ruta";
 import { useUserStore } from "@/store/useUserStore";
 
@@ -23,6 +27,11 @@ export type Ficha = EnJson<FichaCliente>;
 export type Pedido = EnJson<PedidoCalle>;
 export type FilaPedido = EnJson<MiPedido>;
 export type Articulo = EnJson<ArticuloCalle>;
+export type FilaCarga = EnJson<FilaMiCarga>;
+export type Carga = EnJson<HojaCarga>;
+export type Parada = EnJson<MiParada>;
+export type Cuenta = EnJson<CuentaParaCobrar>;
+export type Rendicion = EnJson<MiRendicion>;
 
 /** Error de la API con lo que la pantalla necesita para decidir. `status` 0: no hubo respuesta. */
 export class ErrorCalle extends Error {
@@ -70,6 +79,15 @@ export async function pedirCalle<T>(
   return res.json();
 }
 
+/** JSON, o un formulario con el mismo JSON en `datos` si hay foto. */
+export function conFoto(datos: object, foto: File | null): unknown {
+  if (!foto) return datos;
+  const form = new FormData();
+  form.set("datos", JSON.stringify(datos));
+  form.set("foto", foto);
+  return form;
+}
+
 /**
  * Sin señal, `networkMode: "always"` hace fallar la consulta en vez de dejarla en pausa, así la
  * pantalla lo dice. Siempre se vuelve a pedir al abrir: entre pantalla y pantalla cambian los estados.
@@ -112,6 +130,23 @@ export const usePedidoCalle = (id: number | null) =>
     queryFn: () => pedirCalle<Pedido>(`pedidos/${id}`),
   });
 
+/** Una lectura simple de `/api/calle/<ruta>`, con la ruta como clave. */
+const useLectura = <T>(ruta: string, enabled = true) =>
+  useQuery({
+    ...OPCIONES,
+    retry,
+    enabled,
+    queryKey: ["calle", ruta],
+    queryFn: () => pedirCalle<T>(ruta),
+  });
+
+export const useMisCargas = () => useLectura<{ data: FilaCarga[] }>("cargas");
+export const useMiCarga = (id: number | null) => useLectura<Carga>(`cargas/${id}`, id !== null);
+export const useMiParada = (id: number) => useLectura<Parada>(`paradas/${id}`);
+export const useMiRendicion = () => useLectura<Rendicion>("rendicion");
+export const useCuenta = (clienteId: number) => useLectura<Cuenta>(`cobros?clienteId=${clienteId}`);
+export const useConceptosGasto = () => useLectura<{ data: { id: number; nombre: string }[] }>("gastos");
+
 interface Pagina<T> {
   data: T[];
   pagination: { total: number; page: number; totalPages: number };
@@ -151,8 +186,12 @@ export function usePermisoCalle() {
     s.roles.some((r) => r.Tipo === "ADMINISTRADOR" || r.Tipo === "SUPERADMIN"),
   );
   const permisos = useUserStore((s) => s.permissions);
+  const tiene = (permiso: string) => administra || permisos.includes(permiso);
   return {
-    puedeEscribir: administra || permisos.includes("calle_preventa:set"),
-    puedeInvitar: administra || permisos.includes("vinculos:set"),
+    esPreventista: tiene("calle_preventa:get"),
+    esRepartidor: tiene("calle_reparto:get"),
+    puedeEscribir: tiene("calle_preventa:set"),
+    puedeRepartir: tiene("calle_reparto:set"),
+    puedeInvitar: tiene("vinculos:set"),
   };
 }

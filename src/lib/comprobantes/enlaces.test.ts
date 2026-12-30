@@ -238,6 +238,14 @@ describe("crearOReutilizarEnlace", () => {
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 
+  it("el recibo cobrado en la calle sí se comparte (SPEC-CALLE-003 D8)", async () => {
+    vi.mocked(prisma.comprobante.findFirst).mockResolvedValue({
+      ...comprobante(CUENTA_CORRIENTE), Comprobante_CuentaCorriente: { RendicionCalleId: 1n },
+    } as never);
+    enlaceDb.findFirst.mockResolvedValue({ Id: 1n, Token: TOKEN_OK });
+    expect((await crearOReutilizarEnlace(COMPROBANTE, TENANT, USUARIO)).token).toBe(TOKEN_OK);
+  });
+
   it("factura autorizada con CAE: crea el link con un código de 22 caracteres base64url", async () => {
     vi.mocked(prisma.comprobante.findFirst).mockResolvedValue(
       comprobante(FACTURA_A, AUTORIZADA) as never,

@@ -1,6 +1,8 @@
 import { useCaja } from "@/hooks/useCaja";
 import { ModalAbrirCaja } from "@/components/caja/ModalAbrirCaja";
 import { ModalCerrarCaja, type DatosCierre } from "@/components/caja/ModalCerrarCaja";
+import { AvisoRendiciones } from "@/components/caja/AvisoRendiciones";
+import { BotonDarCambio } from "@/components/caja/DarCambio";
 import { EstadoSesionCaja as EstadoSesion } from "@/components/caja/EstadoSesionCaja";
 import CajaResumenCompartido, {
   AvisoListaTruncada,
@@ -948,6 +950,7 @@ export default function CajaActual({
           >
             Reporte
           </Button>
+          <BotonDarCambio sesion={sesion} />
           {puedeCerrarOrdinario && (
             <Button
               onPress={() => onCerrarChange()}
@@ -1135,6 +1138,7 @@ export default function CajaActual({
           responsableNombre={responsableNombre}
           gananciaVentas={cajaActual.GananciaVentas}
           inconsistente={resumenFinanciero?.integro === false}
+          aviso={<AvisoRendiciones />}
           isClosing={isClosing}
           onConfirmar={handleConfirmarCierre}
           onImprimir={() => handlePrintReporteCaja()}

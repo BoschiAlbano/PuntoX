@@ -1057,4 +1057,34 @@ describe("armarRepresentacion", () => {
       expect(rep.datos.origen).toBe("ACTUAL");
     });
   });
+
+  describe("recibo de la calle (SPEC-CALLE-003 D8)", () => {
+    const recibo = (extra: object = {}) =>
+      comprobanteDb({
+        TipoComprobante: 7, Total: "1500.00", DetalleComprobante: [],
+        FormaPago: [{ TipoPago: 1, Monto: "1000.50" }, { TipoPago: 5, Monto: "499.50" }],
+        Comprobante_CuentaCorriente: { RendicionCalleId: 1n, FacturaImputada: null, PedidoB2B: null, ...extra },
+      });
+    const factura = { Id: 1n, Numero: 25, TipoComprobante: FACTURA_A, Total: "1", Fecha: new Date(), EstaEliminado: false, FacturaElectronica: null };
+
+    it("dice con qué pagó y qué factura, y que no vale como factura", async () => {
+      cargar(recibo({ FacturaImputada: factura }));
+      expect(await armarRepresentacion(COMPROBANTE, TENANT)).toMatchObject({
+        tipo: "RECIBO", letra: null, arca: null, referencia: "Pago de Factura A N.º 00000025",
+        medios: [{ medio: "Efectivo", monto: 1000.5 }, { medio: "Transferencia", monto: 499.5 }],
+      });
+    });
+
+    it("sin factura, dice el pedido o que es a cuenta", async () => {
+      cargar(recibo({ PedidoB2B: { NumeroPedido: 123 } }));
+      expect((await armarRepresentacion(COMPROBANTE, TENANT)).referencia).toBe("Pago del pedido PED-000123");
+      cargar(recibo());
+      expect((await armarRepresentacion(COMPROBANTE, TENANT)).referencia).toBe("Pago a cuenta");
+    });
+
+    it("los demás comprobantes no traen medios", async () => {
+      cargar(comprobanteDb());
+      expect(await armarRepresentacion(COMPROBANTE, TENANT)).not.toHaveProperty("medios");
+    });
+  });
 });

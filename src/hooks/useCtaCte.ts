@@ -31,6 +31,8 @@ export interface MovimientoCtaCte {
   vencida?: boolean;
   /** Cobro que espera la factura de un pedido (cuenta en el saldo, no se imputa). */
   esperaFactura?: boolean;
+  /** Lo cobró un preventista o un repartidor (SPEC-CALLE-003 D3). */
+  cobradoEnLaCalle?: { por: string; aRendir: boolean; pedido: string | null };
   facturaImputadaId?: number | null;
 }
 

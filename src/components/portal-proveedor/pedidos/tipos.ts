@@ -185,6 +185,8 @@ export interface PedidoDetalle {
   reserva: { venceEn: string | null; vencida: boolean };
   /** Fecha estimada de entrega y zona (SPEC-PROV-007). */
   entrega?: EntregaPedido;
+  /** Quién la marcó desde el teléfono y la foto o firma (SPEC-CALLE-003); solo en esos pedidos. */
+  entregaEnLaCalle?: { por: string | null; fecha: string | null; foto: string | null };
   venta: VentaDelPedido | null;
   /** Texto listo para WhatsApp; solo en un pedido facturado cuya factura no está pendiente. */
   textoAviso: string | null;

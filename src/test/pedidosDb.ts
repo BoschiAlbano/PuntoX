@@ -264,6 +264,7 @@ export function crearDbFalsa(e: Escenario = {}) {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     pedidoB2BEvento: { create: vi.fn().mockResolvedValue({}) },
+    comprobante_CuentaCorriente: { findMany: vi.fn().mockResolvedValue([]) },
     detallePedidoB2B: {
       findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn().mockResolvedValue({}),

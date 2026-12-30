@@ -177,6 +177,7 @@ function crearDb(e: Escenario = {}) {
     },
     movimiento: { groupBy: vi.fn(async () => e.ultimaMovimiento ?? []) },
     gasto: { groupBy: vi.fn(async () => e.ultimaGasto ?? []) },
+    movimientoRendicion: { findMany: async () => [], groupBy: async () => [] },
     sucursal: { findMany: vi.fn(async () => e.sucursales ?? []) },
     usuarioSucursal: { findMany: vi.fn(async () => e.asignadas ?? []) },
     $executeRaw: vi.fn(async () => 0),

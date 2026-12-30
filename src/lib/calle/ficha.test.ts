@@ -9,6 +9,7 @@ const { db, situacion, contexto, promos, listarCartera } = vi.hoisted(() => ({
     pedidoB2B: { findFirst: vi.fn(), findMany: vi.fn() },
     visita: { findMany: vi.fn(), groupBy: vi.fn() },
     articulo: { findMany: vi.fn() },
+    perfilProveedor: { findUnique: vi.fn() },
   },
   situacion: vi.fn(),
   contexto: vi.fn(),
@@ -43,6 +44,7 @@ beforeEach(() => {
   db.persona_Cliente.findUniqueOrThrow.mockResolvedValue({ ActivarCtaCte: true, TieneLimiteCompra: true, MontoMaximoCtaCte: "10000" });
   db.pedidoB2B.findFirst.mockResolvedValue({ Id: 70n, NumeroPedido: 12, Estado: "PENDIENTE", Total: "3000", FechaCreacion: new Date() });
   db.pedidoB2B.findMany.mockResolvedValue([]);
+  db.perfilProveedor.findUnique.mockResolvedValue({ PreventistaCobra: true });
   db.visita.groupBy.mockResolvedValue([]);
   db.visita.findMany.mockResolvedValue([
     { Id: 2n, Fecha: new Date("2026-12-28T00:00:00Z"), FechaHora: new Date("2026-12-28T14:00:00Z"), Resultado: "SIN_PEDIDO",
@@ -69,6 +71,12 @@ describe("leerFicha", () => {
     await expect(leerFicha(ctx, 20)).rejects.toMatchObject({ statusCode: 404 });
     expect(situacion).not.toHaveBeenCalled();
     expect(listarCartera).not.toHaveBeenCalled();
+  });
+
+  it("dice si el comercio deja cobrar a los preventistas (SPEC-CALLE-003 D7)", async () => {
+    expect((await leerFicha(ctx, 20)).puedeCobrar).toBe(true);
+    db.perfilProveedor.findUnique.mockResolvedValue({ PreventistaCobra: false });
+    expect((await leerFicha(ctx, 20)).puedeCobrar).toBe(false);
   });
 
   it("trae cuenta, historial, visita de hoy y promociones", async () => {

@@ -1,6 +1,6 @@
 /**
  * Clave por envío (SPEC-CALLE-002 PQ2): si el teléfono pierde la señal y reintenta, el servidor
- * devuelve lo que ya hizo en vez de repetirlo. La spec 20 la reutiliza para los cobros.
+ * devuelve lo que ya hizo en vez de repetirlo. La usan los pedidos, los cobros, los gastos y las paradas.
  */
 import { createHash } from "node:crypto";
 import type { Prisma } from "../../../prisma/generated/prisma";
@@ -35,7 +35,7 @@ export async function unaSolaVez<T extends object>(
   if (previa) {
     const guardado = previa.Resultado as unknown as { huella: string; respuesta: T };
     if (guardado.huella !== huella) {
-      throw createError.conflict("Este envío ya se usó para otro pedido: volvé a enviarlo", {
+      throw createError.conflict("Este envío ya se usó para otra cosa: volvé a enviarlo", {
         motivo: "CLAVE_USADA",
       });
     }

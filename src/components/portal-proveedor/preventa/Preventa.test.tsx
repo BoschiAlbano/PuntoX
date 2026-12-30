@@ -272,7 +272,7 @@ describe("RutaVista", () => {
 describe("PanelPreventa", () => {
   const juan = { id: 2, nombre: "Juan", clientes: 41, visitasHoy: 12, pedidos: 9, vendido: 1240000, conDeudaVencida: 3, deudaVencida: 5000, sinCompras: 4 };
   const panel = {
-    periodo: "semana", fecha: "2026-12-28", preventistas: [juan],
+    periodo: "semana", fecha: "2026-12-28", preventistas: [juan], calle: [] as unknown[],
     avisos: { sinCartera: 6, sinPreventista: 0, yaNoSonPreventistas: [{ id: 9, nombre: "Beto", clientes: 1 }] },
     deudaVencida: { total: 1, data: [{ id: 10, nombre: "Don Pepe", preventista: "Juan", vencido: 5000, diasAtraso: 1 }] },
     sinCompras: { total: 150, data: [{ id: 11, nombre: "Kiosco", preventista: null, ultimaCompra: null }] },
@@ -294,6 +294,21 @@ describe("PanelPreventa", () => {
       noVisitados: { total: 1, data: [{ id: 13, nombre: "Almacén Oeste", preventista: "Juan" }] },
     },
   };
+  const pedro = {
+    id: 5, nombre: "Pedro", cobrado: { efectivo: 150000, cheque: 50000, transferencia: 1500, total: 201500 },
+    gastado: 8000, diferenciaDelMes: -300, paradas: 11, sinRendir: 192000, sinRendirDesde: "2026-12-04T15:00:00.000Z",
+  };
+
+  it("muestra lo cobrado en la calle y lo que falta rendir, también si solo hay repartidores (SPEC-CALLE-003 D13)", async () => {
+    simularApi({ "/preventa/panel": { ...panel, preventistas: [], calle: [pedro] } });
+    dibujar(<PanelPreventa />);
+    const cobros = await screen.findByRole("region", { name: "Cobros en la calle" });
+    expect(cobros).toHaveTextContent(/Pedro: \$\s?192\.000.* sin rendir desde el 04\/12\/2026/);
+    const fila = within(cobros).getByRole("row", { name: /Pedro/ });
+    for (const texto of [/150\.000/, /50\.000/, /1\.500/, /8\.000/, /-\$?\s?300/]) expect(fila).toHaveTextContent(texto);
+    expect(screen.getByRole("group", { name: "Período" })).toBeInTheDocument();
+  });
+
   const visita = {
     id: 1, fechaHora: "2026-12-28T13:05:00.000Z", cliente: { id: 10, nombre: "Don Pepe" }, preventista: "Juan",
     resultado: "SIN_PEDIDO", motivo: "TIENE_STOCK", notas: "Vuelve el lunes", foto: "https://fotos.example/1", distanciaMetros: 1200,

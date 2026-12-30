@@ -25,6 +25,7 @@ import { modalMotionProps } from "@/lib/motionConfig";
 import { inputClassNames, modalClassNames } from "@/components/portal-proveedor/publicaciones/modalEstilos";
 import { useZonasActivas } from "@/components/portal-proveedor/reparto/useReparto";
 import { hoyArgentinaTexto, plural, type FilaParaEntregar } from "./tipos";
+import { CampoChofer, SIN_CHOFER, cuerpoChofer } from "./CampoChofer";
 import { useArmarCarga } from "./useEntregas";
 
 /** Tope de pedidos por carga (el mismo que valida el servidor). */
@@ -53,7 +54,7 @@ function Contenido({ pedidos, onClose, onArmada }: Props) {
   const [fecha, setFecha] = useState(fechaComun ?? hoyArgentinaTexto());
   const [zonaId, setZonaId] = useState<number | null>(zonaComun ?? null);
   const [vehiculo, setVehiculo] = useState("");
-  const [chofer, setChofer] = useState("");
+  const [chofer, setChofer] = useState(SIN_CHOFER);
   const [observaciones, setObservaciones] = useState("");
   const [mensajeError, setMensajeError] = useState<string | null>(null);
 
@@ -71,7 +72,7 @@ function Contenido({ pedidos, onClose, onArmada }: Props) {
         fecha,
         ...(zonaId !== null ? { zonaRepartoId: zonaId } : {}),
         ...(vehiculo.trim() ? { vehiculo: vehiculo.trim() } : {}),
-        ...(chofer.trim() ? { chofer: chofer.trim() } : {}),
+        ...cuerpoChofer(chofer),
         ...(observaciones.trim() ? { observaciones: observaciones.trim() } : {}),
       });
       addToast({
@@ -127,7 +128,7 @@ function Contenido({ pedidos, onClose, onArmada }: Props) {
         </Select>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input label="Vehículo" value={vehiculo} onValueChange={setVehiculo} maxLength={100} classNames={inputClassNames} />
-          <Input label="Chofer" value={chofer} onValueChange={setChofer} maxLength={150} classNames={inputClassNames} />
+          <CampoChofer valor={chofer} onChange={setChofer} />
         </div>
         <Textarea
           label="Observaciones"

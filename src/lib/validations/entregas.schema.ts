@@ -143,7 +143,7 @@ export const armarCargaSchema = z
   })
   .strict();
 
-/** PATCH /api/portal-proveedor/entregas/cargas: agregar, quitar, ordenar o "Salió" (D3, D4). */
+/** PATCH /api/portal-proveedor/entregas/cargas: agregar, quitar, ordenar, "Salió" (D3, D4) o cambiar el chofer (SPEC-CALLE-003 PQ6). */
 export const modificarCargaSchema = z.discriminatedUnion(
   "accion",
   [
@@ -181,6 +181,19 @@ export const modificarCargaSchema = z.discriminatedUnion(
         accion: z.literal("SALIR"),
       })
       .strict(),
+    z
+      .object({
+        id: idSchema,
+        accion: z.literal("CHOFER"),
+        /** Un empleado o un nombre; sin ninguno, la carga queda sin chofer. */
+        choferEmpleadoId: idSchema.nullish().transform((v) => v ?? undefined),
+        chofer: textoOpcional(150, "El chofer tiene que ser un texto"),
+      })
+      .strict()
+      .refine((d) => d.choferEmpleadoId === undefined || d.chofer === undefined, {
+        message: "Elegí un repartidor o escribí un nombre, no los dos",
+        path: ["chofer"],
+      }),
   ],
   { message: "Acción inválida" },
 );
@@ -203,7 +216,7 @@ const renglonEntregaSchema = z
   })
   .strict();
 
-const renglonesSchema = z
+export const renglonesEntregaSchema = z
   .array(renglonEntregaSchema, { message: "Los renglones tienen que ser una lista" })
   .max(MAX_RENGLONES_PARADA, { message: `Se admiten hasta ${MAX_RENGLONES_PARADA} renglones` });
 
@@ -259,7 +272,7 @@ export const modificarParadaSchema = z.preprocess(
           resultado: z.enum(["ENTREGADO", "ENTREGADO_PARCIAL", "NO_ENTREGADO"], {
             message: "Resultado inválido",
           }),
-          renglones: renglonesSchema.optional(),
+          renglones: renglonesEntregaSchema.optional(),
           motivoNoEntrega: z
             .enum(MOTIVOS_NO_ENTREGA, { message: "Motivo de no entrega inválido" })
             .optional(),
@@ -285,7 +298,7 @@ export const entregarEnLocalSchema = z
     resultado: z.enum(["ENTREGADO", "ENTREGADO_PARCIAL"], {
       message: "En el local solo se puede entregar o entregar parcialmente",
     }),
-    renglones: renglonesSchema.optional(),
+    renglones: renglonesEntregaSchema.optional(),
     cobro: cobroSchema.nullish().transform((v) => v ?? undefined),
     retiroNombre: textoOpcional(100, "El nombre de quien retiró tiene que ser un texto"),
   })

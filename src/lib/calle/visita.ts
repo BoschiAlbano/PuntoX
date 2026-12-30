@@ -17,7 +17,7 @@ import type {
 } from "@/lib/validations/calle.schema";
 import { clienteDeMiCartera, type ContextoCalle } from "./contexto";
 import { PRECISION_MAXIMA, distanciaAlCliente, estaLejos } from "./distancia";
-import { borrarFotoVisita, subirFotoVisita } from "./foto";
+import { borrarFoto, subirFoto } from "./foto";
 
 type Tx = Prisma.TransactionClient;
 
@@ -85,7 +85,7 @@ export async function registrarVisita(
 ) {
   const clienteId = await clienteDeMiCartera(prisma, ctx, input.clienteId);
   // Antes de la transacción: subir puede tardar y no tiene que tener nada bloqueado
-  const fotoNueva = foto ? await subirFotoVisita(ctx.tenantId, foto) : null;
+  const fotoNueva = foto ? await subirFoto("visitas", ctx.tenantId, foto) : null;
 
   let resultado;
   try {
@@ -116,10 +116,10 @@ export async function registrarVisita(
       return { visita, fotoVieja: reemplaza ? (actual?.FotoPath ?? null) : null };
     });
   } catch (error) {
-    if (fotoNueva) await borrarFotoVisita(fotoNueva);
+    if (fotoNueva) await borrarFoto("visitas", fotoNueva);
     throw error;
   }
-  if (resultado.fotoVieja) await borrarFotoVisita(resultado.fotoVieja);
+  if (resultado.fotoVieja) await borrarFoto("visitas", resultado.fotoVieja);
 
   const { visita } = resultado;
   return {

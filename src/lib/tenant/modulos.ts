@@ -26,6 +26,9 @@ export type PasoOnboardingId =
   | "seguridad"
   | "notificaciones";
 
+/** Rendiciones de la calle (SPEC-CALLE-003): el menú la ofrece con la preventa o si quedó alguna. */
+export const RUTA_RENDICIONES = "/caja/rendiciones";
+
 /** Prefijos de pantalla (y de API de pantalla) que sirven a un solo tipo. */
 export const PREFIJOS_EXCLUSIVOS: readonly {
   prefijo: string;
@@ -33,6 +36,7 @@ export const PREFIJOS_EXCLUSIVOS: readonly {
 }[] = [
   { prefijo: "/portal-proveedor", tipo: "PROVEEDOR" },
   { prefijo: "/compras/marketplace", tipo: "TIENDA" },
+  { prefijo: RUTA_RENDICIONES, tipo: "PROVEEDOR" },
   // Pide además el módulo de preventa, pero con el módulo apagado no se redirige: la pantalla
   // lo explica. Mandar al inicio a quien solo tiene calle sería una vuelta infinita.
   { prefijo: "/calle", tipo: "PROVEEDOR" },

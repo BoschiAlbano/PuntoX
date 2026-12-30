@@ -77,6 +77,20 @@ const chipBase ="font-bold border text-[10px]";
 
 /** Estado de pago de un movimiento: factura (Pagada / Pago parcial / Pendiente, y Vencida) o cobro en espera. */
 function EstadoMovimiento({ item }: { item: MovimientoCtaCte }) {
+  const calle = item.cobradoEnLaCalle;
+  if (calle) {
+    const detalles = [
+      item.esperaFactura &&
+        (calle.pedido ? `espera la factura del pedido ${calle.pedido}` : "espera la factura"),
+      calle.aRendir && "a rendir",
+    ].filter(Boolean);
+    // Puede ser largo: no va en un chip de una sola línea
+    return (
+      <span className="block text-xs font-bold text-[#0066FF]">
+        {[`Cobrado por ${calle.por}`, ...detalles].join(" · ")}
+      </span>
+    );
+  }
   if (item.esperaFactura) {
     return (
       <Chip

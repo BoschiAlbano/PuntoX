@@ -6,7 +6,8 @@
  * - POST `{ pedidoIds, fecha, zonaRepartoId?, vehiculo?, choferEmpleadoId?, chofer?, observaciones? }`:
  *   arma la carga; cada pedido pasa a `EN_REPARTO` (T11).
  * - PATCH `{ id, accion }`: `AGREGAR` (`pedidoIds`), `QUITAR` (`pedidoId`), `ORDENAR` (`ordenIds`,
- *   los ids de los pedidos) y `SALIR` ("Salió", la carga pasa a `EN_CURSO`).
+ *   los ids de los pedidos), `SALIR` ("Salió", la carga pasa a `EN_CURSO`) y `CHOFER`
+ *   (`choferEmpleadoId` o `chofer`), hasta que se cierra.
  *
  * El comercio sale siempre de la sesión y toda lectura filtra por `TenantId` (R8). Cada operación
  * corre en una sola transacción: lo que hace se confirma junto o no queda nada. Las reglas (R7,
@@ -22,6 +23,7 @@ import { configurarTimeoutLocks } from "@/lib/db/lock";
 import {
   agregarACarga,
   armarCarga,
+  cambiarChofer,
   ordenarParadas,
   quitarDeCarga,
   salioCarga,
@@ -266,6 +268,15 @@ export async function PATCH(req: NextRequest) {
             estado: "EN_CURSO" as const,
             fechaSalida: r.fechaSalida,
           };
+        }
+        case "CHOFER": {
+          await cambiarChofer(tx, {
+            tenantId: TenantId,
+            repartoId: datos.id,
+            choferEmpleadoId: datos.choferEmpleadoId,
+            choferNombre: datos.chofer,
+          });
+          return { id: datos.id };
         }
       }
     }, OPCIONES_TX);

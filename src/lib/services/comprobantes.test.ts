@@ -13,7 +13,10 @@ import {
   createNotaCredito,
   createNotaDebito,
   createCuentaCorrienteCliente,
+  emitirReciboARendir,
+  ingresarRecibosEnCaja,
   registrarPagoCuentaCorriente,
+  sumarFlujosACaja,
   type CreateComprobanteData,
   type TransactionClient,
 } from "./comprobantes";
@@ -1932,6 +1935,72 @@ describe("matriz transversal de caja por creador (CAJA-001 T07/T10)", () => {
         await pagarCon(tx, { facturaImputadaId: 55n, esperaFactura: false });
 
         expect(tx.comprobante_CuentaCorriente.create.mock.calls[0][0].data.FacturaImputadaId).toBe(55n);
+      });
+    });
+
+    describe("SPEC-CALLE-003: el cobro de la calle va en dos pasos (D3)", () => {
+      const emitir = (tx: any, extra = {}) =>
+        emitirReciboARendir(tx, {
+          tenantId: TENANT, usuarioId: ACTOR, empleadoId: EMPLEADO, sucursalId: SUCURSAL,
+          clienteId: BigInt(CLIENTE), rendicionId: 77n, monto: 100, formasPago: efectivo100, numero: 7, ...extra,
+        });
+
+      it("emite el recibo con sus medios en la rendición, sin tocar ninguna caja (R2)", async () => {
+        const tx = createMockTx() as any;
+        await emitir(tx, { facturaImputadaId: 55n, pedidoId: 9n });
+
+        expect(tx.comprobante.create.mock.calls[0][0].data).toMatchObject({ TipoComprobante: 7, Total: 100, Numero: 7 });
+        expect(tx.formaPago.create).toHaveBeenCalledTimes(1);
+        const { data } = tx.comprobante_CuentaCorriente.create.mock.calls[0][0];
+        expect(data).toMatchObject({ RendicionCalleId: 77n, FacturaImputadaId: 55n, PedidoB2BId: 9n });
+        expect(data).not.toHaveProperty("MovimientoCuentaCorrienteId");
+        expect(escrituras(tx).filter((e: string) => /^(caja|detalleCaja|movimiento)/.test(e))).toEqual([]);
+      });
+
+      it("un cobro que espera la factura necesita su pedido (D14)", async () => {
+        const tx = createMockTx() as any;
+        await expect(emitir(tx, { esperaFactura: true })).rejects.toMatchObject({ statusCode: 400 });
+        expect(escrituras(tx)).toEqual([]);
+      });
+
+      it("la caja suma una vez por medio, y las salidas restan del detalle", async () => {
+        const tx = createMockTx() as any;
+        await sumarFlujosACaja(tx, {
+          cajaId: CAJA, tenantId: TENANT, sucursalId: SUCURSAL,
+          flujos: [
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 0.1, esSalida: false },
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 0.2, esSalida: false },
+            { tipoPago: TIPO_PAGO.EFECTIVO, monto: 0.05, esSalida: true },
+          ],
+        });
+        expect(tx.caja.updateMany).toHaveBeenCalledTimes(1);
+        expect(tx.caja.updateMany.mock.calls[0][0]).toMatchObject({
+          where: DONDE_CAJA,
+          data: { TotalEntradaEfectivo: { increment: 0.3 }, TotalSalidaEfectivo: { increment: 0.05 } },
+        });
+        expect(tx.detalleCaja.create.mock.calls[0][0].data).toMatchObject({ TipoPago: TIPO_PAGO.EFECTIVO, Monto: 0.25 });
+      });
+
+      it.each([[2, true], [1, false]])("ingresa los recibos en bloque; vinculados %s de 2", async (vinculados, bien) => {
+        const tx = createMockTx() as any;
+        tx.movimiento.createManyAndReturn = vi.fn().mockResolvedValue([
+          { Id: 501n, ComprobanteId: 31n }, { Id: 500n, ComprobanteId: 30n },
+        ]);
+        tx.movimiento_CuentaCorriente.createMany = vi.fn();
+        tx.$executeRaw = vi.fn().mockResolvedValue(vinculados);
+        const hecho = ingresarRecibosEnCaja(tx, {
+          tenantId: TENANT, sucursalId: SUCURSAL, cajaId: CAJA, usuarioId: 30n,
+          recibos: [
+            { id: 30n, numero: 1, clienteId: 8n, monto: 100 }, { id: 31n, numero: 2, clienteId: 9n, monto: 50 },
+          ],
+        });
+        if (bien) await hecho;
+        else await expect(hecho).rejects.toMatchObject({ statusCode: 409 });
+        // A nombre de quien cobró, y cada movimiento con el cliente de su recibo
+        expect(tx.movimiento.createManyAndReturn.mock.calls[0][0].data[0]).toMatchObject({ UsuarioId: 30n, CajaId: CAJA });
+        expect(tx.movimiento_CuentaCorriente.createMany).toHaveBeenCalledWith({
+          data: [{ Id: 501n, ClienteId: 9n }, { Id: 500n, ClienteId: 8n }],
+        });
       });
     });
   });

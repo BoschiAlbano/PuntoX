@@ -4,10 +4,11 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
-import { ChevronLeft, ChevronRight, LogOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, LogOut, MapPinned, MessageCircle, Phone } from "lucide-react";
 import { useCerrarSesion } from "@/components/auth/useCerrarSesion";
 import { MensajeError } from "@/components/portal-proveedor/preventa/Campos";
 import type { EstadoEnRuta } from "@/lib/calle/ruta";
+import { normalizarTelefonoWhatsapp } from "@/lib/utils/whatsapp";
 import { ErrorCalle } from "./api";
 import { TEXTO_ESTADO } from "./textos";
 
@@ -177,5 +178,81 @@ export function VerMas({
     >
       Ver más
     </Button>
+  );
+}
+
+export const Seccion = ({ titulo, children }: { titulo: string; children: ReactNode }) => (
+  <section className={TARJETA} aria-label={titulo}>
+    <h2 className="mb-2 font-bold text-slate-900">{titulo}</h2>
+    {children}
+  </section>
+);
+
+export const Dato = ({ nombre, children, clase = "text-slate-900" }: { nombre: string; children: ReactNode; clase?: string }) => (
+  <div className="flex justify-between gap-3 py-1">
+    <dt className="text-slate-600">{nombre}</dt>
+    <dd className={`min-w-0 text-right font-semibold wrap-anywhere ${clase}`}>{children}</dd>
+  </div>
+);
+
+/** Llamar, WhatsApp y Google Maps: solo lo que se puede usar. */
+export function Contacto({ telefono: numero, linkMaps }: { telefono: string | null; linkMaps: string | null }) {
+  const telefono = numero?.replace(/[^\d+]/g, "");
+  const whatsapp = normalizarTelefonoWhatsapp(numero);
+  const clase = `${LINK_BOTON} flex-1 basis-28 bg-slate-100 text-slate-800`;
+  if (!telefono && !linkMaps) return null;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {telefono && (
+        <a href={`tel:${telefono}`} className={clase}>
+          <Phone size={18} aria-hidden /> Llamar
+        </a>
+      )}
+      {whatsapp && (
+        <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noopener noreferrer" className={clase}>
+          <MessageCircle size={18} aria-hidden /> WhatsApp
+        </a>
+      )}
+      {linkMaps && (
+        <a href={linkMaps} target="_blank" rel="noopener noreferrer" className={clase}>
+          <MapPinned size={18} aria-hidden /> Google Maps
+        </a>
+      )}
+    </div>
+  );
+}
+
+/** Elegir una opción con botones grandes. */
+export function Opciones<T extends string>({
+  titulo,
+  opciones,
+  textos,
+  valor,
+  onElegir,
+}: {
+  titulo: string;
+  opciones: readonly T[];
+  textos: Record<T, string>;
+  valor: T | null;
+  onElegir: (v: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={titulo} className="flex flex-col gap-2">
+      <p className="font-semibold text-slate-900">{titulo}</p>
+      {opciones.map((o) => (
+        <button
+          key={o}
+          type="button"
+          role="radio"
+          aria-checked={valor === o}
+          onClick={() => onElegir(o)}
+          className={`min-h-12 rounded-xl border-2 px-4 text-left text-base font-semibold ${
+            valor === o ? "border-[#0066FF] bg-blue-50 text-[#0050cb]" : "border-slate-200 text-slate-800"
+          }`}
+        >
+          {textos[o]}
+        </button>
+      ))}
+    </div>
   );
 }

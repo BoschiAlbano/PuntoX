@@ -1,10 +1,10 @@
-# FASE 18 — Módulo de preventa (SPEC-CALLE-001 y SPEC-CALLE-002)
+# FASE 18 — Módulo de preventa (SPEC-CALLE-001 a SPEC-CALLE-003)
 
 ## Objetivo
 
-Recorrer con el proveedor E2E lo que promete la [spec](../../Specs/portal-proveedores/preventa-cartera/spec.md): prender el módulo, armar una zona, asignar clientes, ordenar la ruta, ver el panel y apagarlo sin perder nada. Después, el día del preventista en el teléfono ([spec](../../Specs/portal-proveedores/calle-preventista/spec.md)).
+Recorrer con el proveedor E2E lo que promete la [spec](../../Specs/portal-proveedores/preventa-cartera/spec.md): prender el módulo, armar una zona, asignar clientes, ordenar la ruta, ver el panel y apagarlo sin perder nada. Después, el día del preventista en el teléfono ([spec](../../Specs/portal-proveedores/calle-preventista/spec.md)) y el del repartidor, que cobra y rinde en la caja ([spec](../../Specs/portal-proveedores/calle-reparto-caja/spec.md)).
 
-**Estado:** ✅ 13/13 en dos corridas seguidas el 28/12/2026.
+**Estado:** 13/13 en dos corridas seguidas el 28/12/2026. Con los pasos 18.13 a 18.15, 16/16 en dos corridas seguidas el 29/12/2026.
 
 ## Archivo
 
@@ -13,8 +13,9 @@ Recorrer con el proveedor E2E lo que promete la [spec](../../Specs/portal-provee
 ## Prerequisitos
 
 - La fase 14: crea el proveedor E2E y su depósito de pedidos.
-- Las migraciones `20261228210000_preventa_cartera` y `20261228230000_calle_preventista` aplicadas y el servidor reiniciado después.
+- Las migraciones `20261228210000_preventa_cartera` y `20261228230000_calle_preventista` y `20261229150000_cobros_a_rendir` aplicadas y el servidor reiniciado después.
 - La fase 14 pide que el proveedor E2E no tenga otras zonas de reparto: desactivar las cargadas a mano antes de correrla (desactivar desde la pantalla les quita las localidades).
+- La caja del depósito cerrada, o abierta por `admin_prov_e2e`: la rendición la recibe quien abrió la caja.
 - El artículo "E2E Pub Alfajor Triple" de la fase 14, con stock en el depósito.
 
 ## Tareas
@@ -32,14 +33,18 @@ Recorrer con el proveedor E2E lo que promete la [spec](../../Specs/portal-provee
 - [x] **18.10** Toma un pedido fuera de ruta; el borrador sigue al recargar.
 - [x] **18.11** La oficina ve el pedido y las visitas; un cliente ajeno le da 404.
 - [x] **18.12** Con el módulo apagado, la calle lo explica y deja cerrar sesión.
+- [x] **18.13** El repartidor ve su carga, marca "Salí", entrega el pedido y cobra en efectivo.
+- [x] **18.14** Carga un gasto y rinde; la caja todavía no recibió nada.
+- [x] **18.15** La cajera recibe la rendición con un faltante y la caja cuadra: su libro y sus totales coinciden.
 
 ## Limpieza
 
-En el `afterAll`, también si un test falla: borra los clientes y las zonas `E2E F18`, bloquea al preventista y deja el módulo como estaba. Si se mata el proceso, la corrida siguiente borra los restos, pero toma como original el estado del módulo que encuentre.
+En el `afterAll`, también si un test falla: borra los clientes y las zonas `E2E F18`, anula lo facturado sin entregar, recibe la rendición que haya quedado, devuelve el stock, bloquea al preventista y deja el módulo como estaba. Cierra la caja del depósito solo si la abrió la fase. Si se mata el proceso, la corrida siguiente borra los restos, pero toma como original el estado del módulo que encuentre.
 
 ## ⚠️ Datos que deja la fase
 
-- El cliente "Despensa Calle E2E", fuera de la cartera, con sus pedidos rechazados.
+- El cliente "Despensa Calle E2E", fuera de la cartera, con sus pedidos rechazados o entregados, y sus facturas pagadas.
+- El concepto de gasto "Nafta E2E" y, por corrida, una rendición recibida.
 - El empleado `preventista_calle_e2e`, bloqueado, y los roles Preventista y Repartidor del proveedor E2E.
 
 ## Sin cubrir acá

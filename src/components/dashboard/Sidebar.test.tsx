@@ -13,11 +13,17 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useMutation: vi.fn(),
   // Badge de cobros pendientes (solo activo con cobro diferido) y de pedidos en revisión
   useQuery: (opts: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     if (opts.queryKey[0] === "pedidos-proveedor-resumen") {
       consultasPedidos.push(opts.enabled);
       return { data: resumenPedidos.valor };
+    }
+    // Rendiciones de la calle sin recibir (SPEC-CALLE-003)
+    if (opts.queryKey[0] === "rendiciones") {
+      consultasRendiciones.push(opts.enabled);
+      return { data: rendiciones.valor };
     }
     // Novedades sin leer de la tienda (SPEC-PROV-012, D11)
     if (opts.queryKey[1] === "novedades") {
@@ -59,6 +65,11 @@ const { sinConfirmar, consultasSinConfirmar } = vi.hoisted(() => ({
 const { novedades, consultasNovedades } = vi.hoisted(() => ({
   novedades: { valor: undefined as number | undefined },
   consultasNovedades: [] as Array<boolean | undefined>,
+}));
+// Rendiciones sin recibir y los `enabled` con que el menú las pidió
+const { rendiciones, consultasRendiciones } = vi.hoisted(() => ({
+  rendiciones: { valor: undefined as number | undefined },
+  consultasRendiciones: [] as Array<boolean | undefined>,
 }));
 // Permisos de página del usuario simulado; `null` = acceso a todas las rutas.
 const { estado } = vi.hoisted(() => ({
@@ -130,11 +141,53 @@ describe("Sidebar", () => {
     consultasSinConfirmar.length = 0;
     novedades.valor = undefined;
     consultasNovedades.length = 0;
+    rendiciones.valor = undefined;
+    consultasRendiciones.length = 0;
   });
 
   it("renderiza sin crash y muestra enlace Ventas", () => {
     render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
     expect(screen.getByRole("button", { name: /ventas/i })).toBeInTheDocument();
+  });
+
+  describe("Rendiciones (SPEC-CALLE-003, D14)", () => {
+    const enlace = () => screen.queryByRole("link", { name: /rendiciones/i });
+
+    it("una tienda no la ve ni la consulta", () => {
+      estado.preventa = true;
+      rendiciones.valor = 3;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(enlace()).toBeNull();
+      expect(consultasRendiciones).not.toContain(true);
+    });
+
+    it("un proveedor sin la preventa no ve nada nuevo, salvo que quede alguna sin recibir", () => {
+      estado.tipo = "PROVEEDOR";
+      rendiciones.valor = 0;
+      const { unmount } = render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(enlace()).toBeNull();
+      unmount();
+      rendiciones.valor = 1;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(enlace()).toHaveAttribute("href", "/caja/rendiciones");
+    });
+
+    it("con la preventa muestra cuántas entregaron y falta recibir", () => {
+      estado.tipo = "PROVEEDOR";
+      estado.preventa = true;
+      rendiciones.valor = 2;
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(enlace()).toHaveTextContent("2");
+    });
+
+    it("sin permiso de caja no se ofrece ni se consulta", () => {
+      estado.tipo = "PROVEEDOR";
+      estado.preventa = true;
+      estado.permisos = ["ventas:page"];
+      render(<Sidebar isCollapsed={false} onToggle={vi.fn()} />);
+      expect(enlace()).toBeNull();
+      expect(consultasRendiciones).not.toContain(true);
+    });
   });
 
   it("agrupa la navegación en secciones y muestra Productos al abrir Artículos", async () => {

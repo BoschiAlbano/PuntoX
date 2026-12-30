@@ -210,9 +210,20 @@ async function ubicarGastoAMutar(
 ) {
   const gasto = await prisma.gasto.findFirst({
     where: { Id: gastoId, TenantId: tenantId, EstaEliminado: false },
-    select: { Id: true, CajaId: true, Caja: { select: { SucursalId: true } } },
+    select: {
+      Id: true,
+      CajaId: true,
+      Caja: { select: { SucursalId: true } },
+      GastoCalle: { select: { Rendicion: { select: { Numero: true } } } },
+    },
   });
   if (!gasto) return null;
+  // Cambiarlo dejaría de cuadrar la rendición con la que entró (SPEC-CALLE-003)
+  if (gasto.GastoCalle) {
+    throw createError.conflict(
+      `Este gasto entró con la rendición N.º ${gasto.GastoCalle.Rendicion.Numero}: no se puede cambiar ni eliminar`,
+    );
+  }
 
   // Sucursal explícita en la URL (la pantalla la manda al editar): si no coincide con la
   // del gasto, es un gasto ajeno a esa sucursal. La sucursal que se bloquea siempre es la del gasto.

@@ -1,14 +1,16 @@
 /**
- * Control de acceso de `/api/calle/*` (SPEC-CALLE-002 D1, D3, R1, R7).
+ * Control de acceso de `/api/calle/*` (SPEC-CALLE-002 D1, D3, R1, R7; SPEC-CALLE-003 R5).
  *
- * Toda ruta de calle empieza con `contextoCalle()`, y toda la que recibe un cliente pasa por
- * `clienteDeMiCartera()`: es el único control de cartera.
+ * Toda ruta de calle empieza con `contextoCalle()`. La que recibe un cliente del preventista pasa
+ * por `clienteDeMiCartera()`; la que recibe una carga o una parada, por `cargaMia()` o
+ * `paradaMia()` (`cargas.ts`). Son los únicos controles de lo propio.
  */
 import type { NextRequest } from "next/server";
 import type { Prisma } from "../../../prisma/generated/prisma";
 import prisma from "@/DB/prisma";
 import { getAuthContext } from "@/lib/auth/getAuthUser";
 import { createError } from "@/lib/errors/types";
+import { PermisoError } from "@/lib/requirePermiso";
 import { clientesDeCartera } from "@/lib/preventa/cartera";
 import { MENSAJE_PREVENTA_APAGADA } from "@/lib/preventa/modulo";
 
@@ -27,12 +29,30 @@ export interface ContextoCalle {
   permissions: string[];
 }
 
-/** Sesión, tipo de comercio, permiso, módulo prendido y acceso al depósito de pedidos. */
+export type PermisoCalle = `calle_${"preventa" | "reparto"}:${"get" | "set"}`;
+
+/** Lo que hacen los dos: cobrar, cargar gastos y rendir (SPEC-CALLE-003 D13). */
+export const COBRAR_EN_LA_CALLE: PermisoCalle[] = ["calle_preventa:set", "calle_reparto:set"];
+
+/** La sesión, si tiene alguno de los permisos. */
+async function sesionCon(req: NextRequest, [permission, ...otros]: PermisoCalle[]) {
+  try {
+    return await getAuthContext({ req, permission, tipoComercio: "PROVEEDOR" });
+  } catch (error) {
+    if (otros.length === 0 || !(error instanceof PermisoError)) throw error;
+    return sesionCon(req, otros);
+  }
+}
+
+/**
+ * Sesión, tipo de comercio, permiso (o alguno de varios), módulo prendido y acceso al depósito de
+ * pedidos.
+ */
 export async function contextoCalle(
   req: NextRequest,
-  permission: "calle_preventa:get" | "calle_preventa:set",
+  permiso: PermisoCalle | PermisoCalle[],
 ): Promise<ContextoCalle> {
-  const ctx = await getAuthContext({ req, permission, tipoComercio: "PROVEEDOR" });
+  const ctx = await sesionCon(req, [permiso].flat());
   const tenantId = BigInt(ctx.tenantId);
   const usuarioId = BigInt(ctx.usuarioId);
   const veTodo = ctx.isAdministrador || ctx.isSuperAdmin;
@@ -70,6 +90,9 @@ export async function contextoCalle(
     permissions: ctx.permissions,
   };
 }
+
+export const tienePermiso = (ctx: ContextoCalle, permiso: PermisoCalle) =>
+  ctx.isAdministrador || ctx.permissions.includes("*") || ctx.permissions.includes(permiso);
 
 /**
  * El cliente, si está en la cartera del usuario; si no, 404, también para el administrador (R1).

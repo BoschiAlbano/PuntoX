@@ -30,6 +30,8 @@ El proveedor toma los pedidos **facturados** ([pedidos-b2b.md](pedidos-b2b.md)),
 12. **Anular (D7, D27):** un pedido facturado que no salió, o no entregado, se acredita por lo que quede sin acreditar y pasa a `ANULADO`.
 13. **Enviar a entregas (D13, D28, D29):** desde el detalle de una factura, presupuesto o remito del POS a un cliente identificado. Crea un pedido interno ya facturado, uno solo por comprobante, sin avisar a la tienda.
 14. **Recepción de la tienda (D17, D19; [SPEC-PROV-009](../../Specs/portal-proveedores/recepcion-tienda/spec.md) D22):** `recepcionDeLaTienda()` lee lo que confirmó la tienda (`null` si todavía no confirmó). Con la recepción confirmada, la parada no se puede marcar "No entregado" (409); la hoja y la pantalla de la parada muestran "La tienda confirmó 3 de 4" y el formulario abre con sus cantidades y motivos precargados. Si el proveedor marca entregado más de lo que contó la tienda, la parada deja la diferencia `INFORMADA` con el evento `DIFERENCIA_INFORMADA` y avisa al proveedor; la resuelve "Aceptar con NC" o "Rechazar" en el pedido (`src/lib/pedidos/diferencias.ts`). Ver [recepcion-tienda.md](recepcion-tienda.md).
+15. **Desde el teléfono del repartidor** ([SPEC-CALLE-003](../../Specs/portal-proveedores/calle-reparto-caja/spec.md)): usa el mismo `marcarParada()`, en modo calle. Nunca usa una caja: la NC queda pendiente para la caja y el cobro, a rendir. El pedido muestra quién la marcó y la foto o la firma. Con el cobro anulado, la parada se puede corregir.
+16. **Chofer:** un repartidor, que ve la carga en su teléfono, o un nombre de afuera. Se cambia hasta que la carga se cierra.
 
 ### Cobros simultáneos
 
@@ -67,6 +69,7 @@ Detalle en [API.md](../API.md).
 | `/api/portal-proveedor/entregas` | GET | `entregas:get` |
 | `/api/portal-proveedor/entregas/cargas` | GET · POST · PATCH | `entregas:get` / `entregas:set` |
 | `/api/portal-proveedor/entregas/cargas/[id]/imprimir` | GET | `entregas:get` |
+| `/api/portal-proveedor/entregas/repartidores` | GET | `entregas:get` |
 | `/api/portal-proveedor/entregas/paradas` | PATCH | `entregas:set` |
 | `/api/portal-proveedor/entregas/local` | POST | `entregas:set` |
 | `/api/portal-proveedor/pedidos/desde-factura` | POST | `entregas:set` |

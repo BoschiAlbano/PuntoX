@@ -107,6 +107,22 @@ export function totalCobrado(medios: MediosEscritos): number {
   return "formas" in m ? m.formas.reduce((s, f) => s + aCentavos(f.monto), 0) / 100 : 0;
 }
 
+/** El cobro que se manda, o qué falta corregir. */
+export function armarCobro(
+  escritos: MediosEscritos,
+): { ok: true; cobro: CobroEnviado } | { ok: false; error: string } {
+  const medios = mediosDelCobro(escritos);
+  if ("error" in medios) return { ok: false, error: medios.error };
+  if (medios.formas.length === 0) return { ok: false, error: "Cargá cuánto se cobró" };
+  return {
+    ok: true,
+    cobro: {
+      monto: medios.formas.reduce((s, f) => s + aCentavos(f.monto), 0) / 100,
+      formasPago: medios.formas,
+    },
+  };
+}
+
 export function armarEntrega(e: EntradaFormulario): EntregaArmada {
   if (e.resultado === "NO_ENTREGADO") {
     if (!e.motivoNoEntrega) return { ok: false, error: "Indicá por qué no se entregó" };

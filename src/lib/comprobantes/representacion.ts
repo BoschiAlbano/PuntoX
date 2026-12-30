@@ -23,6 +23,12 @@ import {
   datosImpresionDeComprobante,
   type DatosImpresionRespuesta,
 } from "./datosImpresion";
+import {
+  numeroDeLaFactura,
+  SELECT_COMPROBANTE_PEDIDO,
+  tipoDeLaFactura,
+} from "@/lib/pedidos/facturaDelPedido";
+import { formatearNumeroPedido } from "@/lib/pedidos/numero";
 import { diaComprobante } from "./fechaComprobante";
 import { armarUrlQrArca } from "./qrArca";
 import { discriminarIvaFacturaA } from "./discriminacionIva";
@@ -91,12 +97,20 @@ export interface RepresentacionComprobante {
   leyendaFiscal: string | null;
   /** "Documento no válido como factura" (presupuestos, remitos y devoluciones) o "Comprobante no válido como factura" (R4). */
   leyendaNoValida: string | null;
-  /** Solo en devoluciones: a qué comprobante corrige ("Devolución del Presupuesto N.º 00000120"). */
+  /** A qué comprobante corrige ("Devolución del Presupuesto N.º 00000120") o qué paga un recibo. */
   referencia: string | null;
   pie: string | null;
   /** URL del logo si el comercio lo tiene activado. */
   logo: string | null;
+  /** Solo en un recibo de cobro de la calle: con qué pagó. No tiene renglones (SPEC-CALLE-003 D8). */
+  medios?: { medio: string; monto: number }[];
 }
+
+const NOMBRE_MEDIO: Record<number, string> = {
+  [TIPO_PAGO.EFECTIVO]: "Efectivo",
+  [TIPO_PAGO.TRANSFERENCIA]: "Transferencia",
+  [TIPO_PAGO.CHEQUE]: "Cheque",
+};
 
 const LETRA_POR_TIPO_FACTURA: Record<number, "A" | "B" | "C"> = {
   [TIPO_COMPROBANTE_VENTA.FACTURA_A]: "A",
@@ -159,7 +173,16 @@ export async function armarRepresentacion(
       },
       FormaPago: {
         where: { EstaEliminado: false, TenantId: tenantId },
-        select: { TipoPago: true },
+        orderBy: { Id: "asc" },
+        select: { TipoPago: true, Monto: true },
+      },
+      // El recibo de un cobro en la calle: a qué se aplica
+      Comprobante_CuentaCorriente: {
+        select: {
+          RendicionCalleId: true,
+          FacturaImputada: { select: SELECT_COMPROBANTE_PEDIDO },
+          PedidoB2B: { select: { NumeroPedido: true } },
+        },
       },
       FacturaElectronica: {
         select: {
@@ -203,8 +226,14 @@ export async function armarRepresentacion(
   const esNotaDebito = tipoLocal === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO;
   const esDevolucion = tipoLocal === TIPO_COMPROBANTE_VENTA.DEVOLUCION;
   const esFactura = tipoLocal in LETRA_POR_TIPO_FACTURA;
+  const recibo =
+    tipoLocal === TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE &&
+    comprobante.Comprobante_CuentaCorriente?.RendicionCalleId != null
+      ? comprobante.Comprobante_CuentaCorriente
+      : null;
   // No fiscales: sin letra, CAE ni QR, con la leyenda de "no válido"
   const esNoFiscal =
+    recibo !== null ||
     tipoLocal === TIPO_COMPROBANTE_VENTA.PRESUPUESTO ||
     tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO ||
     esDevolucion;
@@ -216,6 +245,7 @@ export async function armarRepresentacion(
   else if (tipoLocal === TIPO_COMPROBANTE_VENTA.PRESUPUESTO) tipo = "PRESUPUESTO";
   else if (tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO) tipo = "REMITO";
   else if (esDevolucion) tipo = "DEVOLUCIÓN";
+  else if (recibo) tipo = "RECIBO";
   else throw createError.notFound("Comprobante no encontrado");
 
   // "Devolución del Presupuesto N.º 00000120": el origen es un presupuesto o un remito
@@ -229,6 +259,12 @@ export async function armarRepresentacion(
         origen.TipoComprobante === TIPO_COMPROBANTE_VENTA.REMITO ? "Remito" : "Presupuesto";
       referencia = `Devolución del ${nombreOrigen} N.º ${formatearNumero(null, origen.Numero)}`;
     }
+  }
+
+  if (recibo) {
+    const { FacturaImputada: factura, PedidoB2B: pedido } = recibo;
+    if (factura) referencia = `Pago de ${tipoDeLaFactura(factura)} N.º ${numeroDeLaFactura(factura)}`;
+    else referencia = pedido ? `Pago del pedido ${formatearNumeroPedido(pedido.NumeroPedido)}` : "Pago a cuenta";
   }
 
   // Tipo local de la factura que define la letra
@@ -391,5 +427,11 @@ export async function armarRepresentacion(
     referencia,
     pie: datos.pie,
     logo,
+    ...(recibo && {
+      medios: comprobante.FormaPago.map((f) => ({
+        medio: NOMBRE_MEDIO[f.TipoPago] ?? "Otro medio",
+        monto: Number(f.Monto),
+      })),
+    }),
   };
 }

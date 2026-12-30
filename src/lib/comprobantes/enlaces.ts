@@ -77,6 +77,7 @@ export async function crearOReutilizarEnlace(
       FacturaElectronica: {
         select: { Estado: true, EstadoTecnico: true, CAE: true, CbteNumero: true },
       },
+      Comprobante_CuentaCorriente: { select: { RendicionCalleId: true } },
     },
   });
   if (!comprobante) {
@@ -93,6 +94,7 @@ export async function crearOReutilizarEnlace(
     tipoComprobante: comprobante.TipoComprobante,
     facturaElectronica: fe,
     estadoVisible: estadoVisibleDe(fe, { requiereArca }),
+    esReciboDeLaCalle: comprobante.Comprobante_CuentaCorriente?.RendicionCalleId != null,
   });
   if (!compartible) {
     const existente = await obtenerEnlaceVigente(comprobanteId, tenantId);

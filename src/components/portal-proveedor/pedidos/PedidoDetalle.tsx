@@ -645,7 +645,11 @@ export function PedidoDetalle({ id }: { id: number }) {
 
       <RecepcionDeLaTienda pedido={pedido} />
 
-      <EntregaDelPedido eventos={pedido.lineaDeTiempo} pendientes={pendientes} />
+      <EntregaDelPedido
+        eventos={pedido.lineaDeTiempo}
+        pendientes={pendientes}
+        enLaCalle={pedido.entregaEnLaCalle}
+      />
 
       <Tarjeta titulo="Artículos">
         {conFactura ? <TablaFacturado pedido={pedido} /> : <TablaRenglones pedido={pedido} />}

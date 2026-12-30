@@ -187,7 +187,7 @@ export default async function PaginaComprobante({ params }: Props) {
             {r.numeroCompleto}
           </p>
           {r.referencia && (
-            // Devolución: a qué presupuesto o remito corrige
+            // Devolución: qué comprobante corrige. Recibo: qué paga
             <p className="mt-1 text-sm text-landing-on-surface-variant">
               {r.referencia}
             </p>
@@ -196,6 +196,9 @@ export default async function PaginaComprobante({ params }: Props) {
           <dl className="mt-5 flex flex-col gap-3 text-base">
             <Dato etiqueta="Fecha" valor={formatearFecha(r.fecha)} />
             <Dato etiqueta="Cliente" valor={nombreCliente(r)} />
+            {r.medios?.map((m, i) => (
+              <Dato key={i} etiqueta={m.medio} valor={formatearImporte(m.monto)} />
+            ))}
           </dl>
 
           <div className="mt-5 flex items-baseline justify-between gap-3 border-t border-landing-outline-variant pt-4">

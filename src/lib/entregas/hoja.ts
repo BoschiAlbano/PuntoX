@@ -113,6 +113,8 @@ export interface DatosHojaDeCarga {
     vehiculo: string | null;
     /** El nombre cargado o el del empleado elegido. */
     chofer: string | null;
+    /** Si es un empleado: la ve en su teléfono (SPEC-CALLE-003 PQ6). */
+    choferEmpleadoId?: number;
     observaciones: string | null;
     fechaSalida: Date | null;
     fechaCierre: Date | null;
@@ -324,6 +326,7 @@ export async function datosHojaDeCarga(
           : null,
       vehiculo: textoONull(reparto.Vehiculo),
       chofer,
+      ...(reparto.ChoferEmpleadoId != null && { choferEmpleadoId: Number(reparto.ChoferEmpleadoId) }),
       observaciones: textoONull(reparto.Observaciones),
       fechaSalida: reparto.FechaSalida,
       fechaCierre: reparto.FechaCierre,

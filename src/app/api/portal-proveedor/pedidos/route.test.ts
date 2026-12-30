@@ -40,6 +40,9 @@ vi.mock("@/lib/pedidos/crearPedido", () => ({
 vi.mock("@/lib/pedidos/vencimiento", () => ({ volverAReservar: vi.fn() }));
 vi.mock("@/lib/pedidos/carrito", () => ({ nombreDelProveedor: vi.fn() }));
 vi.mock("@/lib/comprobantes/enlaces", () => ({ obtenerEnlaceVigente: vi.fn() }));
+vi.mock("@/lib/calle/foto", () => ({
+  linksDeFotos: vi.fn(async (_t: bigint, paths: string[]) => new Map(paths.map((p) => [p, `https://fotos.example/${p}`]))),
+}));
 // El estado de pago es real: solo se mockea la lectura de los movimientos de cuenta corriente
 vi.mock("@/lib/cuentaCorriente/movimientos", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/cuentaCorriente/movimientos")>()),
@@ -442,6 +445,17 @@ describe("GET /api/portal-proveedor/pedidos?Id=", () => {
     const b = await (await GET(get("?Id=11"))).json();
 
     expect(b.renglones[0]).toMatchObject({ cantidad: 1, reservada: 0.645, aReponer: 0.355 });
+  });
+
+  it("dice quién marcó la entrega desde la calle, con el link de la foto (SPEC-CALLE-003 D6)", async () => {
+    db.usuario.findMany.mockResolvedValue([{ Id: 40n, Nombre: "Pedro", Persona_Empleado: null }]);
+    const parada = { UsuarioResultadoId: 40n, FechaResultado: new Date("2026-12-29T12:00:00Z"), ComprobanteEntregaPath: "7/f.webp" };
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle({ Paradas: [parada] }));
+    const b = await (await GET(get("?Id=11"))).json();
+    expect(b.entregaEnLaCalle).toEqual({ por: "Pedro", fecha: "2026-12-29T12:00:00.000Z", foto: "https://fotos.example/7/f.webp" });
+
+    db.pedidoB2B.findFirst.mockResolvedValue(detalle({ Paradas: [] }));
+    expect(await (await GET(get("?Id=11"))).json()).not.toHaveProperty("entregaEnLaCalle");
   });
 
   it("devuelve el detalle completo con renglones, reservas y línea de tiempo", async () => {

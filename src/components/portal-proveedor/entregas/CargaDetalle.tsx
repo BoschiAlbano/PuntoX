@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { formatearCantidad, formatearFechaHora } from "@/components/portal-proveedor/pedidos/tipos";
 import { AgregarPedidosModal } from "./AgregarPedidosModal";
+import { CambiarChoferModal } from "./CambiarChoferModal";
 import { CerrarCarga } from "./CerrarCarga";
 import { ConfirmarAccionModal } from "./ConfirmarAccionModal";
 import type { ResultadoFormulario } from "./cuerpoEntrega";
@@ -374,6 +375,7 @@ export function CargaDetalle({ id }: { id: number }) {
   const modificar = useModificarCarga();
   const { cobros, registrar } = useCobrosDeLaCarga(id);
   const [confirmandoSalida, setConfirmandoSalida] = useState(false);
+  const [cambiandoChofer, setCambiandoChofer] = useState(false);
   const [errorSalida, setErrorSalida] = useState<string | null>(null);
   const [marcando, setMarcando] = useState<{ parada: ParadaHoja; resultado: ResultadoFormulario } | null>(null);
 
@@ -483,7 +485,18 @@ export function CargaDetalle({ id }: { id: number }) {
         <Dato etiqueta="Depósito" valor={carga.deposito.nombre} />
         <Dato etiqueta="Zona" valor={carga.zona?.nombre} />
         <Dato etiqueta="Vehículo" valor={carga.vehiculo} />
-        <Dato etiqueta="Chofer" valor={carga.chofer} />
+        <div className="min-w-0">
+          <Dato etiqueta="Chofer" valor={carga.chofer} />
+          {puedeEscribir && carga.estado !== "CERRADO" && (
+            <button
+              type="button"
+              onClick={() => setCambiandoChofer(true)}
+              className="text-sm font-bold text-[#0066FF] hover:underline"
+            >
+              {carga.chofer ? "Cambiar chofer" : "Elegir chofer"}
+            </button>
+          )}
+        </div>
         <Dato etiqueta="Salió" valor={carga.fechaSalida ? formatearFechaHora(carga.fechaSalida) : null} />
         <Dato etiqueta="Cerró" valor={carga.fechaCierre ? formatearFechaHora(carga.fechaCierre) : null} />
         <Dato etiqueta="Observaciones" valor={carga.observaciones} />
@@ -531,6 +544,7 @@ export function CargaDetalle({ id }: { id: number }) {
           setErrorSalida(null);
         }}
       />
+      {cambiandoChofer && <CambiarChoferModal carga={carga} onClose={() => setCambiandoChofer(false)} />}
       <FormularioEntregaModal
         destino={destino}
         renglones={marcando?.parada.renglones}

@@ -44,6 +44,10 @@ export interface PerfilProveedorDto {
   moduloPreventaActivo: boolean;
   /** Avisa a las tiendas el día antes de la visita (SPEC-CALLE-002 D11). */
   avisarVisita: boolean;
+  /** Pide foto o firma al entregar desde la calle (SPEC-CALLE-003 D6). */
+  pedirComprobanteEntrega: boolean;
+  /** Los preventistas pueden cobrar en sus visitas (SPEC-CALLE-003 D7). */
+  preventistaCobra: boolean;
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -91,6 +95,8 @@ const SELECT_PERFIL = {
   DiasVigenciaReserva: true,
   ModuloPreventaActivo: true,
   AvisarVisita: true,
+  PedirComprobanteEntrega: true,
+  PreventistaCobra: true,
   DepositoPedidos: { select: { Nombre: true } },
 } as const;
 
@@ -107,6 +113,8 @@ type FilaPerfil = {
   DiasVigenciaReserva: number;
   ModuloPreventaActivo: boolean;
   AvisarVisita: boolean;
+  PedirComprobanteEntrega: boolean;
+  PreventistaCobra: boolean;
   DepositoPedidos: { Nombre: string };
   EstadoVerificacion: EstadoVerif;
   ObservacionVerificacion: string | null;
@@ -129,6 +137,8 @@ const PEDIDOS_POR_DEFECTO = {
   preciosPublicos: "OCULTOS",
   moduloPreventaActivo: false,
   avisarVisita: false,
+  pedirComprobanteEntrega: false,
+  preventistaCobra: true,
 } as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
@@ -159,6 +169,8 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     preciosPublicos: fila.PreciosPublicos,
     moduloPreventaActivo: fila.ModuloPreventaActivo === true,
     avisarVisita: fila.AvisarVisita === true,
+    pedirComprobanteEntrega: fila.PedirComprobanteEntrega === true,
+    preventistaCobra: fila.PreventistaCobra !== false,
   };
 }
 
@@ -327,6 +339,10 @@ function datosDePedidos(datos: PerfilProveedorInput) {
       ? { ModuloPreventaActivo: datos.moduloPreventaActivo }
       : {}),
     ...(datos.avisarVisita !== undefined ? { AvisarVisita: datos.avisarVisita } : {}),
+    ...(datos.pedirComprobanteEntrega !== undefined
+      ? { PedirComprobanteEntrega: datos.pedirComprobanteEntrega }
+      : {}),
+    ...(datos.preventistaCobra !== undefined ? { PreventistaCobra: datos.preventistaCobra } : {}),
   };
 }
 

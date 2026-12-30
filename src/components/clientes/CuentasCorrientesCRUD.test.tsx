@@ -208,6 +208,17 @@ describe("CuentasCorrientesCRUD", () => {
       expect(tabla().queryByText("Pagada")).not.toBeInTheDocument();
       expect(tabla().queryByText("Pendiente")).not.toBeInTheDocument();
     });
+
+    it("dice quién cobró en la calle, si está a rendir y qué pedido espera (SPEC-CALLE-003 D3)", () => {
+      const pago = { tipo: "Pago", debe: 0, haber: 100, saldo: 0, vencimiento: null, pendiente: null, estadoPago: null };
+      mocks.movimientos = [
+        factura({ ...pago, id: 9, cobradoEnLaCalle: { por: "Pedro", aRendir: true, pedido: null } }),
+        factura({ ...pago, id: 10, esperaFactura: true, cobradoEnLaCalle: { por: "Juan", aRendir: false, pedido: "PED-000123" } }),
+      ];
+      render(<CuentasCorrientesCRUD />);
+      expect(tabla().getByText("Cobrado por Pedro · a rendir")).toBeInTheDocument();
+      expect(tabla().getByText("Cobrado por Juan · espera la factura del pedido PED-000123")).toBeInTheDocument();
+    });
   });
 
   describe("cobro aplicado a una factura", () => {

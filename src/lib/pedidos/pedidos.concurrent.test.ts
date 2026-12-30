@@ -122,6 +122,8 @@ const M = {} as {
   cargas: typeof import("@/lib/entregas/carga");
   pendientes: typeof import("@/lib/entregas/pendientes");
   cc: typeof import("@/lib/cuentaCorriente");
+  // SPEC-CALLE-003 T13
+  paradaCalle: typeof import("@/lib/calle/parada");
   // SPEC-PROV-009 T14
   recepcion: typeof import("@/lib/marketplace/recepcion/confirmar");
   pendientesTienda: typeof import("@/lib/marketplace/recepcion/pendientes");
@@ -411,6 +413,7 @@ async function verificarInvariantes() {
  */
 async function purgarPedidos() {
   await prisma.pendienteCaja.deleteMany({ where: { TenantId: F.proveedorId } });
+  await prisma.operacionCalle.deleteMany({ where: { TenantId: F.proveedorId } });
   await prisma.paradaReparto.deleteMany({ where: { TenantId: F.proveedorId } });
   await prisma.pedidoB2BEvento.deleteMany({ where: { TenantId: F.proveedorId } });
   await prisma.detallePedidoB2B.deleteMany({ where: { Pedido: { ProveedorTenantId: F.proveedorId } } });
@@ -424,6 +427,7 @@ async function purgarVentas() {
   // Entregas (T13): lo de la cuenta corriente va antes que las formas de pago y los movimientos
   await prisma.formaPago_CtaCte.deleteMany({ where: { FormaPago: { TenantId: t } } });
   await prisma.comprobante_CuentaCorriente.deleteMany({ where: { Comprobante: { TenantId: t } } });
+  await prisma.rendicionCalle.deleteMany({ where: { TenantId: t } });
   await prisma.movimiento_CuentaCorriente.deleteMany({ where: { Movimiento: { TenantId: t } } });
   await prisma.formaPago.deleteMany({ where: { TenantId: t } });
   await prisma.movimiento.deleteMany({ where: { TenantId: t } });
@@ -847,6 +851,7 @@ describe.skipIf(!ACTIVO)(
       M.vencimiento = await import("@/lib/pedidos/vencimiento");
       M.lock = await import("@/lib/db/lock");
       M.parada = await import("@/lib/entregas/parada");
+      M.paradaCalle = await import("@/lib/calle/parada");
       M.cargas = await import("@/lib/entregas/carga");
       M.pendientes = await import("@/lib/entregas/pendientes");
       M.cc = await import("@/lib/cuentaCorriente");
@@ -1804,6 +1809,56 @@ describe.skipIf(!ACTIVO)(
           expect(await contarNC()).toBe(0);
           expect(await contarBajas()).toBe(0);
           expect(await contarPendientes()).toBe(0);
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      it("9a bis. la oficina y el teléfono marcan la misma parada: gana uno y se cobra una sola vez (SPEC-CALLE-003 D17)", async () => {
+        for (let ronda = 1; ronda <= 3; ronda++) {
+          if (ronda > 1) await resetear();
+          const { ids, facturas, cajaId } = await pedidosFacturados([2]);
+          const [id] = ids;
+          const { repartoId, paradaDe } = await cargaEnCurso(ids);
+          const paradaId = paradaDe(id);
+          // La carga es del mismo usuario que está en la oficina: es el que tiene empleado
+          await prisma.reparto.update({
+            where: { Id: repartoId },
+            data: { ChoferEmpleadoId: F.admin.empleadoId },
+          });
+          const ctx = {
+            tenantId: F.proveedorId,
+            usuarioId: F.admin.id,
+            deposito: { id: F.depositoId, nombre: "PROV-005 Depósito" },
+            isAdministrador: true,
+            permissions: [],
+          };
+          const [oficina, telefono] = await Promise.all([
+            marcar(paradaId, { resultado: "ENTREGADO", cobro: efectivo(200) }),
+            correr(() =>
+              M.paradaCalle.marcarMiParada(
+                ctx,
+                paradaId,
+                { clave: `parada-ronda-${ronda}`, resultado: "ENTREGADO", cobro: efectivo(200) } as Parameters<
+                  typeof M.paradaCalle.marcarMiParada
+                >[2],
+                null,
+              ),
+            ),
+          ]);
+          anotar(`9a bis ronda ${ronda}, oficina y teléfono: ${resumen([oficina, telefono])}`);
+          const gano = oficina.ok ? "oficina" : "telefono";
+          expect([oficina, telefono].filter((r) => r.ok)).toHaveLength(1);
+          verificarPerdedor(oficina.ok ? telefono : oficina, /Ya estaba marcada por/, "9a bis");
+
+          expect(await contarRecibos()).toBe(1);
+          expect(await cobrosDeFactura(facturas[0])).toEqual({ cantidad: 1, total: 200 });
+          expect(await aCobrar(id)).toBe(0);
+          expect((await paradaFila(paradaId)).Resultado).toBe("ENTREGADO");
+          // R1: el teléfono nunca usa la caja; la oficina no abre una rendición
+          const rendiciones = await prisma.rendicionCalle.count({ where: { TenantId: F.proveedorId } });
+          expect([gano, Number((await cajaFila(cajaId)).TotalEntradaEfectivo), rendiciones]).toEqual(
+            gano === "oficina" ? ["oficina", 200, 0] : ["telefono", 0, 1],
+          );
         }
       });
 

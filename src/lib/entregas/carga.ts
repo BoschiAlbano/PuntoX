@@ -575,6 +575,20 @@ export interface ResultadoArmado {
   pedidosConFechaNueva: bigint[];
 }
 
+/** 400 si el chofer elegido no es un empleado del comercio. */
+async function exigirChofer(tx: DbCarga, tenantId: bigint, empleadoId?: IdBigInt | null) {
+  if (empleadoId === undefined || empleadoId === null) return;
+  const empleado = await tx.persona.count({
+    where: {
+      Id: BigInt(empleadoId),
+      TenantId: tenantId,
+      EstaEliminado: false,
+      Persona_Empleado: { isNot: null },
+    },
+  });
+  if (empleado === 0) throw createError.validation("El chofer no es un empleado de este comercio");
+}
+
 /**
  * Arma una carga con los pedidos elegidos (D2, D3, D14).
  *
@@ -595,17 +609,7 @@ export async function armarCarga(tx: DbCarga, args: ArmarCargaArgs): Promise<Res
     });
     if (zona === 0) throw createError.validation("La zona de reparto no existe en este comercio");
   }
-  if (args.choferEmpleadoId !== undefined && args.choferEmpleadoId !== null) {
-    const empleado = await tx.persona.count({
-      where: {
-        Id: BigInt(args.choferEmpleadoId),
-        TenantId: tenantId,
-        EstaEliminado: false,
-        Persona_Empleado: { isNot: null },
-      },
-    });
-    if (empleado === 0) throw createError.validation("El chofer no es un empleado de este comercio");
-  }
+  await exigirChofer(tx, tenantId, args.choferEmpleadoId);
 
   const numero = await tomarNumeroCarga(tx, tenantId);
   const reparto = await tx.reparto.create({
@@ -811,6 +815,38 @@ export async function ordenarParadas(
     }
   }
   return { paradas };
+}
+
+/**
+ * Cambia quién lleva la carga, hasta que se cierra (SPEC-CALLE-003 PQ6): un empleado, que la ve en
+ * su teléfono, o un nombre de afuera. Sin ninguno de los dos, queda sin chofer.
+ */
+export async function cambiarChofer(
+  tx: DbCarga,
+  args: {
+    tenantId: IdBigInt;
+    repartoId: IdBigInt;
+    choferEmpleadoId?: IdBigInt | null;
+    choferNombre?: string | null;
+  },
+): Promise<void> {
+  const tenantId = BigInt(args.tenantId);
+  const reparto = await cargaBloqueada(tx, tenantId, args.repartoId);
+  if (reparto.Estado === "CERRADO") {
+    throw createError.conflict(`La carga N.º ${reparto.Numero} está cerrada: no se puede cambiar el chofer`, {
+      carga: reparto.Numero,
+      estado: reparto.Estado,
+    });
+  }
+  await exigirChofer(tx, tenantId, args.choferEmpleadoId);
+  const empleado = args.choferEmpleadoId ?? null;
+  await tx.reparto.updateMany({
+    where: { Id: reparto.Id, TenantId: tenantId },
+    data: {
+      ChoferEmpleadoId: empleado === null ? null : BigInt(empleado),
+      ChoferNombre: empleado === null ? textoONull(args.choferNombre) : null,
+    },
+  });
 }
 
 /**

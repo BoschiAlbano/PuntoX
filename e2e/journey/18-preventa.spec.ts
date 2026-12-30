@@ -1,6 +1,6 @@
 /**
- * Fase 18 — SPEC-CALLE-001 y SPEC-CALLE-002: módulo de preventa (18.1 a 18.7) y el preventista en la calle
- * (18.8 a 18.12). Usa solo el proveedor E2E, que crea la fase 14, y su artículo "E2E Pub Alfajor Triple".
+ * Fase 18 — SPEC-CALLE-001 a SPEC-CALLE-003: módulo de preventa (18.1 a 18.7), el preventista en la calle
+ * (18.8 a 18.12) y el repartidor con su rendición (18.13 a 18.15). Usa solo el proveedor E2E, que crea la fase 14, y su artículo "E2E Pub Alfajor Triple".
  *
  * El proveedor prende el módulo → da acceso al depósito al preventista → crea una zona → le asigna tres
  * clientes → carga una ubicación → reordena la ruta de hoy → mira el panel → cambia los días de la zona →
@@ -10,6 +10,9 @@
  * busca a uno fuera de ruta y le toma un pedido, que sigue al recargar → la administración lo ve en Pedidos y
  * en el panel → un cliente ajeno le da 404 → con el módulo apagado, la pantalla lo explica.
  *
+ * El mismo empleado, ahora como repartidor: ve su carga con ese pedido ya facturado, sale, entrega y cobra →
+ * carga un gasto y rinde → la cajera lo recibe con un faltante y la caja cuadra.
+ *
  * La ubicación del teléfono la pone la prueba: no depende del GPS ni de la cámara.
  *
  * No depende del servicio de mapas ni del buscador de direcciones: ninguna comprobación los mira.
@@ -17,7 +20,7 @@
  * Es repetible el mismo día. Al terminar, aun si falla, borra sus zonas y clientes, bloquea al preventista y
  * deja el módulo como estaba. Si la corrida se mata, la preparación de la siguiente limpia los restos.
  * Un cliente con pedidos no se puede borrar: "Despensa Calle E2E" es permanente, sale de la cartera y sus
- * pedidos quedan rechazados.
+ * pedidos quedan rechazados o entregados. La caja del depósito se cierra solo si la abrió la fase.
  */
 import { expect, type APIResponse, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { test, loginAsE2EProveedor, credenciales } from "../fixtures/auth";
@@ -45,6 +48,13 @@ const API_PEDIDOS = "/api/portal-proveedor/pedidos";
 const BASE = "/api/portal-proveedor/preventa";
 const API_PERFIL = "/api/portal-proveedor/perfil";
 const PANTALLA = "/portal-proveedor/preventa";
+const API_ENTREGAS = "/api/portal-proveedor/entregas";
+const API_RENDICIONES = "/api/rendiciones";
+/** Permanente: los gastos de la caja lo usan. */
+const CONCEPTO = "Nafta E2E";
+const CAMBIO = 1000;
+const GASTO = 500;
+const FALTANTE = 200;
 const CARPETA_CAPTURAS = "test-results/fase-18";
 
 const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
@@ -71,6 +81,12 @@ let usuarioId = 0;
 let moduloOriginal: boolean | null = null;
 let contraEntregaOriginal: boolean | null = null;
 let compradorId = 0;
+let depositoId = 0;
+let personaId = 0;
+let cajaAbiertaPorLaFase = false;
+let stockOriginal: { id: number; stock: number } | null = null;
+/** Lo que se cobró en la entrega. */
+let cobrado = 0;
 /** El teléfono del preventista. */
 let telefono: Page;
 
@@ -209,6 +225,192 @@ async function prepararPreventista(rolId: number, localidadId: number) {
     );
   }
   usuarioId = empleado.usuarioId;
+  personaId = empleado.personaId;
+}
+
+/* ------------------------------ Reparto y caja ------------------------------ */
+
+type CajaApi = {
+  UsuarioAperturaId: number;
+  MontoInicial: string | number;
+  TotalEntradaEfectivo: string | number;
+  TotalSalidaEfectivo: string | number;
+};
+type RendicionApi = {
+  id: number;
+  estado: string;
+  persona: string;
+  diferencia: number | null;
+  esperado: { efectivo: number };
+  cobros: { lineas: { id: number; tipoPago: number }[] }[];
+};
+
+const enDeposito = () => ({ "x-sucursal-id": String(depositoId) });
+const centavos = (n: number) => Math.round(n * 100);
+const pesos = (n: number) =>
+  n.toLocaleString("es-AR", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+
+async function leerCaja() {
+  const { caja, sesion, desfases } = await leer<{
+    caja: CajaApi | null;
+    sesion: { esResponsable: boolean };
+    desfases?: unknown[];
+  }>(`/api/caja?soloAbierta=true&sucursalId=${depositoId}`);
+  return caja && { ...caja, esResponsable: sesion.esResponsable, desfases };
+}
+const efectivoDe = (c: CajaApi) =>
+  (centavos(Number(c.MontoInicial)) + centavos(Number(c.TotalEntradaEfectivo)) - centavos(Number(c.TotalSalidaEfectivo))) / 100;
+
+/** Abre la caja del depósito si está cerrada. La rendición la recibe quien la abrió. */
+async function asegurarCaja() {
+  const caja = await leerCaja();
+  if (caja) {
+    expect(caja.esResponsable, "la caja del depósito la tiene abierta otra persona: cerrala").toBe(true);
+    return;
+  }
+  await json(await page.request.post(`/api/caja?sucursalId=${depositoId}`, { data: { montoInicial: 5000 } }));
+  cajaAbiertaPorLaFase = true;
+}
+
+/** Con lo esperado y sin motivo: si no cuadra, la API no la cierra. */
+async function cerrarCaja() {
+  const caja = cajaAbiertaPorLaFase && (await leerCaja());
+  if (caja) {
+    await json(
+      await page.request.patch(`/api/caja?accion=cerrar&sucursalId=${depositoId}`, {
+        data: { montoCierre: efectivoDe(caja) },
+      }),
+    );
+  }
+  cajaAbiertaPorLaFase = false;
+}
+
+const rendicionesDelRepartidor = async (estado: string) =>
+  (
+    await json<{ data: RendicionApi[] }>(
+      await page.request.get(`${API_RENDICIONES}?estado=${estado}&limit=100`, { headers: enDeposito() }),
+    )
+  ).data.filter((r) => r.persona === NOMBRE_EMPLEADO);
+
+/** Lo que dejó una corrida cortada: pedidos facturados sin entregar y plata sin recibir. */
+async function soltarReparto() {
+  if (!compradorId) return;
+  const sinEntregar = async () =>
+    (
+      await leer<{ data: { id: number }[] }>(
+        `${API_PEDIDOS}?clienteId=${compradorId}&estado=FACTURADO,EN_REPARTO,NO_ENTREGADO&limit=100`,
+      )
+    ).data.map((p) => p.id);
+  const pedidos = await sinEntregar();
+  const rendiciones = await rendicionesDelRepartidor("ABIERTA,ENTREGADA");
+  if (pedidos.length + rendiciones.length === 0) return;
+  await asegurarCaja();
+
+  const { data: cargas } = await leer<{ data: { id: number; estado: string }[] }>(
+    `${API_ENTREGAS}/cargas?estado=ARMADO,EN_CURSO&limit=100`,
+  );
+  for (const carga of cargas) {
+    const { paradas } = await leer<{ paradas: { paradaId: number; pedido: { id: number }; resultado: string }[] }>(
+      `${API_ENTREGAS}/cargas?Id=${carga.id}`,
+    );
+    for (const p of paradas.filter((x) => pedidos.includes(x.pedido.id) && x.resultado === "PENDIENTE")) {
+      if (carga.estado === "ARMADO") {
+        await json(
+          await page.request.patch(`${API_ENTREGAS}/cargas`, { data: { id: carga.id, accion: "SALIR" } }),
+        );
+        carga.estado = "EN_CURSO";
+      }
+      await json(
+        await page.request.patch(`${API_ENTREGAS}/paradas`, {
+          data: { paradaId: p.paradaId, resultado: "NO_ENTREGADO", motivoNoEntrega: "OTRO", detalle: "Prueba E2E" },
+        }),
+      );
+    }
+  }
+  for (const id of pedidos) {
+    await json(
+      await page.request.patch(API_PEDIDOS, {
+        headers: enDeposito(),
+        data: { id, accion: "ANULAR", motivo: "Prueba E2E" },
+      }),
+    );
+  }
+  for (const r of rendiciones) {
+    await json(
+      await page.request.patch(API_RENDICIONES, {
+        data: {
+          id: r.id,
+          accion: "RECIBIR",
+          efectivoRecibido: Math.max(r.esperado.efectivo, 0),
+          efectivoEsperado: r.esperado.efectivo,
+          medios: r.cobros
+            .flatMap((c) => c.lineas)
+            .filter((l) => l.tipoPago !== 1)
+            .map((l) => ({ formaPagoId: l.id, confirmado: true })),
+          ...(r.estado === "ABIERTA" && { motivoSinRendir: "Prueba E2E" }),
+        },
+      }),
+    );
+  }
+  expect(await sinEntregar(), "pedidos de la fase sin entregar").toEqual([]);
+}
+
+type ArticuloPos = {
+  Id: number;
+  Codigo: number;
+  Descripcion: string;
+  Stock: number | string;
+  PrecioCosto: number | string | null;
+  Iva: { Porcentaje: number | string } | null;
+};
+async function leerArticulo() {
+  const { data } = await json<{ data: ArticuloPos[] }>(
+    await page.request.get(`/api/ventas/productos?q=${encodeURIComponent(ARTICULO)}&limit=5`, {
+      headers: enDeposito(),
+    }),
+  );
+  const articulo = data.find((a) => a.Descripcion === ARTICULO);
+  expect(articulo, `falta el artículo ${ARTICULO}`).toBeTruthy();
+  return articulo!;
+}
+const fijarStock = async (Id: number, Stock: number) =>
+  json(await page.request.patch("/api/productos", { headers: enDeposito(), data: { Id, Stock } }));
+
+/** Factura el pedido como el POS en modo pedido: a cuenta corriente, para cobrarlo al entregar. */
+async function facturar(pedidoId: number): Promise<number> {
+  const datos = await leer<{
+    pedido: { facturable: boolean };
+    renglones: { articuloId: number; cantidadPedida: number; precioUnitario: number }[];
+  }>(`${API_PEDIDOS}?Id=${pedidoId}&paraVenta=true`);
+  expect(datos.pedido.facturable, "el pedido tiene que estar para facturar").toBe(true);
+  const articulo = await leerArticulo();
+  stockOriginal ??= { id: articulo.Id, stock: Number(articulo.Stock) };
+  const detalles = datos.renglones.map((r) => ({
+    articuloId: r.articuloId,
+    codigo: String(articulo.Codigo),
+    descripcion: articulo.Descripcion,
+    cantidad: r.cantidadPedida,
+    precio: r.precioUnitario,
+    iva: Number(articulo.Iva?.Porcentaje ?? 0),
+    subtotal: centavos(r.precioUnitario * r.cantidadPedida) / 100,
+    costo: Number(articulo.PrecioCosto ?? 0),
+  }));
+  const total = detalles.reduce((s, d) => s + centavos(d.subtotal), 0) / 100;
+  await json(
+    await page.request.post("/api/comprobantes", {
+      headers: enDeposito(),
+      data: {
+        tipoComprobante: 2,
+        clienteId: compradorId,
+        detalles,
+        formasPago: [{ tipoPago: 4, monto: total }],
+        descuento: 0,
+        fecha: new Date().toISOString(),
+        pedidoB2BId: pedidoId,
+      },
+    }),
+  );
+  return total;
 }
 
 /* ------------------------------ Pantalla ------------------------------ */
@@ -292,12 +494,12 @@ async function capturarTelefono(nombre: string) {
 }
 
 /** Toca y espera lo que respondió la API de la calle. */
-async function alResponderElTelefono<T>(ruta: string, accion: () => Promise<unknown>): Promise<T> {
+async function alResponderElTelefono<T>(ruta: string, accion: () => Promise<unknown>, metodo = "POST"): Promise<T> {
   const [respuesta] = await Promise.all([
     telefono.waitForResponse(
       (r) => {
         const url = new URL(r.url());
-        return r.request().method() === "POST" && url.pathname === ruta && !url.searchParams.has("validar");
+        return r.request().method() === metodo && url.pathname === ruta && !url.searchParams.has("validar");
       },
       { timeout: 60000 },
     ),
@@ -309,7 +511,7 @@ async function alResponderElTelefono<T>(ruta: string, accion: () => Promise<unkn
 
 /* ------------------------------ La fase ------------------------------ */
 
-test.describe.serial("Fase 18 — SPEC-CALLE-001 y 002: módulo de preventa y calle", () => {
+test.describe.serial("Fase 18 — SPEC-CALLE-001 a 003: módulo de preventa, calle y rendición", () => {
   test.beforeAll(async ({ browser }, testInfo) => {
     test.setTimeout(120_000);
     contexto = await browser.newContext({
@@ -341,7 +543,13 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001 y 002: módulo de preventa y ca
     if (moduloOriginal !== null) {
       const original = moduloOriginal;
       await paso("prender para limpiar", () => fijarModulo(true));
+      await paso("entregas y rendiciones", soltarReparto);
       await paso("pedidos y cartera del comprador", soltarComprador);
+      await paso("caja", cerrarCaja);
+      if (stockOriginal) {
+        const { id, stock } = stockOriginal;
+        await paso("stock como estaba", () => fijarStock(id, stock));
+      }
       await paso("clientes", borrarClientes);
       await paso("zonas", borrarZonas);
       if (usuarioId) {
@@ -393,8 +601,10 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001 y 002: módulo de preventa y ca
       LocalidadId: localidad.Id,
       CondicionIvaId: condicion.id,
     });
+    const { perfil } = await leer<{ perfil: { aceptaContraEntrega: boolean; depositoPedidosId: number } }>(API_PERFIL);
+    depositoId = perfil.depositoPedidosId;
+    await soltarReparto();
     await soltarComprador();
-    const { perfil } = await leer<{ perfil: { aceptaContraEntrega: boolean } }>(API_PERFIL);
     if (!perfil.aceptaContraEntrega) {
       contraEntregaOriginal = false;
       await json(await page.request.patch(API_PERFIL, { data: { aceptaContraEntrega: true } }));
@@ -654,7 +864,9 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001 y 002: módulo de preventa y ca
     const visitas = page.getByRole("region", { name: /Visitas del día/ });
     await expect(visitas.getByText("A 1,2 km del cliente")).toBeVisible();
     await expect(visitas.getByRole("link", { name: pedido.numeroTexto })).toBeVisible();
-    await expect(page.getByRole("row", { name: new RegExp(NOMBRE_EMPLEADO) })).toContainText("1 de 3");
+    // Si ya cobró en otra corrida del día, tiene además su fila en "Cobros en la calle"
+    const fila = page.getByRole("row", { name: new RegExp(NOMBRE_EMPLEADO) }).filter({ hasText: "1 de 3" });
+    await expect(fila).toHaveCount(1, { timeout: 30000 });
     await capturar("14-panel-dia", visitas, verElDia);
 
     // Sale de la cartera: deja de ser suyo
@@ -678,5 +890,139 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001 y 002: módulo de preventa y ca
     await telefono.getByRole("button", { name: "Cerrar sesión" }).click();
     await telefono.waitForURL((url) => url.pathname.startsWith("/signin"), { timeout: 60000 });
     await fijarModulo(true);
+  });
+
+  test("18.13 el repartidor ve su carga en el teléfono, sale, entrega y cobra en efectivo", async () => {
+    test.setTimeout(300_000);
+    await asegurarCaja();
+    const rol = (await rolesDelModulo()).find((r) => r.nombre.startsWith("Repartidor"));
+    expect(rol, "prender el módulo crea el rol Repartidor").toBeTruthy();
+    await json(
+      await page.request.put("/api/empleados", { data: { personaId, rolId: rol!.Id, sucursalId: [depositoId] } }),
+    );
+    const [pedido] = await pedidosDelComprador();
+    if (pedido.estado === "EN_REVISION") {
+      await json(await page.request.patch(API_PEDIDOS, { data: { id: pedido.id, accion: "ACEPTAR" } }));
+    }
+    cobrado = await facturar(pedido.id);
+    const carga = await json<{ id: number }>(
+      await page.request.post(`${API_ENTREGAS}/cargas`, {
+        data: { pedidoIds: [pedido.id], fecha: HOY, vehiculo: `${PREFIJO} Kangoo` },
+      }),
+    );
+    // Se armó sin chofer: se elige al repartidor de la lista
+    await page.goto(`/portal-proveedor/entregas/cargas/${carga.id}`);
+    await page.getByRole("button", { name: "Elegir chofer" }).click({ timeout: 60000 });
+    const modal = page.getByRole("dialog");
+    await elegirOpcion(page, modal.getByRole("button", { name: /Chofer/ }), NOMBRE_EMPLEADO);
+    await page.screenshot({ path: `${CARPETA_CAPTURAS}/16-chofer-computadora.png` });
+    await alResponder("PATCH", `${API_ENTREGAS}/cargas`, () => modal.getByRole("button", { name: "Guardar" }).click());
+    await expect(page.getByRole("button", { name: "Cambiar chofer" })).toBeVisible({ timeout: 30000 });
+
+    // Se lleva cambio de la caja: después lo tiene que devolver
+    await page.goto("/caja");
+    await page.getByRole("button", { name: "Dar cambio" }).click({ timeout: 60000 });
+    await elegirOpcion(page, modal.getByRole("button", { name: /A quién/ }), NOMBRE_EMPLEADO);
+    await modal.getByRole("textbox", { name: /Monto/ }).fill(String(CAMBIO));
+    await page.screenshot({ path: `${CARPETA_CAPTURAS}/16-cambio-computadora.png` });
+    await alResponder("POST", `${API_RENDICIONES}/cambio`, () =>
+      modal.getByRole("button", { name: `Dar $${pesos(CAMBIO)}` }).click(),
+    );
+
+    await entrarComoPreventista();
+    await telefono.waitForURL((url) => url.pathname === "/calle/cargas", { timeout: 60000 });
+    await expect(telefono.getByText("Total para cargar (1 artículo)")).toBeVisible({ timeout: 60000 });
+    // Un repartidor no tiene ruta ni cartera
+    await expect(telefono.getByRole("link", { name: "Ruta", exact: true })).toHaveCount(0);
+    await capturarTelefono("16-carga");
+    await telefono.getByRole("button", { name: "Salí", exact: true }).click();
+    await telefono.getByRole("button", { name: "Sí, salí" }).click();
+    await expect(telefono.getByRole("link", { name: "Ver mi rendición" })).toBeVisible({ timeout: 60000 });
+
+    const parada = telefono.getByRole("list", { name: "Paradas" }).getByRole("link", { name: new RegExp(COMPRADOR) });
+    const id = (await parada.getAttribute("href"))!.split("/").pop();
+    await parada.click();
+    await telefono.getByRole("radio", { name: "Entregado completo" }).click({ timeout: 60000 });
+    // El efectivo viene sugerido con lo que debe
+    await expect(telefono.getByTestId("total-cobro")).toContainText(pesos(cobrado), { timeout: 30000 });
+    await capturarTelefono("17-parada");
+    const hecho = await alResponderElTelefono<{ estadoPedido: string; cobro: { aplicado: number; excedente: number } }>(
+      `/api/calle/paradas/${id}`,
+      () => telefono.getByRole("button", { name: "Confirmar entrega" }).click(),
+      "PATCH",
+    );
+    expect(hecho).toMatchObject({ estadoPedido: "ENTREGADO", cobro: { aplicado: cobrado, excedente: 0 } });
+    await expect(telefono.getByText("Parada marcada")).toBeVisible({ timeout: 30000 });
+    await expect(telefono.getByText("Era la última: la carga quedó cerrada.")).toBeVisible();
+    await capturarTelefono("18-entregada");
+  });
+
+  test("18.14 carga un gasto y rinde lo que tiene; la caja todavía no recibió nada", async () => {
+    test.setTimeout(240_000);
+    const { conceptosGasto } = await leer<{ conceptosGasto: { Descripcion: string }[] }>("/api/conceptos-gastos");
+    if (!conceptosGasto.some((c) => c.Descripcion === CONCEPTO)) {
+      await json(
+        await page.request.post("/api/conceptos-gastos", { data: { Descripcion: CONCEPTO, EstaEliminado: false } }),
+      );
+    }
+    const antes = efectivoDe((await leerCaja())!);
+    await telefono.goto("/calle/gasto");
+    await telefono.getByRole("radio", { name: CONCEPTO }).click({ timeout: 60000 });
+    await telefono.getByRole("textbox", { name: /Monto/ }).fill(String(GASTO));
+    await capturarTelefono("19-gasto");
+    await alResponderElTelefono("/api/calle/gastos", () =>
+      telefono.getByRole("button", { name: "Guardar gasto" }).click(),
+    );
+
+    await telefono.waitForURL((url) => url.pathname === "/calle/rendicion", { timeout: 60000 });
+    const tiene = cobrado + CAMBIO - GASTO;
+    await expect(telefono.getByText(CONCEPTO)).toBeVisible({ timeout: 60000 });
+    await expect(telefono.getByRole("region", { name: "Tenés que entregar" })).toContainText(pesos(tiene));
+    await capturarTelefono("20-rendicion");
+    await telefono.getByRole("button", { name: "Rendir", exact: true }).click();
+    const modal = telefono.getByRole("dialog");
+    await modal.getByRole("textbox", { name: /Efectivo que contaste/ }).fill(tiene.toFixed(2).replace(".", ","));
+    await alResponderElTelefono("/api/calle/rendicion", () => modal.getByRole("button", { name: /^Rendir/ }).click(), "PATCH");
+    await expect(telefono.getByText(/La caja todavía no la recibió/)).toBeVisible({ timeout: 60000 });
+    await capturarTelefono("21-entregada");
+    expect(efectivoDe((await leerCaja())!)).toBe(antes);
+  });
+
+  test("18.15 la cajera la recibe con un faltante, y la caja cuadra", async () => {
+    test.setTimeout(240_000);
+    const [rendicion] = await rendicionesDelRepartidor("ENTREGADA");
+    const esperado = cobrado + CAMBIO - GASTO;
+    expect(rendicion.esperado.efectivo).toBeCloseTo(esperado, 2);
+    const antes = efectivoDe((await leerCaja())!);
+
+    // Al cerrar la caja avisa que falta recibirla, sin impedirlo (PQ5)
+    await page.goto("/caja");
+    await page.getByRole("button", { name: "Cerrar Caja", exact: true }).click({ timeout: 60000 });
+    await expect(page.getByRole("dialog").getByRole("note")).toContainText(`${NOMBRE_EMPLEADO} entregó`, {
+      timeout: 30000,
+    });
+    await page.screenshot({ path: `${CARPETA_CAPTURAS}/21-cierre-computadora.png` });
+
+    const recibir = page.getByRole("button", { name: `Recibir la rendición de ${NOMBRE_EMPLEADO}` });
+    const abrir = () => page.goto("/caja/rendiciones");
+    await capturar("22-rendiciones", recibir, abrir);
+    await recibir.click();
+    const modal = page.getByRole("dialog");
+    await modal
+      .getByRole("textbox", { name: /Efectivo que contaste/ })
+      .fill((esperado - FALTANTE).toFixed(2).replace(".", ","));
+    await expect(modal.getByRole("status")).toContainText("Faltan $");
+    await expect(modal.getByRole("status")).toContainText(NOMBRE_EMPLEADO);
+    await page.screenshot({ path: `${CARPETA_CAPTURAS}/23-recibir-computadora.png` });
+    await alResponder("PATCH", API_RENDICIONES, () => modal.getByRole("button", { name: "Recibir en mi caja" }).click());
+    await expect(modal).toBeHidden({ timeout: 30000 });
+
+    const recibida = (await rendicionesDelRepartidor("RECIBIDA")).find((r) => r.id === rendicion.id);
+    expect(recibida?.diferencia).toBe(-FALTANTE);
+    expect(efectivoDe((await leerCaja())!)).toBeCloseTo(antes + esperado - FALTANTE, 2);
+    // Cuadra: en efectivo, el libro de la caja y sus totales dicen lo mismo (R8). La caja puede ser una que
+    // ya estaba abierta: esa no se cierra
+    expect((await leerCaja())!.desfases).toEqual([]);
+    await cerrarCaja();
   });
 });
