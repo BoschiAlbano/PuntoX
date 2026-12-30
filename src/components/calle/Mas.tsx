@@ -1,40 +1,20 @@
 "use client";
 
-/** "Más": los pedidos que tomó, su perfil y cerrar sesión (SPEC-CALLE-002, corrección 6). */
+/** "Más": su carga, los pedidos que tomó, su perfil y cerrar sesión (SPEC-CALLE-002, corrección 6). */
 import { useState } from "react";
 import Link from "next/link";
 import { Modal, ModalBody, ModalContent, ModalHeader } from "@heroui/react";
-import { ChevronRight, UserRound } from "lucide-react";
+import { ChevronRight, PackageOpen, UserRound } from "lucide-react";
 import { modalClassNames } from "@/components/marketplace/modalEstilos";
-import { formatearFecha, formatearFechaHora } from "@/components/marketplace/presentacion";
-import { TEXTO_CONDICION_PAGO } from "@/components/portal-proveedor/pedidos/tipos";
+import { formatearFecha } from "@/components/marketplace/presentacion";
 import { useCurrency } from "@/hooks/useCurrency";
 import { modalMotionProps } from "@/lib/motionConfig";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
-import { textoCantidad } from "@/lib/stock/cantidad";
-import { useMisPedidos, usePedidoCalle, usePermisoCalle, type FilaPedido } from "./api";
-import { BotonCerrarSesion, Encabezado, EstadoCalle, LINK_BOTON, Marca, TARJETA, VerMas } from "./Piezas";
-
-const COLOR: Partial<Record<FilaPedido["estado"], string>> = {
-  EN_REVISION: "bg-amber-100 text-amber-900",
-  RECHAZADO: "bg-rose-100 text-rose-800",
-  CANCELADO: "bg-rose-100 text-rose-800",
-  ANULADO: "bg-rose-100 text-rose-800",
-};
-
-function EstadoPedido({ pedido }: { pedido: FilaPedido }) {
-  return (
-    <>
-      <Marca color={COLOR[pedido.estado] ?? "bg-emerald-100 text-emerald-800"}>{pedido.estadoTexto}</Marca>
-      {pedido.motivo && (
-        <span className="mt-1 block text-sm wrap-anywhere text-slate-700">{pedido.motivo}</span>
-      )}
-    </>
-  );
-}
+import { useCargaPropia, useMisPedidos, usePedidoCalle, usePermisoCalle } from "./api";
+import { DatosDelPedido, EstadoPedido } from "./PedidoTomado";
+import { BotonCerrarSesion, Encabezado, EstadoCalle, LINK_BOTON, TARJETA, VerMas } from "./Piezas";
 
 function DetallePedido({ id, onClose }: { id: number; onClose: () => void }) {
-  const moneda = useCurrency();
   const { puedeEscribir } = usePermisoCalle();
   const consulta = usePedidoCalle(id);
   const p = consulta.data;
@@ -54,28 +34,12 @@ function DetallePedido({ id, onClose }: { id: number; onClose: () => void }) {
           <EstadoCalle consulta={consulta}>
             {p && (
               <div className="flex flex-col gap-3">
-                <div>
-                  <p className="font-semibold wrap-anywhere text-slate-900">{p.cliente}</p>
-                  <p className="mb-1 text-sm text-slate-600">
-                    {formatearFechaHora(p.fecha)} · {TEXTO_CONDICION_PAGO[p.condicionPago]}
-                  </p>
-                  <EstadoPedido pedido={p} />
-                </div>
-                <ul className="divide-y divide-slate-100">
-                  {p.renglones.map((r) => (
-                    <li key={r.id} className="flex justify-between gap-3 py-2 text-sm">
-                      <span className="min-w-0 wrap-anywhere">
-                        {textoCantidad(r.cantidad)} × {r.descripcion}
-                      </span>
-                      <span className="shrink-0 font-semibold">{formatCurrency(r.subtotal, moneda)}</span>
-                    </li>
-                  ))}
-                </ul>
-                <p className="flex justify-between text-lg font-bold text-slate-900">
-                  <span>Total</span>
-                  <span>{formatCurrency(p.total, moneda)}</span>
-                </p>
-                {p.notas && <p className="text-sm wrap-anywhere text-slate-600">Notas: {p.notas}</p>}
+                <DatosDelPedido pedido={p} />
+                {(p.entrega || (p.entregar && puedeEscribir)) && (
+                  <Link href={`/calle/pedidos/${p.id}`} className={`${LINK_BOTON} bg-[#0066FF] text-white`}>
+                    {p.entrega ? "Ver la entrega y sus papeles" : "Entregar en el momento"}
+                  </Link>
+                )}
                 {p.admiteAgregar && puedeEscribir && (
                   <Link
                     href={`/calle/clientes/${p.clienteId}/pedido?agregar=${p.id}`}
@@ -139,11 +103,35 @@ function MisPedidos() {
   );
 }
 
+/** Solo si el comercio deja entregar en el momento, o si todavía tiene mercadería. */
+function MiCargaLink() {
+  const { data } = useCargaPropia();
+  if (!data?.entregaEnCalle && !data?.carga) return null;
+  const articulos = data.carga?.renglones.filter((r) => r.queda > 0).length ?? 0;
+  return (
+    <Link href="/calle/carga" className={`${TARJETA} flex min-h-14 items-center gap-3 font-semibold text-slate-900`}>
+      <PackageOpen size={20} aria-hidden />
+      <span className="flex-1">
+        Mi carga
+        <span className="block text-sm font-normal text-slate-600">
+          {!data.carga
+            ? "Sin mercadería"
+            : articulos === 0
+              ? "Ya entregaste todo"
+              : `Te ${articulos === 1 ? "queda 1 artículo" : `quedan ${articulos} artículos`}`}
+        </span>
+      </span>
+      <ChevronRight size={20} className="text-slate-400" aria-hidden />
+    </Link>
+  );
+}
+
 export function Mas() {
   const { esPreventista } = usePermisoCalle();
   return (
     <>
       <Encabezado titulo="Más" />
+      {esPreventista && <MiCargaLink />}
       {esPreventista && <MisPedidos />}
       <Link href="/perfil" className={`${TARJETA} flex min-h-14 items-center gap-3 font-semibold text-slate-900`}>
         <UserRound size={20} aria-hidden />

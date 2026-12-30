@@ -50,7 +50,8 @@ async function estadoDelCliente(db: Tx, tenantId: bigint, clienteId: bigint) {
 /**
  * Registra un cobro en la rendición de la persona, que se abre si no tenía. A la factura elegida se
  * aplica hasta lo que debe, menos `ncPorEmitir`; el resto sale en otro recibo, a cuenta (R4). Con
- * `esperaFactura`, el recibo espera la factura de `pedidoId` (D14).
+ * `esperaHasta`, hasta ese importe el recibo espera la factura de `pedidoId` (D14) y el resto sale
+ * sin pedido (`CTA-7`).
  */
 export async function registrarCobroARendir(
   tx: Tx,
@@ -64,7 +65,7 @@ export async function registrarCobroARendir(
     facturaId?: bigint;
     ncPorEmitir?: number;
     pedidoId?: bigint;
-    esperaFactura?: boolean;
+    esperaHasta?: number;
   },
 ): Promise<NonNullable<ResultadoEntrega["cobro"]>> {
   const rendicion = (await bloquearRendicionAbierta(tx, {
@@ -76,7 +77,7 @@ export async function registrarCobroARendir(
   const empleadoId = await empleadoDe(tx, p);
 
   const monto = aCentavos(p.cobro.monto);
-  let aplicado = 0;
+  let aplicado = p.esperaHasta === undefined ? 0 : Math.min(monto, aCentavos(p.esperaHasta));
   if (p.facturaId !== undefined) {
     const estado = await estadoDelCliente(tx, p.tenantId, p.clienteId);
     const factura = estado.estadosPago.find((e) => e.comprobanteId === Number(p.facturaId));
@@ -85,7 +86,11 @@ export async function registrarCobroARendir(
   }
   const [deLaFactura, resto] = repartirFormasPago(p.cobro.formasPago, aplicado);
 
-  const emitir = async (formasPago: FormaPagoEntrega[], total: number, facturaImputadaId?: bigint) => {
+  const emitir = async (
+    formasPago: FormaPagoEntrega[],
+    total: number,
+    destino: { pedidoId?: bigint; facturaImputadaId?: bigint; esperaFactura?: boolean },
+  ) => {
     if (total <= 0) return null;
     const numero = await getNextNumeroComprobante(p.tenantId, RECIBO, rendicion.sucursalId, tx);
     const recibo = await emitirReciboARendir(tx, {
@@ -98,16 +103,22 @@ export async function registrarCobroARendir(
       monto: total / 100,
       formasPago,
       numero,
-      pedidoId: p.pedidoId,
-      facturaImputadaId,
-      esperaFactura: p.esperaFactura,
+      ...destino,
     });
     return Number(recibo.Id);
   };
+  const espera = p.esperaHasta !== undefined;
   return {
-    aplicadoId: await emitir(deLaFactura, aplicado, p.facturaId),
+    aplicadoId: await emitir(deLaFactura, aplicado, {
+      pedidoId: p.pedidoId,
+      facturaImputadaId: p.facturaId,
+      esperaFactura: espera || undefined,
+    }),
     aplicado: aplicado / 100,
-    excedenteId: await emitir(resto, monto - aplicado),
+    excedenteId: await emitir(resto, monto - aplicado, {
+      pedidoId: espera ? undefined : p.pedidoId,
+      facturaImputadaId: undefined,
+    }),
     excedente: (monto - aplicado) / 100,
   };
 }

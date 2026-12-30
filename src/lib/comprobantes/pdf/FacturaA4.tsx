@@ -372,7 +372,7 @@ export function FacturaA4({ representacion: r, qr, logo }: FacturaA4Props) {
             <Dato etiqueta="Condición frente al IVA" valor={condicionIvaReceptor} />
             <Dato etiqueta="Domicilio" valor={receptor?.domicilio} />
           </View>
-          {r.medios ? null : (
+          {r.medios || !r.condicionVenta ? null : (
             <View style={s.receptorDer}>
               <Dato etiqueta="Condición de venta" valor={r.condicionVenta} />
             </View>

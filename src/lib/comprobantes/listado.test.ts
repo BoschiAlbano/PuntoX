@@ -56,7 +56,7 @@ describe("whereAlcance", () => {
     expect(whereAlcance(alcance)).toEqual({
       TenantId: 1n,
       EstaEliminado: false,
-      TipoComprobante: { in: [1, 2, 3, 4, 5, 6, 7, 10, 11] },
+      TipoComprobante: { in: [1, 2, 3, 4, 5, 6, 7, 10, 11, 12] },
       AND: [{ SucursalId: { in: [5n, 6n] } }],
     });
   });
@@ -142,6 +142,7 @@ describe("pagoDeFila", () => {
     ["presupuesto sin pago", fila(4, null), null],
     ["nota de crédito", fila(6, null, 1), null],
     ["devolución", fila(11, null, 4), null],
+    ["remito de entrega", fila(12, null), null],
   ])("%s", (_n, f, esperado) => expect(pagoDeFila(f)).toBe(esperado));
 });
 

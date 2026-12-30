@@ -2,6 +2,7 @@ import prisma from "@/DB/prisma";
 import { createError } from "@/lib/errors/types";
 import { assertSucursalActivaDelTenant } from "@/lib/tenant/pertenencia";
 import { depositoEnUso } from "@/lib/proveedor/depositoEnUso";
+import { exigirSinCargasAbiertas } from "@/lib/calle/cargaPreventista";
 import { asegurarPerfilesPreventa } from "@/lib/preventa/perfiles";
 import {
   faltaParaVerificar,
@@ -48,6 +49,8 @@ export interface PerfilProveedorDto {
   pedirComprobanteEntrega: boolean;
   /** Los preventistas pueden cobrar en sus visitas (SPEC-CALLE-003 D7). */
   preventistaCobra: boolean;
+  /** Los preventistas pueden entregar en el momento (SPEC-CALLE-002 D9); apagado por defecto. */
+  entregaEnCalle: boolean;
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -97,6 +100,7 @@ const SELECT_PERFIL = {
   AvisarVisita: true,
   PedirComprobanteEntrega: true,
   PreventistaCobra: true,
+  EntregaEnCalle: true,
   DepositoPedidos: { select: { Nombre: true } },
 } as const;
 
@@ -115,6 +119,7 @@ type FilaPerfil = {
   AvisarVisita: boolean;
   PedirComprobanteEntrega: boolean;
   PreventistaCobra: boolean;
+  EntregaEnCalle: boolean;
   DepositoPedidos: { Nombre: string };
   EstadoVerificacion: EstadoVerif;
   ObservacionVerificacion: string | null;
@@ -139,6 +144,7 @@ const PEDIDOS_POR_DEFECTO = {
   avisarVisita: false,
   pedirComprobanteEntrega: false,
   preventistaCobra: true,
+  entregaEnCalle: false,
 } as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
@@ -171,6 +177,7 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     avisarVisita: fila.AvisarVisita === true,
     pedirComprobanteEntrega: fila.PedirComprobanteEntrega === true,
     preventistaCobra: fila.PreventistaCobra !== false,
+    entregaEnCalle: fila.EntregaEnCalle === true,
   };
 }
 
@@ -343,6 +350,7 @@ function datosDePedidos(datos: PerfilProveedorInput) {
       ? { PedirComprobanteEntrega: datos.pedirComprobanteEntrega }
       : {}),
     ...(datos.preventistaCobra !== undefined ? { PreventistaCobra: datos.preventistaCobra } : {}),
+    ...(datos.entregaEnCalle !== undefined ? { EntregaEnCalle: datos.entregaEnCalle } : {}),
   };
 }
 
@@ -355,6 +363,8 @@ function datosDePedidos(datos: PerfilProveedorInput) {
  *   antes de escribir y, si no cumple, el perfil no cambia (400).
  * - D16 (PROV-005): el depósito no se cambia mientras tenga pedidos abiertos (400
  *   con el texto de `depositoEnUso`). Volver a guardar el mismo depósito no cuenta.
+ * - Con cargas de preventistas abiertas no se apaga la entrega en el momento ni la preventa, ni se
+ *   cambia el depósito (SPEC-CALLE-002 D16): nadie podría registrar la vuelta.
  * - R7: se escribe siempre con el `tenantId` de la sesión.
  * - Prender la preventa crea en la misma transacción los perfiles que falten
  *   (SPEC-CALLE-001 D3): si algo falla, el módulo tampoco queda prendido.
@@ -374,17 +384,25 @@ export async function guardarPerfilProveedor(
 
     const actual = await tx.perfilProveedor.findUnique({
       where: { TenantId },
-      select: { TenantId: true, DepositoPedidosId: true },
+      select: { TenantId: true, DepositoPedidosId: true, EntregaEnCalle: true },
     });
 
     if (actual) {
       const cambiaDeposito =
         datos.depositoPedidosId !== undefined &&
         BigInt(datos.depositoPedidosId) !== actual.DepositoPedidosId;
-      if (cambiaDeposito) {
+      // Solo puede haber cargas con la entrega prendida, y no se apaga mientras haya una abierta
+      const revisaCargas =
+        actual.EntregaEnCalle &&
+        (cambiaDeposito || datos.entregaEnCalle === false || datos.moduloPreventaActivo === false);
+      if (cambiaDeposito || revisaCargas) {
         // Se toma la fila del perfil antes de contar: el envío de un pedido la
         // actualiza (número), así no se cuela un pedido entre el conteo y el cambio.
+        // La salida de una carga también la toma.
         await tx.$queryRaw`SELECT "TenantId" FROM "PerfilProveedor" WHERE "TenantId" = ${TenantId} FOR UPDATE`;
+      }
+      if (revisaCargas) await exigirSinCargasAbiertas(tx, TenantId);
+      if (cambiaDeposito) {
         const uso = await depositoEnUso(tx, TenantId, actual.DepositoPedidosId);
         if (uso.enUso) throw createError.validation(uso.mensaje!);
       }

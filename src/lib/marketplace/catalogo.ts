@@ -576,6 +576,7 @@ export async function armarCatalogo(
         SucursalId: true,
         Stock: true,
         CantidadReservada: true,
+        CantidadEnCalle: true,
         StockMinimo: true,
       },
     }),
@@ -656,7 +657,9 @@ type PublicacionFila = {
   };
 };
 
-type StockFila = { Stock: unknown; CantidadReservada?: unknown; StockMinimo: unknown } | undefined;
+type StockFila =
+  | { Stock: unknown; CantidadReservada?: unknown; CantidadEnCalle: unknown; StockMinimo: unknown }
+  | undefined;
 
 /** Estado de stock del depósito de pedidos para una publicación (R6, D13). */
 function estadoDeLaFila(
@@ -666,7 +669,7 @@ function estadoDeLaFila(
 ) {
   return estadoStock({
     descuentaStock: pub.Articulo.DescuentaStock,
-    // R6: Stock - CantidadReservada (lo reservado por otros pedidos no se ofrece)
+    // R6, STOCK-1: lo reservado por otros pedidos y lo que está en la calle no se ofrece
     disponible: disponibleEnDeposito(stockFila as Parameters<typeof disponibleEnDeposito>[0]),
     // D13: el mínimo del depósito y, si no tiene, el del artículo
     stockMinimo: Number(stockFila?.StockMinimo ?? pub.Articulo.StockMinimo),
@@ -1120,7 +1123,7 @@ export async function armarCatalogoGeneral(
           TenantId: pub.TenantId,
         })),
       },
-      select: { ArticuloId: true, SucursalId: true, Stock: true, CantidadReservada: true, StockMinimo: true },
+      select: { ArticuloId: true, SucursalId: true, Stock: true, CantidadReservada: true, CantidadEnCalle: true, StockMinimo: true },
     }),
     db.configuracion.findFirst({
       where: { TenantId: tienda, EstaEliminado: false },

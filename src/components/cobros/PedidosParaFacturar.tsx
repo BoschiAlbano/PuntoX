@@ -16,6 +16,7 @@ import { TEXTO_CONDICION_PAGO, TEXTO_ORIGEN, formatearDiaMes } from "@/component
 import type { CondicionPago, OrigenPedido } from "@/components/portal-proveedor/pedidos/tipos";
 import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { useCurrency } from "@/hooks/useCurrency";
+import { fechaArgentina } from "@/lib/utils/rangoFechas";
 
 /** Fila de `GET /api/caja/pedidos-para-facturar`. */
 interface PedidoParaFacturar {
@@ -31,6 +32,17 @@ interface PedidoParaFacturar {
   fechaCreacion: string;
   reservaVenceEn: string | null;
   reservaVencida: boolean;
+  /** Ya lo entregó un preventista (SPEC-CALLE-002 D9): solo falta la factura. */
+  entregado?: { por: string; fecha: string | null; cobrado: number };
+}
+
+/** "Entregado hoy", "Entregado hace 3 días": lo que lleva sin factura. */
+function textoEntregado(fecha: string | null): string {
+  if (!fecha) return "Entregado";
+  const dia = (d: Date) => Date.parse(fechaArgentina(d));
+  const dias = Math.round((dia(new Date()) - dia(new Date(fecha))) / 86_400_000);
+  if (dias <= 0) return "Entregado hoy";
+  return dias === 1 ? "Entregado ayer" : `Entregado hace ${dias} días`;
 }
 
 type PedidoRow = PedidoParaFacturar & { Id: number };
@@ -94,8 +106,13 @@ export function PedidosParaFacturar() {
     switch (String(columnKey)) {
       case "pedido":
         return (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs font-bold text-slate-800">{item.numeroTexto}</p>
+            {item.entregado && (
+              <Chip size="sm" variant="flat" color="warning">
+                {textoEntregado(item.entregado.fecha)}
+              </Chip>
+            )}
             {item.estado === "EN_REVISION" && (
               <Chip size="sm" variant="flat" color="warning">
                 En revisión
@@ -114,6 +131,15 @@ export function PedidosParaFacturar() {
           <p className="text-xs text-slate-600">{TEXTO_CONDICION_PAGO[item.condicionPago] ?? item.condicionPago}</p>
         );
       case "reserva":
+        if (item.entregado) {
+          return (
+            <span className="text-xs text-slate-600">
+              {item.entregado.cobrado > 0
+                ? `Cobró ${item.entregado.por}: ${formatCurrency(item.entregado.cobrado, currency)}`
+                : `Lo entregó ${item.entregado.por}, sin cobrar`}
+            </span>
+          );
+        }
         if (item.reservaVencida) return <span className="text-xs font-bold text-red-600">Vencida</span>;
         return (
           <span className="text-xs text-slate-600">

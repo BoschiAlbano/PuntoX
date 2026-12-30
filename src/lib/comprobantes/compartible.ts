@@ -21,6 +21,8 @@ const TIPOS_COMPARTIBLES: readonly number[] = [
   TIPO_COMPROBANTE_VENTA.REMITO,
   // No fiscal, como el presupuesto (SPEC-COMP-003 PD8)
   TIPO_COMPROBANTE_VENTA.DEVOLUCION,
+  // El cliente se lo lleva por WhatsApp (SPEC-CALLE-002 D14)
+  TIPO_COMPROBANTE_VENTA.REMITO_ENTREGA,
 ];
 
 /** Registro de ARCA del comprobante, tal como lo trae el detalle. */

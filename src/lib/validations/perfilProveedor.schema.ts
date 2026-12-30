@@ -92,6 +92,10 @@ export const perfilProveedorSchema = z
       .optional(),
     /** Los preventistas pueden cobrar en sus visitas (SPEC-CALLE-003 D7). */
     preventistaCobra: z.boolean({ message: "Indicá si los preventistas pueden cobrar" }).optional(),
+    /** Los preventistas pueden entregar en el momento (SPEC-CALLE-002 D9). */
+    entregaEnCalle: z
+      .boolean({ message: "Indicá si los preventistas pueden entregar en el momento" })
+      .optional(),
   })
   .strict()
   .refine((datos) => Object.values(datos).some((valor) => valor !== undefined), {

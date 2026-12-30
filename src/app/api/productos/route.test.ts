@@ -10,7 +10,7 @@ import prisma from "@/DB/prisma";
 import { PermisoError } from "@/lib/requirePermiso";
 import { AppErrorClass, createError } from "@/lib/errors/types";
 import { bloquearArticulos, conLocksDeCategorias } from "@/lib/marketplace/categoriasLocks";
-import { darDeBajaArticulos, validarBajaArticulos } from "@/lib/productos/bajaArticulos";
+import { darDeBajaArticulos, validarBajaArticulos, validarSinMercaderiaEnLaCalle } from "@/lib/productos/bajaArticulos";
 import { programarAporte } from "@/lib/articulosBase/aporte";
 import { MENSAJE_CAMBIO_EN_CURSO, RUTA_CATEGORIAS } from "@/lib/marketplace/categorias";
 // Los locks se prueban en categoriasLocks.test.ts: acá el wrapper se reemplaza por un mock
@@ -25,6 +25,7 @@ vi.mock("@/lib/auth/getAuthUser", () => ({
 vi.mock("@/lib/productos/bajaArticulos", () => ({
   darDeBajaArticulos: vi.fn(),
   validarBajaArticulos: vi.fn(),
+  validarSinMercaderiaEnLaCalle: vi.fn(),
 }));
 vi.mock("@/DB/prisma", () => ({
   default: {
@@ -876,6 +877,37 @@ describe("PATCH /api/productos: stock por debajo de lo comprometido (PROV-005 D1
     expect(json.error.message).toBe("Hay 8 reservadas para pedidos: el stock quedaría por debajo");
     expect(json.error.details).toEqual({ reservado: 8 });
     expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("con mercadería en la calle avisa cuánto hay de cada cosa (SPEC-CALLE-002, STOCK-10)", async () => {
+    findMany.mockResolvedValue([{ ArticuloId: 1n, CantidadReservada: 8, CantidadEnCalle: 20 }]);
+    findFirst.mockResolvedValue({ Stock: 30, CantidadEnCalle: 20 });
+    const res = await patch({ Stock: 10, StockAnterior: 30 });
+    const json = await res.json();
+    expect(json.error.code).toBe("STOCK_BAJO_COMPROMETIDO");
+    expect(json.error.message).toBe(
+      "Hay 8 reservadas para pedidos y 20 en la calle, en la carga de un preventista: el stock quedaría por debajo",
+    );
+    expect(json.error.details).toEqual({ reservado: 8, enCalle: 20 });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("un artículo que está en la calle no puede dejar de descontar stock: 409", async () => {
+    vi.mocked(prisma.articulo.findFirst).mockResolvedValue({
+      Id: 1n, Codigo: 100, CodigoBarra: "111", Descripcion: "Gaseosa", EstaEliminado: false, Foto: null, DescuentaStock: true,
+    } as any);
+    vi.mocked(validarSinMercaderiaEnLaCalle).mockRejectedValueOnce(createError.conflict("En la calle"));
+    const update = vi.fn();
+    vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
+      cb({
+        $executeRaw: vi.fn(),
+        articulo: { update },
+        articuloStock: { upsert, findMany, findFirst },
+      }),
+    );
+    const res = await patch({ DescuentaStock: false });
+    expect(res.status).toBe(409);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("la lectura de lo reservado es de la sucursal de la sesión y del tenant", async () => {

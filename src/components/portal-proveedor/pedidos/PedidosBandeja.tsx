@@ -350,7 +350,7 @@ function TablaPedidos({
             case "estado":
               return (
                 <div className="flex flex-col items-start gap-1">
-                  <EstadoPedidoChip estado={item.estado} />
+                  <EstadoPedidoChip estado={item.estado} entregado={item.entregadoEnCalle} />
                   {item.estado === "EN_REVISION" && item.motivoRevision && (
                     <Chip
                       size="sm"

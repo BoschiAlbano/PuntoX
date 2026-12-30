@@ -16,6 +16,8 @@ vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: vi.fn() }));
 vi.mock("@/DB/prisma", () => ({
   default: {
     pedidoB2B: { count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
+    usuario: { findMany: vi.fn() },
+    comprobante_CuentaCorriente: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/pedidos/facturarPedido", () => ({ datosParaVenta: vi.fn() }));
@@ -186,6 +188,33 @@ describe("GET /api/caja/pedidos-para-facturar — lista", () => {
     // El filtro de tenant y depósito sigue
     expect(where.ProveedorTenantId).toBe(BigInt(TENANT));
     expect(where.DepositoId).toBe(BigInt(DEPOSITO));
+  });
+
+  it("los ya entregados dicen quién, cuándo y cuánto cobró; los demás no consultan nada (SPEC-CALLE-002 D9)", async () => {
+    await pedir();
+    expect(prisma.usuario.findMany).not.toHaveBeenCalled();
+
+    const fecha = new Date("2026-12-28T15:00:00Z");
+    vi.mocked(prisma.pedidoB2B.findMany).mockResolvedValue([
+      pedido(),
+      pedido({ Id: 56n, EntregadoEnCalle: true, FechaEntregaCalle: fecha, EntregadoPorUsuarioId: 31n }),
+    ] as any);
+    vi.mocked(prisma.usuario.findMany).mockResolvedValue([
+      { Id: 31n, Nombre: "pedro", Persona_Empleado: { Persona: { Nombre: "Pedro", Apellido: "Ruiz" } } },
+    ] as any);
+    vi.mocked(prisma.comprobante_CuentaCorriente.findMany).mockResolvedValue([
+      { PedidoB2BId: 56n, Comprobante: { Total: "10000.10" } },
+      { PedidoB2BId: 56n, Comprobante: { Total: "14000.20" } },
+    ] as any);
+
+    const { data } = await (await pedir()).json();
+
+    expect(data[0]).not.toHaveProperty("entregado");
+    expect(data[1].entregado).toEqual({ por: "Pedro Ruiz", fecha: fecha.toISOString(), cobrado: 24000.3 });
+    expect(vi.mocked(prisma.comprobante_CuentaCorriente.findMany).mock.calls[0][0]!.where).toMatchObject({
+      PedidoB2BId: { in: [56n] },
+      Comprobante: { TenantId: BigInt(TENANT), EstaEliminado: false },
+    });
   });
 
   it("sin pedidos: data vacía", async () => {

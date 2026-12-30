@@ -6,6 +6,18 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 30/12/2026 — El preventista entrega en el momento (SPEC-CALLE-002, parte 2)
+
+Spec [SPEC-CALLE-002](../Specs/portal-proveedores/calle-preventista/spec.md); [módulo](modules/preventa.md).
+- **Carga del preventista:** la oficina registra en Preventa › Cargas lo que sale y lo que vuelve. Lo que está en la calle sigue en el stock, pero no se puede vender. Lo que falta al volver sale del stock a nombre del preventista.
+- **Entrega en el momento:** se prende en Perfil comercial. El preventista entrega de su carga, cobra si corresponde y comparte el remito. La oficina puede deshacer la entrega mientras no esté facturada y la carga siga abierta.
+- **Factura en la caja:** un pedido ya entregado se factura sin cambiar artículos, cantidades ni precios, siempre a cuenta corriente; lo cobrado se descuenta solo.
+- **Anticipado:** se entrega solo si se cobra el total.
+- **Panel:** mercadería en la calle, faltantes al costo, entregados sin facturar y papeles por llevar.
+- **Todavía no:** la devolución desde la calle, que espera la spec 13.
+- **Base de prueba:** migración `20261230120000_carga_preventista` aplicada el 30/12/2026.
+- **Pruebas:** unitarios, 13126 pasaron, 269 salteados y 0 fallaron (712 archivos, en dos mitades); E2E, 326 en verde y 1 salteado (5.10); concurrencia en PostgreSQL, 11/11 en cargas y entregas, 10/10 en rendiciones, 7/7 en la calle y 45/45 en pedidos. Ver [TESTING](TESTING.md). Sin probar en un teléfono real.
+
 ## 29/12/2026 — Repartidor y cobros a rendir (SPEC-CALLE-003)
 
 Spec [SPEC-CALLE-003](../Specs/portal-proveedores/calle-reparto-caja/spec.md); [módulo](modules/preventa.md).

@@ -47,6 +47,8 @@ export async function pedidosPreviosDe(
         Origen: "MARKETPLACE",
         Estado: { in: ["EN_REVISION", "PENDIENTE"] },
         ComprobanteVentaId: null,
+        // A lo ya entregado no se le agrega nada (D9)
+        EntregadoEnCalle: false,
       },
       orderBy: { Id: "desc" },
       select: {

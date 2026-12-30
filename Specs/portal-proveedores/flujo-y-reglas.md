@@ -2,9 +2,9 @@
 
 | Metadato | Detalle |
 |---|---|
-| **Versión** | `1.6.3` |
+| **Versión** | `1.6.4` |
 | **Estado** | 🟢 Reglas de caja aprobadas funcionalmente en conjunto (09/12/2026) y `CAJA-4` por sucursal aprobada por Albano (10/12/2026); SPEC-CAJA-001 (núcleo de caja, spec 26) implementada en DEV el 10–11/12/2026, con `COMPARTIDA` y `POR_USUARIO` bloqueadas en producción hasta el gate FISC-003. El resto conserva la aprobación del usuario de la 1.4.1 (06/12/2026 y 09/12/2026) |
-| **Fecha de actualización** | 2026-12-16 |
+| **Fecha de actualización** | 2026-12-30 |
 | **Mapa** | [Portal de Proveedores](README.md) |
 | **Ejemplos** | [docs/negocio/portal-proveedores-ejemplos.md](../../docs/negocio/portal-proveedores-ejemplos.md): un caso con nombres y montos |
 
@@ -27,6 +27,7 @@ Las descripciones de aprobación o revisión de las versiones anteriores refleja
 | 1.5.2 | 2026-12-09 | Alineación editorial de la terminología de modalidades y de los ejemplos con reglas vigentes; se aclara que §8 es historial y se actualiza la aprobación técnica PLAN-01/tareas. Sin cambio funcional. |
 | 1.6.0 | 2026-12-10 | **Decisión de Albano:** `CAJA-4` pasa de "una caja abierta por usuario en todo el tenant" a "una caja abierta por usuario en cada sucursal": un usuario puede tener cajas abiertas en distintas sucursales a la vez. |
 | 1.6.1 | 2026-12-11 | Actualización editorial por la implementación de SPEC-CAJA-001 (v2.2.1): se corrigen las referencias de versión y de estado. Sin cambio de reglas. Con `CAJA-4` por sucursal, la venta ya no avisa "tu caja está abierta en otra sucursal": responde que no hay caja abierta en esta sucursal. |
+| 1.6.4 | 2026-12-30 | **Decisiones de Albano (PQ1 a PQ3 del plan de la parte 2 de la spec 19):** el pedido del preventista cuenta también lo que lleva en su carga (`STOCK-8`); un anticipado se entrega solo si se cobra el total (`CALLE-4`); lo entregado se factura sin cambiar artículos, cantidades ni precios (T9). |
 | 1.6.3 | 2026-12-17 | **Decisión de Albano (17/12/2026, PQ3 del plan de la spec 11):** nueva fila **T13b**: con la carga `EN_CURSO`, una parada `ENTREGADO` o `NO_ENTREGADO` que no generó NC, devolución, cobro, baja ni pendiente se deshace (`DESHACER_ENTREGA`) y el pedido vuelve a `EN_REPARTO`. |
 | 1.6.2 | 2026-12-16 | **Decisión de Albano (16/12/2026, PQ1 del plan de la spec 9):** T8 también desde `EN_REVISION`: facturar un pedido en revisión cuenta como aceptado (spec 9, D1 y D5). |
 
@@ -125,7 +126,7 @@ Nada de esto se hace sin una spec nueva aprobada:
 | T6 | `EN_REVISION` · `PENDIENTE` | `RECHAZAR` | `RECHAZADO` | Proveedor | Con motivo; no si está entregado en la calle. | 8 |
 | T7 | `EN_REVISION` · `PENDIENTE` | `CANCELAR` | `CANCELADO` | Tienda | No si está entregado en la calle. | 8 |
 | T8 | `PENDIENTE`, `EN_REVISION` | `FACTURAR` | `FACTURADO` | Caja | Sin entrega en la calle. Desde `EN_REVISION` cuenta como aceptado (1.6.2). | 9 |
-| T9 | `PENDIENTE`, entregado en la calle | `FACTURAR` | `ENTREGADO` | Caja | Con las cantidades entregadas; aplica los recibos a rendir. | 9, 19, 22 |
+| T9 | `PENDIENTE`, entregado en la calle | `FACTURAR` | `ENTREGADO` | Caja | Con los artículos, las cantidades y los precios de lo entregado, sin cambios (1.6.4); en cuenta corriente, y aplica los recibos a rendir. | 9, 19, 22 |
 | T10 | `PENDIENTE`, entregado en la calle | `DESHACER_ENTREGA` | `PENDIENTE` sin la marca (pedido del preventista) o `CANCELADO` (autoventa) | Administración | Sin facturar y con la carga abierta. | 19, 22 |
 | T11 | `FACTURADO` · `NO_ENTREGADO` | `ARMAR_CARGA` | `EN_REPARTO` | Administración | Forma de entrega reparto (`R13` de la spec 11). | 11 |
 | T12 | `EN_REPARTO` | `QUITAR_DE_CARGA` | El estado anterior (`FACTURADO` o `NO_ENTREGADO`) | Administración | Con la carga armada, antes de "Salió". | 11 |
@@ -218,7 +219,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 | `STOCK-5` | Una NC o una devolución **devuelve stock solo si el comprobante que corrige lo descontó**, a la sucursal donde vuelve la mercadería (en un pedido, su depósito). | 25 |
 | `STOCK-6` | Lo que vuelve roto o vencido entra por la NC y sale por una baja con motivo, en el mismo paso; con faltante o rechazo, vuelve al depósito. Las bajas se registran con `registrarBaja()`, una función del núcleo que hoy no existe (solo está la tabla `BajaArticulo`): la crea la spec 11 y la usan la 13 y la 19. | 11 (Q3 y `registrarBaja()`), 13 |
 | `STOCK-7` | La tarea de reservas **no libera** la reserva de un pedido entregado en la calle que todavía no se facturó: lo muestra como "Entregado sin facturar hace N días". | 9 |
-| `STOCK-8` | **Carga del preventista:** la administración registra la salida, que lleva solo lo disponible y lo saca del disponible (no del stock); al entregar en el momento, lo entregado pasa de la carga a la reserva del pedido, que reemplaza a la que tenía en el depósito; a la vuelta, lo que vuelve se libera y lo que falta sale por una baja "Faltante en calle" a nombre del preventista. Una carga abierta por preventista. | 19 (D16, D17) |
+| `STOCK-8` | **Carga del preventista:** la administración registra la salida, que lleva solo lo disponible y lo saca del disponible (no del stock); al entregar en el momento, lo entregado pasa de la carga a la reserva del pedido, que reemplaza a la que tenía en el depósito; a la vuelta, lo que vuelve se libera y lo que falta sale por una baja "Faltante en calle" a nombre del preventista. Una carga abierta por preventista. Los pedidos que toma cuentan también lo que le queda en ella (1.6.4). | 19 (D16, D17) |
 | `STOCK-9` | Un pedido entregado en el momento no queda "a reponer" por lo que se entregó: lo entregado sale de la carga. | 19, 24 |
 | `STOCK-10` | Editar el stock a mano por debajo de lo reservado más lo en calle avisa y pide confirmación; los pedidos conservan su reserva y la caja ve el faltante al facturar. Las bajas de los flujos no preguntan. | 8 (D15) |
 | `STOCK-11` | Un artículo que no descuenta stock (`DescuentaStock = false`) se puede publicar: no reserva, no muestra stock y siempre figura "Disponible". | 7, 8 |
@@ -277,7 +278,7 @@ Las reglas `CAJA-1` a `CAJA-8` siguientes son las reglas transversales vigentes.
 | `CALLE-1` | La calle toma pedidos, vende por autoventa desde la carga, entrega con remito de entrega y cobra con recibo. No factura ni emite NC. | 19, 20, 22 |
 | `CALLE-2` | **Todo lo que se cobra en la calle es un cobro a rendir**: el recibo sale en el momento y la plata entra en la caja al recibir la rendición. Lo cobrado al entregar en el momento queda vinculado al pedido y **espera su factura** (`CTA-3`). | 20 (la usa la 19) |
 | `CALLE-3` | El monto a cobrar de un pedido en la calle incluye las percepciones estimadas (spec 4); si la factura da distinto, la diferencia queda en la cuenta corriente. | 19, 20 |
-| `CALLE-4` | Se entrega en el momento o se vende por autoventa solo lo que hay en la carga del usuario (`STOCK-8`); los artículos que no descuentan stock no la necesitan (`STOCK-11`). | 19, 22 |
+| `CALLE-4` | Se entrega en el momento o se vende por autoventa solo lo que hay en la carga del usuario (`STOCK-8`); los artículos que no descuentan stock no la necesitan (`STOCK-11`). Un pedido anticipado se entrega en el momento solo si se cobra el total (1.6.4). | 19, 22 |
 | `CALLE-5` | Una parada, una entrega o un cobro se registra una sola vez: actualización condicional y gana el primero, y cada envío desde `/calle` lleva una clave que no se aplica dos veces. El segundo recibe "Ya estaba marcada", o va a "Para revisar" si se hizo sin señal. | 11, 19, 20, 24 |
 | `CALLE-6` | En la rendición se confirma cada medio: el efectivo, con faltante o sobrante; cada cheque, recibido o **"no entregado"** (faltante a nombre de quien cobró, y la deuda del cliente sigue pagada); cada transferencia, acreditada o **"no acreditada"** (se anula el recibo y la deuda vuelve). | 20 |
 | `CALLE-7` | Sin señal, las operaciones se aplican al volver la señal con las reglas del servidor en ese momento. No se puede cerrar sesión con cobros, gastos, entregas o paradas sin enviar. Una entrega que llega con la carga ya cerrada se aplica contra su faltante. | 24 |

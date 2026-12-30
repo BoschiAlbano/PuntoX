@@ -24,6 +24,8 @@ export interface DatosParaVentaPos {
     formaEntrega: string;
     origen: string;
     total: number;
+    /** Ya entregado en el momento (SPEC-CALLE-002 PQ3); ausente si no. */
+    entregado?: { fecha: string | null; cobrado: number };
   };
   cliente: {
     id: number;
@@ -41,6 +43,8 @@ export interface DatosParaVentaPos {
     unidad: string;
     cantidadPedida: number;
     cantidadReservada: number;
+    /** Solo en un pedido ya entregado: lo que se factura. */
+    cantidadEntregada?: number;
     precioUnitario: number;
     subtotal: number;
     descuentaStock: boolean;
@@ -107,6 +111,9 @@ export function armarPedidoEnVenta(
     desde,
     cantidadesPedidas,
     cantidadesReservadas: reservadasPorArticulo(datos),
+    ...(datos.pedido.entregado && {
+      entregado: { cobrado: datos.pedido.entregado.cobrado },
+    }),
   };
 }
 
@@ -153,6 +160,8 @@ export function armarItemsDePedido(
     (r) => r.promocion || r.conDescuentoPorCantidad,
   );
   return datos.renglones.map((r, i) => {
+    // De lo ya entregado se factura lo que salió de la carga (SPEC-CALLE-002 PQ3)
+    const cantidad = r.cantidadEntregada ?? r.cantidadPedida;
     const encontrado = productos.find(
       (p) => Number(p.Id) === r.articuloId || Number(p.Codigo) === r.codigo,
     );
@@ -181,9 +190,9 @@ export function armarItemsDePedido(
       ...(disponible !== undefined && { Disponible: disponible }),
       Id: ids[i],
       ArticuloId: r.articuloId,
-      cantidad: r.cantidadPedida,
+      cantidad,
       precio: r.precioUnitario,
-      subtotal: r.precioUnitario * r.cantidadPedida,
+      subtotal: r.precioUnitario * cantidad,
       origenPrecio: "normal",
       precioOverride: r.precioUnitario,
       esPromo: false,

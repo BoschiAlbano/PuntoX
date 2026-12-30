@@ -157,7 +157,9 @@ export default function VentaFooter({
   const bloqueoSucursal =
     !!pedido &&
     (!currentBranch?.Id || String(currentBranch.Id) !== String(pedido.depositoId));
-  const pedidoACtaCte = !!pedido && condicionVaACtaCte(pedido.condicionPago);
+  /** Ya entregado: siempre a cuenta corriente y sin descuento (SPEC-CALLE-002 D9, PQ3). */
+  const entregado = pedido?.entregado;
+  const pedidoACtaCte = !!pedido && (!!entregado || condicionVaACtaCte(pedido.condicionPago));
   /** Mientras nadie toque las formas de pago, la de la condición acompaña al total. */
   const pagoAutomaticoRef = React.useRef(true);
   /** Adónde se vuelve al terminar: el detalle del pedido o Caja › Cobros. */
@@ -172,7 +174,9 @@ export default function VentaFooter({
   // Payment Logic State
   // Un pedido contra entrega admite cuenta corriente sin activar (D19)
   const ofreceCtaCte =
-    !!cliente?.Persona_Cliente?.ActivarCtaCte || pedido?.condicionPago === "CONTRA_ENTREGA";
+    !!cliente?.Persona_Cliente?.ActivarCtaCte ||
+    pedido?.condicionPago === "CONTRA_ENTREGA" ||
+    !!entregado;
   const nuevo = usePagoNuevo({
     operacion: "VENTA",
     uso: "venta",
@@ -667,7 +671,27 @@ export default function VentaFooter({
             {TEXTO_CONDICION_PEDIDO[pedido.condicionPago]}
           </div>
         )}
-        {modoDiferido ? (
+        {entregado ? (
+          <div
+            data-testid="pago-pedido-entregado"
+            className="flex flex-col items-center justify-center gap-3 flex-1 p-5 text-center"
+          >
+            <div className="w-12 h-12 rounded-full bg-[#EFF6FF] border border-[#DBEAFE] flex items-center justify-center">
+              <Wallet size={22} className="text-[#0050cb]" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-slate-700">Va a la cuenta corriente del cliente</p>
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                {entregado.cobrado > 0
+                  ? `El preventista ya cobró $${entregado.cobrado.toLocaleString("es-AR", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}: se descuenta solo de esta factura.`
+                  : "El preventista no cobró nada al entregar: queda como deuda."}
+              </p>
+            </div>
+          </div>
+        ) : modoDiferido ? (
           /* Banner modo diferido */
           <div className="flex flex-col items-center justify-center gap-3 flex-1 p-5 text-center">
             <div className="w-12 h-12 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center">
@@ -1006,6 +1030,7 @@ export default function VentaFooter({
                     type="number"
                     min={0}
                     max={100}
+                    disabled={!!entregado}
                     value={descuento.toString()}
                     onChange={(e) => {
                       const v = parseFloat(e.target.value) || 0;

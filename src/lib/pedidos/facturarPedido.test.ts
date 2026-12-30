@@ -2,12 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { liberar } = vi.hoisted(() => ({ liberar: vi.fn() }));
 const { crearOReutilizarEnlace } = vi.hoisted(() => ({ crearOReutilizarEnlace: vi.fn() }));
-const { notificarAdministradores } = vi.hoisted(() => ({ notificarAdministradores: vi.fn() }));
+const { notificarAdministradores, notificarUsuarios } = vi.hoisted(() => ({
+  notificarAdministradores: vi.fn(),
+  notificarUsuarios: vi.fn(),
+}));
 vi.mock("@/lib/stock/disponible", () => ({ liberar, reservarHasta: vi.fn() }));
 vi.mock("@/lib/comprobantes/enlaces", () => ({ crearOReutilizarEnlace }));
-vi.mock("@/lib/notificaciones/notificar", () => ({ notificarAdministradores }));
+vi.mock("@/lib/notificaciones/notificar", () => ({ notificarAdministradores, notificarUsuarios }));
 vi.mock("@/lib/db/lock", () => ({ configurarTimeoutLocks: vi.fn() }));
 
+import { TIPO_PAGO } from "@/lib/constants/comprobantes";
 import type { CreateComprobanteData } from "@/lib/services/comprobantes";
 import {
   avisarFactura,
@@ -1494,5 +1498,135 @@ describe("cantidades a 3 decimales (SPEC-STOCK-002, R4)", () => {
     const { opciones } = await preparar(crearDb({ pedido }));
 
     expect(opciones.reservaPropia).toEqual(new Map([[10, 0.355]]));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ya entregado en el momento (SPEC-CALLE-002 D9, T9, PQ3)
+// ---------------------------------------------------------------------------
+
+describe("un pedido ya entregado en el momento", () => {
+  const ENTREGA = new Date("2026-12-28T15:00:00Z");
+  /** Se entregaron 4 Coca-Cola de 5 y ninguna Sprite. */
+  const entregado = (cambios: Record<string, unknown> = {}) => {
+    const base = pedidoBase();
+    return pedidoBase({
+      EntregadoEnCalle: true,
+      FechaEntregaCalle: ENTREGA,
+      EntregadoPorUsuarioId: 31n,
+      Detalles: base.Detalles.map((d, i) => ({ ...d, CantidadReservada: ["4", "0"][i], CantidadEntregada: ["4", "0"][i] })),
+      ...cambios,
+    });
+  };
+  const CTA_CTE = [{ tipoPago: TIPO_PAGO.CUENTA_CORRIENTE, monto: 42_000 }];
+  const venta = (cambios: Partial<CreateComprobanteData> = {}) =>
+    ventaBase({ detalles: [renglon(10, 4, 10_500, "Coca-Cola")], formasPago: CTA_CTE as never, ...cambios });
+  const base = (pedido = entregado()) => {
+    const db = crearDb({ pedido });
+    db.$queryRaw.mockResolvedValue([{ Estado: "PENDIENTE", EntregadoEnCalle: true }]);
+    db.detallePedidoB2B.findMany.mockResolvedValue([
+      { Id: 100n, ArticuloId: 10n, CantidadPedida: "5", CantidadReservada: "4", CantidadEntregada: "4", PrecioUnitario: "10500" },
+      { Id: 101n, ArticuloId: 11n, CantidadPedida: "2", CantidadReservada: "0", CantidadEntregada: "0", PrecioUnitario: "9000" },
+    ]);
+    return db;
+  };
+
+  it("se factura tal cual y pasa directo a ENTREGADO, con la fecha y quién lo entregó", async () => {
+    const db = base();
+    const prep = await preparar(db, { datosVenta: venta() });
+    await prep.opciones.antesDeComprobante!(db as never);
+    await prep.alConfirmar(db as never, COMPROBANTE_B);
+
+    expect(prep.opciones.descuentaStock).toBe(true);
+    expect(liberar.mock.calls.map(([, p]) => p.cantidad)).toEqual([4]);
+    expect(db.pedidoB2B.updateMany.mock.calls[0][0].data).toMatchObject({
+      Estado: "ENTREGADO",
+      ComprobanteVentaId: 900n,
+      FechaEntrega: ENTREGA,
+      UsuarioEntregaId: 31n,
+    });
+    // La fecha de entrega ya no corre
+    expect(db.zonaReparto.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["otra cantidad", { detalles: [renglon(10, 5, 10_500)] }],
+    ["otro precio", { detalles: [renglon(10, 4, 10_000)] }],
+    ["un artículo de más", { detalles: [renglon(10, 4, 10_500), renglon(11, 1, 9_000)] }],
+    ["otro artículo", { detalles: [renglon(12, 4, 10_500)] }],
+    ["descuento general", { descuento: 10 }],
+    ["descuento en el renglón", { detalles: [{ ...renglon(10, 4, 10_500), subtotal: 40_000 }] }],
+    ["pago en efectivo", { formasPago: [{ tipoPago: 1, monto: 42_000 }] as never }],
+  ])("%s: 400 y no toca nada (PQ3)", async (_caso, cambios) => {
+    const db = base();
+    await expect(preparar(db, { datosVenta: venta(cambios) })).rejects.toMatchObject({
+      statusCode: 400,
+      details: { codigo: "YA_ENTREGADO" },
+    });
+    expect(db.pedidoB2B.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each(["CONTRA_ENTREGA", "ANTICIPADO"])("%s: lo que no se cobró vence el día de la entrega", async (condicion) => {
+    const { opciones } = await preparar(base(entregado({ CondicionPago: condicion })), { datosVenta: venta() });
+    expect(opciones.vencimientoPago).toEqual({ tipo: "FECHA", fecha: "2026-12-28" });
+    expect(opciones.permitirCtaCteSinActivar).toBe(true);
+  });
+
+  it("CTA_CTE: vence con el plazo del cliente", async () => {
+    const { opciones } = await preparar(base(), { datosVenta: venta() });
+    expect(opciones.vencimientoPago).toEqual({ tipo: "PLAZO_CLIENTE" });
+  });
+
+  it("si se entregó o se deshizo mientras se facturaba, 409", async () => {
+    const seDeshizo = base();
+    const a = await preparar(seDeshizo, { datosVenta: venta() });
+    seDeshizo.$queryRaw.mockResolvedValue([{ Estado: "PENDIENTE", EntregadoEnCalle: false }]);
+    await expect(a.opciones.antesDeComprobante!(seDeshizo as never)).rejects.toMatchObject({ statusCode: 409 });
+
+    const seEntrego = crearDb();
+    const b = await preparar(seEntrego);
+    seEntrego.$queryRaw.mockResolvedValue([{ Estado: "PENDIENTE", EntregadoEnCalle: true }]);
+    await expect(b.opciones.antesDeComprobante!(seEntrego as never)).rejects.toMatchObject({ statusCode: 409 });
+    expect(liberar).not.toHaveBeenCalled();
+  });
+
+  it("si se volvió a entregar otra cantidad en el medio, tampoco pasa", async () => {
+    const db = base();
+    const prep = await preparar(db, { datosVenta: venta() });
+    db.detallePedidoB2B.findMany.mockResolvedValue([
+      { Id: 100n, ArticuloId: 10n, CantidadPedida: "5", CantidadReservada: "3", CantidadEntregada: "3", PrecioUnitario: "10500" },
+    ]);
+    await expect(prep.opciones.antesDeComprobante!(db as never)).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it("datosParaVenta trae solo lo entregado, cuándo y lo que ya se cobró", async () => {
+    const db = base();
+    const pos = pedidoParaPos({ EntregadoEnCalle: true, FechaEntregaCalle: ENTREGA });
+    db.pedidoB2B.findFirst.mockResolvedValue({
+      ...pos,
+      Detalles: pos.Detalles.map((d, i) => ({ ...d, CantidadEntregada: ["2", "0"][i] })),
+    });
+    const comprobante = { findMany: vi.fn(), aggregate: vi.fn().mockResolvedValue({ _sum: { Total: "10000" } }) };
+
+    const r = await datosParaVenta({ ...db, comprobante } as never, { tenantId: TENANT, pedidoId: 55 });
+
+    expect(r.pedido.entregado).toEqual({ fecha: ENTREGA, cobrado: 10_000 });
+    expect(r.renglones).toHaveLength(1);
+    expect(r.renglones[0]).toMatchObject({ cantidadPedida: 5, cantidadEntregada: 2, subtotal: 21_000 });
+  });
+
+  it("avisa a la tienda que ya lo recibió, y a quien lo entregó que la factura está lista (D14)", async () => {
+    const db = dbAviso(pedidoFacturado({ EntregadoEnCalle: true, EntregadoPorUsuarioId: 31n }));
+    await avisar(db);
+
+    expect(notificarAdministradores.mock.calls[0][1].mensaje).toContain("Ya lo recibiste");
+    expect(notificarUsuarios).toHaveBeenCalledWith(
+      7n,
+      [31n],
+      expect.objectContaining({
+        titulo: "La factura del pedido PED-000123 está lista",
+        accionUrl: "/calle/pedidos/55",
+      }),
+    );
   });
 });

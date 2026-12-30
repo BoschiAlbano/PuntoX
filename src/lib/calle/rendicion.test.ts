@@ -196,6 +196,16 @@ describe("cobrar (D3, D7, R4)", () => {
     expect(m.emitir.mock.calls[1][1]).toMatchObject({ monto: 700, facturaImputadaId: undefined });
   });
 
+  it("al entregar en el momento: hasta lo entregado espera la factura; el resto sale sin pedido (SPEC-CALLE-002 D18)", async () => {
+    const p = { ...base, facturaId: undefined, pedidoId: 55n, esperaHasta: 24_000 };
+    const r = await registrarCobroARendir(m.tx as never, { ...p, cobro: cobro(30_000) });
+    expect(r).toEqual({ aplicadoId: 801, aplicado: 24_000, excedenteId: 802, excedente: 6000 });
+    expect(m.emitir.mock.calls[0][1]).toMatchObject({ monto: 24_000, pedidoId: 55n, esperaFactura: true });
+    expect(m.emitir.mock.calls[1][1]).toMatchObject({ monto: 6000 });
+    expect(m.emitir.mock.calls[1][1].pedidoId).toBeUndefined();
+    expect(m.emitir.mock.calls[1][1].esperaFactura).toBeUndefined();
+  });
+
   it("usa el depósito de la rendición abierta aunque el del perfil haya cambiado", async () => {
     abierta(3n);
     await registrarCobroARendir(m.tx as never, { ...base, cobro: cobro(100) });

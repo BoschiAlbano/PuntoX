@@ -11,6 +11,8 @@ export const TIPO_COMPROBANTE_VENTA = {
   NOTA_DEBITO: 10,
   /** Devolución no fiscal de presupuestos y remitos (SPEC-COMP-003). */
   DEVOLUCION: 11,
+  /** Lo entregado en la calle (SPEC-CALLE-002 D14): no es una venta y no se carga a mano. */
+  REMITO_ENTREGA: 12,
 } as const;
 
 /**
@@ -25,7 +27,7 @@ export const TIPOS_CREDITO_VENTA: readonly number[] = [
 export const TIPO_COMPROBANTE_COMPRA = {
   COMPRA: 8,
   CTA_CORRIENTE_PROVEEDOR: 9,
-  /** Nota de crédito del proveedor (SPEC-PROV-009, D18). El 11 es la devolución y el 12 queda para el remito de entrega. */
+  /** Nota de crédito del proveedor (SPEC-PROV-009, D18). El 11 es la devolución y el 12, el remito de entrega. */
   NOTA_CREDITO_PROVEEDOR: 13,
 } as const;
 
@@ -107,6 +109,7 @@ export const TIPO_COMPROBANTE_VENTA_LABELS: Record<number, string> = {
   [TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE]: "Cuenta Corriente Cliente",
   [TIPO_COMPROBANTE_VENTA.NOTA_DEBITO]: "Nota de Débito",
   [TIPO_COMPROBANTE_VENTA.DEVOLUCION]: "Devolución",
+  [TIPO_COMPROBANTE_VENTA.REMITO_ENTREGA]: "Remito de entrega",
 };
 
 export const TIPO_COMPROBANTE_COMPRA_LABELS: Record<number, string> = {

@@ -1373,7 +1373,7 @@ describe("descuento de stock condicional (SPEC-COR-001, A21 / D10)", () => {
       expect(sql).toContain('UPDATE "ArticuloStock"');
       expect(sql).toContain('SET "Stock" = "Stock" - ?::numeric');
       expect(sql).toContain('"TenantId" = ?');
-      expect(sql).toContain('"Stock" - "CantidadReservada" >= ?::numeric');
+      expect(sql).toContain('"Stock" - "CantidadReservada" - "CantidadEnCalle" >= ?::numeric');
     });
 
     it("con lo reservado sin disponible el UPDATE no afecta filas: rechaza con 'Stock insuficiente'", async () => {

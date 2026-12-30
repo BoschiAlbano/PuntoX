@@ -73,7 +73,7 @@ export interface ArcaRepresentacion {
 
 export interface RepresentacionComprobante {
   comprobanteId: number;
-  /** "FACTURA", "NOTA DE CRÉDITO", "NOTA DE DÉBITO", "PRESUPUESTO", "REMITO" o "DEVOLUCIÓN". */
+  /** "FACTURA", "NOTA DE CRÉDITO", "NOTA DE DÉBITO", "PRESUPUESTO", "REMITO", "REMITO DE ENTREGA", "DEVOLUCIÓN" o "RECIBO". */
   tipo: string;
   /** Letra de la factura (la de la factura asociada en las notas); null en presupuestos y remitos. */
   letra: "A" | "B" | "C" | null;
@@ -90,7 +90,8 @@ export interface RepresentacionComprobante {
   /** Foto de los datos de impresión, con su origen. */
   datos: DatosImpresionRespuesta;
   renglones: RenglonRepresentacion[];
-  condicionVenta: "Contado" | "Cuenta corriente";
+  /** Null en un remito de entrega: no es una venta. */
+  condicionVenta: "Contado" | "Cuenta corriente" | null;
   totales: TotalesRepresentacion;
   /** Null si el comprobante no tiene CAE. */
   arca: ArcaRepresentacion | null;
@@ -225,6 +226,7 @@ export async function armarRepresentacion(
   const esNotaCredito = tipoLocal === TIPO_COMPROBANTE_VENTA.NOTA_CREDITO;
   const esNotaDebito = tipoLocal === TIPO_COMPROBANTE_VENTA.NOTA_DEBITO;
   const esDevolucion = tipoLocal === TIPO_COMPROBANTE_VENTA.DEVOLUCION;
+  const esRemitoEntrega = tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO_ENTREGA;
   const esFactura = tipoLocal in LETRA_POR_TIPO_FACTURA;
   const recibo =
     tipoLocal === TIPO_COMPROBANTE_VENTA.CUENTA_CORRIENTE_CLIENTE &&
@@ -236,6 +238,7 @@ export async function armarRepresentacion(
     recibo !== null ||
     tipoLocal === TIPO_COMPROBANTE_VENTA.PRESUPUESTO ||
     tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO ||
+    esRemitoEntrega ||
     esDevolucion;
 
   let tipo: string;
@@ -244,6 +247,7 @@ export async function armarRepresentacion(
   else if (esNotaDebito) tipo = "NOTA DE DÉBITO";
   else if (tipoLocal === TIPO_COMPROBANTE_VENTA.PRESUPUESTO) tipo = "PRESUPUESTO";
   else if (tipoLocal === TIPO_COMPROBANTE_VENTA.REMITO) tipo = "REMITO";
+  else if (esRemitoEntrega) tipo = "REMITO DE ENTREGA";
   else if (esDevolucion) tipo = "DEVOLUCIÓN";
   else if (recibo) tipo = "RECIBO";
   else throw createError.notFound("Comprobante no encontrado");
@@ -379,11 +383,11 @@ export async function armarRepresentacion(
     totales = { subtotal, descuento, total, netoGravado: null, iva: null };
   }
 
-  const condicionVenta = comprobante.FormaPago.some(
-    (p) => p.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE,
-  )
-    ? "Cuenta corriente"
-    : "Contado";
+  const condicionVenta = esRemitoEntrega
+    ? null
+    : comprobante.FormaPago.some((p) => p.TipoPago === TIPO_PAGO.CUENTA_CORRIENTE)
+      ? "Cuenta corriente"
+      : "Contado";
 
   const arca: ArcaRepresentacion | null =
     tieneCae && fe && fe.CAE

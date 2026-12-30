@@ -12,6 +12,7 @@ import { formatCurrency } from "@/lib/utils/formatCurrency";
 import { useFicha, usePermisoCalle, type Ficha as DatosFicha } from "./api";
 import { CobrarDeuda } from "./CobrarDeuda";
 import { GuardarUbicacion } from "./GuardarUbicacion";
+import { PapelesEntregados } from "./PedidoTomado";
 import { BOTON, Contacto, Dato, Encabezado, EstadoCalle, LINK_BOTON, Seccion, TARJETA } from "./Piezas";
 import { RegistrarVisita } from "./RegistrarVisita";
 import { TEXTO_ESTADO, TEXTO_MOTIVO } from "./textos";
@@ -66,6 +67,35 @@ function PedidosPrevios({ ficha }: { ficha: DatosFicha }) {
   ));
 }
 
+/** Lo que hay que traerle impreso (SPEC-CALLE-002 D15). */
+function Papeles({ ficha }: { ficha: DatosFicha }) {
+  const { puedeEscribir } = usePermisoCalle();
+  return ficha.papeles.map((p) => (
+    <section
+      key={p.pedidoId}
+      className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4"
+      aria-label={`Papeles del pedido ${p.numeroTexto}`}
+    >
+      <p className="wrap-anywhere text-amber-900">
+        <strong>Llevar en papel:</strong>{" "}
+        {[p.remitoNumero !== null && `remito N.º ${p.remitoNumero}`, p.factura].filter(Boolean).join(" y ")}
+        <span className="block text-sm">
+          Pedido {p.numeroTexto}
+          {!p.factura && " · la factura todavía no está"}
+        </span>
+      </p>
+      {puedeEscribir && (
+        <>
+          <Link href={`/calle/pedidos/${p.pedidoId}`} className={`${LINK_BOTON} bg-white text-slate-800`}>
+            Ver para imprimir o compartir
+          </Link>
+          <PapelesEntregados pedidoId={p.pedidoId} />
+        </>
+      )}
+    </section>
+  ));
+}
+
 function Contenido({ ficha }: { ficha: DatosFicha }) {
   const moneda = useCurrency();
   const { puedeEscribir, puedeInvitar } = usePermisoCalle();
@@ -81,6 +111,7 @@ function Contenido({ ficha }: { ficha: DatosFicha }) {
           {ficha.observaciones && <p className="whitespace-pre-line">{ficha.observaciones}</p>}
         </div>
       )}
+      <Papeles ficha={ficha} />
       <PedidosPrevios ficha={ficha} />
       {ficha.motivoSinPedido && (
         <p className="rounded-xl bg-amber-50 p-3 text-sm font-medium text-amber-900">{ficha.motivoSinPedido}</p>
@@ -131,10 +162,11 @@ function Contenido({ ficha }: { ficha: DatosFicha }) {
       )}
       <Seccion titulo="Último pedido">
         {ultimo ? (
-          <p className="text-sm text-slate-700">
+          <Link href={`/calle/pedidos/${ultimo.id}`} className="block min-h-11 text-sm text-slate-700">
             {ultimo.numeroTexto} · {formatearFecha(ultimo.fecha)} · {ultimo.estadoTexto} ·{" "}
             <strong>{formatCurrency(ultimo.total, moneda)}</strong>
-          </p>
+            <span className="block font-semibold text-[#0066FF]">Ver el pedido</span>
+          </Link>
         ) : (
           <p className="text-sm text-slate-600">Todavía no hizo pedidos</p>
         )}

@@ -12,6 +12,12 @@ const tx = {
     sentencias.push(strings.join("?").replace(/\s+/g, " ").trim());
     return Promise.resolve(1);
   }),
+  pedidoB2B: {
+    updateMany: vi.fn((_: { where: unknown; data: Record<string, unknown> }) => {
+      sentencias.push("pedidoB2B.updateMany");
+      return Promise.resolve({ count: 1 });
+    }),
+  },
 };
 
 vi.mock("@/DB/prisma", () => ({
@@ -59,6 +65,22 @@ describe("resetearTienda", () => {
     await resetearTienda(4n);
     expect(posicion("TransferenciaStock")).toBeGreaterThanOrEqual(0);
     expect(sentencias).toContain('UPDATE "Tenant" SET "UltimoNumeroTransferencia" = 0 WHERE "Id" = ?');
+  });
+
+  it("borra las cargas de los preventistas y deja en cero lo que está en la calle (SPEC-CALLE-002)", async () => {
+    await resetearTienda(4n);
+    const suelta = sentencias.findIndex((s) => s === "pedidoB2B.updateMany");
+    expect(tx.pedidoB2B.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { ProveedorTenantId: 4n },
+      data: { CargaPreventistaId: null, RemitoComprobanteId: null, EntregadoEnCalle: false },
+    });
+    expect(suelta).toBeGreaterThanOrEqual(0);
+    expect(suelta).toBeLessThan(posicion("CargaPreventista"));
+    expect(suelta).toBeLessThan(posicion("Comprobante"));
+    expect(sentencias.some((s) => s.startsWith('UPDATE "ArticuloStock"') && s.includes('"CantidadEnCalle" = 0'))).toBe(true);
+    expect(sentencias).toContain(
+      'UPDATE "PerfilProveedor" SET "UltimoNumeroCargaPreventista" = 0 WHERE "TenantId" = ?',
+    );
   });
 
   it("deja el stock en cero y borra la numeración, sin tocar productos ni clientes", async () => {

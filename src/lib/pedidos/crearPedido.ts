@@ -67,6 +67,7 @@ import {
 import {
   buscarTransicion,
   crearPedidoConEstadoInicial,
+  exigirSinEntregar,
   registrarEventoPedido,
   textoEstado,
   transicionarPedido,
@@ -184,6 +185,7 @@ export interface ValidacionInterna {
  *
  * - Artículo que no descuenta stock: no reserva (`STOCK-11`).
  * - Con "pedir sin stock": reserva lo que haya y el resto queda "a reponer" (D4).
+ * - Con lo que falta en la carga del preventista: igual, si alcanza (SPEC-CALLE-002 PQ1).
  * - Si no: todo o nada; si no alcanza, 400 con el texto de D23 y el pedido no se crea.
  *
  * Reserva en orden de artículo, para que dos pedidos simultáneos no se bloqueen entre sí.
@@ -219,7 +221,13 @@ export async function reservarRenglones(
       reservados.set(r.articuloId, await reservarHasta(tx, base));
       continue;
     }
-    const resultado = await reservar(tx, base);
+    const deLaCarga = r.enCarga > 0 ? await reservarHasta(tx, base) : null;
+    if (deLaCarga !== null && redondearCantidad(r.cantidad - deLaCarga) <= r.enCarga) {
+      reservados.set(r.articuloId, deLaCarga);
+      continue;
+    }
+    const resultado =
+      deLaCarga === null ? await reservar(tx, base) : { alcanzo: false, reservado: deLaCarga };
     if (!resultado.alcanzo) {
       // Otro pedido se llevó el stock entre el control y la reserva: se vuelve a mirar el disponible
       const actual = await disponibleParaVenta(tx, {
@@ -229,7 +237,8 @@ export async function reservarRenglones(
       });
       const texto = textoStockInsuficiente({
         mostrarStock: r.mostrarStock,
-        disponible: actual.get(r.articuloId)?.disponible ?? 0,
+        // Con carga, lo recién reservado sigue siendo para este pedido
+        disponible: (actual.get(r.articuloId)?.disponible ?? 0) + (deLaCarga ?? 0) + r.enCarga,
         descripcion: r.descripcion,
         nombreUnidad: r.unidad.nombre,
       });
@@ -612,6 +621,8 @@ export function validacionDe(contexto: ContextoPedido, evaluacion: Evaluacion): 
       subtotal: r.subtotal,
       disponible: r.disponible,
       aReponer: r.aReponer,
+      // SPEC-CALLE-002 PQ1: solo si el preventista lo lleva encima
+      ...(r.enCarga > 0 && { enTuCarga: r.enCarga }),
       error: r.error?.texto ?? null,
     })),
     total: evaluacion.total,
@@ -726,7 +737,12 @@ export async function validarPedidoPreventista(
   params: PedidoPreventistaParams,
 ): Promise<ValidacionInterna & { detalleRevision: string | null }> {
   const contexto = await contextoInterno(db, params);
-  const evaluacion = await evaluarPedido(db, { ...params, contexto, modo: "PREVENTISTA" });
+  const evaluacion = await evaluarPedido(db, {
+    ...params,
+    contexto,
+    modo: "PREVENTISTA",
+    preventistaUsuarioId: params.usuarioId,
+  });
   return {
     ...validacionDe(contexto, evaluacion),
     detalleRevision: evaluacion.revision.detalle,
@@ -742,7 +758,13 @@ export async function crearPedidoPreventista(tx: Tx, params: PedidoPreventistaPa
   const ahora = new Date();
   const contexto = await contextoInterno(tx, params);
   const numero = await tomarNumeroPedido(tx, BigInt(params.proveedorTenantId));
-  const evaluacion = await evaluarPedido(tx, { ...params, contexto, modo: "PREVENTISTA", ahora });
+  const evaluacion = await evaluarPedido(tx, {
+    ...params,
+    contexto,
+    modo: "PREVENTISTA",
+    preventistaUsuarioId: params.usuarioId,
+    ahora,
+  });
   controlarTotalVisto(evaluacion, params.totalVisto);
   if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
 
@@ -1069,7 +1091,14 @@ export async function cambiarFormaEntrega(
   const { resultado, tiendaTenantId } = await enTransaccion(db, async (tx) => {
     const pedido = await tx.pedidoB2B.findFirst({
       where: { Id: pedidoId, ProveedorTenantId: proveedorTenantId },
-      select: { Id: true, Estado: true, FormaEntrega: true, NumeroPedido: true, TiendaTenantId: true },
+      select: {
+        Id: true,
+        Estado: true,
+        EntregadoEnCalle: true,
+        FormaEntrega: true,
+        NumeroPedido: true,
+        TiendaTenantId: true,
+      },
     });
     if (!pedido) throw createError.notFound("Pedido no encontrado");
     if (!ESTADOS_FORMA_EDITABLE.includes(pedido.Estado)) {
@@ -1078,6 +1107,7 @@ export async function cambiarFormaEntrega(
         { estado: pedido.Estado },
       );
     }
+    exigirSinEntregar(pedido);
     if (pedido.FormaEntrega === params.formaEntrega) {
       throw createError.validation(
         params.formaEntrega === "RETIRO"
@@ -1096,7 +1126,7 @@ export async function cambiarFormaEntrega(
     }
 
     const { count } = await tx.pedidoB2B.updateMany({
-      where: { Id: pedidoId, ProveedorTenantId: proveedorTenantId, Estado: { in: ESTADOS_FORMA_EDITABLE } },
+      where: { Id: pedidoId, ProveedorTenantId: proveedorTenantId, Estado: { in: ESTADOS_FORMA_EDITABLE }, EntregadoEnCalle: pedido.EntregadoEnCalle },
       data: { FormaEntrega: params.formaEntrega },
     });
     if (count === 0) {

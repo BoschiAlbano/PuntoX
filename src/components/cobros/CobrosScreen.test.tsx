@@ -198,6 +198,23 @@ describe("CobrosScreen", () => {
     );
   });
 
+  it("un pedido ya entregado dice hace cuánto y qué cobró el preventista (SPEC-CALLE-002 D9)", async () => {
+    const hace3 = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    pedidos = [
+      pedido(1, { entregado: { por: "Juan", fecha: hace3, cobrado: 24000 } }),
+      pedido(2, { entregado: { por: "Ana", fecha: new Date().toISOString(), cobrado: 0 } }),
+      pedido(3),
+    ];
+    const user = userEvent.setup();
+    renderPantalla();
+    await user.click(await screen.findByRole("tab", { name: "Pedidos para facturar" }));
+
+    expect((await screen.findAllByText("Entregado hace 3 días")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Cobró Juan: \$\s?24\.000/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Entregado hoy").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Lo entregó Ana, sin cobrar").length).toBeGreaterThan(0);
+  });
+
   it("un proveedor suma la pestaña 'Pendientes de entregas' (SPEC-PROV-008, D15)", async () => {
     pendientesEntregas = [
       {

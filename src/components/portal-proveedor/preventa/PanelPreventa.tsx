@@ -13,6 +13,7 @@ import { formatearFechaCorta } from "@/components/portal-proveedor/reparto/tipos
 import { fechaArgentina, sumarDias } from "@/lib/utils/rangoFechas";
 import { ActividadPreventistas } from "./ActividadPreventistas";
 import { EstadoConsulta, SelectorOpcion } from "./Campos";
+import { EntregasDelPanel } from "./EntregasDelPanel";
 import { PlataEnLaCalle } from "./PlataEnLaCalle";
 import { cantidadDeClientes, type PanelPreventa as DatosPanel } from "./tipos";
 import { usePanel } from "./usePreventa";
@@ -211,6 +212,7 @@ export function PanelPreventa() {
               </div>
           )}
           <PlataEnLaCalle personas={panel.calle} />
+          <EntregasDelPanel cargas={panel.cargas} />
           {panel.preventistas.length > 0 && (
             <>
               <ul className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">

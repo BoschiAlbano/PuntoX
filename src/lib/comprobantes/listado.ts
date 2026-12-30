@@ -172,9 +172,12 @@ export function whereBusqueda(q: string): Where {
 
 /* ------------------------------ Pago ------------------------------ */
 
-/** Una NC o devolución no se cobra: devuelve. */
+/** Una NC o devolución no se cobra: devuelve. Un remito de entrega no es una venta. */
 const TIPOS_CON_PAGO: number[] = TIPOS_LISTADO.filter(
-  (t) => t !== TIPO_COMPROBANTE_VENTA.NOTA_CREDITO && t !== TIPO_COMPROBANTE_VENTA.DEVOLUCION,
+  (t) =>
+    t !== TIPO_COMPROBANTE_VENTA.NOTA_CREDITO &&
+    t !== TIPO_COMPROBANTE_VENTA.DEVOLUCION &&
+    t !== TIPO_COMPROBANTE_VENTA.REMITO_ENTREGA,
 );
 
 const PENDIENTE_DE_COBRO: Where = { Comprobante_Factura: { is: { Estado: ESTADO_FACTURA.PENDIENTE } } };

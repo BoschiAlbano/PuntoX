@@ -222,7 +222,7 @@ export type DetalleTransferencia = Awaited<ReturnType<typeof detalleTransferenci
 async function stockEnSucursales(db: Db, tenantId: bigint, articuloIds: bigint[], origenId: bigint, destinoId: bigint) {
   const filas = await db.articuloStock.findMany({
     where: { TenantId: tenantId, ArticuloId: { in: articuloIds }, SucursalId: { in: [origenId, destinoId] } },
-    select: { ArticuloId: true, SucursalId: true, Stock: true, CantidadReservada: true },
+    select: { ArticuloId: true, SucursalId: true, Stock: true, CantidadReservada: true, CantidadEnCalle: true },
   });
   const porClave = new Map(filas.map((f) => [`${f.ArticuloId}-${f.SucursalId}`, f]));
   return (articuloId: bigint) => ({

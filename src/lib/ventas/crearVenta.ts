@@ -291,13 +291,14 @@ export async function crearVenta({
     comprobanteDescuentaStock(data.tipoComprobante, configuracion);
 
   // Validar stock si corresponde (acumulado). Se controla contra el disponible
-  // (Stock - CantidadReservada, SPEC-PROV-005 D2): sin reservas es igual al stock.
+  // (`STOCK-1`): sin reservas ni mercadería en la calle es igual al stock.
   const stockRequerido = new Map<
     number,
     {
       required: number;
       available: number;
       reserved: number;
+      enCalle: number;
       permitsNegative: boolean;
       name: string;
       comboNames: string[];
@@ -334,6 +335,7 @@ export async function crearVenta({
             required: 0,
             available,
             reserved: Number(fila?.CantidadReservada ?? 0),
+            enCalle: Number(fila?.CantidadEnCalle ?? 0),
             permitsNegative: componente.PermiteStockNegativo,
             name: componente.Descripcion,
             comboNames: [],
@@ -355,6 +357,7 @@ export async function crearVenta({
           required: 0,
           available,
           reserved: Number(fila?.CantidadReservada ?? 0),
+          enCalle: Number(fila?.CantidadEnCalle ?? 0),
           permitsNegative: articulo.PermiteStockNegativo,
           name: articulo.Descripcion,
           comboNames: [],
@@ -382,6 +385,9 @@ export async function crearVenta({
     }
     if (req.permitsNegative && req.reserved > 0 && req.available < req.required) {
       avisosStock.push(`Hay ${req.reserved} reservadas para pedidos de ${req.name}`);
+    }
+    if (req.permitsNegative && req.enCalle > 0 && req.available < req.required) {
+      avisosStock.push(`Hay ${req.enCalle} en la calle de ${req.name}`);
     }
   }
 

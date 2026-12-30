@@ -1,6 +1,6 @@
 /**
  * Clave por envío (SPEC-CALLE-002 PQ2): si el teléfono pierde la señal y reintenta, el servidor
- * devuelve lo que ya hizo en vez de repetirlo. La usan los pedidos, los cobros, los gastos y las paradas.
+ * devuelve lo que ya hizo en vez de repetirlo. La usan los pedidos, los cobros, los gastos, las paradas y las cargas.
  */
 import { createHash } from "node:crypto";
 import type { Prisma } from "../../../prisma/generated/prisma";
@@ -20,7 +20,7 @@ const huellaDe = (contenido: unknown) =>
  */
 export async function unaSolaVez<T extends object>(
   tx: Tx,
-  ctx: ContextoCalle,
+  ctx: Pick<ContextoCalle, "tenantId" | "usuarioId">,
   envio: { clave: string; tipo: string; contenido: unknown },
   hacer: () => Promise<T>,
 ): Promise<{ respuesta: T; repetida: boolean }> {

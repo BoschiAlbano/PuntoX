@@ -18,7 +18,7 @@ Con la spec 10 ([SPEC-PROV-007](../../Specs/portal-proveedores/fecha-entrega-zon
 ## 1. Reglas de negocio
 
 1. **Disponible** (D1, `STOCK-1`): `ArticuloStock.CantidadReservada` guarda lo reservado por pedidos en cada sucursal. **Disponible = Stock − CantidadReservada.** Reservar no toca el stock físico.
-   - Se calcula en un solo lugar, [`src/lib/stock/disponible.ts`](../../src/lib/stock/disponible.ts); la spec 19 le va a restar lo que está en la calle.
+   - Se calcula en un solo lugar, [`src/lib/stock/disponible.ts`](../../src/lib/stock/disponible.ts): stock menos lo reservado y menos lo que llevan los preventistas ([preventa.md](preventa.md#9-carga-y-entrega-en-el-momento)).
    - Sin fila de stock en el depósito, el disponible es 0.
    - Un artículo que **no descuenta stock** no reserva ni se controla: siempre se puede pedir y nunca queda "a reponer" (`STOCK-11`).
 2. **Reserva atómica** (R1): reservar y liberar son actualizaciones SQL condicionales dentro de la transacción del pedido.
@@ -272,12 +272,12 @@ Cada fase y cada pedido fallan sin cortar a los demás. Responde `{ liberadas, a
 ### 10.7 Lo que ven el proveedor, la caja y la tienda
 
 - **Proveedor:** ver la [tabla de pantallas](#7-pantallas): "Generar venta", la factura con "Ver factura" y quién facturó, lo pedido frente a lo facturado (diferencias resaltadas), "Compartir aviso" por WhatsApp (el texto con el nombre del proveedor y el link; solo con la factura lista), la reserva y "Volver a reservar"; en la bandeja, "Facturados", "Reserva vence" y "Por vencer hoy"; en el perfil, "Días de vigencia de la reserva".
-- **Caja › Cobros** (D14): un comercio proveedor ve las pestañas "Cobros" y **"Pedidos para facturar"** (`?tab=pedidos`): los pedidos `PENDIENTE` o `EN_REVISION` cuyo depósito es la sucursal activa, de los más viejos a los más nuevos, con pedido, cliente, origen, total, condición y reserva, y **"Facturar"** (`/ventas?pedido={id}&desde=caja`). Se refresca al montar y cada 15 s. Las marcas de la calle ("Entregado", "Entregado sin facturar hace N días", cobros a rendir) llegan con las specs 19, 20 y 22.
+- **Caja › Cobros** (D14): un comercio proveedor ve las pestañas "Cobros" y **"Pedidos para facturar"** (`?tab=pedidos`): los pedidos `PENDIENTE` o `EN_REVISION` cuyo depósito es la sucursal activa, de los más viejos a los más nuevos, con pedido, cliente, origen, total, condición y reserva, y **"Facturar"** (`/ventas?pedido={id}&desde=caja`). Se refresca al montar y cada 15 s. Un pedido ya entregado en la calle dice hace cuántos días, quién lo entregó y qué cobró.
 - **Tienda:** "Facturado", la factura con su link (o "la factura se está corrigiendo"), lo facturado frente a lo pedido, los agregados y "Reserva vencida". Nunca ve quién facturó ni las notas internas.
 
 ### 10.8 Fuera de esta spec
 
-El pedido entregado en la calle (D15, R10, R11, T9, "Entregado sin facturar") llega con las specs 19, 20 y 22; la fecha de entrega en el aviso llegó con la spec 10 ([sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)); la entrega y el cobro de lo entregado (incluido el contra entrega) llegaron con la spec 11 ([entregas.md](entregas.md)). Facturar varios pedidos en una factura no está previsto (Q3).
+El pedido **entregado en el momento** (D15, R10, R11, T9) se factura tal cual se entregó, en cuenta corriente, y pasa a `ENTREGADO` ([preventa.md](preventa.md#9-carga-y-entrega-en-el-momento)); el de autoventa llega con la spec 22; la fecha de entrega en el aviso llegó con la spec 10 ([sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)); la entrega y el cobro de lo entregado (incluido el contra entrega) llegaron con la spec 11 ([entregas.md](entregas.md)). Facturar varios pedidos en una factura no está previsto (Q3).
 
 ## 11. Fecha de entrega y zona (SPEC-PROV-007)
 
@@ -309,10 +309,8 @@ Detalle en el [ROADMAP](../ROADMAP.md) ("Retoques de SPEC-PROV-005", "Retoques d
 - **Búsqueda de "Mis pedidos":** filtra solo la página visible; la API de la tienda no tiene `q`.
 - **E2E del cobro en el POS:** la fase 14 prueba el freno de pantalla al agregar; el rechazo del servidor al cobrar de más lo cubren los unitarios (la fase no abre caja en el proveedor).
 - **Ícono del carrito:** está en el catálogo, la página del proveedor y "Mis pedidos", no en el encabezado global.
-- **Lo que está en la calle** (spec 19) y los **cobros a rendir** (spec 20) todavía no existen: el disponible y el aviso de D15 hablan solo de lo reservado, y "lo que debe" no incluye cobros a rendir.
 - **SPEC-PROV-006:**
   - el resumen de un pedido facturado dice "Facturado · Sin factura": `resumenPedido()` fija el texto del pago. Desde la spec 11 el estado de pago correcto se muestra aparte, en los detalles;
-  - la tarea de reservas tiene que excluir los pedidos entregados en la calle cuando exista ese dato (spec 19, `STOCK-7`);
   - una factura rechazada por ARCA que nunca obtiene CAE se vuelve a consultar todos los días en la tarea diaria;
   - un artículo del pedido que ya no está en el POS se carga sin IVA ni stock y lo valida el servidor al cobrar;
   - al volver del POS, la bandeja de pedidos depende del refresco de la tabla genérica (el detalle y la lista de la caja ya refrescan al montar).

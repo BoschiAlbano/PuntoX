@@ -48,7 +48,7 @@ const ficha = {
   telefono: "291 4555555", linkMaps: "https://maps.example/x", ubicacion: { latitud: -38.7, longitud: -62.27 },
   horarioAtencion: null, observaciones: null, vinculo: null,
   cuenta: { activa: true, saldo: 5000, vencido: 1200, diasAtraso: 12, creditoDisponible: 8000, condicionesPago: ["CTA_CTE"] },
-  motivoSinPedido: null, ultimoPedido: null, pedidosPrevios: [], visitas: [], visitaDeHoy: null, promociones: [],
+  motivoSinPedido: null, ultimoPedido: null, pedidosPrevios: [], visitas: [], visitaDeHoy: null, promociones: [], papeles: [],
 };
 const errorApi = (status: number, message: string, motivo?: string) =>
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status, json: async () => ({ error: { message, details: { motivo } } }) })));
@@ -189,7 +189,7 @@ describe("Más", () => {
     simularApi({
       "/api/calle/pedidos/5": {
         ...fila, estado: "PENDIENTE", estadoTexto: "Pendiente", motivo: null, clienteId: 11, condicionPago: "CTA_CTE",
-        formaEntrega: "REPARTO", notas: null, admiteAgregar: true,
+        formaEntrega: "REPARTO", notas: null, admiteAgregar: true, entregar: null, entrega: null,
         renglones: [{ id: 1, descripcion: "Yerba 1 kg", unidad: "Unidad", cantidad: 3, precioUnitario: 3000, subtotal: 9000 }],
       },
       "/api/calle/pedidos?": listado,

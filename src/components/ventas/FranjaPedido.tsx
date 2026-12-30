@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { AlertTriangle, ClipboardList, LogOut } from "lucide-react";
+import { AlertTriangle, ClipboardList, Lock, LogOut } from "lucide-react";
 import type { PedidoEnVenta } from "@/store/ventaStore";
 import { TEXTO_CONDICION_PEDIDO } from "./modoPedido";
 
@@ -42,6 +42,18 @@ export default function FranjaPedido({
           Salir del pedido
         </Button>
       </div>
+      {pedido.entregado && (
+        <div
+          role="note"
+          className="flex items-start gap-2 px-3 py-2 sm:px-4 bg-white border-b border-[#DBEAFE] text-xs sm:text-sm text-slate-600"
+        >
+          <Lock size={14} className="mt-0.5 shrink-0 text-slate-400" />
+          <span>
+            <b>Ya está entregado:</b> el cliente tiene el remito, así que se factura lo que recibió, sin cambiar
+            artículos, cantidades ni precios. Si algo está mal, facturalo y corregilo con una nota de crédito.
+          </span>
+        </div>
+      )}
       {sucursalDistinta && (
         <div
           role="alert"

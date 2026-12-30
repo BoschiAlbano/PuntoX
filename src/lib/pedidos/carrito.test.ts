@@ -245,6 +245,19 @@ describe("armarRenglones", () => {
     expect(disponibleParaVenta.mock.calls[0][1]).toMatchObject({ tenantId: 7n, sucursalId: 2 });
   });
 
+  it("la tienda y el pedido interno nunca miran la carga de un preventista (SPEC-CALLE-002 PQ1)", async () => {
+    for (const modo of ["TIENDA", "INTERNO"] as const) {
+      const findMany = vi.fn();
+      const db = Object.assign(crearDbFalsa({}), { cargaPreventistaRenglon: { findMany } });
+      const contexto = await contextoTienda(db, { tiendaTenantId: 3, proveedorId: 7 });
+      const [r] = await armarRenglones(db, {
+        contexto, modo, preventistaUsuarioId: 40, renglones: [{ articuloId: 10, cantidad: 5 }],
+      });
+      expect(r.enCarga).toBe(0);
+      expect(findMany).not.toHaveBeenCalled();
+    }
+  });
+
   it("junta los renglones repetidos del mismo artículo", async () => {
     const { armados } = await armar({}, [
       { articuloId: 10, cantidad: 2 },

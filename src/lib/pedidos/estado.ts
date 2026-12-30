@@ -4,7 +4,7 @@
  * Es el ÚNICO lugar que escribe `PedidoB2B.Estado`: ninguna ruta ni función lo cambia
  * directo (`SIS-5`). Hay un test que recorre `src/` y falla si encuentra otra escritura.
  *
- * - `TRANSICIONES`: la tabla de flujo-y-reglas §4.1 como datos (hoy T1, T2, T4 a T8 y T11 a T17;
+ * - `TRANSICIONES`: la tabla de flujo-y-reglas §4.1 como datos (hoy T1, T2, T4 a T17;
  *   las demás las suman las specs 19, 20, 22 y 24).
  * - `transicionarPedido()`: cambia el estado con una actualización condicional y deja el
  *   evento en la misma transacción.
@@ -58,6 +58,11 @@ export const TRANSICIONES: readonly Transicion[] = [
   // T8: el proveedor factura el pedido (venta, D16: también desde revisión); el evento guarda el comprobante
   { id: "T8", desde: ["PENDIENTE", "EN_REVISION"], accion: "FACTURAR", hacia: "FACTURADO", lado: ["PROVEEDOR"] },
 
+  // SPEC-CALLE-002: lo que el preventista ya entregó en el momento. T9: se factura y queda entregado,
+  // sin pasar por el reparto (con `EntregadoEnCalle`, lo elige `transicionarPedido`). T10: la
+  // administración deshace la entrega y el pedido sigue pendiente (D19)
+  { id: "T9", desde: ["PENDIENTE"], accion: "FACTURAR", hacia: "ENTREGADO", lado: ["PROVEEDOR"] },
+  { id: "T10", desde: ["PENDIENTE"], accion: "DESHACER_ENTREGA", hacia: "PENDIENTE", lado: ["PROVEEDOR"] },
   // Entregas (SPEC-PROV-008, spec 11). Las condiciones extra de cada fila NO se controlan acá, las
   // controla el dominio de `src/lib/entregas`: la carga EN_CURSO y que la parada no haya generado
   // NC, devolución, cobro, baja ni pendiente (T13b, D21), la forma de entrega reparto (T11, R13),
@@ -137,6 +142,20 @@ const VISIBLES_PARA_LA_TIENDA: ReadonlySet<AccionPedidoB2B> = new Set<AccionPedi
 export function esVisibleParaTienda(accion: AccionPedidoB2B): boolean {
   return VISIBLES_PARA_LA_TIENDA.has(accion);
 }
+
+export const MENSAJE_YA_ENTREGADO = "Ya se entregó: se factura o se deshace la entrega";
+
+/**
+ * 400 si el preventista ya lo entregó en el momento (SPEC-CALLE-002 D9, PD6): no se cancela, no se
+ * rechaza, no se le agrega ni cambia la forma de entrega.
+ */
+export function exigirSinEntregar(pedido: { EntregadoEnCalle?: boolean }): void {
+  if (pedido.EntregadoEnCalle) {
+    throw createError.validation(MENSAJE_YA_ENTREGADO, { codigo: "YA_ENTREGADO" });
+  }
+}
+
+const ACCIONES_SIN_ENTREGAR: readonly AccionPedidoB2B[] = ["CANCELAR", "RECHAZAR"];
 
 /** Largo máximo del detalle de un evento (`VarChar(300)`). */
 const LARGO_DETALLE = 300;
@@ -292,7 +311,7 @@ export async function transicionarPedido(
   tx: DbPedidos,
   args: TransicionarArgs,
 ): Promise<ResultadoTransicion> {
-  const { pedidoId, tenantId, tenantLado, accion, usuarioId, datos, hacia } = args;
+  const { pedidoId, tenantId, tenantLado, accion, usuarioId, datos } = args;
   if (datos && "Estado" in datos) {
     throw createError.internal("`datos` no puede traer `Estado`: lo fija la tabla de transiciones");
   }
@@ -302,9 +321,18 @@ export async function transicionarPedido(
 
   const pedido = await tx.pedidoB2B.findFirst({
     where: { Id: pedidoId, ...filtroTenant },
-    select: { Estado: true, ProveedorTenantId: true },
+    select: { Estado: true, ProveedorTenantId: true, EntregadoEnCalle: true },
   });
   if (!pedido) throw createError.notFound("Pedido no encontrado");
+  if (ACCIONES_SIN_ENTREGAR.includes(accion) && pedido.Estado === "PENDIENTE") exigirSinEntregar(pedido);
+  // T10 es solo de lo que el preventista entregó en el momento
+  if (accion === "DESHACER_ENTREGA" && pedido.Estado === "PENDIENTE" && !pedido.EntregadoEnCalle) {
+    throw errorTransicion(pedido.Estado, accion);
+  }
+  // T8 o T9, según ya esté entregado
+  const hacia =
+    args.hacia ??
+    (accion === "FACTURAR" ? (pedido.EntregadoEnCalle ? "ENTREGADO" : "FACTURADO") : undefined);
 
   const filas = buscarTransiciones(pedido.Estado, accion);
   if (filas.length === 0) throw errorTransicion(pedido.Estado, accion);
@@ -321,16 +349,25 @@ export async function transicionarPedido(
   }
 
   const { count } = await tx.pedidoB2B.updateMany({
-    where: { Id: pedidoId, ...filtroTenant, Estado: pedido.Estado },
+    // La entrega en el momento no cambia el estado: también tiene que seguir como se leyó
+    where: {
+      Id: pedidoId,
+      ...filtroTenant,
+      Estado: pedido.Estado,
+      EntregadoEnCalle: pedido.EntregadoEnCalle,
+    },
     data: { ...datos, Estado: transicion.hacia },
   });
   if (count === 0) {
     // Otro usuario lo cambió entre la lectura y la escritura
     const actual = await tx.pedidoB2B.findFirst({
       where: { Id: pedidoId, ...filtroTenant },
-      select: { Estado: true },
+      select: { Estado: true, EntregadoEnCalle: true },
     });
     if (!actual) throw createError.notFound("Pedido no encontrado");
+    if (actual.EntregadoEnCalle !== pedido.EntregadoEnCalle) {
+      throw createError.conflict("El pedido cambió: volvé a abrirlo", { estado: actual.Estado, accion });
+    }
     throw createError.conflict(
       `El pedido cambió de estado: ahora está ${estadoEnFrase(actual.Estado)}, no se puede ${verbo(accion)}`,
       { estado: actual.Estado, accion },

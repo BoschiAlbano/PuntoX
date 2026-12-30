@@ -15,7 +15,7 @@ import {
 import { handleError } from "@/lib/errors/handler";
 import { obtenerOCrearReferencias } from "@/lib/catalogos/descripcionRepetida";
 import { assertCodigosLibres } from "@/lib/productos/codigos";
-import { darDeBajaArticulos, validarBajaArticulos } from "@/lib/productos/bajaArticulos";
+import { darDeBajaArticulos, validarBajaArticulos, validarSinMercaderiaEnLaCalle } from "@/lib/productos/bajaArticulos";
 import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { AppErrorClass, createError, ErrorCode } from "@/lib/errors/types";
 import { comprometido } from "@/lib/stock/disponible";
@@ -127,7 +127,7 @@ export async function GET(req: NextRequest) {
           Rubro: { select: { Descripcion: true } },
           Precios: { select: { ListaPrecioId: true, PorcentajeGanancia: true, PrecioFinal: true, ListaPrecio: { select: { Nombre: true } } } },
           PromocionesCantidad: { select: { Id: true, Cantidad: true, DescuentoPorcentaje: true, EstaActiva: true } },
-          ArticuloStock: { where: { SucursalId: BigInt(sucursalId) }, take: 1, select: { Stock: true, CantidadReservada: true, StockMinimo: true, Sucursal: { select: { Nombre: true } } } },
+          ArticuloStock: { where: { SucursalId: BigInt(sucursalId) }, take: 1, select: { Stock: true, CantidadReservada: true, CantidadEnCalle: true, StockMinimo: true, Sucursal: { select: { Nombre: true } } } },
           ArticulosCombo: {
             select: {
               CantidadRequerida: true,
@@ -202,6 +202,7 @@ export async function GET(req: NextRequest) {
           select: {
             Stock: true,
             CantidadReservada: true,
+            CantidadEnCalle: true,
             StockMinimo: true,
             Sucursal: {
               select: {
@@ -286,6 +287,11 @@ export async function GET(req: NextRequest) {
           producto.EsCombo || !stockSucursal
             ? 0
             : Number(stockSucursal.CantidadReservada ?? 0),
+        // Lo que llevan los preventistas (SPEC-CALLE-002); solo si hay
+        ...(!producto.EsCombo &&
+          Number(stockSucursal?.CantidadEnCalle ?? 0) > 0 && {
+            CantidadEnCalle: Number(stockSucursal?.CantidadEnCalle),
+          }),
         StockMinimo:
           stockSucursal?.StockMinimo != null
             ? Number(stockSucursal.StockMinimo)
@@ -539,8 +545,8 @@ async function controlarStockBajoComprometido(
     sucursalId: params.sucursalId,
     articuloIds: [params.articuloId],
   });
-  const reservado = mapa.get(params.articuloId) ?? 0;
-  if (reservado <= 0) return; // sin reservas, nunca pregunta
+  const comprometidas = mapa.get(params.articuloId) ?? 0;
+  if (comprometidas <= 0) return; // sin reservas ni mercadería en la calle, nunca pregunta
 
   const fila = await tx.articuloStock.findFirst({
     where: {
@@ -548,18 +554,24 @@ async function controlarStockBajoComprometido(
       SucursalId: params.sucursalId,
       TenantId: params.tenantId,
     },
-    select: { Stock: true },
+    select: { Stock: true, CantidadEnCalle: true },
   });
   const actual = Number(fila?.Stock ?? 0);
   const nuevo = params.delta === null ? params.stockNuevo : redondearCantidad(actual + params.delta);
-  if (nuevo >= reservado || nuevo >= actual || params.confirmado) return;
+  if (nuevo >= comprometidas || nuevo >= actual || params.confirmado) return;
 
+  // Quien cuenta el depósito no ve lo que está en el vehículo: el aviso lo dice aparte (STOCK-10)
+  const enCalle = Number(fila?.CantidadEnCalle ?? 0);
+  const reservado = redondearCantidad(comprometidas - enCalle);
   const cuantas = reservado === 1 ? "1 reservada" : `${textoCantidad(reservado)} reservadas`;
   throw new AppErrorClass(
     ErrorCode.STOCK_BAJO_COMPROMETIDO,
-    `Hay ${cuantas} para pedidos: el stock quedaría por debajo`,
+    `Hay ${[
+      ...(reservado > 0 ? [`${cuantas} para pedidos`] : []),
+      ...(enCalle > 0 ? [`${textoCantidad(enCalle)} en la calle, en la carga de un preventista`] : []),
+    ].join(" y ")}: el stock quedaría por debajo`,
     400,
-    { reservado },
+    { reservado, ...(enCalle > 0 && { enCalle }) },
   );
 }
 
@@ -708,6 +720,15 @@ export async function PATCH(req: NextRequest) {
       if (daDeBaja) {
         if (!tocaRubro) await configurarTimeoutLocks(tx);
         await validarBajaArticulos(tx, tenantIdBigInt, [articulo.Id]);
+      }
+
+      // Lo que está en la calle necesita que el artículo siga llevando stock propio
+      const dejaDeLlevarStock =
+        (validarProducto.DescuentaStock === false && articulo.DescuentaStock) ||
+        (validarProducto.EsCombo === true && !articulo.EsCombo);
+      if (dejaDeLlevarStock) {
+        if (!tocaRubro) await configurarTimeoutLocks(tx);
+        await validarSinMercaderiaEnLaCalle(tx, tenantIdBigInt, articulo);
       }
 
       if (tocaRubro) {

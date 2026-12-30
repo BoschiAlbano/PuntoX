@@ -285,7 +285,9 @@ export interface Producto {
   Stock: number;
   /** Reservado por pedidos B2B en la sucursal (SPEC-PROV-005); ausente = sin dato */
   CantidadReservada?: number;
-  /** Lo que el POS puede vender: Stock - CantidadReservada (SPEC-PROV-005 D2); ausente = usar Stock */
+  /** En la carga de un preventista (SPEC-CALLE-002 D16); ausente = nada */
+  CantidadEnCalle?: number;
+  /** Lo que el POS puede vender: el stock menos lo reservado y lo que está en la calle; ausente = usar Stock */
   Disponible?: number;
   /** Solo al editar: stock con el que se abrió el formulario (el servidor aplica la diferencia) */
   StockAnterior?: number;

@@ -43,6 +43,7 @@ import { redondearCantidad } from "@/lib/stock/cantidad";
 
 export const CODIGO_PRODUCTOS_CON_RESERVAS = "PRODUCTOS_CON_RESERVAS";
 export const CODIGO_PRODUCTOS_CON_TRANSFERENCIAS = "PRODUCTOS_CON_TRANSFERENCIAS";
+export const CODIGO_PRODUCTOS_EN_LA_CALLE = "PRODUCTOS_EN_LA_CALLE";
 
 /** Estados de un pedido B2B que todavía no se facturó (con o sin reserva). */
 const ESTADOS_ABIERTOS = ["EN_REVISION", "PENDIENTE"] as const;
@@ -52,9 +53,51 @@ type Id = number | bigint;
 
 const asc = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Los artículos que lleva algún preventista en su carga, en cualquier sucursal. */
+async function leerEnLaCalle(tx: Pick<Tx, "articuloStock">, tenantId: bigint, ids: bigint[]): Promise<bigint[]> {
+  const filas = await tx.articuloStock.findMany({
+    where: { TenantId: tenantId, ArticuloId: { in: ids }, CantidadEnCalle: { gt: 0 } },
+    select: { ArticuloId: true, CantidadEnCalle: true },
+  });
+  const enCalle = filas.filter((f) => Number(f.CantidadEnCalle ?? 0) > 0).map((f) => f.ArticuloId);
+  return [...new Set(enCalle)].sort(asc);
+}
+
+function errorEnLaCalle(ids: bigint[], descripcion: Map<string, string>, para: string) {
+  const productos = ids.map((id) => ({ id: Number(id), descripcion: descripcion.get(String(id)) ?? "" }));
+  return createError.conflict(
+    `${productos.length === 1 ? "1 producto está" : `${productos.length} productos están`} en la carga de un ` +
+      `preventista. Cerrá esa carga antes de ${para}; no se cambió nada.`,
+    { codigo: CODIGO_PRODUCTOS_EN_LA_CALLE, motivo: CODIGO_PRODUCTOS_EN_LA_CALLE, productos },
+  );
+}
+
+/**
+ * Un artículo que está en la calle no puede dejar de descontar stock ni pasar a ser un combo: la
+ * entrega y la vuelta no tendrían de dónde salir (SPEC-CALLE-002, plan de la parte 2). Bloquea el
+ * artículo; va dentro de la transacción de quien llama.
+ */
+export async function validarSinMercaderiaEnLaCalle(
+  tx: Tx,
+  tenantId: Id,
+  articulo: { Id: bigint; Descripcion: string },
+): Promise<void> {
+  const TenantId = BigInt(tenantId);
+  await tx.$queryRaw`SELECT "Id" FROM "Articulo"
+    WHERE "Id" = ${articulo.Id} AND "TenantId" = ${TenantId} FOR NO KEY UPDATE`;
+  const ids = await leerEnLaCalle(tx, TenantId, [articulo.Id]);
+  if (ids.length > 0) {
+    throw errorEnLaCalle(
+      ids,
+      new Map([[String(articulo.Id), articulo.Descripcion]]),
+      "cambiar cómo maneja el stock",
+    );
+  }
+}
+
 /**
  * Bloquea los artículos (ascendente, una sola sentencia) y verifica que ninguno tenga stock
- * reservado, pedidos abiertos sin facturar ni transferencias en camino. Va DENTRO de una transacción (la del llamador).
+ * reservado, pedidos abiertos sin facturar, transferencias en camino ni mercadería en la calle. Va DENTRO de una transacción (la del llamador).
  * Si hay alguno lanza 409 `PRODUCTOS_CON_RESERVAS` o `PRODUCTOS_CON_TRANSFERENCIAS` sin escribir nada. Devuelve los ids de los
  * artículos del comercio que encontró, ordenados.
  */
@@ -79,7 +122,7 @@ export async function validarBajaArticulos(
   if (propios.length === 0) return [];
 
   // 2. Sentencias nuevas, sin lock: ven lo que los reservadores ya confirmaron
-  const [conStock, enPedidos, enCamino] = await Promise.all([
+  const [conStock, enPedidos, enCamino, enCalle] = await Promise.all([
     tx.articuloStock.findMany({
       where: { TenantId, ArticuloId: { in: propios }, CantidadReservada: { gt: 0 } },
       select: { ArticuloId: true, CantidadReservada: true },
@@ -105,7 +148,9 @@ export async function validarBajaArticulos(
         },
       },
     }),
+    leerEnLaCalle(tx, TenantId, propios),
   ]);
+  if (enCalle.length > 0) throw errorEnLaCalle(enCalle, descripcion, "darlo de baja");
 
   const reservado = new Map<string, number>();
   for (const f of conStock) {

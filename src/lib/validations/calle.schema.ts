@@ -3,6 +3,7 @@
  * teléfono manda artículos y cantidades, nunca precios ni comercios.
  */
 import { z } from "zod";
+import { CANTIDAD_MAXIMA } from "@/lib/marketplace/publicacion";
 import { cobroSchema, MOTIVOS_NO_ENTREGA, renglonesEntregaSchema } from "./entregas.schema";
 import { condicionPagoSchema, formaEntregaSchema, renglonesSchema } from "./pedido.schema";
 
@@ -82,7 +83,7 @@ export const guardarUbicacionSchema = z
 /* ------------------------------ Pedidos ------------------------------ */
 
 /** La genera el teléfono, una por envío: reintentar con la misma no lo repite. */
-const claveSchema = z
+export const claveSchema = z
   .string({ message: "Falta la clave del envío" })
   .regex(/^[\w-]{8,40}$/, { message: "Clave de envío inválida" });
 
@@ -114,6 +115,47 @@ export const pedidoCalleSchema = z
 
 export const agregarAPedidoSchema = z
   .object({ ...envio, accion: z.literal("AGREGAR", { message: "Acción inválida" }) })
+  .strict();
+
+/** "Entregado en el momento" (D9): lo entregado de cada renglón, el cobro y si quiere los papeles. */
+export const entregarPedidoSchema = z
+  .object({
+    accion: z.literal("ENTREGAR", { message: "Acción inválida" }),
+    clave: claveSchema,
+    renglones: z
+      .array(
+        z
+          .object({
+            detalleId: idCalleSchema,
+            cantidad: z
+              .number({ message: "La cantidad tiene que ser un número" })
+              .int({ message: "La cantidad tiene que ser un número entero" })
+              .min(0, { message: "La cantidad no puede ser negativa" })
+              .max(CANTIDAD_MAXIMA, { message: `La cantidad no puede superar ${CANTIDAD_MAXIMA}` }),
+          })
+          .strict(),
+        { message: "Los renglones tienen que ser una lista" },
+      )
+      .min(1, { message: "Indicá qué entregaste" })
+      .refine((lista) => new Set(lista.map((r) => r.detalleId)).size === lista.length, {
+        message: "Hay renglones repetidos",
+      }),
+    cobro: cobroSchema.nullish().transform((v) => v ?? undefined),
+    quierePapeles: z.boolean().default(false),
+  })
+  .strict();
+
+const papelesEntregadosSchema = z.object({ accion: z.literal("PAPELES_ENTREGADOS") }).strict();
+
+/** PATCH de un pedido: agregar (D12), entregar en el momento (D9) o entregar los papeles (D15). */
+export const cambiarPedidoCalleSchema = z.discriminatedUnion(
+  "accion",
+  [agregarAPedidoSchema, entregarPedidoSchema, papelesEntregadosSchema],
+  { message: "Acción inválida" },
+);
+
+export const enlaceEntregaSchema = z
+  .object({ papel: z.enum(["REMITO", "FACTURA"], { message: "Papel inválido" }) })
   .strict();
 
 /** `?validar=true`: devuelve precios, disponible y motivos sin guardar. */
@@ -207,6 +249,7 @@ export type MontoParadaInput = z.output<typeof montoParadaSchema>;
 export type CobroCalleInput = z.output<typeof cobroCalleSchema>;
 export type GastoCalleInput = z.output<typeof gastoCalleSchema>;
 export type PedidoCalleInput = z.output<typeof pedidoCalleSchema>;
+export type EntregarPedidoInput = z.output<typeof entregarPedidoSchema>;
 export type AgregarAPedidoInput = z.output<typeof agregarAPedidoSchema>;
 export type UbicacionTelefono = z.output<typeof ubicacionTelefonoSchema>;
 export type RegistrarVisitaInput = z.output<typeof registrarVisitaSchema>;

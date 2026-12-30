@@ -20,6 +20,8 @@ export interface Validacion {
     subtotal: number;
     disponible: number | null;
     aReponer: number;
+    /** Lo que lleva en su carga; ausente si no lleva (PQ1) */
+    enTuCarga?: number;
     error: string | null;
   }[];
   total: number;

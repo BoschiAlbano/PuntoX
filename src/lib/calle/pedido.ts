@@ -19,9 +19,11 @@ import { formatearNumeroPedido, formatearPesos } from "@/lib/pedidos/numero";
 import { SELECT_NOMBRE_USUARIO, nombreDeUsuario } from "@/lib/preventa/preventistas";
 import { parseFechaDesde, sumarDias } from "@/lib/utils/rangoFechas";
 import { hoyArgentina } from "@/lib/cuentaCorriente";
+import { cobradoDelPedido } from "@/lib/cuentaCorriente/cobrosEnEspera";
 import { nombreCliente } from "@/lib/vinculos/nombreCliente";
 import type { AgregarAPedidoInput, PedidoCalleInput } from "@/lib/validations/calle.schema";
 import { clienteDeMiCartera, type ContextoCalle } from "./contexto";
+import { loQueLleva } from "./loQueLleva";
 import { unaSolaVez } from "./operacion";
 import { marcarVisitaConPedido } from "./visita";
 
@@ -157,6 +159,7 @@ export async function validarAgregadoCalle(
   return validarAgregado(prisma, {
     proveedorTenantId: ctx.tenantId,
     pedidoId,
+    usuarioId: ctx.usuarioId,
     renglones: input.renglones,
   });
 }
@@ -231,6 +234,7 @@ const SELECT_FILA = {
   FechaCreacion: true,
   DetalleRevision: true,
   MotivoRechazo: true,
+  EntregadoEnCalle: true,
   PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
 } satisfies Prisma.PedidoB2BSelect;
 
@@ -239,7 +243,8 @@ const filaDe = (p: Prisma.PedidoB2BGetPayload<{ select: typeof SELECT_FILA }>) =
   numeroTexto: formatearNumeroPedido(p.NumeroPedido),
   cliente: nombreCliente(p.PersonaCliente.Persona),
   estado: p.Estado,
-  estadoTexto: textoEstado(p.Estado),
+  estadoTexto:
+    p.EntregadoEnCalle && p.Estado === "PENDIENTE" ? "Entregado, sin facturar" : textoEstado(p.Estado),
   motivo: motivoDe(p),
   total: Number(p.Total),
   fecha: p.FechaCreacion,
@@ -268,6 +273,70 @@ export async function misPedidos(ctx: ContextoCalle, f: { page: number; limit: n
 
 export type MiPedido = Awaited<ReturnType<typeof misPedidos>>["filas"][number];
 
+/**
+ * Lo que hace falta para entregar un pedido en el momento: lo que lleva de cada artículo, lo ya
+ * cobrado y si puede cobrar. `null` si el comercio no lo permite, no tiene una carga abierta en el
+ * depósito del pedido o el cliente ya no es suyo.
+ */
+async function opcionesDeEntrega(
+  ctx: ContextoCalle,
+  pedido: {
+    Id: bigint;
+    PersonaClienteId: bigint;
+    DepositoId: bigint;
+    CondicionPago: string;
+    Detalles: { ArticuloId: bigint; Articulo: { DescuentaStock: boolean } }[];
+  },
+) {
+  const [perfil, carga, enCartera] = await Promise.all([
+    prisma.perfilProveedor.findUnique({
+      where: { TenantId: ctx.tenantId },
+      select: { EntregaEnCalle: true, PreventistaCobra: true },
+    }),
+    prisma.cargaPreventista.count({
+      where: {
+        TenantId: ctx.tenantId,
+        PreventistaUsuarioId: ctx.usuarioId,
+        Estado: "ABIERTA",
+        SucursalId: pedido.DepositoId,
+      },
+    }),
+    prisma.carteraCliente.count({
+      where: {
+        TenantId: ctx.tenantId,
+        PreventistaUsuarioId: ctx.usuarioId,
+        PersonaClienteId: pedido.PersonaClienteId,
+      },
+    }),
+  ]);
+  if (!perfil?.EntregaEnCalle || carga === 0 || enCartera === 0) return null;
+  const anticipado = pedido.CondicionPago === "ANTICIPADO";
+  // PQ2: un anticipado se entrega cobrándolo; si no se puede cobrar, lo factura la caja
+  if (anticipado && !perfil.PreventistaCobra) return null;
+
+  const [lleva, cobrado] = await Promise.all([
+    loQueLleva(prisma, {
+      tenantId: ctx.tenantId,
+      usuarioId: ctx.usuarioId,
+      articuloIds: pedido.Detalles.map((d) => d.ArticuloId),
+    }),
+    cobradoDelPedido(prisma, { tenantId: ctx.tenantId, pedidoId: pedido.Id }),
+  ]);
+  return {
+    puedeCobrar: perfil.PreventistaCobra,
+    /** Hay que cobrar todo lo que se entrega */
+    cobroObligatorio: anticipado,
+    /** Cobrado en una entrega que se deshizo: se descuenta de lo que hay que cobrar */
+    cobrado,
+    /** Lo que queda en la carga; un artículo que no controla stock no hace falta llevarlo */
+    enTuCarga: [
+      ...new Set(
+        pedido.Detalles.filter((d) => d.Articulo.DescuentaStock).map((d) => Number(d.ArticuloId)),
+      ),
+    ].map((articuloId) => ({ articuloId, queda: lleva.get(articuloId) ?? 0 })),
+  };
+}
+
 /** Un pedido que tomó, o de un cliente de su cartera. */
 export async function leerPedidoCalle(ctx: ContextoCalle, id: number) {
   const pedido = await prisma.pedidoB2B.findFirst({
@@ -282,15 +351,24 @@ export async function leerPedidoCalle(ctx: ContextoCalle, id: number) {
       NotasTienda: true,
       NotasProveedor: true,
       ComprobanteVentaId: true,
+      DepositoId: true,
+      PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true, Telefono: true } } } },
+      FechaEntregaCalle: true,
+      PapelesPendientes: true,
+      AvisoFacturaPendiente: true,
+      RemitoEntrega: { select: { Numero: true, Total: true } },
       Detalles: {
         orderBy: { Id: "asc" },
         select: {
           Id: true,
+          ArticuloId: true,
           DescripcionSnapshot: true,
           NombreUnidadVentaSnapshot: true,
           CantidadPedida: true,
+          CantidadEntregada: true,
           PrecioUnitario: true,
           Subtotal: true,
+          Articulo: { select: { DescuentaStock: true } },
         },
       },
     },
@@ -299,21 +377,39 @@ export async function leerPedidoCalle(ctx: ContextoCalle, id: number) {
   if (pedido.PreventistaUsuarioId !== ctx.usuarioId) {
     await clienteDeMiCartera(prisma, ctx, pedido.PersonaClienteId);
   }
+  const paraEntregar = pedido.Estado === "PENDIENTE" && !pedido.EntregadoEnCalle;
   return {
     ...filaDe(pedido),
+    /** "Entregado en el momento" (D9): `null` si no se puede */
+    entregar: paraEntregar ? await opcionesDeEntrega(ctx, pedido) : null,
+    /** Lo que ya entregó, para compartir el remito y, cuando esté, la factura (D14, D15) */
+    entrega: pedido.EntregadoEnCalle
+      ? {
+          fecha: pedido.FechaEntregaCalle,
+          remitoNumero: pedido.RemitoEntrega?.Numero ?? null,
+          total: Number(pedido.RemitoEntrega?.Total ?? 0),
+          facturaLista: pedido.ComprobanteVentaId !== null && !pedido.AvisoFacturaPendiente,
+          papelesPendientes: pedido.PapelesPendientes,
+        }
+      : null,
     clienteId: Number(pedido.PersonaClienteId),
+    telefono: pedido.PersonaCliente.Persona.Telefono,
     condicionPago: pedido.CondicionPago,
     formaEntrega: pedido.FormaEntrega,
     notas: pedido.NotasTienda ?? pedido.NotasProveedor,
     admiteAgregar:
       (pedido.Estado === "EN_REVISION" || pedido.Estado === "PENDIENTE") &&
       pedido.ComprobanteVentaId === null &&
+      !pedido.EntregadoEnCalle &&
       (pedido.Origen === "MARKETPLACE" || pedido.Origen === "PREVENTISTA"),
     renglones: pedido.Detalles.map((d) => ({
       id: Number(d.Id),
+      articuloId: Number(d.ArticuloId),
       descripcion: d.DescripcionSnapshot,
       unidad: d.NombreUnidadVentaSnapshot,
       cantidad: Number(d.CantidadPedida),
+      /** `null`: todavía no se entregó */
+      entregada: d.CantidadEntregada === null ? null : Number(d.CantidadEntregada),
       precioUnitario: Number(d.PrecioUnitario),
       subtotal: Number(d.Subtotal),
     })),

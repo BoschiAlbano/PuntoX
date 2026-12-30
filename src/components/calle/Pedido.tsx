@@ -27,6 +27,7 @@ const PEDIDO_APARTE = "PEDIDO_APARTE";
 
 function Listo({ enviado, agregado }: { enviado: Enviado; agregado: boolean }) {
   const moneda = useCurrency();
+  const { data: pedido } = usePedidoCalle(enviado.id);
   return (
     <div className={`${TARJETA} my-auto flex flex-col items-center gap-3 text-center`} role="status">
       <CheckCircle2 size={48} className={enviado.enRevision ? "text-amber-600" : "text-emerald-600"} aria-hidden />
@@ -41,6 +42,11 @@ function Listo({ enviado, agregado }: { enviado: Enviado; agregado: boolean }) {
         </p>
       )}
       {enviado.hayAReponer && <p className="text-sm text-slate-700">Algunos artículos quedaron a reponer.</p>}
+      {pedido?.entregar && (
+        <Link href={`/calle/pedidos/${enviado.id}`} className={`${LINK_BOTON} w-full bg-emerald-700 text-white`}>
+          Entregar en el momento
+        </Link>
+      )}
       <Link href="/calle" className={`${LINK_BOTON} w-full bg-[#0066FF] text-white`}>
         Seguir con la ruta
       </Link>
@@ -144,7 +150,8 @@ function Armado({
   const repetir = (articulos: Articulo[]) => {
     // Lo que hoy no se puede vender o no tiene nada de stock se avisa y no frena al resto (PD8)
     const sirve = (a: Articulo) =>
-      a.sePuedeVender && (a.permitePedirSinStock || a.disponible === null || a.disponible > 0);
+      a.sePuedeVender &&
+      (a.permitePedirSinStock || a.disponible === null || a.disponible > 0 || a.enTuCarga > 0);
     borrador.agregar(articulos.filter(sirve).map(aRenglon));
     setParaRevisar(articulos.filter((a) => !sirve(a)));
   };

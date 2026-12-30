@@ -182,7 +182,7 @@ describe("reservar", () => {
     expect(texto).toContain('UPDATE "ArticuloStock"');
     expect(texto).toContain('"CantidadReservada" = "CantidadReservada" + ?::numeric');
     expect(texto).toContain('"TenantId" = ?');
-    expect(texto).toContain('"Stock" - "CantidadReservada" >= ?::numeric');
+    expect(texto).toContain('"Stock" - "CantidadReservada" - "CantidadEnCalle" >= ?::numeric');
     // cantidad, tenant, articulo, sucursal, cantidad
     expect(valores(llamada)).toEqual([4, 7n, 11n, 3n, 4]);
   });
@@ -274,7 +274,7 @@ describe("reservarHasta", () => {
     const llamada = llamadasDeReserva(queryRaw)[0];
     const texto = sql(llamada);
     expect(texto).toContain("LEAST(?::numeric, GREATEST(");
-    expect(texto).toContain('"Stock" - "CantidadReservada"');
+    expect(texto).toContain('"Stock" - "CantidadReservada" - "CantidadEnCalle"');
     expect(texto).toContain("FOR UPDATE");
     expect(texto).toContain("RETURNING");
     expect(texto).toContain('"TenantId" = ?');
@@ -463,7 +463,7 @@ describe("descontarDisponible (SPEC-STOCK-001 R2, R3 y PD3)", () => {
     expect(sql($queryRaw.mock.calls[0])).toMatch(/ORDER BY "ArticuloId" FOR UPDATE$/);
     expect($executeRaw).toHaveBeenCalledTimes(1);
     expect(valores($executeRaw.mock.calls[0])).toEqual([[1n, 2n], ["0.355", "5"], 7n, 3n]);
-    expect(sql($executeRaw.mock.calls[0])).toContain('s."Stock" - s."CantidadReservada" >= r."Cantidad"');
+    expect(sql($executeRaw.mock.calls[0])).toContain('s."Stock" - s."CantidadReservada" - s."CantidadEnCalle" >= r."Cantidad"');
   });
 
   it("lo reservado no se mueve: 40 con 30 reservadas no alcanza para 15 e informa 10", async () => {

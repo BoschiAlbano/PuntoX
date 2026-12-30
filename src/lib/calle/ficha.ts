@@ -13,6 +13,11 @@ import { creditoDisponible, leerSituacionCliente } from "@/lib/pedidos/revision"
 import { listarCartera } from "@/lib/preventa/cartera";
 import { SELECT_NOMBRE_USUARIO, nombreDeUsuario } from "@/lib/preventa/preventistas";
 import { fechaDbAString } from "@/lib/utils/rangoFechas";
+import {
+  numeroDeLaFactura,
+  SELECT_COMPROBANTE_PEDIDO,
+  tipoDeLaFactura,
+} from "@/lib/pedidos/facturaDelPedido";
 import { clienteDeMiCartera, type ContextoCalle } from "./contexto";
 import { pedidosPreviosDe } from "./ruta";
 
@@ -87,7 +92,7 @@ export async function leerFicha(ctx: ContextoCalle, id: number) {
   const hoy = hoyArgentina();
   const delCliente = { ProveedorTenantId: ctx.tenantId, PersonaClienteId: clienteId };
 
-  const [cartera, cliente, situacion, pedido, visitas, previos, contexto, perfil] = await Promise.all([
+  const [cartera, cliente, situacion, pedido, visitas, previos, contexto, perfil, papeles] = await Promise.all([
     listarCartera(ctx.tenantId, { Id: id, page: 1, limit: 1 }),
     prisma.persona_Cliente.findUniqueOrThrow({
       where: { Id: clienteId },
@@ -124,6 +129,17 @@ export async function leerFicha(ctx: ContextoCalle, id: number) {
     prisma.perfilProveedor.findUnique({
       where: { TenantId: ctx.tenantId },
       select: { PreventistaCobra: true },
+    }),
+    prisma.pedidoB2B.findMany({
+      where: { ...delCliente, EntregadoEnCalle: true, PapelesPendientes: true },
+      orderBy: { Id: "asc" },
+      select: {
+        Id: true,
+        NumeroPedido: true,
+        RemitoEntrega: { select: { Numero: true } },
+        AvisoFacturaPendiente: true,
+        ComprobanteVenta: { select: SELECT_COMPROBANTE_PEDIDO },
+      },
     }),
   ]);
   const fila = cartera.filas[0];
@@ -176,6 +192,16 @@ export async function leerFicha(ctx: ContextoCalle, id: number) {
       total: Number(pedido.Total),
       fecha: pedido.FechaCreacion,
     },
+    /** "Llevar en papel" (SPEC-CALLE-002 D15): el remito y, cuando esté lista, la factura */
+    papeles: papeles.map((p) => ({
+      pedidoId: Number(p.Id),
+      numeroTexto: formatearNumeroPedido(p.NumeroPedido),
+      remitoNumero: p.RemitoEntrega?.Numero ?? null,
+      factura:
+        p.ComprobanteVenta && !p.AvisoFacturaPendiente
+          ? `${tipoDeLaFactura(p.ComprobanteVenta)} ${numeroDeLaFactura(p.ComprobanteVenta)}`
+          : null,
+    })),
     pedidosPrevios: previos.get(id) ?? [],
     visitas: visitas.map((v) => ({
       id: Number(v.Id),

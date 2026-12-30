@@ -273,6 +273,7 @@ describe("PanelPreventa", () => {
   const juan = { id: 2, nombre: "Juan", clientes: 41, visitasHoy: 12, pedidos: 9, vendido: 1240000, conDeudaVencida: 3, deudaVencida: 5000, sinCompras: 4 };
   const panel = {
     periodo: "semana", fecha: "2026-12-28", preventistas: [juan], calle: [] as unknown[],
+    cargas: { abiertas: [], faltantes: { total: 0, costo: 0, data: [] }, sinFacturar: { total: 0, data: [] }, papeles: { total: 0, data: [] } },
     avisos: { sinCartera: 6, sinPreventista: 0, yaNoSonPreventistas: [{ id: 9, nombre: "Beto", clientes: 1 }] },
     deudaVencida: { total: 1, data: [{ id: 10, nombre: "Don Pepe", preventista: "Juan", vencido: 5000, diasAtraso: 1 }] },
     sinCompras: { total: 150, data: [{ id: 11, nombre: "Kiosco", preventista: null, ultimaCompra: null }] },
