@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CargasPreventistas } from "./CargasPreventistas";
+import { ClientesNuevos } from "./ClientesNuevos";
 import { EntregasDelPanel } from "./EntregasDelPanel";
+import { PreventistasLista } from "./PreventistasLista";
 import { dibujar, simularApi } from "./pruebas";
 
 const usuario = vi.hoisted(() => ({ permisos: ["preventa:set"] as string[] }));
@@ -35,7 +37,10 @@ const abierta = {
 };
 const lista = (data: unknown[]) => ({ data, pagination: { total: data.length, page: 1, limit: 20, totalPages: 1 } });
 const base = {
-  "/preventistas": { data: [{ id: 2, nombre: "Juan" }] },
+  "/preventistas": {
+    deposito: { id: 1, nombre: "Central" }, data: [{ id: 2, nombre: "Juan", clientes: 4, tieneAccesoDeposito: true }],
+    vendedores: [{ id: 5, nombre: "Pedro", tieneAccesoDeposito: false }], llevanCarga: [{ id: 5, nombre: "Pedro" }],
+  },
   "/cargas?page": lista([abierta]),
 };
 
@@ -172,6 +177,77 @@ describe("CargasPreventistas", () => {
   });
 });
 
+describe("autoventa (SPEC-CALLE-004)", () => {
+  it("la salida se registra solo a quien puede llevar mercadería", async () => {
+    const user = userEvent.setup();
+    simularApi(base);
+    dibujar(<CargasPreventistas />);
+    await user.click(await screen.findByRole("button", { name: "Registrar una salida" }));
+    const modal = within(await screen.findByRole("dialog"));
+    await user.click(modal.getByRole("button", { name: /Preventista o vendedor/ }));
+    const opciones = within(await screen.findByRole("listbox", { hidden: true })).getAllByRole("option", { hidden: true }).map((o) => o.textContent);
+    expect(opciones).toEqual(["Elegí quién sale", "Pedro"]);
+  });
+
+  it("deshacer una venta avisa que el pedido se cancela", async () => {
+    const user = userEvent.setup();
+    const venta = {
+      id: 9, numeroTexto: "PED-000009", cliente: "Kiosco Sur", fecha: "2026-12-29T13:00:00.000Z",
+      remito: { id: 91, numero: 4 }, total: 36000, sePuedeDeshacer: true, esAutoventa: true,
+    };
+    simularApi({ ...base, "/cargas?Id=4": { ...abierta, pedidos: [venta] } });
+    dibujar(<CargasPreventistas />);
+    await user.click(await screen.findByRole("button", { name: "Ver la entrega" }));
+    expect(await screen.findByText("Autoventa")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Deshacer venta" }));
+    const modal = within(await screen.findByRole("dialog"));
+    expect(modal.getByText(/el pedido se cancela/)).toHaveTextContent("PED-000009");
+  });
+
+  it("los vendedores van aparte y se les da acceso al depósito", async () => {
+    const user = userEvent.setup();
+    const { enviados } = simularApi({ ...base, "PATCH /preventistas": { agregado: true } });
+    dibujar(<PreventistasLista />);
+    const vendedores = within(await screen.findByRole("region", { name: "Vendedores" }));
+    expect(vendedores.getByText("Pedro")).toBeInTheDocument();
+    expect(vendedores.queryByText(/clientes?$/)).toBeNull();
+    await user.click(vendedores.getByRole("button", { name: "Dar acceso al depósito a Pedro" }));
+    await waitFor(() => expect(enviados[0]?.cuerpo).toEqual({ usuarioId: 5, accion: "DAR_ACCESO_DEPOSITO" }));
+  });
+
+  const nuevo = {
+    id: 11, nombre: "Kiosco Sur", documento: null, direccion: "Alsina 150", localidad: "Bahía Blanca", telefono: null,
+    condicionIva: "Consumidor Final", fecha: "2026-12-30T13:00:00.000Z", cargadoPor: "Pedro", preventista: null,
+  };
+
+  it("clientes nuevos: muestra los datos, lleva a completarlos y los marca revisados", async () => {
+    const user = userEvent.setup();
+    const { enviados } = simularApi({ "/altas": lista([nuevo]), "PATCH /altas": { clienteId: 11, revisada: true } });
+    dibujar(<ClientesNuevos />);
+    expect(await screen.findByText(/Lo cargó Pedro/)).toBeInTheDocument();
+    expect(screen.getByText("Alsina 150, Bahía Blanca")).toBeInTheDocument();
+    expect(screen.getByText("Completar datos").closest("a")).toHaveAttribute("href", "/clientes/11");
+    await user.click(screen.getByRole("button", { name: "Asignar cartera" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Marcar revisado a Kiosco Sur" }));
+    await waitFor(() => expect(enviados[0]?.cuerpo).toEqual({ clienteId: 11, accion: "REVISADA" }));
+  });
+
+  it("clientes nuevos: sin preventa:set es solo lectura, y sin nada para revisar lo dice", async () => {
+    usuario.permisos = ["preventa:get"];
+    simularApi({ "/altas": lista([nuevo]) });
+    const { unmount } = dibujar(<ClientesNuevos />);
+    await screen.findByText(/Lo cargó Pedro/);
+    expect(screen.queryByRole("button", { name: /revisado/ })).toBeNull();
+    unmount();
+    simularApi({ "/altas": lista([]) });
+    dibujar(<ClientesNuevos />);
+    expect(await screen.findByText("No hay clientes nuevos para revisar.")).toBeInTheDocument();
+  });
+});
+
 describe("EntregasDelPanel", () => {
   const vacio = {
     abiertas: [], faltantes: { total: 0, costo: 0, data: [] },
@@ -191,7 +267,7 @@ describe("EntregasDelPanel", () => {
     dibujar(
       <EntregasDelPanel
         cargas={{
-          abiertas: [{ id: 4, numero: 12, preventista: "Juan", fechaSalida: "2026-12-29T11:00:00.000Z" as unknown as Date, salio: 25, entregado: 13, queda: 12 }],
+          abiertas: [{ id: 4, numero: 12, preventista: "Juan", fechaSalida: "2026-12-29T11:00:00.000Z" as unknown as Date, salio: 25, entregado: 13, queda: 12, vendido: 36000 }],
           faltantes: { total: 1, costo: 3000, data: [{ cargaId: 3, cargaNumero: 11, preventista: "Ana", descripcion: "Azúcar", cantidad: 2, costo: 3000 }] },
           sinFacturar: { total: 1, data: [pedido(7)] },
           papeles: { total: 1, data: [pedido(8)] },
@@ -201,6 +277,7 @@ describe("EntregasDelPanel", () => {
     const seccion = screen.getByRole("region", { name: "Entregas en el momento" });
     expect(seccion).toHaveTextContent("Le quedan 12");
     expect(seccion).toHaveTextContent("Entregó 13 de 25");
+    expect(seccion).toHaveTextContent(/Vendió \$\s?36\.000/);
     expect(seccion).toHaveTextContent("2 de Azúcar");
     // En hora argentina todavía es el 28
     expect(seccion).toHaveTextContent("Juan · 28/12/2026");

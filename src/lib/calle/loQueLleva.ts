@@ -1,12 +1,15 @@
 /** Lo que un preventista tiene encima (SPEC-CALLE-002 PQ1). Aparte para que el núcleo de pedidos lo pueda leer. */
 import type { Prisma } from "../../../prisma/generated/prisma";
-import { redondearCantidad } from "@/lib/stock/cantidad";
+import { redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
 
 export type DbLoQueLleva = Pick<Prisma.TransactionClient, "cargaPreventistaRenglon">;
 
 /** Lo que queda en la carga de un artículo. */
 export const quedaEnCarga = (r: { CantidadSalida: unknown; CantidadEntregada: unknown }) =>
   redondearCantidad(Number(r.CantidadSalida) - Number(r.CantidadEntregada));
+
+export const textoNoAlcanzaLaCarga = (queda: number, descripcion: string) =>
+  `Te ${queda === 1 ? "queda" : "quedan"} ${textoCantidad(queda)} en la carga de ${descripcion}`;
 
 /** Lo que le queda a la persona de cada artículo en su carga abierta. Sin carga, vacío. */
 export async function loQueLleva(

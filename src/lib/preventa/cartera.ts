@@ -101,7 +101,7 @@ function datosDeCartera(p: PersonaLeida, c: CarteraLeida | null) {
 
 /* ------------------------------ Listado ------------------------------ */
 
-function filtrosDePersona(tenantId: bigint, f: Partial<FiltrosCartera>): Prisma.PersonaWhereInput {
+export function filtrosDePersona(tenantId: bigint, f: Partial<FiltrosCartera>): Prisma.PersonaWhereInput {
   const cartera: Prisma.CarteraClienteWhereInput = {
     ...(f.zonaId !== undefined && { ZonaVentaId: BigInt(f.zonaId) }),
     ...(f.preventistaId !== undefined && { PreventistaUsuarioId: BigInt(f.preventistaId) }),
@@ -342,15 +342,21 @@ export async function asignarCartera(tenantId: bigint, input: AsignarCarteraInpu
   );
 }
 
-/** Saca de la cartera: borra su preventista, días, ubicación y notas; el cliente no se toca. */
+/**
+ * Saca de la cartera: borra su preventista, días, ubicación y notas; el cliente no se toca. Un alta
+ * de la calle sin revisar solo queda sin preventista: borrarla la daría por revisada (SPEC-CALLE-004).
+ */
 export async function quitarDeCartera(tenantId: bigint, idsClientes: number[]) {
   const ids = idsClientes.map(BigInt);
   return prisma.$transaction(async (tx) => {
     await assertClientes(tx, tenantId, ids);
-    const { count } = await tx.carteraCliente.deleteMany({
-      where: { TenantId: tenantId, PersonaClienteId: { in: ids } },
+    const deEstos = { TenantId: tenantId, PersonaClienteId: { in: ids } };
+    const sinRevisar = await tx.carteraCliente.updateMany({
+      where: { ...deEstos, AltaRevisada: false },
+      data: { PreventistaUsuarioId: null, ZonaVentaId: null, DiasVisita: [], OrdenRuta: null },
     });
-    return { clientes: count };
+    const borradas = await tx.carteraCliente.deleteMany({ where: { ...deEstos, AltaRevisada: true } });
+    return { clientes: sinRevisar.count + borradas.count };
   });
 }
 

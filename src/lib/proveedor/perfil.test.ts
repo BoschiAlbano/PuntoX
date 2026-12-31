@@ -86,6 +86,7 @@ describe("leerPerfilProveedor", () => {
         pedirComprobanteEntrega: false,
         preventistaCobra: true,
         entregaEnCalle: false,
+        autoventa: false,
       },
       comercio: {
         razonSocial: "Distribuidora SA",
@@ -147,6 +148,7 @@ describe("leerPerfilProveedor", () => {
         pedirComprobanteEntrega: false,
         preventistaCobra: true,
         entregaEnCalle: false,
+        autoventa: false,
       },
       comercio: null,
       sucursales: [],
@@ -281,11 +283,12 @@ describe("guardarPerfilProveedor: depósito en uso (D16) y campos de pedidos (PR
 
   it.each([
     ["apagar la entrega en el momento", { entregaEnCalle: false }],
+    ["apagar la autoventa", { autoventa: false }],
     ["apagar la preventa", { moduloPreventaActivo: false }],
     ["cambiar el depósito", { depositoPedidosId: 7 }],
   ])("con una carga abierta no deja %s (SPEC-CALLE-002)", async (_n, datos) => {
     vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
-      TenantId: 3n, DepositoPedidosId: 5n, EntregaEnCalle: true,
+      TenantId: 3n, DepositoPedidosId: 5n, EntregaEnCalle: true, Autoventa: true,
     } as never);
     vi.mocked(prisma.cargaPreventista.findMany).mockResolvedValue([
       { Preventista: { Id: 1n, Nombre: "juan", Persona_Empleado: { Persona: { Nombre: "Juan", Apellido: "" } } } },

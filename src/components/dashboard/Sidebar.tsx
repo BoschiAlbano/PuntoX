@@ -14,6 +14,7 @@ import {
   Smartphone,
   Tags,
   Truck,
+  UserPlus,
   UserRoundCheck,
   Users,
 } from "lucide-react";
@@ -238,6 +239,12 @@ const menuSections: MenuSection[] = [
         icon: <Users className="w-5 h-5" strokeWidth={2} />,
         label: "Cartera",
         href: "/portal-proveedor/preventa/cartera",
+      },
+      {
+        // Los que cargó un vendedor en la calle y falta revisar (SPEC-CALLE-004 D5)
+        icon: <UserPlus className="w-5 h-5" strokeWidth={2} />,
+        label: "Clientes nuevos",
+        href: "/portal-proveedor/preventa/clientes-nuevos",
       },
       {
         icon: <Route className="w-5 h-5" strokeWidth={2} />,

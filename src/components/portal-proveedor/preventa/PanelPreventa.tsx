@@ -41,7 +41,17 @@ function Dato({ etiqueta, children, alerta }: { etiqueta: string; children: Reac
 }
 
 function Avisos({ avisos }: { avisos: DatosPanel["avisos"] }) {
-  const items: { clave: string; texto: string; href: string }[] = [
+  const items: { clave: string; texto: string; href: string; link?: string }[] = [
+    ...(avisos.altasNuevas > 0
+      ? [
+          {
+            clave: "altas",
+            texto: `${cantidadDeClientes(avisos.altasNuevas)} de la calle sin revisar`,
+            href: "/portal-proveedor/preventa/clientes-nuevos",
+            link: "Revisar",
+          },
+        ]
+      : []),
     ...(avisos.sinPreventista > 0
       ? [
           {
@@ -73,7 +83,7 @@ function Avisos({ avisos }: { avisos: DatosPanel["avisos"] }) {
         <li key={i.clave}>
           {i.texto}.{" "}
           <Link href={i.href} className={linkCls}>
-            Ver en Cartera
+            {i.link ?? "Ver en Cartera"}
           </Link>
         </li>
       ))}
@@ -171,6 +181,13 @@ export function PanelPreventa() {
   );
   const panel = consulta.data;
   const plata = (n: number) => formatCurrency(n, moneda);
+  const actividad = panel && panel.actividad.preventistas.length > 0 && (
+    <ActividadPreventistas
+      actividad={panel.actividad}
+      periodo={PERIODOS.find((p) => p.clave === panel.periodo)?.texto ?? ""}
+      hoy={panel.fecha}
+    />
+  );
 
   return (
     <EstadoConsulta consulta={consulta}>
@@ -178,7 +195,7 @@ export function PanelPreventa() {
         <div className="flex flex-col gap-4">
           {panel.preventistas.length === 0 && <PrimerosPasos />}
           <Avisos avisos={panel.avisos} />
-          {(panel.preventistas.length > 0 || panel.calle.length > 0) && (
+          {(panel.preventistas.length > 0 || panel.calle.length > 0 || actividad) && (
               <div role="group" aria-label="Período" className="flex flex-wrap items-center gap-2">
                 {PERIODOS.map((p) => (
                   <Button
@@ -213,6 +230,8 @@ export function PanelPreventa() {
           )}
           <PlataEnLaCalle personas={panel.calle} />
           <EntregasDelPanel cargas={panel.cargas} />
+          {/* Un comercio puede tener solo vendedores, sin preventistas (SPEC-CALLE-004) */}
+          {panel.preventistas.length === 0 && actividad}
           {panel.preventistas.length > 0 && (
             <>
               <ul className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
@@ -243,11 +262,7 @@ export function PanelPreventa() {
                 &quot;Vendido a su cartera&quot; es todo lo que compraron sus clientes, también en el local,
                 menos las devoluciones.
               </p>
-              <ActividadPreventistas
-                actividad={panel.actividad}
-                periodo={PERIODOS.find((p) => p.clave === panel.periodo)?.texto ?? ""}
-                hoy={panel.fecha}
-              />
+              {actividad}
               {unDia ? (
                 <VisitasDelDia
                   key={diaElegido}

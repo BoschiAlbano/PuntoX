@@ -96,6 +96,8 @@ export const perfilProveedorSchema = z
     entregaEnCalle: z
       .boolean({ message: "Indicá si los preventistas pueden entregar en el momento" })
       .optional(),
+    /** Se puede vender desde el vehículo (SPEC-CALLE-004 D1). */
+    autoventa: z.boolean({ message: "Indicá si se puede vender desde el vehículo" }).optional(),
   })
   .strict()
   .refine((datos) => Object.values(datos).some((valor) => valor !== undefined), {

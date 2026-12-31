@@ -15,6 +15,8 @@ export interface OpcionesPreventa {
   preventistaCobra: boolean;
   /** Llevan mercadería y la entregan en la visita (SPEC-CALLE-002 D9). */
   entregaEnCalle: boolean;
+  /** Venden lo que llevan en el vehículo (SPEC-CALLE-004 D1). */
+  autoventa: boolean;
 }
 
 const OPCIONES: { clave: keyof OpcionesPreventa; titulo: string; detalle: string }[] = [
@@ -35,6 +37,12 @@ const OPCIONES: { clave: keyof OpcionesPreventa; titulo: string; detalle: string
     titulo: "Los preventistas pueden entregar en el momento",
     detalle:
       "Salen con mercadería, que se registra en Preventa › Cargas, y la entregan en la visita con un remito. La factura la hace después la caja. No se puede apagar con cargas en la calle.",
+  },
+  {
+    clave: "autoventa",
+    titulo: "Se puede vender desde el vehículo (autoventa)",
+    detalle:
+      "Quien tenga el permiso Calle: autoventa vende lo que lleva en su carga a cualquier cliente, o a uno nuevo. La factura la hace después la caja. No se puede apagar con cargas en la calle.",
   },
   {
     clave: "pedirComprobanteEntrega",

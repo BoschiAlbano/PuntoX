@@ -274,14 +274,15 @@ describe("PanelPreventa", () => {
   const panel = {
     periodo: "semana", fecha: "2026-12-28", preventistas: [juan], calle: [] as unknown[],
     cargas: { abiertas: [], faltantes: { total: 0, costo: 0, data: [] }, sinFacturar: { total: 0, data: [] }, papeles: { total: 0, data: [] } },
-    avisos: { sinCartera: 6, sinPreventista: 0, yaNoSonPreventistas: [{ id: 9, nombre: "Beto", clientes: 1 }] },
+    avisos: { altasNuevas: 0, sinCartera: 6, sinPreventista: 0, yaNoSonPreventistas: [{ id: 9, nombre: "Beto", clientes: 1 }] },
     deudaVencida: { total: 1, data: [{ id: 10, nombre: "Don Pepe", preventista: "Juan", vencido: 5000, diasAtraso: 1 }] },
     sinCompras: { total: 150, data: [{ id: 11, nombre: "Kiosco", preventista: null, ultimaCompra: null }] },
     actividad: {
       dia: null,
       preventistas: [{
         id: 2, nombre: "Juan", visitas: 7, resultados: { CON_PEDIDO: 3, SIN_PEDIDO: 3, CERRADO: 1, NO_ATENDIO: 0 },
-        motivos: { PRECIO: 1, TIENE_STOCK: 2 }, lejos: 1, pedidosTomados: 3, montoTomado: 87000, previstos: null, visitados: null,
+        motivos: { PRECIO: 1, TIENE_STOCK: 2 }, lejos: 1, pedidosTomados: 3, montoTomado: 87000,
+        autoventas: { contado: { cantidad: 0, monto: 0 }, ctaCte: { cantidad: 0, monto: 0 } }, previstos: null, visitados: null,
       }],
       noVisitados: null,
       sinPedido: { total: 1, data: [{ id: 12, nombre: "Despensa Norte", preventista: "Juan", ultimaVisita: "2026-12-22" }] },
@@ -325,6 +326,31 @@ describe("PanelPreventa", () => {
     expect(screen.getByText("Hace 1 día")).toBeInTheDocument();
     expect(screen.getByText("Nunca compró")).toBeInTheDocument();
     expect(screen.getByText("Se muestran los primeros 1.")).toBeInTheDocument();
+  });
+
+  it("con vendedores y sin preventistas muestra sus autoventas y los clientes nuevos (SPEC-CALLE-004 D11)", async () => {
+    const vendedor = {
+      ...panel.actividad.preventistas[0], id: 5, nombre: "Pedro", pedidosTomados: 0, montoTomado: 0,
+      autoventas: { contado: { cantidad: 3, monto: 36000 }, ctaCte: { cantidad: 1, monto: 60000 } },
+    };
+    simularApi({
+      "/preventa/panel": {
+        ...panel, preventistas: [], avisos: { ...panel.avisos, altasNuevas: 2 },
+        actividad: { ...panel.actividad, preventistas: [vendedor] },
+      },
+    });
+    dibujar(<PanelPreventa />);
+    const fila = await screen.findByRole("row", { name: /Pedro/ });
+    expect(fila).toHaveTextContent(/4Contado \$\s?36\.000.*Cuenta corriente \$\s?60\.000/);
+    expect(screen.getByText(/2 clientes de la calle sin revisar/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Revisar" })).toHaveAttribute("href", "/portal-proveedor/preventa/clientes-nuevos");
+  });
+
+  it("sin autoventas no agrega la columna", async () => {
+    simularApi({ "/panel": panel });
+    dibujar(<PanelPreventa />);
+    await screen.findByRole("columnheader", { name: "Pedidos tomados" });
+    expect(screen.queryByRole("columnheader", { name: "Autoventas" })).toBeNull();
   });
 
   it("cambia de período", async () => {

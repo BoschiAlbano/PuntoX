@@ -33,7 +33,12 @@ export async function cargasDelPanel(p: { tenantId: bigint; rango: { desde: Date
     select: SELECT_ENTREGADO,
   };
 
-  const [abiertas, faltantes, sinFactura, totalSinFactura, papeles, totalPapeles] = await Promise.all([
+  const [vendido, abiertas, faltantes, sinFactura, totalSinFactura, papeles, totalPapeles] = await Promise.all([
+    prisma.pedidoB2B.groupBy({
+      by: ["CargaPreventistaId"],
+      where: { ...entregados, Origen: "AUTOVENTA", CargaPreventista: { Estado: "ABIERTA" } },
+      _sum: { Total: true },
+    }),
     prisma.cargaPreventista.findMany({
       where: { TenantId: p.tenantId, Estado: "ABIERTA" },
       orderBy: { FechaSalida: "asc" },
@@ -101,6 +106,8 @@ export async function cargasDelPanel(p: { tenantId: bigint; rango: { desde: Date
       salio: sumar(c.Renglones.map((r) => Number(r.CantidadSalida))),
       entregado: sumar(c.Renglones.map((r) => Number(r.CantidadEntregada))),
       queda: sumar(c.Renglones.map(quedaEnCarga)),
+      /** Lo vendido por autoventa, en pesos (SPEC-CALLE-004 D11) */
+      vendido: Number(vendido.find((v) => v.CargaPreventistaId === c.Id)?._sum.Total ?? 0),
     })),
     faltantes: {
       total: detalleFaltantes.length,

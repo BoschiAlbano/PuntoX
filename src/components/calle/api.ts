@@ -41,6 +41,7 @@ export class ErrorCalle extends Error {
     readonly status: number,
     readonly code?: string,
     readonly motivo?: string,
+    readonly detalles?: Record<string, unknown>,
   ) {
     super(mensaje);
   }
@@ -75,6 +76,7 @@ export async function pedirCalle<T>(
       res.status,
       error?.code,
       error?.details?.motivo,
+      error?.details,
     );
   }
   return res.json();
@@ -144,8 +146,9 @@ const useLectura = <T>(ruta: string, enabled = true) =>
 export const useMisCargas = () => useLectura<{ data: FilaCarga[] }>("cargas");
 export const useMiCarga = (id: number | null) => useLectura<Carga>(`cargas/${id}`, id !== null);
 export const useMiParada = (id: number) => useLectura<Parada>(`paradas/${id}`);
-/** La mercadería que lleva el preventista para entregar en el momento (SPEC-CALLE-002 D16). */
-export const useCargaPropia = () => useLectura<EnJson<CargaDelPreventista>>("carga");
+/** La mercadería que lleva para entregar en el momento o vender (SPEC-CALLE-002 D16, SPEC-CALLE-004). */
+export const useCargaPropia = (habilitada = true) =>
+  useLectura<EnJson<CargaDelPreventista>>("carga", habilitada);
 export const useMiRendicion = () => useLectura<Rendicion>("rendicion");
 export const useCuenta = (clienteId: number) => useLectura<Cuenta>(`cobros?clienteId=${clienteId}`);
 export const useConceptosGasto = () => useLectura<{ data: { id: number; nombre: string }[] }>("gastos");
@@ -156,7 +159,7 @@ interface Pagina<T> {
 }
 
 /** Lista con "Ver más". */
-function useLista<T>(clave: unknown[], url: string, habilitada = true) {
+export function useLista<T>(clave: unknown[], url: string, habilitada = true) {
   const consulta = useInfiniteQuery({
     ...OPCIONES,
     retry,
@@ -193,8 +196,11 @@ export function usePermisoCalle() {
   return {
     esPreventista: tiene("calle_preventa:get"),
     esRepartidor: tiene("calle_reparto:get"),
+    /** Vende lo que lleva en el vehículo (SPEC-CALLE-004) */
+    esVendedor: tiene("calle_autoventa:get"),
     puedeEscribir: tiene("calle_preventa:set"),
     puedeRepartir: tiene("calle_reparto:set"),
+    puedeVender: tiene("calle_autoventa:set"),
     puedeInvitar: tiene("vinculos:set"),
   };
 }

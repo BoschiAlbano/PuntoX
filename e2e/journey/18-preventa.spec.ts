@@ -64,6 +64,13 @@ const API_CARGAS = `${BASE}/cargas`;
 /** Unidades que se lleva el preventista, y las que no aparecen al volver. */
 const SALEN = 30;
 const NO_VUELVEN = 2;
+/** Autoventa: lo que lleva el vendedor y las unidades de cada venta. La segunda se deshace. */
+const LLEVA_VENDEDOR = 10;
+const VENTAS = [2, 1];
+/** Permanente: solo tiene el permiso de vender desde el vehículo. */
+const ROL_VENDEDOR = "Vendedor E2E";
+/** Se borra al terminar: por eso se carga y se revisa, pero no se le vende. */
+const CLIENTE_NUEVO = `${PREFIJO} Cliente nuevo`;
 const CARPETA_CAPTURAS = "test-results/fase-18";
 
 const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
@@ -96,7 +103,9 @@ let cajaAbiertaPorLaFase = false;
 let stockOriginal: { id: number; stock: number } | null = null;
 /** Lo que se cobró en la entrega. */
 let cobrado = 0;
-let permisosOriginales: { entregaEnCalle: boolean; preventistaCobra: boolean } | null = null;
+let permisosOriginales: { entregaEnCalle: boolean; preventistaCobra: boolean; autoventa: boolean } | null = null;
+type Autoventa = { pedidoId: number; numeroTexto: string; total: number; remitoNumero: number };
+const autoventas: Autoventa[] = [];
 /** El pedido entregado en el momento, y sus unidades. */
 let entregado = { id: 0, numeroTexto: "", unidades: 0 };
 /** El teléfono del preventista. */
@@ -238,6 +247,20 @@ async function prepararPreventista(rolId: number, localidadId: number) {
   }
   usuarioId = empleado.usuarioId;
   personaId = empleado.personaId;
+}
+
+/** El rol que solo vende desde el vehículo; lo crea la primera corrida. */
+async function rolVendedor(): Promise<number> {
+  const buscarlo = async () =>
+    (await leer<{ data: { Id: number; nombre: string }[] }>("/api/roles?limit=100")).data.find((r) => r.nombre === ROL_VENDEDOR);
+  if (!(await buscarlo())) {
+    await json(
+      await page.request.post("/api/roles", {
+        data: { nombre: ROL_VENDEDOR, permisos: ["page", "get", "set"].map((n) => `calle_autoventa:${n}`) },
+      }),
+    );
+  }
+  return (await buscarlo())!.Id;
 }
 
 /* ------------------------------ Reparto y caja ------------------------------ */
@@ -617,9 +640,38 @@ async function alResponderElTelefono<T>(ruta: string, accion: () => Promise<unkn
   return (await respuesta.json()) as T;
 }
 
+/** Rinde en el teléfono lo que cobró, la cajera lo recibe y la caja cuadra. */
+async function rendirYRecibir(total: number) {
+  await telefono.goto("/calle/rendicion");
+  await expect(telefono.getByRole("region", { name: "Tenés que entregar" })).toContainText(pesos(total), {
+    timeout: 60000,
+  });
+  await telefono.getByRole("button", { name: "Rendir", exact: true }).click();
+  const rendir = telefono.getByRole("dialog");
+  await rendir.getByRole("textbox", { name: /Efectivo que contaste/ }).fill(total.toFixed(2).replace(".", ","));
+  await alResponderElTelefono(
+    "/api/calle/rendicion",
+    () => rendir.getByRole("button", { name: /^Rendir/ }).click(),
+    "PATCH",
+  );
+  const recibir = page.getByRole("dialog");
+  const caja = efectivoDe((await leerCaja())!);
+  await page.goto("/caja/rendiciones");
+  await page
+    .getByRole("button", { name: `Recibir la rendición de ${NOMBRE_EMPLEADO}` })
+    .click({ timeout: 60000 });
+  await recibir.getByRole("textbox", { name: /Efectivo que contaste/ }).fill(total.toFixed(2).replace(".", ","));
+  await alResponder("PATCH", API_RENDICIONES, () => recibir.getByRole("button", { name: "Recibir en mi caja" }).click());
+  await expect(recibir).toBeHidden({ timeout: 30000 });
+  const final = (await leerCaja())!;
+  expect(efectivoDe(final)).toBeCloseTo(caja + total, 2);
+  expect(final.desfases).toEqual([]);
+  await cerrarCaja();
+}
+
 /* ------------------------------ La fase ------------------------------ */
 
-test.describe.serial("Fase 18 — SPEC-CALLE-001 a 003: módulo de preventa, calle, rendición y entrega en el momento", () => {
+test.describe.serial("Fase 18 — SPEC-CALLE-001 a 004: módulo de preventa, calle, rendición, entrega en el momento y autoventa", () => {
   test.beforeAll(async ({ browser }, testInfo) => {
     test.setTimeout(120_000);
     contexto = await browser.newContext({
@@ -1145,8 +1197,10 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001 a 003: módulo de preventa, cal
 
   test("18.16 la oficina registra lo que se lleva el preventista: deja de estar disponible", async () => {
     test.setTimeout(240_000);
-    const { perfil } = await leer<{ perfil: { entregaEnCalle: boolean; preventistaCobra: boolean } }>(API_PERFIL);
-    permisosOriginales = { entregaEnCalle: perfil.entregaEnCalle, preventistaCobra: perfil.preventistaCobra };
+    const { perfil } = await leer<{ perfil: { entregaEnCalle: boolean; preventistaCobra: boolean; autoventa: boolean } }>(API_PERFIL);
+    permisosOriginales = {
+      entregaEnCalle: perfil.entregaEnCalle, preventistaCobra: perfil.preventistaCobra, autoventa: perfil.autoventa,
+    };
     await json(await page.request.patch(API_PERFIL, { data: { entregaEnCalle: true, preventistaCobra: true } }));
     const rol = (await rolesDelModulo()).find((r) => r.nombre.startsWith("Preventista"))!;
     await json(
@@ -1347,29 +1401,124 @@ test.describe.serial("Fase 18 — SPEC-CALLE-001 a 003: módulo de preventa, cal
     await capturar("34-panel-entregas", entregas, verPanel);
     await expect(entregas).toContainText(`${NO_VUELVEN} de ${ARTICULO}`);
 
-    await telefono.goto("/calle/rendicion");
-    await expect(telefono.getByRole("region", { name: "Tenés que entregar" })).toContainText(pesos(cobrado), {
-      timeout: 60000,
-    });
-    await telefono.getByRole("button", { name: "Rendir", exact: true }).click();
-    const rendir = telefono.getByRole("dialog");
-    await rendir.getByRole("textbox", { name: /Efectivo que contaste/ }).fill(cobrado.toFixed(2).replace(".", ","));
-    await alResponderElTelefono(
-      "/api/calle/rendicion",
-      () => rendir.getByRole("button", { name: /^Rendir/ }).click(),
-      "PATCH",
-    );
-    const caja = efectivoDe((await leerCaja())!);
-    await page.goto("/caja/rendiciones");
+    await rendirYRecibir(cobrado);
+  });
+
+  test("18.20 la oficina prende la venta desde el vehículo y le da una carga a un vendedor", async () => {
+    test.setTimeout(240_000);
+    await json(await page.request.patch(API_PERFIL, { data: { autoventa: true } }));
+    const { Id: localidadId } = (await leer<{ Id: number }[]>("/api/localidades?q=San"))[0];
+    await prepararPreventista(await rolVendedor(), localidadId);
+    await page.goto(`${PANTALLA}/preventistas`);
     await page
-      .getByRole("button", { name: `Recibir la rendición de ${NOMBRE_EMPLEADO}` })
+      .getByRole("region", { name: "Vendedores" })
+      .getByRole("button", { name: `Dar acceso al depósito a ${NOMBRE_EMPLEADO}` })
       .click({ timeout: 60000 });
-    await modal.getByRole("textbox", { name: /Efectivo que contaste/ }).fill(cobrado.toFixed(2).replace(".", ","));
-    await alResponder("PATCH", API_RENDICIONES, () => modal.getByRole("button", { name: "Recibir en mi caja" }).click());
+    await expect(page.getByRole("region", { name: "Vendedores" })).toContainText("Con acceso al depósito", { timeout: 30000 });
+    const { Id, Stock } = await leerArticulo();
+    await fijarStock(Id, Number(Stock) + LLEVA_VENDEDOR);
+
+    await page.goto(`${PANTALLA}/cargas`);
+    await page.getByRole("button", { name: "Registrar una salida" }).click({ timeout: 60000 });
+    const modal = page.getByRole("dialog");
+    await elegirOpcion(page, modal.getByRole("button", { name: /Preventista o vendedor/ }), NOMBRE_EMPLEADO);
+    await modal.getByLabel("Buscar artículo").first().fill(ARTICULO);
+    await modal.getByRole("option").filter({ hasText: ARTICULO }).first().click({ timeout: 30000 });
+    await modal.getByRole("textbox", { name: `Unidades de ${ARTICULO}` }).fill(String(LLEVA_VENDEDOR));
+    await alResponder("POST", API_CARGAS, () => modal.getByRole("button", { name: "Registrar la salida" }).click());
     await expect(modal).toBeHidden({ timeout: 30000 });
-    const final = (await leerCaja())!;
-    expect(efectivoDe(final)).toBeCloseTo(caja + cobrado, 2);
-    expect(final.desfases).toEqual([]);
-    await cerrarCaja();
+  });
+
+  test("18.21 el vendedor carga un cliente nuevo, solo al contado, y vende dos veces de su carga", async () => {
+    test.setTimeout(300_000);
+    await asegurarCaja();
+    await telefono.goto("/calle/mas");
+    await telefono.getByRole("button", { name: "Cerrar sesión" }).click({ timeout: 60000 });
+    await telefono.waitForURL((url) => url.pathname.startsWith("/signin"), { timeout: 60000 });
+    await entrarComoPreventista();
+    await telefono.waitForURL((url) => url.pathname === "/calle/vender", { timeout: 60000 });
+
+    await telefono.getByRole("button", { name: "Cliente nuevo" }).click({ timeout: 60000 });
+    await telefono.getByLabel("Nombre del negocio o la persona").fill(CLIENTE_NUEVO);
+    await telefono.getByLabel("Dirección").fill("Calle Test 20");
+    await telefono.getByRole("textbox", { name: "Localidad" }).fill("San");
+    await telefono.getByRole("option").getByRole("button").first().click({ timeout: 30000 });
+    await expect(telefono.getByRole("button", { name: /Condición de IVA/ })).toContainText("Consumidor Final", {
+      timeout: 30000,
+    });
+    await capturarTelefono("35-cliente-nuevo");
+    await alResponderElTelefono("/api/calle/autoventa/clientes", () =>
+      telefono.getByRole("button", { name: "Guardar y venderle" }).click(),
+    );
+    const sumar = telefono.getByRole("button", { name: `Sumar ${ARTICULO}` });
+    await sumar.click({ timeout: 60000 });
+    await capturarTelefono("36-vender-articulos");
+    await telefono.getByRole("button", { name: "Seguir al cobro" }).click({ timeout: 60000 });
+    await expect(telefono.getByRole("radio", { name: "Cuenta corriente" })).toBeDisabled({ timeout: 30000 });
+    await expect(telefono.getByText(/la oficina todavía no lo revisó/)).toBeVisible();
+    await telefono.getByRole("button", { name: "Cancelar venta" }).click();
+
+    for (const unidades of VENTAS) {
+      await telefono.getByRole("searchbox", { name: "Buscar cliente" }).fill(COMPRADOR, { timeout: 60000 });
+      await telefono.getByRole("button", { name: new RegExp(COMPRADOR) }).click({ timeout: 60000 });
+      for (let i = 0; i < unidades; i++) await sumar.click({ timeout: 60000 });
+      await telefono.getByRole("button", { name: "Seguir al cobro" }).click({ timeout: 60000 });
+      await telefono.getByRole("radio", { name: "Contado" }).click();
+      await capturarTelefono(`37-cobro-${unidades}`);
+      const venta = await alResponderElTelefono<Autoventa>("/api/calle/autoventa", () =>
+        telefono.getByRole("button", { name: "Confirmar venta" }).click(),
+      );
+      autoventas.push(venta);
+      await expect(telefono.getByText(`Remito N.º ${venta.remitoNumero}`, { exact: false })).toBeVisible({ timeout: 30000 });
+      await expect(telefono.getByRole("link", { name: "Compartir recibo" })).toBeVisible({ timeout: 60000 });
+      await capturarTelefono(`38-venta-${unidades}`);
+      await telefono.getByRole("button", { name: "Hacer otra venta" }).click();
+    }
+    const vendidas = VENTAS.reduce((s, n) => s + n, 0);
+    const [carga] = await cargasDelPreventista(usuarioId, "ABIERTA");
+    expect(carga.renglones).toMatchObject([
+      { salio: LLEVA_VENDEDOR, entregado: vendidas, queda: LLEVA_VENDEDOR - vendidas },
+    ]);
+  });
+
+  test("18.22 la oficina revisa al cliente, deshace una venta y factura la otra; vuelta y rendición", async () => {
+    test.setTimeout(300_000);
+    const [facturada, deshecha] = autoventas;
+    await capturar("39-clientes-nuevos", page.getByRole("listitem").filter({ hasText: CLIENTE_NUEVO }), () =>
+      page.goto(`${PANTALLA}/clientes-nuevos`),
+    );
+    await alResponder("PATCH", `${BASE}/altas`, () =>
+      page.getByRole("button", { name: `Marcar revisado a ${CLIENTE_NUEVO}` }).click(),
+    );
+    await expect(page.getByRole("button", { name: `Marcar revisado a ${CLIENTE_NUEVO}` })).toHaveCount(0, { timeout: 30000 });
+
+    await page.goto(`${PANTALLA}/cargas`);
+    const tarjeta = page.getByRole("listitem").filter({ hasText: NOMBRE_EMPLEADO }).first();
+    await tarjeta.getByRole("button", { name: /^Ver las/ }).click({ timeout: 60000 });
+    await tarjeta
+      .getByRole("listitem")
+      .filter({ hasText: deshecha.numeroTexto })
+      .getByRole("button", { name: "Deshacer venta" })
+      .click({ timeout: 60000 });
+    const modal = page.getByRole("dialog");
+    await expect(modal).toContainText("el pedido se cancela");
+    await page.screenshot({ path: `${CARPETA_CAPTURAS}/40-deshacer-venta-computadora.png` });
+    await alResponder("PATCH", API_CARGAS, () => modal.getByRole("button", { name: "Deshacer venta" }).click());
+    const estadoDe = async (id: number) => (await leer<{ estado: string }>(`${API_PEDIDOS}?Id=${id}`)).estado;
+    expect(await estadoDe(deshecha.pedidoId)).toBe("CANCELADO");
+
+    await page.goto("/caja/cobros");
+    await page.getByRole("tab", { name: "Pedidos para facturar" }).click({ timeout: 60000 });
+    await expect(page.getByText(`Autoventa · ${NOMBRE_EMPLEADO}`).filter({ visible: true }).first()).toBeVisible({ timeout: 60000 });
+    const antes = await leerArticulo();
+    expect(await facturar(facturada.pedidoId)).toBeCloseTo(facturada.total, 2);
+    expect(await estadoDe(facturada.pedidoId)).toBe("ENTREGADO");
+    const despues = await leerArticulo();
+    expect(Number(despues.Stock)).toBe(Number(antes.Stock) - VENTAS[0]);
+    expect(Number(despues.Disponible)).toBe(Number(antes.Disponible));
+
+    // Vuelve todo lo que no vendió; lo cobrado en la venta deshecha también se rinde
+    await soltarCarga();
+    await rendirYRecibir(autoventas.reduce((s, v) => s + centavos(v.total), 0) / 100);
   });
 });

@@ -10,6 +10,8 @@
  * - `crearPedidoInterno()`: el proveedor carga un pedido (T2); con `validar` solo avisa.
  * - `crearPedidoPreventista()`: el preventista en la calle (T1 o T2), dentro de la transacción de
  *   `src/lib/calle/pedido.ts`.
+ * - `crearPedidoAutoventa()`: la venta desde el vehículo, que nace entregada (T3), dentro de la
+ *   transacción de `src/lib/calle/autoventa.ts`.
  * - `aceptarPedido()`, `rechazarPedido()`: el proveedor (T5, T6).
  * - `cancelarPedido()`: la tienda (T7).
  * - `cambiarFormaEntrega()`: el proveedor, un hecho sin cambio de estado (D17).
@@ -357,18 +359,31 @@ interface PedidoNuevo {
   /** Ya sin errores. */
   evaluacion: Evaluacion;
   numero: number;
-  accion: "ENVIAR" | "CREAR_INTERNO";
-  origen: "MARKETPLACE" | "INTERNO" | "PREVENTISTA";
+  accion: "ENVIAR" | "CREAR_INTERNO" | "AUTOVENTA";
+  origen: "MARKETPLACE" | "INTERNO" | "PREVENTISTA" | "AUTOVENTA";
   enRevision: boolean;
   usuarioId: number | bigint;
-  /** Quién lo tomó, con origen `PREVENTISTA`. */
+  /** Quién lo tomó en la calle, con origen `PREVENTISTA` o `AUTOVENTA`. */
   preventistaUsuarioId?: number | bigint;
   tiendaTenantId: number | bigint | null;
   sucursalEntregaId: number | bigint | null;
   condicionPago: CondicionPagoPedido;
   formaEntrega: FormaEntregaPedido;
-  notas: { NotasTienda: string | null } | { NotasProveedor: string | null };
+  notas?: { NotasTienda: string | null } | { NotasProveedor: string | null };
+  /** Ya entregado al nacer: no reserva en el depósito ni lleva fecha de entrega. */
+  entregado?: PedidoYaEntregado;
   ahora: Date;
+}
+
+/** Lo que deja la entrega de una autoventa, para guardarlo con el pedido. */
+export interface PedidoYaEntregado {
+  /** Lo que salió de la carga y ya quedó reservado, por artículo */
+  reservados: ReadonlyMap<number, number>;
+  datos: Pick<
+    Prisma.PedidoB2BUncheckedCreateInput,
+    "CargaPreventistaId" | "RemitoComprobanteId" | "PapelesPendientes"
+  >;
+  detalle: string;
 }
 
 /**
@@ -388,31 +403,37 @@ async function guardarPedidoNuevo(tx: Tx, p: PedidoNuevo): Promise<PedidoCreado>
       evaluacion.armados.map((r) => r.articuloId),
     );
   }
-  const reservados = enRevision
-    ? new Map<number, number>()
-    : await reservarRenglones(tx, {
-        proveedorTenantId: contexto.proveedorTenantId,
-        depositoId: contexto.perfil.depositoId,
-        armados: evaluacion.armados,
-      });
+  const reservados = p.entregado
+    ? p.entregado.reservados
+    : enRevision
+      ? new Map<number, number>()
+      : await reservarRenglones(tx, {
+          proveedorTenantId: contexto.proveedorTenantId,
+          depositoId: contexto.perfil.depositoId,
+          armados: evaluacion.armados,
+        });
 
   // SPEC-PROV-007 D3, D8, R3: la fecha y la zona las calcula el servidor (también si va a
   // revisión), con la sucursal de la tienda si hay; si no, con la localidad del cliente
-  const entrega = await fechaParaPedido(tx, {
-    proveedorTenantId,
-    sucursalEntregaId: p.sucursalEntregaId,
-    personaClienteId: contexto.personaClienteId,
-    formaEntrega: p.formaEntrega,
-    ahora,
-  });
+  const entrega = p.entregado
+    ? { fechaDb: null, zonaIdDb: null }
+    : await fechaParaPedido(tx, {
+        proveedorTenantId,
+        sucursalEntregaId: p.sucursalEntregaId,
+        personaClienteId: contexto.personaClienteId,
+        formaEntrega: p.formaEntrega,
+        ahora,
+      });
 
+  const detalles = detallesDelPedido(evaluacion.armados, reservados);
   const motivoRevision = enRevision ? evaluacion.revision.motivo : null;
   const detalleRevision = enRevision ? evaluacion.revision.detalle : null;
   const { pedido, estado } = await crearPedidoConEstadoInicial(tx, {
     accion: p.accion,
     enRevision,
     usuarioId: p.usuarioId,
-    detalle: detalleRevision,
+    detalle: p.entregado?.detalle ?? detalleRevision,
+    comprobanteId: p.entregado?.datos.RemitoComprobanteId,
     datos: {
       ProveedorTenantId: proveedorTenantId,
       PersonaClienteId: BigInt(contexto.personaClienteId),
@@ -435,12 +456,26 @@ async function guardarPedidoNuevo(tx: Tx, p: PedidoNuevo): Promise<PedidoCreado>
       }),
       FechaReserva: enRevision ? null : ahora,
       // D11: la reserva vence a las 23:59 (hora Argentina) del día de la reserva más los días del perfil
-      ReservaVenceEn: enRevision ? null : await calcularReservaVenceEn(tx, proveedorTenantId, ahora),
+      // Lo ya entregado no vence: la reserva sigue hasta que se facture (`STOCK-7`)
+      ReservaVenceEn:
+        enRevision || p.entregado
+          ? null
+          : await calcularReservaVenceEn(tx, proveedorTenantId, ahora),
       UsuarioCreadorId: BigInt(p.usuarioId),
+      ...(p.entregado && {
+        ...p.entregado.datos,
+        EntregadoEnCalle: true,
+        FechaEntregaCalle: ahora,
+        EntregadoPorUsuarioId: BigInt(p.usuarioId),
+      }),
       ...(p.preventistaUsuarioId !== undefined && {
         PreventistaUsuarioId: BigInt(p.preventistaUsuarioId),
       }),
-      Detalles: { create: detallesDelPedido(evaluacion.armados, reservados) },
+      Detalles: {
+        create: p.entregado
+          ? detalles.map((d) => ({ ...d, CantidadEntregada: d.CantidadPedida }))
+          : detalles,
+      },
     },
   });
 
@@ -782,6 +817,72 @@ export async function crearPedidoPreventista(tx: Tx, params: PedidoPreventistaPa
     condicionPago: params.condicionPago,
     formaEntrega: params.formaEntrega,
     notas: { NotasProveedor: textoOpcional(params.notas) },
+    ahora,
+  });
+  return { pedido, contexto };
+}
+
+// ---------------------------------------------------------------------------
+// Autoventa (SPEC-CALLE-004)
+// ---------------------------------------------------------------------------
+
+export interface PedidoAutoventaParams {
+  proveedorTenantId: number | bigint;
+  usuarioId: number | bigint;
+  clienteId: number | bigint;
+  renglones: readonly RenglonEntrada[];
+  /** Contado es `CONTRA_ENTREGA`, cobrado entero en el momento (D7) */
+  condicionPago: "CTA_CTE" | "CONTRA_ENTREGA";
+}
+
+/** Arma la venta con los precios del cliente y lo que lleva en la carga, sin guardar nada. */
+export async function evaluarAutoventa(
+  db: DbCarrito,
+  params: PedidoAutoventaParams,
+  ahora = new Date(),
+): Promise<{ contexto: ContextoPedido; evaluacion: Evaluacion }> {
+  const contexto = await contextoInterno(db, params);
+  const evaluacion = await evaluarPedido(db, {
+    contexto,
+    renglones: params.renglones,
+    condicionPago: params.condicionPago,
+    formaEntrega: "REPARTO",
+    modo: "AUTOVENTA",
+    preventistaUsuarioId: params.usuarioId,
+    ahora,
+  });
+  return { contexto, evaluacion };
+}
+
+/**
+ * Crea el pedido `AUTOVENTA`, ya entregado (T3), dentro de la transacción del llamador. Con el
+ * número toma el perfil: dos ventas a la vez no usan el mismo crédito. `entregar` controla la
+ * condición de pago, saca la mercadería de la carga y emite el remito.
+ */
+export async function crearPedidoAutoventa(
+  tx: Tx,
+  params: PedidoAutoventaParams,
+  entregar: (contexto: ContextoPedido, evaluacion: Evaluacion) => Promise<PedidoYaEntregado>,
+) {
+  const ahora = new Date();
+  const numero = await tomarNumeroPedido(tx, BigInt(params.proveedorTenantId));
+  const { contexto, evaluacion } = await evaluarAutoventa(tx, params, ahora);
+  if (evaluacion.errores.length > 0) lanzarErrorDePedido(evaluacion.errores);
+
+  const pedido = await guardarPedidoNuevo(tx, {
+    contexto,
+    evaluacion,
+    numero,
+    accion: "AUTOVENTA",
+    origen: "AUTOVENTA",
+    enRevision: false,
+    usuarioId: params.usuarioId,
+    preventistaUsuarioId: params.usuarioId,
+    tiendaTenantId: contexto.vinculo?.tiendaTenantId ?? null,
+    sucursalEntregaId: contexto.vinculo?.sucursalEntregaId ?? null,
+    condicionPago: params.condicionPago,
+    formaEntrega: "REPARTO",
+    entregado: await entregar(contexto, evaluacion),
     ahora,
   });
   return { pedido, contexto };

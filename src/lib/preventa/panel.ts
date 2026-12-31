@@ -19,6 +19,7 @@ import {
 } from "@/lib/utils/rangoFechas";
 import type { PeriodoPanel } from "@/lib/validations/preventa.schema";
 import { nombreCliente } from "@/lib/vinculos/nombreCliente";
+import { altasSinRevisar } from "./altas";
 import { cargasDelPanel } from "./cargasPanel";
 import { clientesDeCartera } from "./cartera";
 import { SELECT_NOMBRE_USUARIO, nombreDeUsuario, preventistasDelComercio } from "./preventistas";
@@ -145,7 +146,8 @@ export async function panelPreventa(params: {
   const sumar = (lista: Cliente[], de: (c: Cliente) => number) =>
     centavos(lista.reduce((total, c) => total + de(c), 0));
 
-  const [calle, cargas] = await Promise.all([
+  const [altasNuevas, calle, cargas] = await Promise.all([
+    prisma.carteraCliente.count({ where: altasSinRevisar(tenantId) }),
     plataEnLaCalle({ tenantId, rango, mes: rangoMesArgentina(ahora) }),
     cargasDelPanel({ tenantId, rango }),
   ]);
@@ -220,6 +222,8 @@ export async function panelPreventa(params: {
       };
     }),
     avisos: {
+      /** Clientes nuevos de la calle sin revisar (SPEC-CALLE-004 D5) */
+      altasNuevas,
       /** Clientes que nunca se sumaron a la cartera. */
       sinCartera: Math.max(0, clientesTotales - clientes.length),
       /** En la cartera, pero sin preventista: el suyo se borró o nunca se eligió. */

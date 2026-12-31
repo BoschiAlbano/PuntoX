@@ -178,10 +178,14 @@ describe("PATCH ASIGNAR", () => {
 describe("PATCH QUITAR", () => {
   it("borra solo la cartera", async () => {
     contar.mockResolvedValue(2);
-    cartera.deleteMany.mockResolvedValue({ count: 2 });
+    cartera.updateMany.mockResolvedValue({ count: 1 });
+    cartera.deleteMany.mockResolvedValue({ count: 1 });
     expect(await (await patch({ accion: "QUITAR", ids: [1, 2] })).json()).toEqual({ clientes: 2 });
-    expect(cartera.deleteMany).toHaveBeenCalledWith({
-      where: { TenantId: 7n, PersonaClienteId: { in: [1n, 2n] } },
+    const deEstos = { TenantId: 7n, PersonaClienteId: { in: [1n, 2n] } };
+    expect(cartera.deleteMany).toHaveBeenCalledWith({ where: { ...deEstos, AltaRevisada: true } });
+    // Un alta de la calle sin revisar no se borra: quedaría como revisada (SPEC-CALLE-004)
+    expect(cartera.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { ...deEstos, AltaRevisada: false }, data: { PreventistaUsuarioId: null },
     });
   });
 });

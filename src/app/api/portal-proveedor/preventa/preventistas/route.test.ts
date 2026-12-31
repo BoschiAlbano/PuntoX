@@ -26,11 +26,12 @@ const usuario = (id: number, Nombre: string, Apellido = "Pérez") => ({
 });
 const patch = (body: unknown) =>
   PATCH(new NextRequest(URL_, { method: "PATCH", body: JSON.stringify(body) }));
-const modulo = (ModuloPreventaActivo: boolean) =>
+const modulo = (ModuloPreventaActivo: boolean, opciones: object = {}) =>
   vi.mocked(prisma.perfilProveedor.findUnique).mockResolvedValue({
     ModuloPreventaActivo,
     DepositoPedidosId: 5n,
     DepositoPedidos: { Nombre: "Casa Central" },
+    ...opciones,
   } as never);
 
 beforeEach(() => {
@@ -60,7 +61,30 @@ describe("GET preventistas", () => {
         { id: 3, nombre: "Ana Pérez", clientes: 0, tieneAccesoDeposito: true },
         { id: 2, nombre: "Juan Pérez", clientes: 41, tieneAccesoDeposito: false },
       ],
+      vendedores: [],
+      llevanCarga: [],
     });
+  });
+
+  it.each([
+    [{ EntregaEnCalle: false, Autoventa: true }, ["Ana Pérez", "Pedro Pérez"], ["Pedro Pérez"]],
+    [{ EntregaEnCalle: true, Autoventa: true }, ["Ana Pérez", "Juan Pérez", "Pedro Pérez"], ["Pedro Pérez"]],
+    [{ EntregaEnCalle: true, Autoventa: false }, ["Ana Pérez", "Juan Pérez"], []],
+  ])("con %j, quién lleva carga y quién solo vende (SPEC-CALLE-004 D3)", async (opciones, llevan, soloVenden) => {
+    modulo(true, opciones);
+    // Ana es preventista y además vende; Pedro solo vende
+    vi.mocked(prisma.usuario.findMany).mockImplementation((async ({ where }: { where: unknown }) =>
+      JSON.stringify(where, (_k, v) => (typeof v === "bigint" ? Number(v) : v)).includes("calle_autoventa:set")
+        ? [usuario(3, "Ana"), usuario(4, "Pedro")]
+        : [usuario(2, "Juan"), usuario(3, "Ana")]) as never);
+    vi.mocked(prisma.usuarioSucursal.findMany).mockResolvedValue([{ UsuarioId: 4n }] as never);
+    vi.mocked(prisma.carteraCliente.groupBy).mockResolvedValue([] as never);
+    const r = await (await GET(new NextRequest(URL_))).json();
+    const nombres = (lista: { nombre: string }[]) => lista.map((p) => p.nombre);
+    expect(nombres(r.llevanCarga)).toEqual(llevan);
+    expect(nombres(r.vendedores)).toEqual(soloVenden);
+    expect(nombres(r.data)).toEqual(["Ana Pérez", "Juan Pérez"]);
+    if (soloVenden.length) expect(r.vendedores[0].tieneAccesoDeposito).toBe(true);
   });
 
   it("solo usuarios activos del comercio con el permiso por un perfil de empleado", async () => {

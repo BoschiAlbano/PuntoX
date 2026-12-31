@@ -169,7 +169,7 @@ describe("pasosOnboarding", () => {
 });
 
 /** Módulos que piden la preventa activa (SPEC-CALLE-001 D2). */
-const PREVENTA = ["preventa", "calle_preventa", "calle_reparto"];
+const PREVENTA = ["preventa", "calle_preventa", "calle_reparto", "calle_autoventa"];
 
 describe("preventa, módulo opcional (SPEC-CALLE-001 D1, D2, R1)", () => {
   const proveedor = (activo: unknown) => ({

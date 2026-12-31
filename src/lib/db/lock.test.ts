@@ -307,6 +307,8 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
     // al final, `visita:…`; registrar una visita toma solo `visita:…`. Siempre en ese orden.
     // SPEC-CALLE-003: `rendicion:<tenant>:<usuario>` va después de la clave del envío y de la caja, y antes
     // del contador de recibos.
+    // SPEC-CALLE-004: el alta rápida de un cliente toma `alta-cliente:<tenant>` después de la clave del envío,
+    // y ningún otro.
     expect(llamadores).toEqual([
       "app/api/admin/tenants/[id]/usuarios/route.ts",
       "app/api/empleados/route.ts",
@@ -320,6 +322,7 @@ describe("quién toma locks advisory hoy (CAJA-001 T01)", () => {
       "lib/calle/rendicion.ts",
       "lib/calle/visita.ts",
       "lib/catalogos/descripcionRepetida.ts",
+      "lib/clientes/altaRapida.ts",
       "lib/comunicados/envio.ts",
       "lib/marketplace/categoriasLocks.ts",
       "lib/preventa/cartera.ts",

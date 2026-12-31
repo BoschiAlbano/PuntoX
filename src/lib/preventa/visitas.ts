@@ -64,7 +64,7 @@ export async function actividadPreventa(p: {
       _count: { _all: true },
     }),
     prisma.pedidoB2B.groupBy({
-      by: ["PreventistaUsuarioId"],
+      by: ["PreventistaUsuarioId", "Origen", "CondicionPago"],
       where: {
         ProveedorTenantId: tenantId,
         PreventistaUsuarioId: { not: null },
@@ -117,7 +117,14 @@ export async function actividadPreventa(p: {
       }
     }
     const suyos = previstos?.get(id) ?? [];
-    const tomados = pedidos.find((x) => Number(x.PreventistaUsuarioId) === id);
+    const suyosDe = (elegir: (x: (typeof pedidos)[number]) => boolean) => {
+      const grupos = pedidos.filter((x) => Number(x.PreventistaUsuarioId) === id && elegir(x));
+      return {
+        cantidad: grupos.reduce((s, x) => s + x._count._all, 0),
+        monto: redondear2(grupos.reduce((s, x) => s + Number(x._sum.Total ?? 0), 0)),
+      };
+    };
+    const tomados = suyosDe((x) => x.Origen !== "AUTOVENTA");
     return {
       id,
       nombre,
@@ -125,8 +132,13 @@ export async function actividadPreventa(p: {
       resultados,
       motivos,
       lejos: lejos.find((x) => Number(x.PreventistaUsuarioId) === id)?._count._all ?? 0,
-      pedidosTomados: tomados?._count._all ?? 0,
-      montoTomado: redondear2(Number(tomados?._sum.Total ?? 0)),
+      pedidosTomados: tomados.cantidad,
+      montoTomado: tomados.monto,
+      /** Lo vendido desde el vehículo va aparte: no son pedidos tomados (SPEC-CALLE-004 D11) */
+      autoventas: {
+        contado: suyosDe((x) => x.Origen === "AUTOVENTA" && x.CondicionPago !== "CTA_CTE"),
+        ctaCte: suyosDe((x) => x.Origen === "AUTOVENTA" && x.CondicionPago === "CTA_CTE"),
+      },
       /** `null` en semana y mes */
       previstos: previstos ? suyos.length : null,
       visitados: previstos ? suyos.filter((c) => visitadosEseDia.has(c)).length : null,

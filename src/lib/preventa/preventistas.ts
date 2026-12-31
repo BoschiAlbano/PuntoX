@@ -42,6 +42,8 @@ const filtroConPermiso = (tenantId: bigint, permiso: string) =>
   }) satisfies Prisma.UsuarioWhereInput;
 
 export const filtroPreventista = (tenantId: bigint) => filtroConPermiso(tenantId, "calle_preventa:get");
+/** Vendedor con autoventa, sea o no preventista o repartidor (SPEC-CALLE-004 D2). */
+export const filtroVendedor = (tenantId: bigint) => filtroConPermiso(tenantId, "calle_autoventa:set");
 /** Repartidor: el mismo criterio, con `calle_reparto:get` (SPEC-CALLE-003 PQ6). */
 export const filtroRepartidor = (tenantId: bigint) => filtroConPermiso(tenantId, "calle_reparto:get");
 
@@ -61,11 +63,11 @@ export function nombreDeUsuario(u: {
 }
 
 /** Los preventistas del comercio, por nombre. Único lector (PD6). */
-export async function preventistasDelComercio(db: Db, tenantId: bigint): Promise<Preventista[]> {
-  const usuarios = await db.usuario.findMany({
-    where: filtroPreventista(tenantId),
-    select: SELECT_NOMBRE_USUARIO,
-  });
+export const preventistasDelComercio = (db: Db, tenantId: bigint) =>
+  leerUsuarios(db, filtroPreventista(tenantId));
+
+async function leerUsuarios(db: Db, where: Prisma.UsuarioWhereInput): Promise<Preventista[]> {
+  const usuarios = await db.usuario.findMany({ where, select: SELECT_NOMBRE_USUARIO });
   return usuarios
     .map((u) => ({ id: Number(u.Id), nombre: nombreDeUsuario(u) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
@@ -79,21 +81,61 @@ export async function assertPreventista(db: Db, tenantId: bigint, id: number): P
   if (cantidad !== 1) throw createError.validation(MENSAJE_PREVENTISTA_INVALIDO);
 }
 
+/**
+ * 400 si no puede llevar una carga: un preventista, con "entregar en el momento"; un vendedor, con
+ * autoventa (SPEC-CALLE-004 D3).
+ */
+export async function assertLlevaCarga(
+  db: Db,
+  tenantId: bigint,
+  id: number,
+  perfil: { EntregaEnCalle: boolean; Autoventa: boolean },
+): Promise<void> {
+  if (!perfil.Autoventa) return assertPreventista(db, tenantId, id);
+  const cantidad = await db.usuario.count({
+    where: {
+      Id: BigInt(id),
+      OR: [filtroVendedor(tenantId), ...(perfil.EntregaEnCalle ? [filtroPreventista(tenantId)] : [])],
+    },
+  });
+  if (cantidad !== 1) {
+    throw createError.validation(
+      perfil.EntregaEnCalle
+        ? "La persona elegida no es un preventista ni un vendedor con autoventa activo"
+        : "La persona elegida no tiene permiso para vender desde el vehículo",
+    );
+  }
+}
+
 /** El depósito de pedidos del proveedor, que es donde trabaja la calle (D13). */
 async function depositoDePedidos(db: Db, tenantId: bigint) {
   const perfil = await db.perfilProveedor.findUnique({
     where: { TenantId: tenantId },
-    select: { DepositoPedidosId: true, DepositoPedidos: { select: { Nombre: true } } },
+    select: {
+      DepositoPedidosId: true,
+      EntregaEnCalle: true,
+      Autoventa: true,
+      DepositoPedidos: { select: { Nombre: true } },
+    },
   });
   if (!perfil) throw createError.validation("Falta completar el perfil comercial");
-  return { id: perfil.DepositoPedidosId, nombre: perfil.DepositoPedidos.Nombre };
+  return {
+    id: perfil.DepositoPedidosId,
+    nombre: perfil.DepositoPedidos.Nombre,
+    entregaEnCalle: perfil.EntregaEnCalle === true,
+    autoventa: perfil.Autoventa === true,
+  };
 }
 
-/** Preventistas con sus clientes y si tienen acceso al depósito de pedidos actual. */
+/**
+ * Preventistas con sus clientes y si tienen acceso al depósito de pedidos actual. `vendedores` son
+ * los que solo tienen autoventa; `llevanCarga`, a quién se le puede registrar una hoy.
+ */
 export async function listarPreventistas(db: Db, tenantId: bigint) {
   const deposito = await depositoDePedidos(db, tenantId);
-  const [preventistas, accesos, clientes] = await Promise.all([
+  const [preventistas, conAutoventa, accesos, clientes] = await Promise.all([
     preventistasDelComercio(db, tenantId),
+    deposito.autoventa ? leerUsuarios(db, filtroVendedor(tenantId)) : [],
     db.usuarioSucursal.findMany({
       where: { TenantId: tenantId, SucursalId: deposito.id },
       select: { UsuarioId: true },
@@ -106,8 +148,15 @@ export async function listarPreventistas(db: Db, tenantId: bigint) {
   ]);
   const conAcceso = new Set(accesos.map((a) => Number(a.UsuarioId)));
   const cantidad = new Map(clientes.map((c) => [Number(c.PreventistaUsuarioId), c._count._all]));
+  const esPreventista = new Set(preventistas.map((p) => p.id));
+  const vendedores = conAutoventa.filter((v) => !esPreventista.has(v.id));
+  const llevan = new Map(
+    [...(deposito.entregaEnCalle ? preventistas : []), ...conAutoventa].map((p) => [p.id, p]),
+  );
   return {
     deposito: { id: Number(deposito.id), nombre: deposito.nombre },
+    vendedores: vendedores.map((v) => ({ ...v, tieneAccesoDeposito: conAcceso.has(v.id) })),
+    llevanCarga: [...llevan.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")),
     data: preventistas.map((p) => ({
       ...p,
       clientes: cantidad.get(p.id) ?? 0,
@@ -117,12 +166,15 @@ export async function listarPreventistas(db: Db, tenantId: bigint) {
 }
 
 /**
- * Suma el depósito a las sucursales del preventista. No cambia su sucursal por defecto, salvo
+ * Suma el depósito a las sucursales del preventista o del vendedor. No cambia su sucursal por defecto, salvo
  * que no tenga ninguna. Repetirlo no hace nada. Va dentro de una transacción.
  */
 export async function darAccesoDeposito(tx: Db, tenantId: bigint, usuarioId: number) {
-  await assertPreventista(tx, tenantId, usuarioId);
   const deposito = await depositoDePedidos(tx, tenantId);
+  await assertLlevaCarga(tx, tenantId, usuarioId, {
+    EntregaEnCalle: true,
+    Autoventa: deposito.autoventa,
+  });
   const UsuarioId = BigInt(usuarioId);
   const porDefecto = await tx.usuarioSucursal.count({
     where: { UsuarioId, TenantId: tenantId, EsDefault: true },

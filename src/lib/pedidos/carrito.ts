@@ -26,7 +26,7 @@ import {
   type ProximoCambio,
 } from "@/lib/marketplace/cambiosDePrecio";
 import { redondear2 } from "@/lib/marketplace/importes";
-import { loQueLleva } from "@/lib/calle/loQueLleva";
+import { loQueLleva, textoNoAlcanzaLaCarga } from "@/lib/calle/loQueLleva";
 import { redondearCantidad } from "@/lib/stock/cantidad";
 import { preciosDeLista, resolverListaCliente, type ListaTienda } from "@/lib/marketplace/precioTienda";
 import { calcularTramos, type TramoPrecio } from "@/lib/marketplace/promociones";
@@ -211,8 +211,9 @@ export function evaluarRenglon(entrada: EntradaRenglon): EvaluacionRenglon {
 /**
  * Quién arma el pedido: la tienda (con vínculo), el proveedor (pedido interno) o su preventista,
  * que vende los mismos artículos que el interno pero con las condiciones de pago de la tienda.
+ * `AUTOVENTA` vende solo lo que lleva en su carga, sin mínimos ni múltiplos (SPEC-CALLE-004 D6).
  */
-export type ModoPedido = "TIENDA" | "INTERNO" | "PREVENTISTA";
+export type ModoPedido = "TIENDA" | "INTERNO" | "PREVENTISTA" | "AUTOVENTA";
 
 export interface ContextoPedido {
   proveedorTenantId: number;
@@ -571,6 +572,7 @@ function calculadorDeTramos(
  *   (como el catálogo, R3 de la spec 7). Sin eso: "ya no está disponible".
  * - `INTERNO` (D10) y `PREVENTISTA`: cualquier artículo activo por unidad, publicado o no; los publicados
  *   respetan su mínimo y múltiplo.
+ * - `AUTOVENTA`: los mismos, sin mínimo ni múltiplo, y con lo que lleva en la carga como único stock.
  */
 export async function armarRenglones(
   db: DbCarrito,
@@ -578,7 +580,7 @@ export async function armarRenglones(
     contexto: ContextoPedido;
     renglones: readonly RenglonEntrada[];
     modo: ModoPedido;
-    /** Con modo `PREVENTISTA`: quién vende, para contar lo que lleva en su carga (SPEC-CALLE-002 PQ1). */
+    /** Con modo `PREVENTISTA` o `AUTOVENTA`: quién vende, para contar lo que lleva en su carga (SPEC-CALLE-002 PQ1). */
     preventistaUsuarioId?: number | bigint;
     ahora?: Date;
     /** Al agregar a un pedido: el mínimo y el tope por pedido cuentan lo que ya tenía. */
@@ -638,7 +640,7 @@ export async function armarRenglones(
       articuloIds: ids,
       ahora: params.ahora,
     }),
-    modo === "PREVENTISTA" && params.preventistaUsuarioId !== undefined
+    (modo === "PREVENTISTA" || modo === "AUTOVENTA") && params.preventistaUsuarioId !== undefined
       ? loQueLleva(db, { tenantId, usuarioId: params.preventistaUsuarioId, articuloIds: ids })
       : new Map<number, number>(),
   ]);
@@ -698,14 +700,18 @@ export async function armarRenglones(
     // El proveedor ve su propio stock exacto; la tienda, lo que decide la publicación (`TIENDA-1`)
     const mostrarStock: "EXACTO" | "RANGO" =
       modo !== "TIENDA" ? "EXACTO" : (publicacion?.MostrarStock ?? "RANGO");
-    const disponible = disponibles.get(articuloId)?.disponible ?? (articulo.DescuentaStock ? 0 : null);
+    const soloCarga = modo === "AUTOVENTA";
+    const disponible = soloCarga
+      ? 0
+      : (disponibles.get(articuloId)?.disponible ?? (articulo.DescuentaStock ? 0 : null));
     const enCarga = enCargas.get(articuloId) ?? 0;
-    const permitePedirSinStock = publicacion?.PermitePedirSinStock ?? false;
+    const reglas = soloCarga ? null : publicacion;
+    const permitePedirSinStock = reglas?.PermitePedirSinStock ?? false;
     const cantidadMinima = Math.max(
-      (publicacion?.CantidadMinima ?? 1) - (params.yaEnPedido?.get(articuloId)?.cantidad ?? 0),
+      (reglas?.CantidadMinima ?? 1) - (params.yaEnPedido?.get(articuloId)?.cantidad ?? 0),
       1,
     );
-    const multiploVenta = publicacion?.MultiploVenta ?? 1;
+    const multiploVenta = reglas?.MultiploVenta ?? 1;
 
     const evaluacion = evaluarRenglon({
       cantidad,
@@ -718,6 +724,9 @@ export async function armarRenglones(
       disponible: articulo.DescuentaStock ? disponible : null,
       enCarga,
     });
+    if (soloCarga && evaluacion.error?.codigo === "SIN_STOCK") {
+      evaluacion.error.texto = textoNoAlcanzaLaCarga(enCarga, articulo.Descripcion);
+    }
     const tramos = tramosDe({
       articuloId,
       cantidad,
@@ -829,8 +838,8 @@ export async function evaluarPedido(db: DbCarrito, datos: DatosEvaluacion): Prom
   const { contexto, modo, condicionPago, formaEntrega } = datos;
   const errores: ErrorPedido[] = [];
 
-  // D6: condiciones de pago
-  if (condicionPago === "CTA_CTE" && !contexto.cliente.activarCtaCte) {
+  // D6: condiciones de pago. Las de la autoventa las decide `condicionesAutoventa()`
+  if (modo !== "AUTOVENTA" && condicionPago === "CTA_CTE" && !contexto.cliente.activarCtaCte) {
     errores.push({
       codigo: "CTA_CTE_NO_ACTIVA",
       texto:
@@ -839,7 +848,7 @@ export async function evaluarPedido(db: DbCarrito, datos: DatosEvaluacion): Prom
           : "El cliente no tiene la cuenta corriente activa",
     });
   }
-  if (modo !== "INTERNO") {
+  if (modo !== "INTERNO" && modo !== "AUTOVENTA") {
     const quien = modo === "TIENDA" ? "Este proveedor" : "La distribuidora";
     if (condicionPago === "CONTRA_ENTREGA" && !contexto.perfil.aceptaContraEntrega) {
       errores.push({ codigo: "CONDICION_NO_ACEPTADA", texto: `${quien} no acepta pago contra entrega` });
@@ -871,7 +880,7 @@ export async function evaluarPedido(db: DbCarrito, datos: DatosEvaluacion): Prom
   }
 
   const total = totalDeRenglones(armados);
-  const montoMinimo = contexto.perfil.montoMinimo;
+  const montoMinimo = modo === "AUTOVENTA" ? 0 : contexto.perfil.montoMinimo;
   const faltante = Math.max(redondear2(montoMinimo - total), 0);
   // El total solo sirve si todos los renglones están bien
   const conRenglonesValidos = armados.length > 0 && armados.every((r) => !r.error);

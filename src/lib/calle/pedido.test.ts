@@ -409,6 +409,23 @@ describe("PATCH agregar", () => {
   });
 });
 
+describe("quien solo tiene autoventa (SPEC-CALLE-004, corrección 7)", () => {
+  it.each([
+    { accion: "AGREGAR", clave: "envio-0002", renglones: [{ articuloId: 10, cantidad: 2 }] },
+    { accion: "ENTREGAR", clave: "envio-0002", renglones: [{ detalleId: 1, cantidad: 2 }] },
+  ])("no puede $accion: 403", async (cuerpo) => {
+    m.auth.mockResolvedValue({
+      tenantId: 7, usuarioId: 40, isAdministrador: false, isSuperAdmin: false, permissions: ["calle_autoventa:set"],
+    });
+    const r = await PATCH(
+      new NextRequest(`${URL_}/55`, { method: "PATCH", body: JSON.stringify(cuerpo) }),
+      { params: Promise.resolve({ id: "55" }) },
+    );
+    expect(r.status).toBe(403);
+    expect(db.pedidoB2B.findFirst).not.toHaveBeenCalled();
+  });
+});
+
 describe("un pedido entregado en el momento (SPEC-CALLE-002 D9)", () => {
   it("no admite agregados", async () => {
     db.pedidoB2B.findFirst.mockResolvedValue({

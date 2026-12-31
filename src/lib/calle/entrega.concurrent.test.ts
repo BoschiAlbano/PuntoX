@@ -1,10 +1,11 @@
 /**
- * SPEC-CALLE-002 parte 2, T12 (R9, R12, D9, D16, D17, D19): cargas y entregas en el momento a la vez,
+ * SPEC-CALLE-002 parte 2, T12 (R9, R12, D9, D16, D17, D19) y SPEC-CALLE-004 T10: cargas, entregas y
+ * ventas en el momento a la vez,
  * contra PostgreSQL de prueba y con las funciones reales, también la venta del POS. Solo se simulan
  * los avisos y ARCA.
  *
  * SE SALTEA salvo que exista `CALLE_DB_TESTS=1`, para que `pnpm test` nunca toque la base. Necesita la
- * migración `20261230120000_carga_preventista`, autorización y la base por el puerto 5432:
+ * migración `20261230200000_autoventa`, autorización y la base por el puerto 5432:
  *
  *   CALLE_DB_TESTS=1 node --env-file=.env node_modules/vitest/vitest.mjs run \
  *     src/lib/calle/entrega.concurrent.test.ts
@@ -46,6 +47,7 @@ let prisma: typeof import("@/DB/prisma").default;
 const M = {} as {
   cargas: typeof import("./cargaPreventista");
   entrega: typeof import("./entrega");
+  autoventa: typeof import("./autoventa");
   pedido: typeof import("./pedido");
   pedidos: typeof import("@/lib/pedidos/crearPedido");
   facturar: typeof import("@/lib/pedidos/facturarPedido");
@@ -65,7 +67,7 @@ const ctx = (): ContextoCalle => ({
   usuarioId: F.preventista,
   deposito: { id: F.deposito, nombre: "Central" },
   isAdministrador: false,
-  permissions: ["calle_preventa:set"],
+  permissions: ["calle_preventa:set", "calle_autoventa:set"],
 });
 const oficina = () => ({ tenantId: F.tenant, usuarioId: F.cajero, sucursalId: F.deposito });
 
@@ -92,7 +94,7 @@ async function crearDatos() {
       await tx.perfilProveedor.create({
         data: {
           TenantId, DepositoPedidosId, ModuloPreventaActivo: true, AceptaContraEntrega: true, EntregaEnCalle: true,
-          PreventistaCobra: true,
+          PreventistaCobra: true, Autoventa: true,
         },
       });
       await tx.configuracion.create({
@@ -304,6 +306,19 @@ const entregar = (id: number, detalleId: number, cantidad: number, clave: string
 const deshacer = (id: number, pedidoId: number) =>
   correr(() => M.entrega.deshacerEntrega(oficina(), { id, pedidoId }));
 
+/** Vende `cantidad` de la carga: al contado, cobrando todo, o a cuenta corriente. */
+const autoventa = (cantidad: number, clave: string, condicion: "CONTADO" | "CTA_CTE" = "CONTADO") =>
+  correr(() => {
+    const total = PRECIO * cantidad;
+    return M.autoventa.registrarAutoventa(ctx(), {
+      clave, clienteId: Number(F.cliente), renglones: [{ articuloId: articuloId(), cantidad }], condicion,
+      cobro: condicion === "CONTADO"
+        ? ({ monto: total, formasPago: [{ tipoPago: TIPO_PAGO.EFECTIVO, monto: total }] } as never)
+        : undefined,
+      quierePapeles: false, totalVisto: total,
+    });
+  });
+
 function datosVenta(cantidad: number, tipoPago: number) {
   const total = PRECIO * cantidad;
   return M.comprobantes.createComprobanteBaseSchema.parse({
@@ -391,6 +406,7 @@ describe.skipIf(!ACTIVO)("SPEC-CALLE-002 parte 2: a la vez, en PostgreSQL", () =
     prisma = (await import("@/DB/prisma")).default;
     M.cargas = await import("./cargaPreventista");
     M.entrega = await import("./entrega");
+    M.autoventa = await import("./autoventa");
     M.pedido = await import("./pedido");
     M.pedidos = await import("@/lib/pedidos/crearPedido");
     M.facturar = await import("@/lib/pedidos/facturarPedido");
@@ -555,6 +571,89 @@ describe.skipIf(!ACTIVO)("SPEC-CALLE-002 parte 2: a la vez, en PostgreSQL", () =
         factura.status === 200
           ? { stock: 14, reservada: 0, enCalle: 4 }
           : { stock: 20, reservada: 6, enCalle: 10 },
+      );
+    }
+  }, TIMEOUT);
+
+  /* ------------------------------ Autoventa (SPEC-CALLE-004) ------------------------------ */
+
+  const ventas = () =>
+    prisma.pedidoB2B.count({ where: { ProveedorTenantId: F.tenant, Origen: "AUTOVENTA", Estado: "PENDIENTE" } });
+
+  it("la misma autoventa dos veces a la vez: una venta, un remito y un recibo (R7)", async () => {
+    await salida(10);
+    const res = await Promise.all([autoventa(6, "autoventa-igual"), autoventa(6, "autoventa-igual")]);
+    expect(res.map((r) => r.status), JSON.stringify(res)).toEqual([200, 200]);
+    expect(new Set(res.map((r) => r.valor!.pedidoId)).size).toBe(1);
+    expect([await ventas(), await remitos()]).toEqual([1, 1]);
+    expect(await prisma.comprobante_CuentaCorriente.count({ where: { Comprobante: { TenantId: F.tenant } } })).toBe(1);
+    expect(await existencias()).toEqual({ stock: 20, reservada: 6, enCalle: 4 });
+  }, TIMEOUT);
+
+  it("vender y entregar a la vez las últimas unidades: gana una sola", async () => {
+    for (const ronda of RONDAS) {
+      const { id, detalleId } = await preparar(20, 10, 6);
+      const [venta, entrega] = await Promise.all([
+        autoventa(6, `venta-ultimas-${ronda}`),
+        entregar(id, detalleId, 6, `entrega-ultimas-${ronda}`),
+      ]);
+      const detalle = `ronda ${ronda}: ${venta.message} / ${entrega.message}`;
+      expect([venta, entrega].filter((r) => r.status === 200), detalle).toHaveLength(1);
+      // El pedido conserva su reserva; si ganó la venta, se suma la suya
+      expect(await existencias(), detalle).toEqual({
+        stock: 20, reservada: venta.status === 200 ? 12 : 6, enCalle: 4,
+      });
+    }
+  }, TIMEOUT);
+
+  it("dos ventas a cuenta corriente que juntas pasan el crédito: entra una", async () => {
+    const credito = (data: object) => prisma.persona_Cliente.update({ where: { Id: F.cliente }, data });
+    await credito({ ActivarCtaCte: true, TieneLimiteCompra: true, MontoMaximoCtaCte: 1000 });
+    try {
+      for (const ronda of RONDAS) {
+        await limpiar(20);
+        await salida(15);
+        const res = await Promise.all([
+          autoventa(6, `credito-uno-${ronda}`, "CTA_CTE"), autoventa(6, `credito-dos-${ronda}`, "CTA_CTE"),
+        ]);
+        expect(res.map((r) => r.status).sort(), JSON.stringify(res)).toEqual([200, 400]);
+        expect(res.find((r) => r.status === 400)!.message).toContain("Solo al contado");
+        expect(await existencias()).toEqual({ stock: 20, reservada: 6, enCalle: 9 });
+      }
+    } finally {
+      await credito({ ActivarCtaCte: false, TieneLimiteCompra: false, MontoMaximoCtaCte: 0 });
+    }
+  }, TIMEOUT);
+
+  it("vender mientras se registra la vuelta: gana una sola y el stock cuadra", async () => {
+    for (const ronda of RONDAS) {
+      await limpiar(20);
+      const { valor } = await salida(10);
+      const [venta, regreso] = await Promise.all([autoventa(6, `venta-vuelta-${ronda}`), vuelta(valor!.id, 10)]);
+      const detalle = `ronda ${ronda}: ${venta.message} / ${regreso.message}`;
+      expect([venta, regreso].filter((r) => r.status === 200), detalle).toHaveLength(1);
+      expect(await existencias(), detalle).toEqual(
+        venta.status === 200 ? { stock: 20, reservada: 6, enCalle: 4 } : { stock: 20, reservada: 0, enCalle: 0 },
+      );
+    }
+  }, TIMEOUT);
+
+  it("deshacer y facturar una autoventa a la vez: gana uno solo; deshecha, queda cancelada", async () => {
+    for (const ronda of RONDAS) {
+      await limpiar(20);
+      const carga = await salida(10);
+      const venta = await autoventa(6, `venta-deshacer-${ronda}`);
+      expect(venta.status, venta.message).toBe(200);
+      const id = venta.valor!.pedidoId;
+      const [atras, factura] = await Promise.all([deshacer(carga.valor!.id, id), facturar(id, 6)]);
+      const detalle = `ronda ${ronda}: ${atras.message} / ${factura.message}`;
+      expect([atras, factura].filter((r) => r.status === 200), detalle).toHaveLength(1);
+      expect((await pedidoDe(id)).Estado, detalle).toBe(factura.status === 200 ? "ENTREGADO" : "CANCELADO");
+      expect(await remitos(), detalle).toBe(factura.status === 200 ? 1 : 0);
+      expect(await existencias(), detalle).toEqual(
+        factura.status === 200
+          ? { stock: 14, reservada: 0, enCalle: 4 }
+          : { stock: 20, reservada: 0, enCalle: 10 },
       );
     }
   }, TIMEOUT);

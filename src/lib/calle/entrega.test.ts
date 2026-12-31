@@ -8,10 +8,11 @@ const m = vi.hoisted(() => {
     perfilProveedor: { findUnique: f(), findFirst: f() },
     pedidoB2B: { findFirst: f(), updateMany: f(), count: f() },
     pedidoB2BEvento: { create: f() },
-    detallePedidoB2B: { update: f() },
+    detallePedidoB2B: { update: f(), updateMany: f(), findMany: f() },
+    comprobante_CuentaCorriente: { findMany: f(), updateMany: f() },
     cargaPreventista: { findFirstOrThrow: f(), count: f() },
     cargaPreventistaRenglon: { findMany: f(), updateMany: f() },
-    comprobante: { aggregate: f() },
+    comprobante: { aggregate: f(), findMany: f() },
     usuario: { findUnique: f() },
     carteraCliente: { findFirst: f(), count: f() },
   };
@@ -283,6 +284,28 @@ describe("deshacerEntrega (D19, T10)", () => {
   it("los cobros no se tocan: siguen esperando la factura", async () => {
     await deshacer();
     expect(m.cobrar).not.toHaveBeenCalled();
+  });
+
+  it("una autoventa se cancela: sin reserva, con el tope devuelto, el cobro libre y aviso a la tienda", async () => {
+    entregado({ Origen: "AUTOVENTA", TiendaTenantId: 3n });
+    tx.detallePedidoB2B.findMany.mockResolvedValue([{ PromocionId: 8n, CantidadPedida: "12" }]);
+    tx.comprobante_CuentaCorriente.findMany.mockResolvedValue([{ Id: 801n }]);
+    tx.comprobante.findMany.mockResolvedValue([{ Id: 801n, Comprobante_CuentaCorriente: { EsperaFactura: true, ClienteId: 9n } }]);
+    tx.comprobante_CuentaCorriente.updateMany.mockResolvedValue({ count: 1 });
+    expect(await deshacer()).toMatchObject({ cancelado: true, sinReserva: [] });
+    expect(m.aLaCalle.mock.calls[0][1].renglones).toEqual([{ articuloId: 10n, cantidad: 12 }]);
+    expect(m.reservarHasta).not.toHaveBeenCalled();
+    expect(tx.detallePedidoB2B.updateMany.mock.calls[0][0]).toEqual({
+      where: { PedidoId: 55n }, data: { CantidadReservada: 0, CantidadEntregada: null },
+    });
+    expect(tx.pedidoB2B.updateMany.mock.calls[0][0].data).toMatchObject({ Estado: "CANCELADO", ReservaVenceEn: null });
+    expect(tx.pedidoB2BEvento.create.mock.calls[0][0].data).toMatchObject({ EstadoNuevo: "CANCELADO", VisibleTienda: true });
+    expect(m.anular).toHaveBeenCalled();
+    // La espera máxima de los bloqueos y el tope de la promoción
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(String(tx.$executeRaw.mock.calls[1][0])).toContain("Promocion");
+    expect(tx.comprobante_CuentaCorriente.updateMany.mock.calls[0][0].data).toEqual({ EsperaFactura: false });
+    expect(m.admins.mock.calls[0][0]).toBe(3n);
   });
 
   it("facturado, con la carga cerrada, de otra carga o desde otra sucursal, no se puede", async () => {

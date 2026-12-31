@@ -21,7 +21,7 @@ import { formatearPesos } from "@/lib/pedidos/numero";
 import { MENSAJE_PREVENTA_APAGADA } from "@/lib/preventa/modulo";
 import {
   filtroPreventista,
-  filtroRepartidor,
+  filtroRepartidor, filtroVendedor,
   nombreDeUsuario,
   SELECT_NOMBRE_USUARIO,
 } from "@/lib/preventa/preventistas";
@@ -211,9 +211,11 @@ export async function anularCobroARendir(cajero: Cajero, id: number, motivo: str
 
 /* ------------------------------ Cambio (D10) ------------------------------ */
 
-/** A quién se le puede dar cambio: preventistas y repartidores del comercio. */
+/** A quién se le puede dar cambio: preventistas, repartidores y vendedores del comercio. */
 const filtroDeLaCalle = (tenantId: bigint) =>
-  ({ OR: [filtroPreventista(tenantId), filtroRepartidor(tenantId)] }) satisfies Prisma.UsuarioWhereInput;
+  ({
+    OR: [filtroPreventista(tenantId), filtroRepartidor(tenantId), filtroVendedor(tenantId)],
+  }) satisfies Prisma.UsuarioWhereInput;
 
 export async function personasDeLaCalle(tenantId: bigint) {
   const perfil = await prisma.perfilProveedor.findUnique({
@@ -245,7 +247,7 @@ export async function darCambio(cajero: Cajero, p: { usuarioId: number; monto: n
     where: { AND: [{ Id: BigInt(p.usuarioId) }, filtroDeLaCalle(cajero.tenantId)] },
     select: SELECT_NOMBRE_USUARIO,
   });
-  if (!persona) throw createError.validation("Elegí un repartidor o un preventista activo");
+  if (!persona) throw createError.validation("Elegí un repartidor, un preventista o un vendedor activo");
 
   return prisma.$transaction(async (tx) => {
     await configurarTimeoutLocks(tx);

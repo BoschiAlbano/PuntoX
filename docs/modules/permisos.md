@@ -104,7 +104,7 @@ Un comercio es una **tienda** o un **proveedor** ([portal-proveedor.md](portal-p
 | `devoluciones` | Proveedor | 13 |
 | `comunicados` | Proveedor | 15 ✅ ("Comunicados" y "Seguidores"; la tienda usa `marketplace`) (también lo usan las promociones, spec 16) |
 
-Los permisos del módulo de calle (`PREVENTA_*`, `REPARTO_OPERAR`) se definen en sus specs (18 a 20) y el de autoventa (`calle_autoventa`), en la spec 22. La guardia `src/app/api/tipo-comercio-rutas.test.ts` exige que toda ruta de `/api/portal-proveedor/*` pida `tipoComercio: "PROVEEDOR"` y toda de `/api/marketplace/*`, `"TIENDA"`.
+Los permisos del módulo de calle (`PREVENTA_*`, `REPARTO_OPERAR`) se definen en sus specs (18 a 20) y el de autoventa (`calle_autoventa`), en la spec 22: no viene en ningún rol predefinido. La guardia `src/app/api/tipo-comercio-rutas.test.ts` exige que toda ruta de `/api/portal-proveedor/*` pida `tipoComercio: "PROVEEDOR"` y toda de `/api/marketplace/*`, `"TIENDA"`.
 
 ## 6. Problemas comunes
 

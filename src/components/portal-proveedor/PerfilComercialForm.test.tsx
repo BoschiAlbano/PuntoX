@@ -283,6 +283,17 @@ describe("PerfilComercialForm", () => {
     expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ moduloPreventaActivo: true, entregaEnCalle: true });
   });
 
+  it("la autoventa viene apagada y se prende con la preventa (SPEC-CALLE-004 D1)", async () => {
+    const fetchMock = montar();
+    fireEvent.click(await screen.findByRole("switch", { name: "Usar el módulo de preventa" }));
+    const autoventa = screen.getByRole("switch", { name: "Se puede vender desde el vehículo (autoventa)" });
+    expect(autoventa).not.toBeChecked();
+    fireEvent.click(autoventa);
+    fireEvent.click(botonGuardar());
+    await waitFor(() => expect(patchs(fetchMock)).toHaveLength(1));
+    expect(JSON.parse(patchs(fetchMock)[0][1].body)).toEqual({ moduloPreventaActivo: true, autoventa: true });
+  });
+
   it("prender la preventa se guarda y el menú lo sabe sin reiniciar la sesión (SPEC-CALLE-001 D1)", async () => {
     useUserStore.setState({ tenant: { Tipo: "PROVEEDOR" } as never });
     const fetchMock = montar();

@@ -9,11 +9,12 @@ import {
   contextoInterno,
   tramosParaMostrar,
   type ContextoPedido,
+  type ModoPedido,
   type RenglonEntrada,
 } from "@/lib/pedidos/carrito";
 import { clienteDeMiCartera, type ContextoCalle } from "./contexto";
 
-const MAXIMO_RESULTADOS = 30;
+export const MAXIMO_RESULTADOS = 30;
 /** `Articulo.Codigo` es un entero de 32 bits. */
 const CODIGO_MAXIMO = 2_147_483_647;
 
@@ -22,11 +23,12 @@ export async function articulosParaPedido(
   ctx: Pick<ContextoCalle, "usuarioId">,
   contexto: ContextoPedido,
   renglones: readonly RenglonEntrada[],
+  modo: Extract<ModoPedido, "PREVENTISTA" | "AUTOVENTA"> = "PREVENTISTA",
 ) {
   const armados = await armarRenglones(prisma, {
     contexto,
     renglones,
-    modo: "PREVENTISTA",
+    modo,
     preventistaUsuarioId: ctx.usuarioId,
   });
   return armados.map((r) => ({
@@ -60,22 +62,26 @@ export const contextoDelCliente = async (ctx: ContextoCalle, id: number) =>
     clienteId: await clienteDeMiCartera(prisma, ctx, id),
   });
 
-/** Busca por descripción, código o código de barras entre lo que se vende por unidad. */
-export async function buscarArticulos(ctx: ContextoCalle, clienteId: number, q: string) {
-  const contexto = await contextoDelCliente(ctx, clienteId);
+/** Por descripción, código o código de barras. */
+export function filtroDeBusqueda(q: string): Prisma.ArticuloWhereInput[] {
   const codigo = /^\d{1,10}$/.test(q) && Number(q) <= CODIGO_MAXIMO ? Number(q) : null;
-  const coincide: Prisma.ArticuloWhereInput[] = [
+  return [
     { Descripcion: { contains: q, mode: "insensitive" } },
     { CodigoBarra: { contains: q, mode: "insensitive" } },
     ...(codigo !== null ? [{ Codigo: codigo }] : []),
   ];
+}
+
+/** Busca por descripción, código o código de barras entre lo que se vende por unidad. */
+export async function buscarArticulos(ctx: ContextoCalle, clienteId: number, q: string) {
+  const contexto = await contextoDelCliente(ctx, clienteId);
   const encontrados = await prisma.articulo.findMany({
     where: {
       TenantId: ctx.tenantId,
       EstaEliminado: false,
       TipoVenta: "UNIDAD",
       EsCombo: false,
-      ...(q && { OR: coincide }),
+      ...(q && { OR: filtroDeBusqueda(q) }),
     },
     orderBy: [{ Descripcion: "asc" }, { Id: "asc" }],
     take: MAXIMO_RESULTADOS,

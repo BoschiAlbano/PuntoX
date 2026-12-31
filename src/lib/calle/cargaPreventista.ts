@@ -1,6 +1,6 @@
 /**
- * La carga del preventista (SPEC-CALLE-002 D16, D17, R12, PD9): la mercadería que lleva para
- * entregar en el momento. La salida y la vuelta las registra la administración, en el depósito de
+ * La carga del preventista (SPEC-CALLE-002 D16, D17, R12, PD9) o del vendedor con autoventa
+ * (SPEC-CALLE-004 D3): la mercadería que lleva para entregar o vender en el momento. La salida y la vuelta las registra la administración, en el depósito de
  * pedidos. Mientras está abierta, lo que no entregó resta del disponible.
  *
  * Orden de bloqueos: perfil → carga → artículos → stock. Al entregar, el pedido va antes.
@@ -11,7 +11,7 @@ import { configurarTimeoutLocks } from "@/lib/db/lock";
 import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
 import { formatearNumeroPedido } from "@/lib/pedidos/numero";
-import { assertPreventista, nombreDeUsuario, SELECT_NOMBRE_USUARIO } from "@/lib/preventa/preventistas";
+import { assertLlevaCarga, nombreDeUsuario, SELECT_NOMBRE_USUARIO } from "@/lib/preventa/preventistas";
 import { registrarBaja } from "@/lib/stock/bajas";
 import { milesimas, redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
 import { bloquearArticulosParaReserva } from "@/lib/stock/disponible";
@@ -93,13 +93,16 @@ export async function registrarSalida(o: Oficina, input: SalidaCargaInput) {
           where: { TenantId: o.tenantId },
           select: {
             EntregaEnCalle: true,
+            Autoventa: true,
             DepositoPedidosId: true,
             DepositoPedidos: { select: { Nombre: true } },
           },
         });
-        if (!perfil.EntregaEnCalle) throw createError.validation(MENSAJE_ENTREGA_APAGADA);
+        if (!perfil.EntregaEnCalle && !perfil.Autoventa) {
+          throw createError.validation(MENSAJE_ENTREGA_APAGADA);
+        }
         exigirDeposito(o, { id: perfil.DepositoPedidosId, nombre: perfil.DepositoPedidos.Nombre });
-        await assertPreventista(tx, o.tenantId, input.preventistaUsuarioId);
+        await assertLlevaCarga(tx, o.tenantId, input.preventistaUsuarioId, perfil);
 
         const preventistaId = BigInt(input.preventistaUsuarioId);
         const abierta = await bloquearCargaAbierta(tx, o.tenantId, preventistaId);
@@ -315,7 +318,7 @@ export async function miCarga(p: { tenantId: bigint; usuarioId: bigint }) {
   const [perfil, carga] = await Promise.all([
     prisma.perfilProveedor.findUnique({
       where: { TenantId: p.tenantId },
-      select: { EntregaEnCalle: true },
+      select: { EntregaEnCalle: true, Autoventa: true },
     }),
     prisma.cargaPreventista.findFirst({
       where: { TenantId: p.tenantId, PreventistaUsuarioId: p.usuarioId, Estado: "ABIERTA" },
@@ -325,6 +328,8 @@ export async function miCarga(p: { tenantId: bigint; usuarioId: bigint }) {
   return {
     /** "Los preventistas pueden entregar en el momento" */
     entregaEnCalle: perfil?.EntregaEnCalle === true,
+    /** "Se puede vender desde el vehículo" */
+    autoventa: perfil?.Autoventa === true,
     carga: carga && {
       id: Number(carga.Id),
       numero: carga.Numero,
@@ -407,6 +412,7 @@ export async function obtenerCarga(tenantId: bigint, id: number) {
           Id: true,
           NumeroPedido: true,
           Estado: true,
+          Origen: true,
           FechaEntregaCalle: true,
           PersonaCliente: { select: { Persona: { select: { Nombre: true, Apellido: true } } } },
           RemitoEntrega: { select: { Id: true, Numero: true, Total: true } },
@@ -424,6 +430,8 @@ export async function obtenerCarga(tenantId: bigint, id: number) {
       fecha: p.FechaEntregaCalle,
       remito: p.RemitoEntrega && { id: Number(p.RemitoEntrega.Id), numero: p.RemitoEntrega.Numero },
       total: Number(p.RemitoEntrega?.Total ?? 0),
+      /** Al deshacerla, el pedido se cancela (SPEC-CALLE-004 D10) */
+      esAutoventa: p.Origen === "AUTOVENTA",
       /** Sin facturar y con la carga abierta (D19) */
       sePuedeDeshacer: carga.Estado === "ABIERTA" && p.Estado === "PENDIENTE",
     })),

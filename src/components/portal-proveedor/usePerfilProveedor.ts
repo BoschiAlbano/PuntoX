@@ -35,6 +35,8 @@ export interface CambiosPerfilProveedor {
   preventistaCobra?: boolean;
   // Entrega en el momento (SPEC-CALLE-002)
   entregaEnCalle?: boolean;
+  // Vender desde el vehículo (SPEC-CALLE-004)
+  autoventa?: boolean;
 }
 
 export const PERFIL_PROVEEDOR_QUERY_KEY = ["portal-proveedor", "perfil"] as const;

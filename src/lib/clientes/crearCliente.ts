@@ -167,7 +167,8 @@ function armarRespuesta(c: PersonaCompleta): ClienteCreado {
 export async function crearCliente(
   db: DbCliente,
   tenantId: bigint | number,
-  datos: CreateClienteInput,
+  /** Sin mail, solo el alta rápida de la calle (SPEC-CALLE-004): el formulario lo exige. */
+  datos: Omit<CreateClienteInput, "Mail"> & { Mail: string | null },
 ): Promise<ClienteCreado> {
   // D1 / PD7: el plazo requiere cuenta corriente y no va en el Consumidor Final
   if (datos.DiasPlazoPago != null) {
@@ -226,14 +227,14 @@ export async function crearCliente(
   }
 
   // Validar email único
-  const mailNormalized = datos.Mail.trim().toLowerCase();
-  const existingPersona = await db.persona.findFirst({
+  const mailNormalized = datos.Mail?.trim().toLowerCase() || null;
+  const existingPersona = mailNormalized && (await db.persona.findFirst({
     where: {
       Mail: mailNormalized,
       TenantId: tenantId,
       EstaEliminado: false,
     },
-  });
+  }));
   if (existingPersona) {
     throw new ClienteInvalidoError(
       "MAIL_DUPLICADO",
