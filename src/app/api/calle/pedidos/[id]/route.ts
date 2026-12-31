@@ -5,10 +5,16 @@
  * - `PAPELES_ENTREGADOS` (D15).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { contextoCalle } from "@/lib/calle/contexto";
+import {
+  contextoCalle,
+  soloAutoventa,
+  VENDER_EN_LA_CALLE,
+  VER_LO_QUE_VENDO,
+} from "@/lib/calle/contexto";
 import { entregarPedido, marcarPapelesEntregados } from "@/lib/calle/entrega";
 import { agregarAPedidoCalle, leerPedidoCalle, validarAgregadoCalle } from "@/lib/calle/pedido";
 import { handleError } from "@/lib/errors/handler";
+import { createError } from "@/lib/errors/types";
 import {
   cambiarPedidoCalleSchema,
   idCalleSchema,
@@ -19,7 +25,7 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function GET(req: NextRequest, { params }: Params) {
   try {
-    const ctx = await contextoCalle(req, "calle_preventa:get");
+    const ctx = await contextoCalle(req, VER_LO_QUE_VENDO);
     return NextResponse.json(await leerPedidoCalle(ctx, idCalleSchema.parse((await params).id)));
   } catch (error) {
     return handleError(error);
@@ -28,14 +34,16 @@ export async function GET(req: NextRequest, { params }: Params) {
 
 export async function PATCH(req: NextRequest, { params }: Params) {
   try {
-    const ctx = await contextoCalle(req, "calle_preventa:set");
+    const ctx = await contextoCalle(req, VENDER_EN_LA_CALLE);
     const id = idCalleSchema.parse((await params).id);
     const { validar } = validarQuerySchema.parse(Object.fromEntries(req.nextUrl.searchParams));
     const input = cambiarPedidoCalleSchema.parse(await req.json().catch(() => null));
-    if (input.accion === "ENTREGAR") return NextResponse.json(await entregarPedido(ctx, id, input));
     if (input.accion === "PAPELES_ENTREGADOS") {
       return NextResponse.json(await marcarPapelesEntregados(ctx, id));
     }
+    // Agregar y entregar pedidos es del preventista; quien solo tiene autoventa, no
+    if (soloAutoventa(ctx)) throw createError.forbidden();
+    if (input.accion === "ENTREGAR") return NextResponse.json(await entregarPedido(ctx, id, input));
     return NextResponse.json(
       validar ? await validarAgregadoCalle(ctx, id, input) : await agregarAPedidoCalle(ctx, id, input),
     );

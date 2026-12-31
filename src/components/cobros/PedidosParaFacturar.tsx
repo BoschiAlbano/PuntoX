@@ -123,7 +123,12 @@ export function PedidosParaFacturar() {
       case "cliente":
         return <p className="truncate text-xs text-slate-600">{nombreDelCliente(item.cliente)}</p>;
       case "origen":
-        return <p className="text-xs text-slate-600">{TEXTO_ORIGEN[item.origen] ?? item.origen}</p>;
+        return (
+          <p className="text-xs text-slate-600">
+            {TEXTO_ORIGEN[item.origen] ?? item.origen}
+            {item.origen === "AUTOVENTA" && item.entregado && ` · ${item.entregado.por}`}
+          </p>
+        );
       case "total":
         return <p className="text-right text-sm font-bold text-slate-900">{formatCurrency(item.total, currency)}</p>;
       case "condicion":

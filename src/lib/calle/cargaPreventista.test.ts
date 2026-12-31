@@ -105,6 +105,33 @@ describe("registrarSalida (D16)", () => {
   });
 });
 
+describe("salida de un vendedor con autoventa (SPEC-CALLE-004 D3)", () => {
+  const permisosPedidos = () => JSON.stringify(tx.usuario.count.mock.calls[0][0].where, (_k, v) => (typeof v === "bigint" ? Number(v) : v));
+  const conPerfil = (EntregaEnCalle: boolean, Autoventa: boolean) =>
+    tx.perfilProveedor.findUniqueOrThrow.mockResolvedValue({
+      EntregaEnCalle, Autoventa, DepositoPedidosId: 2n, DepositoPedidos: { Nombre: "Central" },
+    });
+
+  it("solo autoventa: le sale al vendedor, no a un preventista sin ese permiso", async () => {
+    conPerfil(false, true);
+    expect(await registrarSalida(OFICINA, salida())).toMatchObject({ id: 3 });
+    expect(permisosPedidos()).toContain("calle_autoventa:set");
+    expect(permisosPedidos()).not.toContain("calle_preventa");
+    tx.usuario.count.mockResolvedValue(0);
+    await expect(registrarSalida(OFICINA, salida())).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it("con las dos, a cualquiera; sin autoventa, solo al preventista", async () => {
+    conPerfil(true, true);
+    await registrarSalida(OFICINA, salida());
+    expect(permisosPedidos()).toMatch(/calle_autoventa:set.*calle_preventa:get/);
+    tx.usuario.count.mockClear();
+    conPerfil(true, false);
+    await registrarSalida(OFICINA, salida());
+    expect(permisosPedidos()).not.toContain("calle_autoventa");
+  });
+});
+
 describe("registrarVuelta (D17)", () => {
   it("17 de 18 esperadas: libera todo, da de baja 1 a nombre del preventista con su costo y cierra", async () => {
     carga();
@@ -156,12 +183,13 @@ describe("registrarVuelta (D17)", () => {
 
 describe("consultas", () => {
   it("mi carga dice lo que queda y no trae costos", async () => {
-    tx.perfilProveedor.findUnique.mockResolvedValue({ EntregaEnCalle: true });
+    tx.perfilProveedor.findUnique.mockResolvedValue({ EntregaEnCalle: true, Autoventa: true });
     tx.cargaPreventista.findFirst.mockResolvedValue({
       Id: 3n, Numero: 5, FechaSalida: new Date(0),
       Renglones: [{ ...renglon(20, 12), CostoUnitario: "9", Articulo: { Codigo: 1, Descripcion: "Gaseosa", Foto: null } }],
     });
     const r = await miCarga({ tenantId: 7n, usuarioId: 40n });
+    expect(r).toMatchObject({ entregaEnCalle: true, autoventa: true });
     expect(r.carga?.renglones[0]).toEqual({
       articuloId: 1, codigo: 1, descripcion: "Gaseosa", foto: null, salio: 20, entregado: 12, queda: 8,
     });

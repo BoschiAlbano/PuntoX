@@ -51,7 +51,7 @@ export interface DatosRevision {
   condicionPago: CondicionPagoPedido;
   /** Total del pedido con IVA y sin percepciones. */
   total: number;
-  /** Pedidos `PENDIENTE` a cuenta corriente, sin facturar: todavía no están en el saldo. */
+  /** Lo que todavía no está en el saldo: ver `pedidosEnCursoCtaCte()`. */
   enCursoCtaCte: number;
 }
 
@@ -136,7 +136,7 @@ export interface SituacionCliente {
     /** Cobros que esperan su factura ("A cuenta de pedidos sin facturar"). */
     enEspera: number;
   };
-  /** Suma de los pedidos `PENDIENTE` a cuenta corriente, sin facturar. */
+  /** Lo que todavía no está en el saldo: ver `pedidosEnCursoCtaCte()`. */
   enCursoCtaCte: number;
 }
 
@@ -157,9 +157,16 @@ export async function leerEstadoCuenta(
   };
 }
 
+/** Lo que suma al crédito usado antes de facturarse: ver `pedidosEnCursoCtaCte()`. */
+export const SIN_FACTURAR = {
+  Estado: "PENDIENTE",
+  OR: [{ CondicionPago: "CTA_CTE" }, { EntregadoEnCalle: true }],
+} satisfies Prisma.PedidoB2BWhereInput;
+
 /**
  * Pedidos del cliente a cuenta corriente que todavía no se facturaron: los `PENDIENTE`
- * (los facturados ya están en el saldo; los en revisión no cuentan, D7).
+ * (los facturados ya están en el saldo; los en revisión no cuentan, D7). Lo ya entregado en la
+ * calle cuenta con cualquier condición: se debe, y su cobro ya bajó el saldo (SPEC-CALLE-004).
  */
 export async function pedidosEnCursoCtaCte(
   db: Pick<Prisma.TransactionClient, "pedidoB2B">,
@@ -170,8 +177,7 @@ export async function pedidosEnCursoCtaCte(
     where: {
       ProveedorTenantId: BigInt(proveedorTenantId),
       PersonaClienteId: BigInt(clienteId),
-      Estado: "PENDIENTE",
-      CondicionPago: "CTA_CTE",
+      ...SIN_FACTURAR,
     },
     _sum: { Total: true },
   });

@@ -5,7 +5,7 @@ const { db } = vi.hoisted(() => ({
   db: {
     cargaPreventista: { findMany: vi.fn() },
     cargaPreventistaRenglon: { findMany: vi.fn() },
-    pedidoB2B: { findMany: vi.fn(), count: vi.fn() },
+    pedidoB2B: { findMany: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
     usuario: { findMany: vi.fn() },
   },
 }));
@@ -26,6 +26,7 @@ beforeEach(() => {
   db.cargaPreventistaRenglon.findMany.mockResolvedValue([]);
   db.pedidoB2B.findMany.mockResolvedValue([]);
   db.pedidoB2B.count.mockResolvedValue(0);
+  db.pedidoB2B.groupBy.mockResolvedValue([{ CargaPreventistaId: 1n, _sum: { Total: "36000" } }]);
 });
 
 describe("cargasDelPanel", () => {
@@ -36,7 +37,7 @@ describe("cargasDelPanel", () => {
     }]);
     const { abiertas } = await cargasDelPanel({ tenantId: 7n, rango });
     expect(abiertas).toEqual([
-      { id: 1, numero: 4, preventista: "Juan Pérez", fechaSalida: rango.desde, salio: 20.3, entregado: 12.1, queda: 8.2 },
+      { id: 1, numero: 4, preventista: "Juan Pérez", fechaSalida: rango.desde, salio: 20.3, entregado: 12.1, queda: 8.2, vendido: 36000 },
     ]);
   });
 

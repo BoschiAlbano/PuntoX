@@ -514,6 +514,23 @@ describe("GET ?Id= (detalle)", () => {
     ]);
   });
 
+  it("una autoventa se cuenta como entregada en el momento, y deshacerla no muestra el detalle interno (SPEC-CALLE-004)", async () => {
+    vi.mocked(prisma.pedidoB2B.findFirst).mockResolvedValue(
+      detalleGuardado({
+        Origen: "AUTOVENTA",
+        Eventos: [
+          { Id: 1n, Fecha: FECHA, Accion: "AUTOVENTA", EstadoNuevo: "PENDIENTE", Detalle: "Remito N.º 52" },
+          { Id: 2n, Fecha: FECHA, Accion: "DESHACER_ENTREGA", EstadoNuevo: "CANCELADO", Detalle: "Vuelve a la carga 5" },
+        ],
+      }) as never,
+    );
+    const { lineaDeTiempo } = await (await GET(getReq("?Id=100"))).json();
+    expect(lineaDeTiempo).toMatchObject([
+      { texto: "Distribuidora Norte te vendió y entregó la mercadería en el momento" },
+      { texto: "Distribuidora Norte deshizo la entrega", detalle: null },
+    ]);
+  });
+
   it("el depósito solo se muestra si el pedido es de retiro", async () => {
     const reparto = await (await GET(getReq("?Id=100"))).json();
     expect(reparto.depositoRetiro).toBeNull();

@@ -85,6 +85,11 @@ export function EntregasDelPanel({ cargas }: { cargas: Cargas }) {
                     <p className="text-xs text-slate-500">
                       Entregó {textoCantidad(c.entregado)} de {textoCantidad(c.salio)}
                     </p>
+                    {c.vendido > 0 && (
+                      <p className="text-xs font-semibold text-slate-700">
+                        Vendió {formatCurrency(c.vendido, moneda)}
+                      </p>
+                    )}
                   </div>
                 </li>
               ))}

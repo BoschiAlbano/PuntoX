@@ -44,7 +44,7 @@ Es **núcleo general de PuntoX** ([SPEC-CAJA-001](../../Specs/portal-proveedores
 - **La plata de la calle entra una sola vez, al recibir la rendición**, con el usuario de la calle en cada movimiento. Hasta ahí los recibos no tienen caja.
 - **La recibe quien abrió la caja del depósito.** Con caja por usuario, cualquier cajero con la suya abierta ahí. Sin caja abierta no se rinde.
 - **Se confirma cada medio.** Un cheque que no trajo es faltante de la persona y la deuda sigue pagada. Una transferencia que no llegó anula el recibo y la deuda vuelve; si tenía otros medios, se rehace con ellos.
-- **Un pedido ya entregado por un preventista** se factura en Cobros › Pedidos para facturar tal como se entregó y va a cuenta corriente; lo que cobró se aplica solo a esa factura (SPEC-CALLE-002, D9 y D18).
+- **Un pedido ya entregado por un preventista** se factura en Cobros › Pedidos para facturar tal como se entregó y va a cuenta corriente; lo que cobró se aplica solo a esa factura (SPEC-CALLE-002, D9 y D18). La **autoventa** se factura igual y se distingue por la marca "Autoventa" (SPEC-CALLE-004).
 - **`MovimientoRendicion`** guarda cambio, devolución del cambio, faltante y sobrante. Es la tercera fuente del resumen financiero, junto con las ventas y los gastos.
 - **Un gasto que entró por una rendición** no se edita ni se borra desde Gastos (409).
 - **Cerrar la caja con rendiciones entregadas sin recibir** solo avisa: las recibe el turno siguiente.

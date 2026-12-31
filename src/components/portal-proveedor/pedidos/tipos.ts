@@ -356,6 +356,8 @@ const TEXTO_ACCION: Record<string, string> = {
   ENTREGAR_EN_LOCAL: "Entregado en el local",
   // SPEC-CALLE-002 (entrega en el momento)
   ENTREGADO_EN_CALLE: "Entregado en el momento por el preventista",
+  // SPEC-CALLE-004
+  AUTOVENTA: "Vendido y entregado desde el vehículo",
   DESHACER_ENTREGA: "Se corrigió el resultado de la entrega",
   NC_POR_EMITIR: "Nota de crédito por emitir",
   NC_EMITIDA: "Nota de crédito emitida",

@@ -302,6 +302,14 @@ export const listarCargasSchema = z.object({
   limit: z.coerce.number({ message: "Límite inválido" }).int().min(1).max(100).default(20),
 });
 
+/* ------------------------------ Clientes nuevos de la calle (SPEC-CALLE-004 D5) ------------------------------ */
+
+export const listarAltasSchema = listarCargasSchema.pick({ page: true, limit: true });
+
+export const revisarAltaSchema = z
+  .object({ clienteId: idSchema, accion: z.literal("REVISADA", { message: "Acción inválida" }) })
+  .strict();
+
 export type SalidaCargaInput = z.output<typeof salidaCargaSchema>;
 export type VueltaCargaInput = z.output<typeof vueltaCargaSchema>;
 export type ZonaVentaInput = z.output<typeof crearZonaVentaSchema>;

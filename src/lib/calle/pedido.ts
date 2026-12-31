@@ -33,19 +33,19 @@ type Tx = Prisma.TransactionClient;
 const DIAS_MIS_PEDIDOS = 30;
 
 /** El mismo pedido con los artículos en otro orden es el mismo envío. */
-const renglonesEnOrden = (renglones: readonly RenglonEntrada[]) =>
+export const renglonesEnOrden = (renglones: readonly RenglonEntrada[]) =>
   [...renglones].sort((a, b) => a.articuloId - b.articuloId).map((r) => [r.articuloId, r.cantidad]);
 
 /** Para los avisos. El pedido ya está guardado: si no se puede leer, no es motivo para fallar. */
-async function nombrePropio(ctx: ContextoCalle): Promise<string> {
+export async function nombrePropio(ctx: ContextoCalle): Promise<string> {
   const usuario = await prisma.usuario
     .findUnique({ where: { Id: ctx.usuarioId }, select: SELECT_NOMBRE_USUARIO })
     .catch(() => null);
-  return usuario ? nombreDeUsuario(usuario) : "El preventista";
+  return usuario ? nombreDeUsuario(usuario) : "El vendedor";
 }
 
 /** Avisa a la administración y, si el cliente usa PuntoX, a la tienda. Después del commit. */
-async function avisar(
+export async function avisar(
   ctx: ContextoCalle,
   contexto: ContextoPedido,
   pedidoId: number,

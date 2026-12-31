@@ -15,7 +15,10 @@ vi.mock("@/lib/auth/getAuthUser", () => ({ getAuthContext: auth }));
 vi.mock("@/DB/prisma", () => ({ default: db }));
 
 import { PermisoError } from "@/lib/requirePermiso";
-import { clienteDeMiCartera, COBRAR_EN_LA_CALLE, contextoCalle, tienePermiso } from "./contexto";
+import {
+  clienteDeMiCartera, COBRAR_EN_LA_CALLE, contextoCalle, soloAutoventa, tienePermiso, TRABAJAR_EN_LA_CALLE,
+  VENDER_EN_LA_CALLE, VER_LO_QUE_VENDO,
+} from "./contexto";
 
 const req = {} as NextRequest;
 const sesion = { tenantId: 5, usuarioId: 9, sucursalId: 77, isAdministrador: false, isSuperAdmin: false, permissions: [] };
@@ -81,6 +84,32 @@ describe("varios permisos (SPEC-CALLE-003 PD10)", () => {
     auth.mockRejectedValue(new Error("base caída"));
     await expect(contextoCalle(req, COBRAR_EN_LA_CALLE)).rejects.toThrow("base caída");
     expect(auth).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** SPEC-CALLE-004, corrección 7: qué abre quien solo tiene autoventa. */
+describe("solo autoventa", () => {
+  const PERMISOS = ["calle_autoventa:get", "calle_autoventa:set"];
+  const entra = async (pedido: Parameters<typeof contextoCalle>[1]) => {
+    auth.mockImplementation(async ({ permission }: { permission: string }) => {
+      if (!PERMISOS.includes(permission)) throw new PermisoError("Permiso denegado", 403);
+      return { ...sesion, permissions: PERMISOS };
+    });
+    return contextoCalle(req, pedido).then(() => true, () => false);
+  };
+
+  it("su carga, sus ventas, los papeles, gastos y rendición, sí; carteras, paradas y deudas, no", async () => {
+    for (const p of [VER_LO_QUE_VENDO, VENDER_EN_LA_CALLE, TRABAJAR_EN_LA_CALLE]) expect(await entra(p)).toBe(true);
+    for (const p of ["calle_preventa:get", "calle_preventa:set", "calle_reparto:get", COBRAR_EN_LA_CALLE] as const) {
+      expect(await entra(p)).toBe(false);
+    }
+  });
+
+  it("soloAutoventa: deja de serlo si también es preventista", () => {
+    const con = (...permissions: string[]) => soloAutoventa({ isAdministrador: false, permissions } as never);
+    expect(con(...PERMISOS)).toBe(true);
+    expect(con(...PERMISOS, "calle_preventa:set")).toBe(false);
+    expect(con("calle_preventa:set")).toBe(false);
   });
 });
 

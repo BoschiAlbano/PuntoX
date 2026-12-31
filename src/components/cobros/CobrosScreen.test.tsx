@@ -215,6 +215,14 @@ describe("CobrosScreen", () => {
     expect(screen.getAllByText("Lo entregó Ana, sin cobrar").length).toBeGreaterThan(0);
   });
 
+  it("una autoventa dice quién la vendió (SPEC-CALLE-004 §5.4)", async () => {
+    pedidos = [pedido(1, { origen: "AUTOVENTA", entregado: { por: "Pedro", fecha: new Date().toISOString(), cobrado: 0 } })];
+    const user = userEvent.setup();
+    renderPantalla();
+    await user.click(await screen.findByRole("tab", { name: "Pedidos para facturar" }));
+    expect((await screen.findAllByText("Autoventa · Pedro")).length).toBeGreaterThan(0);
+  });
+
   it("un proveedor suma la pestaña 'Pendientes de entregas' (SPEC-PROV-008, D15)", async () => {
     pendientesEntregas = [
       {

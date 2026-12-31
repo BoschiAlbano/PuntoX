@@ -7,7 +7,7 @@ export default async function PedidoCallePage({ params }: { params: Promise<{ id
   const id = Number((await params).id);
   if (!Number.isSafeInteger(id) || id <= 0) notFound();
   return (
-    <SoloPreventista>
+    <SoloPreventista tambienVendedor>
       <PedidoTomado id={id} />
     </SoloPreventista>
   );

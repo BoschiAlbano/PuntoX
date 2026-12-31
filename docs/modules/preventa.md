@@ -122,3 +122,32 @@ Apagada por defecto. Se prende en Perfil comercial, "Los preventistas pueden ent
 **Código:** `cargaPreventista.ts`, `entrega.ts` y `loQueLleva.ts` en `src/lib/calle/`; `src/lib/stock/enCalle.ts`; `src/lib/comprobantes/remitoEntrega.ts`; `src/lib/preventa/cargasPanel.ts`.
 
 **Pruebas a la vez:** `src/lib/calle/entrega.concurrent.test.ts`, contra la base de prueba y con autorización.
+
+## 10. Autoventa
+
+Spec [SPEC-CALLE-004](../../Specs/portal-proveedores/autoventa/spec.md) · [plan](../../Specs/portal-proveedores/autoventa/plan.md) · [tareas](../../Specs/portal-proveedores/autoventa/task.md). Migración `20261230200000_autoventa`.
+
+Apagada por defecto. Se prende en Perfil comercial, "Se puede vender desde el vehículo (autoventa)". Vende quien tenga el permiso `calle_autoventa` en su rol: no viene en ningún rol predefinido.
+
+**La venta** ("Vender", en `/calle/vender`)
+- Se vende solo lo que hay en la carga de esa persona, más los artículos que no descuentan stock. Los combos y lo que va por peso, no.
+- A cualquier cliente activo del comercio, no solo a los de su cartera, con los precios de su lista y las promociones vigentes. No valen el monto mínimo, la cantidad mínima ni el múltiplo.
+- Nace como pedido con origen `AUTOVENTA`, ya entregado, con remito de entrega y, si cobra, recibo a rendir. Nunca queda en revisión y no necesita una caja abierta.
+- Si el total cambió desde que se mostró, no se registra y se muestra el nuevo.
+
+**Condición de pago**
+- **Cuenta corriente:** solo con la cuenta activa, sin deuda vencida más allá de la tolerancia, con crédito para el total, el vínculo sin suspender y el alta revisada.
+- **Al contado:** en cualquier otro caso, cobrando el total. El teléfono dice por qué. Lo que se cobre de más es otro cobro a rendir, a cuenta.
+- Quien no puede cobrar vende solo a cuenta corriente.
+
+**Cliente nuevo**
+- Pide nombre, dirección y localidad; teléfono y CUIT o DNI son opcionales. Un documento repetido no se da de alta. Con un nombre parecido en la misma localidad, avisa y deja seguir.
+- Queda para revisar en Preventa › Clientes nuevos. Hasta que se marque revisado, compra solo al contado.
+
+**Después**
+- La factura la hace la caja, en Pedidos para facturar, con la marca "Autoventa" y quién vendió.
+- "Deshacer venta", desde la carga: solo sin facturar y con la carga abierta. El pedido **se cancela** y la mercadería vuelve a la carga. Si se devolvió la plata, el cajero anula el cobro.
+- El panel muestra las autoventas por persona y los clientes sin revisar. No cuentan como pedidos tomados.
+- La opción no se apaga con cargas abiertas.
+
+**Código:** `src/lib/calle/autoventa.ts` y `condiciones.ts`; `src/lib/clientes/altaRapida.ts`; `src/lib/preventa/altas.ts`; en el teléfono, `src/store/useVentaCalle.ts` guarda la venta sin confirmar para no perderla ni registrarla dos veces.

@@ -1,6 +1,6 @@
 "use client";
 
-/** "Registrar la salida": qué mercadería se lleva un preventista, o suma a su carga (D16). */
+/** "Registrar la salida": qué mercadería se lleva un preventista o un vendedor, o suma a su carga (D16, SPEC-CALLE-004 D3). */
 import { useState } from "react";
 import {
   addToast,
@@ -41,7 +41,7 @@ export function SalidaCargaModal({ preventista, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   const guardar = async () => {
-    if (!elegido) return setError("Elegí el preventista");
+    if (!elegido) return setError("Elegí quién sale");
     if (renglones.length === 0) return setError("Elegí qué mercadería sale");
     const listos = renglones.map((r) => ({ ...r, unidades: leerUnidades(r.cantidad) }));
     const mal = listos.find((r) => r.unidades === null);
@@ -83,12 +83,16 @@ export function SalidaCargaModal({ preventista, onClose }: Props) {
         <ModalBody className="gap-4">
           {!preventista && (
             <SelectorOpcion
-              label="Preventista"
+              label="Preventista o vendedor"
               vacio="Elegí quién sale"
-              opciones={preventistas?.data ?? []}
+              opciones={preventistas?.llevanCarga ?? []}
               valor={elegido}
               onChange={setElegido}
-              description="Si ya tiene una carga abierta, lo que cargues se suma a esa."
+              description={
+                preventistas?.llevanCarga.length === 0
+                  ? "Nadie puede llevar mercadería: prendé la entrega en el momento o la venta desde el vehículo en Perfil comercial."
+                  : "Si ya tiene una carga abierta, lo que cargues se suma a esa."
+              }
             />
           )}
           <BuscadorArticulo

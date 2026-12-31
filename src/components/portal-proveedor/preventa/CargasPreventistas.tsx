@@ -19,7 +19,7 @@ import { usePermisoPreventa, usePreventistas } from "./usePreventa";
 import { VueltaCargaModal } from "./VueltaCargaModal";
 
 const FILTROS: { estado: EstadoCarga | null; texto: string; vacio: string }[] = [
-  { estado: "ABIERTA", texto: "En la calle", vacio: "Ningún preventista tiene mercadería en la calle." },
+  { estado: "ABIERTA", texto: "En la calle", vacio: "Nadie tiene mercadería en la calle." },
   { estado: "CERRADA", texto: "Cerradas", vacio: "Todavía no volvió ninguna carga." },
   { estado: null, texto: "Todas", vacio: "Todavía no salió ninguna carga." },
 ];
@@ -157,9 +157,9 @@ export function CargasPreventistas() {
         </div>
         <SelectorOpcion
           size="sm"
-          label="Preventista"
+          label="Quién la lleva"
           vacio="Todos"
-          opciones={preventistas?.data ?? []}
+          opciones={[...(preventistas?.data ?? []), ...(preventistas?.vendedores ?? [])]}
           valor={preventistaId}
           onChange={(id) => {
             setPreventistaId(id);

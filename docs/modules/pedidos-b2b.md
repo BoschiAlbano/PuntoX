@@ -277,7 +277,7 @@ Cada fase y cada pedido fallan sin cortar a los demás. Responde `{ liberadas, a
 
 ### 10.8 Fuera de esta spec
 
-El pedido **entregado en el momento** (D15, R10, R11, T9) se factura tal cual se entregó, en cuenta corriente, y pasa a `ENTREGADO` ([preventa.md](preventa.md#9-carga-y-entrega-en-el-momento)); el de autoventa llega con la spec 22; la fecha de entrega en el aviso llegó con la spec 10 ([sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)); la entrega y el cobro de lo entregado (incluido el contra entrega) llegaron con la spec 11 ([entregas.md](entregas.md)). Facturar varios pedidos en una factura no está previsto (Q3).
+El pedido **entregado en el momento** (D15, R10, R11, T9) se factura tal cual se entregó, en cuenta corriente, y pasa a `ENTREGADO` ([preventa.md](preventa.md#9-carga-y-entrega-en-el-momento)); el de autoventa (spec 22) se factura igual ([preventa.md](preventa.md#10-autoventa)); la fecha de entrega en el aviso llegó con la spec 10 ([sección 11](#11-fecha-de-entrega-y-zona-spec-prov-007)); la entrega y el cobro de lo entregado (incluido el contra entrega) llegaron con la spec 11 ([entregas.md](entregas.md)). Facturar varios pedidos en una factura no está previsto (Q3).
 
 ## 11. Fecha de entrega y zona (SPEC-PROV-007)
 

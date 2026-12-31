@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { CANTIDAD_MAXIMA } from "@/lib/marketplace/publicacion";
+import { documentoSchema } from "./documento";
 import { cobroSchema, MOTIVOS_NO_ENTREGA, renglonesEntregaSchema } from "./entregas.schema";
 import { condicionPagoSchema, formaEntregaSchema, renglonesSchema } from "./pedido.schema";
 
@@ -244,6 +245,53 @@ export const rendirSchema = z
   })
   .strict();
 
+/* ------------------------------ Autoventa (SPEC-CALLE-004) ------------------------------ */
+
+const ventaBase = { clienteId: idCalleSchema, renglones: envio.renglones };
+
+export const autoventaSchema = z
+  .object({
+    ...ventaBase,
+    clave: claveSchema,
+    condicion: z.enum(["CONTADO", "CTA_CTE"], { message: "Elegí contado o cuenta corriente" }),
+    cobro: cobroSchema.nullish().transform((v) => v ?? undefined),
+    quierePapeles: z.boolean().default(false),
+    /** Obligatorio: si el total ya no es ese, no se registra */
+    totalVisto: z.number({ message: "Falta el total" }).min(0),
+    ubicacion: ubicacionTelefonoSchema.optional(),
+  })
+  .strict();
+
+/** `?validar=true` */
+export const validarAutoventaSchema = z.object(ventaBase).strict();
+
+export const articulosAutoventaSchema = articulosCalleSchema.omit({ repetir: true });
+
+const textoObligatorio = (falta: string, max: number) =>
+  z
+    .string({ message: falta })
+    .trim()
+    .min(1, { message: falta })
+    .max(max, { message: `Puede tener hasta ${max} caracteres` });
+
+export const altaRapidaSchema = z
+  .object({
+    clave: claveSchema,
+    nombre: textoObligatorio("Escribí el nombre", 200),
+    direccion: textoObligatorio("Escribí la dirección", 400),
+    localidadId: idCalleSchema,
+    telefono: textoOpcional(25),
+    documento: documentoSchema.nullish().transform((v) => v || undefined),
+    /** Sin elegir, Consumidor Final */
+    condicionIvaId: idCalleSchema.optional(),
+    /** Ya hay uno con el mismo nombre en la localidad y es otro */
+    confirmarParecido: z.boolean().default(false),
+  })
+  .strict();
+
+export type AutoventaInput = z.output<typeof autoventaSchema>;
+export type ValidarAutoventaInput = z.output<typeof validarAutoventaSchema>;
+export type AltaRapidaInput = z.output<typeof altaRapidaSchema>;
 export type MarcarParadaCalleInput = z.output<typeof marcarParadaCalleSchema>;
 export type MontoParadaInput = z.output<typeof montoParadaSchema>;
 export type CobroCalleInput = z.output<typeof cobroCalleSchema>;

@@ -68,7 +68,7 @@ function MisPedidos() {
           <h2 id="mis-pedidos" className="text-lg font-bold text-slate-900">
             Mis pedidos
           </h2>
-          <p className="text-sm text-slate-600">Los que tomaste en los últimos 30 días</p>
+          <p className="text-sm text-slate-600">Los que tomaste o vendiste en los últimos 30 días</p>
         </div>
         <EstadoCalle consulta={consulta}>
           {total === 0 ? (
@@ -103,10 +103,10 @@ function MisPedidos() {
   );
 }
 
-/** Solo si el comercio deja entregar en el momento, o si todavía tiene mercadería. */
+/** Solo si el comercio deja entregar en el momento o vender desde el vehículo, o si todavía tiene mercadería. */
 function MiCargaLink() {
   const { data } = useCargaPropia();
-  if (!data?.entregaEnCalle && !data?.carga) return null;
+  if (!data?.entregaEnCalle && !data?.autoventa && !data?.carga) return null;
   const articulos = data.carga?.renglones.filter((r) => r.queda > 0).length ?? 0;
   return (
     <Link href="/calle/carga" className={`${TARJETA} flex min-h-14 items-center gap-3 font-semibold text-slate-900`}>
@@ -127,12 +127,13 @@ function MiCargaLink() {
 }
 
 export function Mas() {
-  const { esPreventista } = usePermisoCalle();
+  const { esPreventista, esVendedor } = usePermisoCalle();
+  const vende = esPreventista || esVendedor;
   return (
     <>
       <Encabezado titulo="Más" />
-      {esPreventista && <MiCargaLink />}
-      {esPreventista && <MisPedidos />}
+      {vende && <MiCargaLink />}
+      {vende && <MisPedidos />}
       <Link href="/perfil" className={`${TARJETA} flex min-h-14 items-center gap-3 font-semibold text-slate-900`}>
         <UserRound size={20} aria-hidden />
         <span className="flex-1">Mi perfil</span>

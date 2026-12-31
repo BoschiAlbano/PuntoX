@@ -33,6 +33,10 @@ export function ActividadPreventistas({
 }) {
   const moneda = useCurrency();
   const { dia } = actividad;
+  // Sin autoventas en el período, la columna no aporta nada
+  const conAutoventas = actividad.preventistas.some(
+    ({ autoventas: a }) => a.contado.cantidad + a.ctaCte.cantidad > 0,
+  );
   const cuando = dia === null ? periodo.toLowerCase() : dia === hoy ? "hoy" : `el ${formatearFechaCorta(dia)}`;
   return (
     <section className="flex flex-col gap-2" aria-labelledby="en-la-calle">
@@ -51,6 +55,7 @@ export function ActividadPreventistas({
               <th role="columnheader" scope="col">Cerrado o no atendió</th>
               <th role="columnheader" scope="col">Lejos</th>
               <th role="columnheader" scope="col">Pedidos tomados</th>
+              {conAutoventas && <th role="columnheader" scope="col">Autoventas</th>}
             </tr>
           </thead>
           <tbody role="rowgroup" className="max-sm:block divide-y divide-slate-100 text-slate-700">
@@ -92,6 +97,21 @@ export function ActividadPreventistas({
                     </span>
                   )}
                 </td>
+                {conAutoventas && (
+                  <td role="cell" data-titulo="Autoventas" className={CELDA}>
+                    {p.autoventas.contado.cantidad + p.autoventas.ctaCte.cantidad}
+                    {p.autoventas.contado.cantidad > 0 && (
+                      <span className="block text-xs font-semibold text-slate-800">
+                        Contado {formatCurrency(p.autoventas.contado.monto, moneda)}
+                      </span>
+                    )}
+                    {p.autoventas.ctaCte.cantidad > 0 && (
+                      <span className="block text-xs font-semibold text-slate-800">
+                        Cuenta corriente {formatCurrency(p.autoventas.ctaCte.monto, moneda)}
+                      </span>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

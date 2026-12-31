@@ -22,7 +22,7 @@ vi.mock("@/DB/prisma", () => ({
   default: {
     perfilProveedor: { findUnique: vi.fn() },
     usuario: { findMany: vi.fn() },
-    carteraCliente: { findMany: vi.fn() },
+    carteraCliente: { findMany: vi.fn(), count: vi.fn() },
     persona: { count: vi.fn() },
     pedidoB2B: { groupBy: vi.fn() },
     visita: { groupBy: vi.fn(), findMany: vi.fn() },
@@ -55,6 +55,7 @@ beforeEach(() => {
     cliente(10, juan), cliente(11, juan, [2]), cliente(12, juan), cliente(13, null), cliente(14, usuario(9, "Beto")),
   ] as never);
   vi.mocked(prisma.persona.count).mockResolvedValue(8);
+  vi.mocked(prisma.carteraCliente.count).mockResolvedValue(1);
   vi.mocked(prisma.pedidoB2B.groupBy).mockImplementation((async ({ by }: { by: string[] }) =>
     by[0] === "PersonaClienteId" ? [{ PersonaClienteId: 10n, _count: { _all: 2 } }] : []) as never);
   vi.mocked(prisma.visita.groupBy).mockResolvedValue([] as never);
@@ -92,7 +93,7 @@ describe("GET panel", () => {
 
   it("avisa los clientes sin cartera, sin preventista y con uno que ya no lo es", async () => {
     expect((await ver()).avisos).toEqual({
-      sinCartera: 3, sinPreventista: 1, yaNoSonPreventistas: [{ id: 9, nombre: "Beto", clientes: 1 }],
+      altasNuevas: 1, sinCartera: 3, sinPreventista: 1, yaNoSonPreventistas: [{ id: 9, nombre: "Beto", clientes: 1 }],
     });
   });
 
@@ -144,7 +145,11 @@ describe("actividad en la calle (SPEC-CALLE-002 D13, PQ5)", () => {
         : [g(2n, "CON_PEDIDO", null, 2), g(2n, "SIN_PEDIDO", "PRECIO", 1), g(9n, "CERRADO", null, 1)]) as never);
     vi.mocked(prisma.pedidoB2B.groupBy).mockImplementation((async ({ by }: Args) =>
       by[0] === "PreventistaUsuarioId"
-        ? [{ PreventistaUsuarioId: 2n, _count: { _all: 2 }, _sum: { Total: "1500.50" } }]
+        ? [
+            { PreventistaUsuarioId: 2n, Origen: "PREVENTISTA", CondicionPago: "CTA_CTE", _count: { _all: 2 }, _sum: { Total: "1500.50" } },
+            { PreventistaUsuarioId: 2n, Origen: "AUTOVENTA", CondicionPago: "CONTRA_ENTREGA", _count: { _all: 1 }, _sum: { Total: "36000" } },
+            { PreventistaUsuarioId: 2n, Origen: "AUTOVENTA", CondicionPago: "CTA_CTE", _count: { _all: 3 }, _sum: { Total: "60000" } },
+          ]
         : []) as never);
     vi.mocked(prisma.visita.findMany).mockResolvedValue([{ PersonaClienteId: 10n }] as never);
     vi.mocked(prisma.$queryRaw).mockResolvedValue([
@@ -161,7 +166,8 @@ describe("actividad en la calle (SPEC-CALLE-002 D13, PQ5)", () => {
     expect(actividad.dia).toBe("2026-12-28");
     expect(deJuan(actividad)).toEqual({
       id: 2, nombre: "Juan", visitas: 3, resultados: { CON_PEDIDO: 2, SIN_PEDIDO: 1, CERRADO: 0, NO_ATENDIO: 0 },
-      motivos: { PRECIO: 1 }, lejos: 1, pedidosTomados: 2, montoTomado: 1500.5, previstos: 2, visitados: 1,
+      motivos: { PRECIO: 1 }, lejos: 1, pedidosTomados: 2, montoTomado: 1500.5,
+      autoventas: { contado: { cantidad: 1, monto: 36000 }, ctaCte: { cantidad: 3, monto: 60000 } }, previstos: 2, visitados: 1,
     });
     // 12 tocaba y no se visitó; 14 es de Beto, que ya no es preventista
     expect(actividad.noVisitados.data.map((c: { id: number }) => c.id)).toEqual([12, 14]);

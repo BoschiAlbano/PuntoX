@@ -273,6 +273,16 @@ export const PERMISSION_DEFINITIONS = {
     tipos: ["PROVEEDOR"],
     requiere: "PREVENTA",
   },
+  /** Vender desde el vehículo (SPEC-CALLE-004 D2). No viene en ningún perfil predefinido. */
+  CALLE_AUTOVENTA: {
+    module: "calle_autoventa",
+    label: "Calle: autoventa",
+    page: "calle_autoventa:page",
+    get: "calle_autoventa:get",
+    set: "calle_autoventa:set",
+    tipos: ["PROVEEDOR"],
+    requiere: "PREVENTA",
+  },
   /**
    * Marketplace del lado tienda (SPEC-PROV-003, D12): "Mis proveedores" y, más
    * adelante, las pantallas de las specs 7 y 8. Solo existe para comercios `TIENDA`.

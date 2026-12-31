@@ -186,7 +186,8 @@ describe("lectura de la situación del cliente", () => {
       ProveedorTenantId: 7n,
       PersonaClienteId: 9n,
       Estado: "PENDIENTE",
-      CondicionPago: "CTA_CTE",
+      // Lo entregado en la calle se debe aunque sea contado: su cobro ya bajó el saldo
+      OR: [{ CondicionPago: "CTA_CTE" }, { EntregadoEnCalle: true }],
     });
   });
 

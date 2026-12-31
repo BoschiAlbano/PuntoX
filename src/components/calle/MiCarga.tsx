@@ -21,7 +21,7 @@ export function MiCarga() {
           <div className={`${TARJETA} text-center`}>
             <h2 className="font-bold text-slate-900">No tenés mercadería cargada</h2>
             <p className="mt-1 text-slate-600">
-              {consulta.data?.entregaEnCalle
+              {consulta.data?.entregaEnCalle || consulta.data?.autoventa
                 ? "La oficina registra lo que te llevás antes de salir."
                 : "En este comercio los preventistas no entregan en el momento."}
             </p>

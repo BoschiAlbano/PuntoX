@@ -73,6 +73,9 @@ import * as cargaCalle from "./calle/cargas/[id]/route";
 import * as paradaCalle from "./calle/paradas/[id]/route";
 import * as cobrosCalle from "./calle/cobros/route";
 import * as enlaceCobroCalle from "./calle/cobros/[id]/enlace/route";
+import * as autoventaCalle from "./calle/autoventa/route";
+import * as clientesAutoventaCalle from "./calle/autoventa/clientes/route";
+import * as altasCalle from "./portal-proveedor/preventa/altas/route";
 import * as gastosCalle from "./calle/gastos/route";
 import * as rendicionCalle from "./calle/rendicion/route";
 import * as rendiciones from "./rendiciones/route";
@@ -349,6 +352,13 @@ const casos: [string, Handler, string, string][] = [
   ["GET pedido", conId(pedidoCalle.GET), "GET", GET_PERMISSIONS.CALLE_PREVENTA],
   ["PATCH agregar a un pedido", conId(pedidoCalle.PATCH), "PATCH", SET_PERMISSIONS.CALLE_PREVENTA],
   ["POST link del remito o la factura", conId(enlacePedidoCalle.POST), "POST", SET_PERMISSIONS.CALLE_PREVENTA],
+  // CALLE-004: autoventa
+  ["GET artículos de la carga", autoventaCalle.GET, "GET", GET_PERMISSIONS.CALLE_AUTOVENTA],
+  ["POST autoventa", autoventaCalle.POST, "POST", SET_PERMISSIONS.CALLE_AUTOVENTA],
+  ["GET clientes para vender", clientesAutoventaCalle.GET, "GET", GET_PERMISSIONS.CALLE_AUTOVENTA],
+  ["POST alta rápida", clientesAutoventaCalle.POST, "POST", SET_PERMISSIONS.CALLE_AUTOVENTA],
+  ["GET clientes nuevos de la calle", altasCalle.GET, "GET", GET_PERMISSIONS.PREVENTA],
+  ["PATCH cliente nuevo revisado", altasCalle.PATCH, "PATCH", SET_PERMISSIONS.PREVENTA],
   // CALLE-003: el repartidor y los cobros a rendir. Cobrar, gastar y rendir aceptan los dos roles
   ["GET mis cargas", cargasCalle.GET, "GET", GET_PERMISSIONS.CALLE_REPARTO],
   ["GET una carga mía", conId(cargaCalle.GET), "GET", GET_PERMISSIONS.CALLE_REPARTO],

@@ -29,10 +29,17 @@ export interface ContextoCalle {
   permissions: string[];
 }
 
-export type PermisoCalle = `calle_${"preventa" | "reparto"}:${"get" | "set"}`;
+export type PermisoCalle = `calle_${"preventa" | "reparto" | "autoventa"}:${"get" | "set"}`;
 
-/** Lo que hacen los dos: cobrar, cargar gastos y rendir (SPEC-CALLE-003 D13). */
+/** Cobrar una deuda: el preventista a su cartera y el repartidor en sus paradas (SPEC-CALLE-003 D7). */
 export const COBRAR_EN_LA_CALLE: PermisoCalle[] = ["calle_preventa:set", "calle_reparto:set"];
+
+/** Lo que hace cualquiera que vende o entrega: gastos, rendición y compartir sus recibos (SPEC-CALLE-004). */
+export const TRABAJAR_EN_LA_CALLE: PermisoCalle[] = [...COBRAR_EN_LA_CALLE, "calle_autoventa:set"];
+
+/** Quien lleva una carga: la ve, ve lo que vendió y comparte sus papeles. */
+export const VER_LO_QUE_VENDO: PermisoCalle[] = ["calle_preventa:get", "calle_autoventa:get"];
+export const VENDER_EN_LA_CALLE: PermisoCalle[] = ["calle_preventa:set", "calle_autoventa:set"];
 
 /** La sesión, si tiene alguno de los permisos. */
 async function sesionCon(req: NextRequest, [permission, ...otros]: PermisoCalle[]) {
@@ -93,6 +100,10 @@ export async function contextoCalle(
 
 export const tienePermiso = (ctx: ContextoCalle, permiso: PermisoCalle) =>
   ctx.isAdministrador || ctx.permissions.includes("*") || ctx.permissions.includes(permiso);
+
+/** Vende desde el vehículo, pero no es preventista: no toma ni entrega pedidos. */
+export const soloAutoventa = (ctx: ContextoCalle) =>
+  tienePermiso(ctx, "calle_autoventa:set") && !tienePermiso(ctx, "calle_preventa:set");
 
 /**
  * El cliente, si está en la cartera del usuario; si no, 404, también para el administrador (R1).

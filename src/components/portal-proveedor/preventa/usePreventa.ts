@@ -3,6 +3,7 @@
 /** Hooks de las pantallas de preventa (SPEC-CALLE-001). El comercio sale de la sesión. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorDeRespuesta } from "@/components/portal-proveedor/reparto/useReparto";
+import type { AltaDeLaCalle } from "@/lib/preventa/altas";
 import { useUserStore } from "@/store/useUserStore";
 import type {
   CambiosDeZona,
@@ -130,6 +131,26 @@ export const useDarAccesoDeposito = () =>
     pedir<{ agregado: boolean }>(`${BASE}/preventistas`, "No se pudo dar acceso al depósito", {
       usuarioId,
       accion: "DAR_ACCESO_DEPOSITO",
+    }),
+  );
+
+/** Clientes nuevos de la calle sin revisar (SPEC-CALLE-004 D5). */
+export const useClientesNuevos = (page: number) =>
+  useQuery({
+    queryKey: ["preventa-altas", page],
+    refetchOnMount: true,
+    queryFn: () =>
+      pedir<{
+        data: (Omit<AltaDeLaCalle, "fecha"> & { fecha: string | null })[];
+        pagination: { total: number; totalPages: number };
+      }>(`${BASE}/altas?page=${page}&limit=20`, "No se pudieron cargar los clientes nuevos"),
+  });
+
+export const useMarcarRevisado = () =>
+  useCambio((clienteId: number) =>
+    pedir<{ revisada: true }>(`${BASE}/altas`, "No se pudo marcar como revisado", {
+      clienteId,
+      accion: "REVISADA",
     }),
   );
 

@@ -9,7 +9,7 @@ import type { Prisma } from "../../../prisma/generated/prisma";
 import prisma from "@/DB/prisma";
 import { anularRemitoEntrega, crearRemitoEntrega } from "@/lib/comprobantes/remitoEntrega";
 import { crearOReutilizarEnlace } from "@/lib/comprobantes/enlaces";
-import { cobradoDelPedido } from "@/lib/cuentaCorriente/cobrosEnEspera";
+import { cobradoDelPedido, resolverCobrosDelPedido } from "@/lib/cuentaCorriente/cobrosEnEspera";
 import { validarCobro, type CobroEntrega } from "@/lib/entregas/parada";
 import { createError } from "@/lib/errors/types";
 import { redondear2 } from "@/lib/marketplace/importes";
@@ -17,6 +17,7 @@ import { notificarAdministradores, notificarUsuarios } from "@/lib/notificacione
 import { enTransaccion } from "@/lib/pedidos/crearPedido";
 import { registrarEventoPedido, textoEstado, transicionarPedido } from "@/lib/pedidos/estado";
 import { formatearNumeroPedido, formatearPesos } from "@/lib/pedidos/numero";
+import { devolverTope } from "@/lib/pedidos/topePromocion";
 import { calcularReservaVenceEn } from "@/lib/pedidos/vencimiento";
 import { nombreDeUsuario, SELECT_NOMBRE_USUARIO } from "@/lib/preventa/preventistas";
 import { milesimas, redondearCantidad, textoCantidad } from "@/lib/stock/cantidad";
@@ -33,7 +34,7 @@ import {
 import { empleadoDe } from "./cargas";
 import { registrarCobroARendir } from "./cobro";
 import { clienteDeMiCartera, type ContextoCalle } from "./contexto";
-import { quedaEnCarga } from "./loQueLleva";
+import { quedaEnCarga, textoNoAlcanzaLaCarga } from "./loQueLleva";
 import { unaSolaVez } from "./operacion";
 
 type Tx = Prisma.TransactionClient;
@@ -51,6 +52,8 @@ const SELECT_PEDIDO = {
   Id: true,
   NumeroPedido: true,
   Estado: true,
+  Origen: true,
+  TiendaTenantId: true,
   CondicionPago: true,
   DepositoId: true,
   PersonaClienteId: true,
@@ -111,25 +114,27 @@ function loEntregado(pedido: Pedido, input: EntregarPedidoInput) {
   return renglones;
 }
 
+/** Lo que sale de la carga de un artículo. */
+export interface SaleDeLaCarga {
+  articuloId: bigint;
+  descripcion: string;
+  /** Cero si no controla stock: se entrega sin estar en la carga */
+  entregada: number;
+  /** Lo que el pedido ya tenía guardado en el depósito */
+  reservadaAntes: number;
+}
+
 /**
  * Descuenta de la carga lo entregado y lo pasa a la reserva del pedido, en lugar de lo que tenía
- * guardado en el depósito (`STOCK-9`). Devuelve lo que queda reservado de cada renglón.
+ * guardado en el depósito (`STOCK-9`). La usan la entrega en el momento y la autoventa.
  */
-async function moverALaReserva(
+export async function moverALaReserva(
   tx: Tx,
-  ctx: ContextoCalle,
-  pedido: Pedido,
-  cargaId: bigint,
-  renglones: ReturnType<typeof loEntregado>,
+  p: { tenantId: bigint; depositoId: bigint; cargaId: bigint; articulos: SaleDeLaCarga[] },
 ) {
-  const ids = [...new Set(renglones.map((r) => r.ArticuloId))];
-  await bloquearArticulosParaReserva(tx, ctx.tenantId, ids);
-  // Lo que no controla stock se entrega sin estar en la carga
-  const reservas = new Map(
-    renglones.map((r) => [r.Id, r.Articulo.DescuentaStock ? r.entregada : 0]),
-  );
-  const entregada = porArticulo(renglones, (r) => reservas.get(r.Id)!);
-  const reservadaAntes = porArticulo(renglones, (r) => Number(r.CantidadReservada));
+  const { cargaId, articulos } = p;
+  const ids = articulos.map((a) => a.articuloId);
+  await bloquearArticulosParaReserva(tx, p.tenantId, ids);
 
   const deLaCarga = new Map(
     (
@@ -139,16 +144,16 @@ async function moverALaReserva(
       })
     ).map((r) => [r.ArticuloId, r]),
   );
-  for (const [articuloId, cantidad] of entregada) {
+  for (const { articuloId, descripcion, entregada: cantidad } of articulos) {
     if (cantidad <= 0) continue;
     const fila = deLaCarga.get(articuloId);
     const queda = fila ? quedaEnCarga(fila) : 0;
     if (!fila || milesimas(cantidad) > milesimas(queda)) {
-      const nombre = renglones.find((r) => r.ArticuloId === articuloId)!.DescripcionSnapshot;
-      throw createError.validation(
-        `Te ${queda === 1 ? "queda" : "quedan"} ${textoCantidad(queda)} en la carga de ${nombre}`,
-        { codigo: "NO_ALCANZA_LA_CARGA", articuloId: Number(articuloId), queda },
-      );
+      throw createError.validation(textoNoAlcanzaLaCarga(queda, descripcion), {
+        codigo: "NO_ALCANZA_LA_CARGA",
+        articuloId: Number(articuloId),
+        queda,
+      });
     }
     // Con la carga bloqueada no cambia; la condición es la garantía de que se descuenta una vez (R9)
     const { count } = await tx.cargaPreventistaRenglon.updateMany({
@@ -159,16 +164,25 @@ async function moverALaReserva(
   }
 
   await pasarALaReserva(tx, {
-    tenantId: ctx.tenantId,
-    sucursalId: pedido.DepositoId,
-    renglones: ids.map((articuloId) => ({
+    tenantId: p.tenantId,
+    sucursalId: p.depositoId,
+    renglones: articulos.map(({ articuloId, entregada, reservadaAntes }) => ({
       articuloId,
-      entregada: entregada.get(articuloId) ?? 0,
-      reservadaAntes: reservadaAntes.get(articuloId) ?? 0,
+      entregada,
+      reservadaAntes,
     })),
   });
-  return reservas;
 }
+
+/** "Remito de entrega N.º 52: 3 de Gaseosa", para el historial del pedido. */
+export const detalleDeEntrega = (
+  numeroRemito: number,
+  renglones: { cantidad: number; descripcion: string }[],
+) =>
+  `Remito de entrega N.º ${numeroRemito}: ${renglones
+    .filter((r) => r.cantidad > 0)
+    .map((r) => `${textoCantidad(r.cantidad)} de ${r.descripcion}`)
+    .join(", ")}`;
 
 /** Qué se puede cobrar por lo entregado (D18, PQ2). Lanza si no corresponde. */
 function controlarCobro(p: {
@@ -235,11 +249,24 @@ export async function entregarPedido(ctx: ContextoCalle, id: number, input: Entr
         }
 
         const renglones = loEntregado(pedido, input);
-        const reservas = await moverALaReserva(tx, ctx, pedido, carga.id, renglones);
+        // Lo que no controla stock no sale de la carga ni queda reservado
+        const sale = (r: (typeof renglones)[number]) => (r.Articulo.DescuentaStock ? r.entregada : 0);
+        const reservadaAntes = porArticulo(renglones, (r) => Number(r.CantidadReservada));
+        await moverALaReserva(tx, {
+          tenantId: ctx.tenantId,
+          depositoId: pedido.DepositoId,
+          cargaId: carga.id,
+          articulos: [...porArticulo(renglones, sale)].map(([articuloId, entregada]) => ({
+            articuloId,
+            descripcion: renglones.find((r) => r.ArticuloId === articuloId)!.DescripcionSnapshot,
+            entregada,
+            reservadaAntes: reservadaAntes.get(articuloId) ?? 0,
+          })),
+        });
         for (const r of renglones) {
           await tx.detallePedidoB2B.update({
             where: { Id: r.Id },
-            data: { CantidadEntregada: r.entregada, CantidadReservada: reservas.get(r.Id)! },
+            data: { CantidadEntregada: r.entregada, CantidadReservada: sale(r) },
           });
         }
 
@@ -304,10 +331,10 @@ export async function entregarPedido(ctx: ContextoCalle, id: number, input: Entr
           accion: "ENTREGADO_EN_CALLE",
           usuarioId: ctx.usuarioId,
           comprobanteId: remito.comprobanteId,
-          detalle: `Remito de entrega N.º ${remito.numero}: ${renglones
-            .filter((r) => r.entregada > 0)
-            .map((r) => `${textoCantidad(r.entregada)} de ${r.DescripcionSnapshot}`)
-            .join(", ")}`,
+          detalle: detalleDeEntrega(
+            remito.numero,
+            renglones.map((r) => ({ cantidad: r.entregada, descripcion: r.DescripcionSnapshot })),
+          ),
         });
         return {
           pedidoId: id,
@@ -398,10 +425,11 @@ export async function enlaceDeEntrega(
 /**
  * "Deshacer entrega" (D19, T10), desde la oficina: lo entregado vuelve a la carga, el pedido vuelve a
  * reservar lo que haya en el depósito y el remito se anula. Lo que cobró sigue esperando la factura.
+ * Una autoventa se cancela: antes de la venta no había pedido (SPEC-CALLE-004 D10).
  */
 export async function deshacerEntrega(o: Oficina, input: { id: number; pedidoId: number }) {
   const cargaId = BigInt(input.id);
-  const { avisarA, ...respuesta } = await enTransaccion(prisma, async (tx) => {
+  const { avisarA, tiendaTenantId, ...respuesta } = await enTransaccion(prisma, async (tx) => {
     const pedido = await bloquearPedido(tx, o.tenantId, input.pedidoId);
     if (pedido.CargaPreventistaId !== cargaId) {
       throw createError.notFound("Esa entrega no es de esta carga");
@@ -442,8 +470,15 @@ export async function deshacerEntrega(o: Oficina, input: { id: number; pedidoId:
     }
     await volverALaCalle(tx, { tenantId: o.tenantId, sucursalId: pedido.DepositoId, renglones: vuelve });
 
+    const esAutoventa = pedido.Origen === "AUTOVENTA";
     const sinReserva: string[] = [];
-    for (const d of pedido.Detalles) {
+    if (esAutoventa) {
+      await tx.detallePedidoB2B.updateMany({
+        where: { PedidoId: pedido.Id },
+        data: { CantidadReservada: 0, CantidadEntregada: null },
+      });
+    }
+    for (const d of esAutoventa ? [] : pedido.Detalles) {
       const pedida = Number(d.CantidadPedida);
       const reservada = await reservarHasta(tx, {
         tenantId: o.tenantId,
@@ -475,9 +510,11 @@ export async function deshacerEntrega(o: Oficina, input: { id: number; pedidoId:
       accion: "DESHACER_ENTREGA",
       usuarioId: o.usuarioId,
       comprobanteId: pedido.RemitoComprobanteId,
-      detalle: `Se deshizo la entrega en el momento${
-        sinReserva.length > 0 ? `. Sin reserva (a reponer): ${sinReserva.join(", ")}` : ""
-      }`,
+      detalle: esAutoventa
+        ? "Se deshizo la autoventa"
+        : `Se deshizo la entrega en el momento${
+            sinReserva.length > 0 ? `. Sin reserva (a reponer): ${sinReserva.join(", ")}` : ""
+          }`,
       datos: {
         EntregadoEnCalle: false,
         FechaEntregaCalle: null,
@@ -486,16 +523,27 @@ export async function deshacerEntrega(o: Oficina, input: { id: number; pedidoId:
         RemitoComprobanteId: null,
         PapelesPendientes: false,
         FechaPapelesEntregados: null,
-        FechaReserva: ahora,
-        ReservaVenceEn: await calcularReservaVenceEn(tx, o.tenantId, ahora),
+        FechaReserva: esAutoventa ? null : ahora,
+        ReservaVenceEn: esAutoventa ? null : await calcularReservaVenceEn(tx, o.tenantId, ahora),
         ReservaVencida: false,
       },
     });
+    if (esAutoventa) {
+      await devolverTope(tx, { proveedorTenantId: o.tenantId, pedidoId: pedido.Id });
+      // La plata sigue a rendir: si se la devolvieron al cliente, el cajero anula el cobro
+      await resolverCobrosDelPedido(tx, {
+        tenantId: o.tenantId,
+        pedidoId: pedido.Id,
+        facturaId: null,
+      });
+    }
     return {
       id: input.id,
       pedidoId: input.pedidoId,
       numeroTexto: formatearNumeroPedido(pedido.NumeroPedido),
+      cancelado: esAutoventa,
       sinReserva,
+      tiendaTenantId: esAutoventa ? pedido.TiendaTenantId : null,
       avisarA: pedido.EntregadoPorUsuarioId,
     };
   });
@@ -503,9 +551,21 @@ export async function deshacerEntrega(o: Oficina, input: { id: number; pedidoId:
   if (avisarA !== null) {
     await notificarUsuarios(o.tenantId, [avisarA], {
       tipo: "WARNING",
-      titulo: `Se deshizo la entrega del pedido ${respuesta.numeroTexto}`,
+      titulo: respuesta.cancelado
+        ? `Se deshizo la autoventa ${respuesta.numeroTexto}`
+        : `Se deshizo la entrega del pedido ${respuesta.numeroTexto}`,
       mensaje: "La mercadería vuelve a estar en tu carga y el remito quedó anulado",
       accionUrl: `/calle/pedidos/${input.pedidoId}`,
+      entidadTipo: "PEDIDO_B2B",
+      entidadId: String(input.pedidoId),
+    });
+  }
+  if (tiendaTenantId !== null) {
+    await notificarAdministradores(tiendaTenantId, {
+      tipo: "WARNING",
+      titulo: `Compra ${respuesta.numeroTexto} cancelada`,
+      mensaje: "El proveedor deshizo la venta y anuló el remito de entrega",
+      accionUrl: `/compras/marketplace/pedidos/${input.pedidoId}`,
       entidadTipo: "PEDIDO_B2B",
       entidadId: String(input.pedidoId),
     });

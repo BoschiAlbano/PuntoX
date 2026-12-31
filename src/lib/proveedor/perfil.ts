@@ -51,6 +51,8 @@ export interface PerfilProveedorDto {
   preventistaCobra: boolean;
   /** Los preventistas pueden entregar en el momento (SPEC-CALLE-002 D9); apagado por defecto. */
   entregaEnCalle: boolean;
+  /** Se puede vender desde el vehículo (SPEC-CALLE-004 D1); apagado por defecto. */
+  autoventa: boolean;
 }
 
 /** Datos de `Configuracion` que la pantalla muestra de solo lectura (E7). */
@@ -101,6 +103,7 @@ const SELECT_PERFIL = {
   PedirComprobanteEntrega: true,
   PreventistaCobra: true,
   EntregaEnCalle: true,
+  Autoventa: true,
   DepositoPedidos: { select: { Nombre: true } },
 } as const;
 
@@ -120,6 +123,7 @@ type FilaPerfil = {
   PedirComprobanteEntrega: boolean;
   PreventistaCobra: boolean;
   EntregaEnCalle: boolean;
+  Autoventa: boolean;
   DepositoPedidos: { Nombre: string };
   EstadoVerificacion: EstadoVerif;
   ObservacionVerificacion: string | null;
@@ -145,6 +149,7 @@ const PEDIDOS_POR_DEFECTO = {
   pedirComprobanteEntrega: false,
   preventistaCobra: true,
   entregaEnCalle: false,
+  autoventa: false,
 } as const;
 
 function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
@@ -178,6 +183,7 @@ function aPerfilDto(fila: FilaPerfil | null): PerfilProveedorDto {
     pedirComprobanteEntrega: fila.PedirComprobanteEntrega === true,
     preventistaCobra: fila.PreventistaCobra !== false,
     entregaEnCalle: fila.EntregaEnCalle === true,
+    autoventa: fila.Autoventa === true,
   };
 }
 
@@ -351,6 +357,7 @@ function datosDePedidos(datos: PerfilProveedorInput) {
       : {}),
     ...(datos.preventistaCobra !== undefined ? { PreventistaCobra: datos.preventistaCobra } : {}),
     ...(datos.entregaEnCalle !== undefined ? { EntregaEnCalle: datos.entregaEnCalle } : {}),
+    ...(datos.autoventa !== undefined ? { Autoventa: datos.autoventa } : {}),
   };
 }
 
@@ -384,17 +391,20 @@ export async function guardarPerfilProveedor(
 
     const actual = await tx.perfilProveedor.findUnique({
       where: { TenantId },
-      select: { TenantId: true, DepositoPedidosId: true, EntregaEnCalle: true },
+      select: { TenantId: true, DepositoPedidosId: true, EntregaEnCalle: true, Autoventa: true },
     });
 
     if (actual) {
       const cambiaDeposito =
         datos.depositoPedidosId !== undefined &&
         BigInt(datos.depositoPedidosId) !== actual.DepositoPedidosId;
-      // Solo puede haber cargas con la entrega prendida, y no se apaga mientras haya una abierta
+      // Solo puede haber cargas con la entrega o la autoventa, y no se apagan mientras haya una abierta
       const revisaCargas =
-        actual.EntregaEnCalle &&
-        (cambiaDeposito || datos.entregaEnCalle === false || datos.moduloPreventaActivo === false);
+        (actual.EntregaEnCalle || actual.Autoventa) &&
+        (cambiaDeposito ||
+          (actual.EntregaEnCalle && datos.entregaEnCalle === false) ||
+          (actual.Autoventa && datos.autoventa === false) ||
+          datos.moduloPreventaActivo === false);
       if (cambiaDeposito || revisaCargas) {
         // Se toma la fila del perfil antes de contar: el envío de un pedido la
         // actualiza (número), así no se cuela un pedido entre el conteo y el cambio.

@@ -44,8 +44,8 @@ export const ROUTE_TO_PERMISO_KEY: Record<string, string | readonly string[]> = 
   "/portal-proveedor/promociones": "comunicados:page",
   // Preventa (SPEC-CALLE-001): además pide el módulo prendido, ver `modulos.ts`
   "/portal-proveedor/preventa": "preventa:page",
-  // Lo que hacen el preventista y el repartidor desde el teléfono (SPEC-CALLE-002 y 003)
-  "/calle": ["calle_preventa:page", "calle_reparto:page"],
+  // Lo que hacen el preventista, el repartidor y el vendedor desde el teléfono (SPEC-CALLE-002 a 004)
+  "/calle": ["calle_preventa:page", "calle_reparto:page", "calle_autoventa:page"],
   "/analiticas": "analiticas:page",
   "/configuracion": "configuracion:page",
   "/empleados": "empleados:page",
@@ -76,6 +76,7 @@ export const PERMISO_KEY_TO_NAME: Record<string, string> = {
   "preventa:page": "Preventa",
   "calle_preventa:page": "Calle: preventista",
   "calle_reparto:page": "Calle: repartidor",
+  "calle_autoventa:page": "Calle: autoventa",
   "analiticas:page": "Analíticas",
   "configuracion:page": "Configuración",
   "empleados:page": "Empleados",

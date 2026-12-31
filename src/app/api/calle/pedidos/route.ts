@@ -1,9 +1,9 @@
 /**
- * GET: los pedidos que tomó el preventista en los últimos 30 días. POST: envía uno; con
+ * GET: los pedidos que tomó el preventista, con sus autoventas, en los últimos 30 días. POST: envía uno; con
  * `?validar=true` devuelve precios, disponible, mínimo y motivos sin guardar (SPEC-CALLE-002 D7).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { contextoCalle } from "@/lib/calle/contexto";
+import { contextoCalle, VER_LO_QUE_VENDO } from "@/lib/calle/contexto";
 import { enviarPedidoCalle, misPedidos, validarPedidoCalle } from "@/lib/calle/pedido";
 import { handleError } from "@/lib/errors/handler";
 import { createPaginationResponse } from "@/lib/pagination";
@@ -15,7 +15,7 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
-    const ctx = await contextoCalle(req, "calle_preventa:get");
+    const ctx = await contextoCalle(req, VER_LO_QUE_VENDO);
     const filtros = misPedidosSchema.parse(Object.fromEntries(req.nextUrl.searchParams));
     const { total, filas } = await misPedidos(ctx, filtros);
     return NextResponse.json(createPaginationResponse(filas, total, filtros));

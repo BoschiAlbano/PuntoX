@@ -92,7 +92,7 @@ export function PapelesEntregados({ pedidoId }: { pedidoId: number }) {
 }
 
 function Entrega({ pedido: p, entrega }: { pedido: Pedido; entrega: NonNullable<Pedido["entrega"]> }) {
-  const { puedeEscribir } = usePermisoCalle();
+  const { puedeEscribir, puedeVender } = usePermisoCalle();
   const papel = { pedidoId: p.id, cliente: p.cliente, telefono: p.telefono };
   return (
     <Seccion titulo="Entregado en el momento">
@@ -106,7 +106,7 @@ function Entrega({ pedido: p, entrega }: { pedido: Pedido; entrega: NonNullable<
           La caja todavía no lo facturó. Te avisamos cuando la factura esté lista.
         </p>
       )}
-      {puedeEscribir && (
+      {(puedeEscribir || puedeVender) && (
         <div className="flex flex-col gap-2">
           {entrega.facturaLista && <CompartirPapel {...papel} papel="FACTURA" />}
           <CompartirPapel {...papel} papel="REMITO" />
@@ -165,6 +165,7 @@ function Contenido({ pedido: p, onHecho }: { pedido: Pedido; onHecho: (e: Entreg
 }
 
 export function PedidoTomado({ id }: { id: number }) {
+  const { esPreventista } = usePermisoCalle();
   const consulta = usePedidoCalle(id);
   // Se guarda con sus datos: al entregarlo la consulta se refresca y ya no se puede entregar
   const [hecho, setHecho] = useState<{ pedido: Pedido; entregado: Entregado } | null>(null);
@@ -175,7 +176,7 @@ export function PedidoTomado({ id }: { id: number }) {
         titulo={p ? `Pedido ${p.numeroTexto}` : "Pedido"}
         detalle={p?.cliente}
         volver={
-          p
+          p && esPreventista
             ? { href: `/calle/clientes/${p.clienteId}`, etiqueta: "Volver al cliente" }
             : { href: "/calle/mas", etiqueta: "Volver a Más" }
         }

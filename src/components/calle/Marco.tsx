@@ -2,18 +2,19 @@
 
 /**
  * Marco de `/calle`: aviso sin conexión, contenido y barra de abajo (SPEC-CALLE-002 D1, PD13), con
- * las secciones de cada uno (SPEC-CALLE-003 PD12).
+ * las secciones de cada uno (SPEC-CALLE-003 PD12, SPEC-CALLE-004 §5.4).
  */
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { HandCoins, Menu, Route, Truck, Users, WifiOff } from "lucide-react";
-import { usePermisoCalle } from "./api";
+import { HandCoins, Menu, Route, ShoppingCart, Truck, Users, WifiOff } from "lucide-react";
+import { useCargaPropia, usePermisoCalle } from "./api";
 import { useConexion } from "./useConexion";
 
 const SOLAPAS = [
   { href: "/calle", texto: "Ruta", Icono: Route, de: "preventista" },
   { href: "/calle/clientes", texto: "Clientes", Icono: Users, de: "preventista" },
+  { href: "/calle/vender", texto: "Vender", Icono: ShoppingCart, de: "vendedor" },
   { href: "/calle/cargas", texto: "Cargas", Icono: Truck, de: "repartidor" },
   { href: "/calle/rendicion", texto: "Rendición", Icono: HandCoins, de: "todos" },
   { href: "/calle/mas", texto: "Más", Icono: Menu, de: "todos" },
@@ -29,10 +30,16 @@ const SECCION_DE = [
 export function Marco({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "";
   const hayConexion = useConexion();
-  const { esPreventista, esRepartidor } = usePermisoCalle();
-  const solapas = SOLAPAS.filter(
-    ({ de }) => de === "todos" || (de === "preventista" ? esPreventista : esRepartidor),
-  );
+  const { esPreventista, esRepartidor, esVendedor } = usePermisoCalle();
+  const { data: carga } = useCargaPropia(esVendedor);
+  const ve: Record<string, boolean> = {
+    todos: true,
+    preventista: esPreventista,
+    repartidor: esRepartidor,
+    // Quien solo vende la ve siempre: ahí se le explica qué le falta
+    vendedor: esVendedor && (carga?.autoventa === true || (!esPreventista && !esRepartidor)),
+  };
+  const solapas = SOLAPAS.filter(({ de }) => ve[de]);
   const seccion = SECCION_DE.find(([prefijo]) => `${pathname}/`.startsWith(`${prefijo}/`))?.[1] ?? pathname;
   // El pedido trae su propio pie, con el total y "Enviar"
   const enPedido = pathname.endsWith("/pedido");

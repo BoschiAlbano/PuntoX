@@ -47,6 +47,8 @@ export const TRANSICIONES: readonly Transicion[] = [
   // T2: se envía o se carga sin motivo de revisión
   { id: "T2", desde: null, accion: "ENVIAR", hacia: "PENDIENTE", lado: ["TIENDA", "PROVEEDOR"] },
   { id: "T2", desde: null, accion: "CREAR_INTERNO", hacia: "PENDIENTE", lado: ["PROVEEDOR"] },
+  // T3: la autoventa nace entregada desde la carga y nunca va a revisión (SPEC-CALLE-004 D6)
+  { id: "T3", desde: null, accion: "AUTOVENTA", hacia: "PENDIENTE", lado: ["PROVEEDOR"] },
   // T4: una factura del POS que sale en el reparto nace ya facturada (SPEC-PROV-008, D13)
   { id: "T4", desde: null, accion: "ENVIAR_A_ENTREGAS", hacia: "FACTURADO", lado: ["PROVEEDOR"] },
   // T5: el proveedor acepta el pedido en revisión
@@ -60,9 +62,11 @@ export const TRANSICIONES: readonly Transicion[] = [
 
   // SPEC-CALLE-002: lo que el preventista ya entregó en el momento. T9: se factura y queda entregado,
   // sin pasar por el reparto (con `EntregadoEnCalle`, lo elige `transicionarPedido`). T10: la
-  // administración deshace la entrega y el pedido sigue pendiente (D19)
+  // administración deshace la entrega y el pedido sigue pendiente (D19); una autoventa se cancela,
+  // porque antes de la venta no había pedido (SPEC-CALLE-004 D10)
   { id: "T9", desde: ["PENDIENTE"], accion: "FACTURAR", hacia: "ENTREGADO", lado: ["PROVEEDOR"] },
   { id: "T10", desde: ["PENDIENTE"], accion: "DESHACER_ENTREGA", hacia: "PENDIENTE", lado: ["PROVEEDOR"] },
+  { id: "T10", desde: ["PENDIENTE"], accion: "DESHACER_ENTREGA", hacia: "CANCELADO", lado: ["PROVEEDOR"] },
   // Entregas (SPEC-PROV-008, spec 11). Las condiciones extra de cada fila NO se controlan acá, las
   // controla el dominio de `src/lib/entregas`: la carga EN_CURSO y que la parada no haya generado
   // NC, devolución, cobro, baja ni pendiente (T13b, D21), la forma de entrega reparto (T11, R13),
@@ -321,7 +325,7 @@ export async function transicionarPedido(
 
   const pedido = await tx.pedidoB2B.findFirst({
     where: { Id: pedidoId, ...filtroTenant },
-    select: { Estado: true, ProveedorTenantId: true, EntregadoEnCalle: true },
+    select: { Estado: true, ProveedorTenantId: true, EntregadoEnCalle: true, Origen: true },
   });
   if (!pedido) throw createError.notFound("Pedido no encontrado");
   if (ACCIONES_SIN_ENTREGAR.includes(accion) && pedido.Estado === "PENDIENTE") exigirSinEntregar(pedido);
@@ -329,10 +333,12 @@ export async function transicionarPedido(
   if (accion === "DESHACER_ENTREGA" && pedido.Estado === "PENDIENTE" && !pedido.EntregadoEnCalle) {
     throw errorTransicion(pedido.Estado, accion);
   }
-  // T8 o T9, según ya esté entregado
-  const hacia =
-    args.hacia ??
-    (accion === "FACTURAR" ? (pedido.EntregadoEnCalle ? "ENTREGADO" : "FACTURADO") : undefined);
+  // T8 o T9, según ya esté entregado; T10, según sea una autoventa
+  let hacia = args.hacia;
+  if (accion === "FACTURAR") hacia ??= pedido.EntregadoEnCalle ? "ENTREGADO" : "FACTURADO";
+  if (accion === "DESHACER_ENTREGA" && pedido.Estado === "PENDIENTE") {
+    hacia ??= pedido.Origen === "AUTOVENTA" ? "CANCELADO" : "PENDIENTE";
+  }
 
   const filas = buscarTransiciones(pedido.Estado, accion);
   if (filas.length === 0) throw errorTransicion(pedido.Estado, accion);
@@ -385,16 +391,20 @@ export async function transicionarPedido(
       ComprobanteId: args.comprobanteId ?? null,
       RepartoId: args.repartoId ?? null,
       Detalle: recortar(args.detalle),
-      VisibleTienda: esVisibleParaTienda(accion),
+      // Que el pedido se canceló lo ve siempre, también al deshacer una autoventa
+      VisibleTienda: esVisibleParaTienda(accion) || transicion.hacia === "CANCELADO",
     },
   });
 
   return { transicion, estadoAnterior: pedido.Estado, estadoNuevo: transicion.hacia };
 }
 
-/** Estado con el que nace un pedido (T1, T2 o T4). */
+/** Cómo nace un pedido. */
+type AccionAlta = "ENVIAR" | "CREAR_INTERNO" | "AUTOVENTA" | "ENVIAR_A_ENTREGAS";
+
+/** Estado con el que nace un pedido (T1 a T4). */
 export function estadoInicial(
-  accion: "ENVIAR" | "CREAR_INTERNO" | "ENVIAR_A_ENTREGAS",
+  accion: AccionAlta,
   enRevision: boolean,
 ): EstadoPedidoB2B {
   if (enRevision && accion !== "ENVIAR") {
@@ -408,8 +418,8 @@ export function estadoInicial(
 }
 
 export interface CrearPedidoArgs extends DatosEvento {
-  /** Cómo se envía: `ENVIAR` (tienda o preventista), `CREAR_INTERNO` (administración) o `ENVIAR_A_ENTREGAS` (factura del POS, ya facturada). */
-  accion: "ENVIAR" | "CREAR_INTERNO" | "ENVIAR_A_ENTREGAS";
+  /** Cómo se envía: `ENVIAR` (tienda o preventista), `CREAR_INTERNO` (administración), `AUTOVENTA` (ya entregada) o `ENVIAR_A_ENTREGAS` (factura del POS, ya facturada). */
+  accion: AccionAlta;
   /** `true` si hay un motivo de revisión (T1); `false` si queda pendiente (T2). */
   enRevision: boolean;
   /** Campos del pedido, con sus renglones si hace falta. Sin `Estado`: lo fija la tabla. */
@@ -417,7 +427,7 @@ export interface CrearPedidoArgs extends DatosEvento {
 }
 
 /**
- * Alta de un pedido (T1 y T2): el estado inicial sale de la tabla y el evento
+ * Alta de un pedido (T1 a T4): el estado inicial sale de la tabla y el evento
  * se registra en la misma transacción. Es la única forma de crear un `PedidoB2B`.
  */
 export async function crearPedidoConEstadoInicial(tx: DbPedidos, args: CrearPedidoArgs) {

@@ -81,6 +81,9 @@ function reservaVencida(p: { Estado: EstadoPedidoB2B; ReservaVencida: boolean })
   return p.Estado === "PENDIENTE" && p.ReservaVencida;
 }
 
+/** Acciones cuyo detalle es interno del proveedor. */
+const SIN_DETALLE_PARA_TIENDA: AccionPedidoB2B[] = ["CREAR_INTERNO", "FACTURAR", "DESHACER_ENTREGA"];
+
 /** Texto de la línea de tiempo: la tienda ve al proveedor por su nombre, nunca a un empleado (D19). */
 function textoEvento(accion: AccionPedidoB2B, origen: OrigenPedidoB2B, proveedor: string): string {
   switch (accion) {
@@ -88,6 +91,10 @@ function textoEvento(accion: AccionPedidoB2B, origen: OrigenPedidoB2B, proveedor
       return origen === "MARKETPLACE" ? "Enviaste el pedido" : `${proveedor} cargó el pedido`;
     case "CREAR_INTERNO":
       return `${proveedor} cargó el pedido a tu nombre`;
+    case "AUTOVENTA":
+      return `${proveedor} te vendió y entregó la mercadería en el momento`;
+    case "DESHACER_ENTREGA":
+      return `${proveedor} deshizo la entrega`;
     case "ACEPTAR":
       return `${proveedor} aceptó el pedido`;
     case "RECHAZAR":
@@ -283,7 +290,7 @@ export async function GET(req: NextRequest) {
           estadoNuevoTexto: e.EstadoNuevo ? textoEstado(e.EstadoNuevo) : null,
           // La tienda ve el motivo de la revisión en el envío (decisión de Albano, spec 1.7.4);
           // el alta interna y la factura no llevan detalle para la tienda (la factura va en `factura`)
-          detalle: e.Accion === "CREAR_INTERNO" || e.Accion === "FACTURAR" ? null : e.Detalle,
+          detalle: SIN_DETALLE_PARA_TIENDA.includes(e.Accion) ? null : e.Detalle,
         })),
       });
     }

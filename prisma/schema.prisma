@@ -68,6 +68,8 @@ model PerfilProveedor {
   EntregaEnCalle               Boolean            @default(false)
   /// Último número de carga de preventista (SPEC-CALLE-002 D16)
   UltimoNumeroCargaPreventista Int                @default(0)
+  /// Se puede vender desde el vehículo lo de la carga (SPEC-CALLE-004 D1)
+  Autoventa                    Boolean            @default(false)
   Tenant                       Tenant             @relation(fields: [TenantId], references: [Id])
   DepositoPedidos              Sucursal           @relation(fields: [DepositoPedidosId], references: [Id])
 
@@ -3207,29 +3209,35 @@ model ZonaVenta {
 
 /// Quién visita a cada cliente, qué días y dónde queda (SPEC-CALLE-001 D6). 1:1 con el cliente.
 model CarteraCliente {
-  PersonaClienteId     BigInt          @id
-  TenantId             BigInt
-  PreventistaUsuarioId BigInt?
-  ZonaVentaId          BigInt?
+  PersonaClienteId        BigInt          @id
+  TenantId                BigInt
+  PreventistaUsuarioId    BigInt?
+  ZonaVentaId             BigInt?
   /// 1 = lunes … 7 = domingo
-  DiasVisita           Int[]
+  DiasVisita              Int[]
   /// Cada 1, 2 o 4 semanas
-  FrecuenciaSemanas    Int             @default(1)
+  FrecuenciaSemanas       Int             @default(1)
   /// Desde qué semana se cuenta la frecuencia
-  FechaReferencia      DateTime        @db.Date
-  OrdenRuta            Int?
-  Latitud              Decimal?        @db.Decimal(9, 6)
-  Longitud             Decimal?        @db.Decimal(9, 6)
-  HorarioAtencion      String?         @db.VarChar(150)
-  Observaciones        String?         @db.VarChar(500)
-  FechaActualizacion   DateTime        @updatedAt
-  Tenant               Tenant          @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
-  PersonaCliente       Persona_Cliente @relation(fields: [PersonaClienteId], references: [Id], onDelete: Cascade)
-  Preventista          Usuario?        @relation(fields: [PreventistaUsuarioId], references: [Id], onDelete: SetNull)
-  ZonaVenta            ZonaVenta?      @relation(fields: [ZonaVentaId], references: [Id], onDelete: Restrict)
+  FechaReferencia         DateTime        @db.Date
+  OrdenRuta               Int?
+  Latitud                 Decimal?        @db.Decimal(9, 6)
+  Longitud                Decimal?        @db.Decimal(9, 6)
+  HorarioAtencion         String?         @db.VarChar(150)
+  Observaciones           String?         @db.VarChar(500)
+  /// Quién lo dio de alta vendiendo en la calle (SPEC-CALLE-004 D5)
+  AltaDesdeCalleUsuarioId BigInt?
+  FechaAltaDesdeCalle     DateTime?
+  /// Falso hasta que la administración lo revisa: mientras tanto, solo contado
+  AltaRevisada            Boolean         @default(true)
+  FechaActualizacion      DateTime        @updatedAt
+  Tenant                  Tenant          @relation(fields: [TenantId], references: [Id], onDelete: Cascade)
+  PersonaCliente          Persona_Cliente @relation(fields: [PersonaClienteId], references: [Id], onDelete: Cascade)
+  Preventista             Usuario?        @relation(fields: [PreventistaUsuarioId], references: [Id], onDelete: SetNull)
+  ZonaVenta               ZonaVenta?      @relation(fields: [ZonaVentaId], references: [Id], onDelete: Restrict)
 
   @@index([TenantId, PreventistaUsuarioId])
   @@index([TenantId, ZonaVentaId])
+  @@index([TenantId, AltaRevisada])
   @@index([PreventistaUsuarioId])
   @@index([ZonaVentaId])
 }

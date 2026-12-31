@@ -6,6 +6,17 @@ Historial de cambios, del más reciente al más viejo. Lo pendiente está en [RO
 
 ---
 
+## 30/12/2026 — Autoventa: vender desde el vehículo (SPEC-CALLE-004)
+
+Spec [SPEC-CALLE-004](../Specs/portal-proveedores/autoventa/spec.md); [módulo](modules/preventa.md#10-autoventa).
+- **Vender:** se prende en Perfil comercial y necesita el permiso de autoventa en el rol. Desde el teléfono se vende lo que hay en la carga a cualquier cliente del comercio, con su lista de precios. La venta queda ya entregada, con remito y, si se cobró, recibo a rendir.
+- **Al contado o a cuenta:** cuenta corriente solo si el cliente está al día y tiene crédito. Si no, se cobra el total, y el teléfono dice por qué.
+- **Cliente nuevo:** se carga en la calle y queda para revisar en Preventa › Clientes nuevos. Hasta entonces, compra solo al contado.
+- **En la oficina:** la caja la factura en Pedidos para facturar, con la marca "Autoventa". Se puede deshacer sin facturar y con la carga abierta: el pedido se cancela y la mercadería vuelve a la carga. El panel suma las ventas por persona.
+- **Todavía no:** vender sin señal, que llega con la spec 24.
+- **Base de prueba:** migración `20261230200000_autoventa` aplicada el 30/12/2026.
+- **Pruebas:** unitarios, 13221 pasaron, 274 salteados y 0 fallaron (716 archivos, en dos mitades); E2E, 330 tests en una sola corrida de 1,6 h: 329 en verde y 1 salteado (5.10); concurrencia en PostgreSQL, 16/16 en cargas, entregas y autoventa, 10/10 en rendiciones, 7/7 en la calle y 45/45 en pedidos. Ver [TESTING](TESTING.md). Sin probar en un teléfono real.
+
 ## 30/12/2026 — El preventista entrega en el momento (SPEC-CALLE-002, parte 2)
 
 Spec [SPEC-CALLE-002](../Specs/portal-proveedores/calle-preventista/spec.md); [módulo](modules/preventa.md).

@@ -553,7 +553,7 @@ export function PedidoDetalle({ id }: { id: number }) {
             <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">{pedido.numeroTexto}</h1>
             <EstadoPedidoChip estado={pedido.estado} entregado={entregado} />
             <Chip size="sm" variant="flat">
-              {pedido.origen === "PREVENTISTA"
+              {pedido.origen === "PREVENTISTA" || pedido.origen === "AUTOVENTA"
                 ? textoOrigen({ origen: pedido.origen, preventista: pedido.creadoPor.usuario ?? undefined })
                 : TEXTO_ORIGEN[pedido.origen]}
             </Chip>
